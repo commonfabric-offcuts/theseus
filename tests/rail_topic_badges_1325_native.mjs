@@ -95,7 +95,7 @@ try {
           localStorage.setItem('theseus-look', look);
           localStorage.setItem('theseus-highlight', '2'); // Yellow
           localStorage.setItem('theseus-rail-spacing', density);
-          localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+          sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
         }, { instance, actor, look, density });
         const page = await context.newPage();
         page.setDefaultTimeout(7000);

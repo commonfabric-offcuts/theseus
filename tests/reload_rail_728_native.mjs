@@ -51,7 +51,7 @@ try {
         });
         try {
           await context.addInitScript(({ instance, actor, opened }) => {
-            localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`, JSON.stringify(opened));
+            sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`, JSON.stringify(opened));
             // Drive the hidden state in headless engines while still sending a real HTTP restart.
             Object.defineProperty(document, 'visibilityState', { configurable: true,
               get: () => sessionStorage.getItem('fixture-visibility') ?? 'visible' });

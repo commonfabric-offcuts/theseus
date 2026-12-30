@@ -381,11 +381,11 @@ test('a marked card keeps the whole name together and puts Unread beside the tim
   clock.now = () => new Date(2026, 10, 5, 18, 0).getTime();
   const sent = new Date(2026, 10, 5, 15, 4).getTime();
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, true);
-  assert.deepEqual(shape(), [['author-name', 'agent-👨‍👩‍👧'], ['message-time', ['unread-mark', 'Unread', 'true'], ['sr-only', ', marked unread', null], ' · ', [undefined, '3:04 PM', null]]]);
+  assert.deepEqual(shape(), [['author-name', 'agent-👨‍👩‍👧'], ['message-time', ['unread-mark', 'Unread', 'true'], ['sr-only', ', marked unread', null], ['message-time-separator', ' · ', null], [undefined, '3:04 PM', null]]]);
   const time = author.children[1].children[3];
   assert.deepEqual([time.tag, time.dateTime, time.dataset.ms], ['time', new Date(sent).toISOString(), String(sent)], 'sent today with an ISO timestamp');
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, false);
-  assert.deepEqual(shape(), [['author-name', 'agent-👨‍👩‍👧'], ['message-time', ' · ', [undefined, '3:04 PM', null]]]);
+  assert.deepEqual(shape(), [['author-name', 'agent-👨‍👩‍👧'], ['message-time', ['message-time-separator', ' · ', null], [undefined, '3:04 PM', null]]]);
   // Painted again the next day, the same card says it was yesterday.
   clock.now = () => new Date(2026, 10, 6, 0, 1).getTime();
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, false);
@@ -393,6 +393,19 @@ test('a marked card keeps the whole name together and puts Unread beside the tim
   paintAuthor(author, 'alice', null, true);
   assert.deepEqual(shape(), [['author-name', 'alice'], ['unread-mark'], ['sr-only']]);
   assert.deepEqual(author.children.slice(1).map(child => child.textContent), ['Unread', ', marked unread']);
+
+  // Reuse the same header when a delegated message gives way to a direct one.
+  paintAuthor(author, 'Guide', sent, false, false, null, null, 'Tony');
+  assert.equal(author.dataset.delegated, 'true');
+  assert.deepEqual(author.children.slice(1, 3).map(child => [child.className, child.textContent]),
+    [['delegated-for', 'for Tony'], ['chat-for-you', 'for you']]);
+  paintAuthor(author, 'Guide', sent, false);
+  assert.ok(!('delegated' in author.dataset));
+  assert.deepEqual(author.children.map(child => child.className), ['author-name', 'message-time']);
+  const pin = Object.assign(new Node('span'), { className: 'chat-pin' });
+  author.append(pin);
+  paintAuthor(author, 'Guide', sent, true);
+  assert.equal(author.children.at(-1), pin, 'a mark repaint keeps the Chat pin');
 });
 
 test('a superseded open cannot discard the current reading open deferred until focus', async t => {

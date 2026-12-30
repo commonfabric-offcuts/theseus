@@ -29,10 +29,10 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { chatItem, chatWindow, paintChatReplies } from './dossier-chat.mjs';
+import { chatItem, chatParentQuote, chatWindow, paintChatReplies } from './dossier-chat.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
-import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival, staysForReader } from './stack-order.mjs';
+import { archiveOrder, closedStarOrder, lastSentBeforeReplies, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, arrivalSnapshot, includeLatePins, staysForReader, messagePinned, starredOrPinned } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { dossierPreview, foldedMessagePreview } from './message-preview.mjs';
@@ -100,7 +100,9 @@ export function forgetStackMessages(list, retained) {
   for (const folds of [state.arrivalFolds, state.deferredArrivalFolds]) {
     for (const [root, fold] of folds) {
       if (!retained.has(root)) folds.delete(root);
-      else for (const set of [fold.ids, fold.shown, fold.archive ?? []]) for (const id of set) if (!retained.has(id)) set.delete(id);
+      else for (const set of [fold.ids, fold.shown, fold.archive, fold.outside, fold.unreadAtArrival]) {
+        for (const id of set ?? []) if (!retained.has(id)) set.delete(id);
+      }
     }
   }
   for (const view of state.openRuns.values()) for (const set of [view.kept, view.opened, view.shown]) {
@@ -306,12 +308,24 @@ export function stackState(list) {
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), waitingMembers: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(), exchangeViews: new Map(), arrivalFolds: new Map(),
       deferredArrivalFolds: new Map(), stayedAtArrival: new Set(), centerFolds: new Set(), centerOpens: new Set(),
-      sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set(),
+      sentRows: new Map(), messagePins: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set(),
       explicitReplyFolds: new Map() };
     indexedStacks(state, state.stacks);
     states.set(list, state);
   }
   return states.get(list);
+}
+
+// TopicPins confirms the complete summary, including overflow rows, after
+// opening, changing a pin or returning to the tab. Ignore title/count refreshes.
+export function setMessagePins(state, rows) {
+  const next = new Map();
+  for (const { pin } of rows) {
+    if (pin.kind === 'message' && !pin.moved && !pin.gone && pin.root_id) next.set(pin.id, pin.root_id);
+  }
+  if (next.size === state.messagePins.size && [...next].every(([id, root]) => state.messagePins.get(id) === root)) return;
+  state.messagePins = next;
+  state.again();
 }
 
 // Item 550: More messages, pressed, shows what it loads where its button was
@@ -402,7 +416,19 @@ export function setLevel(state, stack, level, { save = false } = {}) {
   }
   state.openRuns.delete(stack.id);
   state.recordOpen?.delete(stack.id);
+  if (save && level === 'folded') {
+    // A deferred snapshot can replace the visible one after the reader scrolls away.
+    for (const folds of [state.arrivalFolds, state.deferredArrivalFolds]) {
+      const fold = folds?.get(stack.id);
+      if (fold?.headFocus !== 'held') continue;
+      fold.headFocus = 'released';
+      fold.outside.delete(stack.id);
+      fold.archive.add(stack.id);
+      fold.ids.add(stack.id);
+    }
+  }
   state.peeked.delete(stack.id);
+  state.unreadKept.delete(stack.id);
   state.landingPeeks?.delete(stack.id);
   for (const item of stack.replies) {
     state.kept.delete(item.id); state.unreadKept.delete(item.id); state.reading?.delete(item.id);
@@ -492,7 +518,7 @@ export function drawn(list, id) {
   if (level === 'open' && painted?.exchangeShown) return painted.exchangeShown.has(id);
   const sent = sentRow(state, stack, level);
   const kept = each => state.kept.has(each.id);
-  return shown(stack, item, { level, record, kept,
+  return shown(stack, item, { level, record, kept, pins: state.messagePins,
     writing: each => state.writing?.has(each.id), newReply: each => state.unreadKept.has(each.id),
     reading: readingReply(state, sent, kept), peeked: each => state.peeked.has(each.id),
     revealed: each => !sent && state.revealedFilled.has(each.id),
@@ -516,7 +542,7 @@ const waitingForReader = (item, viewer) => item.question?.state === 'waiting' &&
 
 // A passive focus/scroll hold can also set heldReply. Only an editor on
 // the reply protects its body from an explicit fold.
-const canFoldRetainedReply = (state, item, closingEmptyReply = false) => !item.acts?.starred && !item.yours?.note &&
+const canFoldRetainedReply = (state, item, closingEmptyReply = false) => !starredOrPinned(item, state.messagePins) && !item.yours?.note &&
   (closingEmptyReply || !item.yours?.reply && !state.writing.has(item.id)) && !state.on?.writingSource?.(item.id) &&
   !waitingForReader(item, state.viewer);
 
@@ -549,21 +575,24 @@ function readerAsks(cover, { state, messages }) {
 
 // A wait is a live fact, not a visit hold. A read ask stops forcing a
 // whole card as soon as this reader's part of the question is settled.
-function foldedView(state, stack, unread, covered) {
+function foldedView(state, stack, unread, covered, chat) {
   const whole = new Set(), explicit = new Set(), readAfterAsk = new Set();
   const show = item => {
     if (state.explicitReplyFolds.has(item.id) && canFoldRetainedReply(state, item) &&
-        rowFolded(item, { peeked: each => state.peeked.has(each.id) })) explicit.add(item.id);
+        rowFolded(item, { pins: state.messagePins, peeked: each => state.peeked.has(each.id) })) explicit.add(item.id);
     else whole.add(item.id);
   };
   // A partial page can put a post-Ask reply in the missing root's slot.
   const standIn = stack.dossier !== stack.id && stack.readerAskSeq != null && stack.head.seq > stack.readerAskSeq;
-  for (const item of standIn ? [stack.head, ...stack.replies] : stack.replies) {
+  for (const item of chat || standIn ? [stack.head, ...stack.replies] : stack.replies) {
     if (item.withdrawal || item.removal || item.withheld) {
       state.unreadKept.delete(item.id);
       continue;
     }
-    if (waitingForReader(item, state.viewer)) {
+    if (chat) {
+      if (unread(item)) state.unreadKept.add(item.id);
+      if (state.unreadKept.has(item.id) || state.kept.has(item.id) || starredOrPinned(item, state.messagePins)) show(item);
+    } else if (waitingForReader(item, state.viewer)) {
       state.unreadKept.delete(item.id);
       if (!covered.has(item.id)) whole.add(item.id);
     } else if (stack.readerAskSeq != null && item.seq > stack.readerAskSeq) {
@@ -734,7 +763,14 @@ export function foldedClick(list, entry, event) {
   if (!entry || event?.target?.closest?.('.message-window-header')) return false;
   const state = stackState(list), id = entry.dataset.id, floating = 'floatingEntry' in entry.dataset;
   if (onEarlierRow(entry, event?.target) && state.earlierRows.has(id)) { state.whole.add(id); state.again(); return true; }
-  if (cardIn(entry).dataset.folded !== 'true' || (!floating && !state.folded.has(id))) return false;
+  const card = cardIn(entry);
+  if (card.dataset.folded !== 'true' || (!floating && !state.folded.has(id))) return false;
+  // A folded Chat bubble still shows the run's byline. Leave its agent
+  // card and color controls to the message's own click handler.
+  if (card.dataset.chatBubble && event?.target?.closest?.('.author-name, .delegated-for')?.closest('.message-author')) return false;
+  // A personal Chat fold can sit inside a between-others fold. When the
+  // full reply needs a card, one press must get past both layers.
+  if (card.dataset.chatBubble) opened(entry);
   if (!floating && (state.contextRows.has(id) || state.recordRows.has(id))) { state.peeked.add(id); state.again(); return true; }
   state.on?.unfold?.(id);
   return true;
@@ -884,6 +920,7 @@ export function unkeep(list, pick) {
   for (const stack of state.stacks) {
     const section = state.sections.get(stack.id);
     if (!section || !pick(section)) continue;
+    changed = state.unreadKept.delete(stack.id) || changed;
     for (const item of stack.replies) {
       changed = state.kept.delete(item.id) || changed;
       changed = state.unreadKept.delete(item.id) || changed;
@@ -984,12 +1021,12 @@ function makeTools(doc) {
   tools.setAttribute('role', 'group');
   tools.addEventListener('mousedown', event => {
     if (event.button !== 0 || !doc.documentElement.hasAttribute('data-touch-card-tools')) return;
-    const cover = tools.parentElement?.querySelector(':scope > .dossier-cover.scroll-in-place');
-    // A touch sends mousedown between pointerup and click. Moving focus
-    // off the cover (or the chevron on a bare dossier) in that gap clips
-    // the selected tools before WebKit delivers the click.
-    if (cover?.contains(doc.activeElement) ||
-        (event.target.closest?.('[data-tool=update]') && tools.parentElement?.contains(doc.activeElement))) event.preventDefault();
+    // WebKit sends mousedown after touchend. Blurring the header here can
+    // clip the tools before the click and send it to the card underneath.
+    const active = doc.activeElement;
+    if (!tools.parentElement?.contains(active)) return;
+    if (active.closest('.stack-head, .stack-toggle, .stack-tools, .dossier-cover.scroll-in-place') ||
+        event.target.closest('[data-tool=update]')) event.preventDefault();
   });
   for (const name of ['reply', 'archive', 'menu', 'keep']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;
@@ -1195,10 +1232,10 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
     section.scrollIntoView({ block: 'nearest' });
     section.focus({ preventScroll: true });
   };
-  card.dataset.replyEcho = '';
   // Cards condense repeated references to an inline time. Every Chat bubble
   // needs its own words-only link, even when another reply quoted this parent.
   if (parents?.has(id)) {
+    card.dataset.replyEcho = '';
     const button = marker ?? element(doc, 'button', 'reply-echo-marker');
     button.type = 'button';
     button.dataset.words = time ? `↩ ${shownTime(sent, sent)}` : '↩';
@@ -1212,7 +1249,10 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
   replyMarkers.delete(card);
 
   const withdrawn = Boolean(parent?.withdrawal || item.reply_to_withdrawn || removal);
-  const words = withdrawn ? '' : messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  const quote = !parents && !withdrawn && chatParentQuote(item, parent);
+  const cited = quote && messagePreview({ body: quote });
+  const words = withdrawn ? '' : cited || messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  card.dataset.replyEcho = cited ? 'quote' : '';
   const echo = line(section, `reply-echo:${item.id}`, () => makeEchoButton(doc));
   const parts = echoParts.get(echo);
   parts.parent = parent ?? { author_id: item.reply_to_author, author_kind: item.reply_to_author_kind };
@@ -1552,7 +1592,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, hasRecord = false }) {
+function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, totalReplies = null, hasRecord = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -1589,6 +1629,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   kept.set('nameSource', onNamed);
   const preview = item => original ? dossierPreview(item, { card: true, onNamed }) : 'Dossier';
   const head = headOf(stack, { preview, unread });
+  if (totalReplies != null) head.count = totalReplies;
   if (!original) {
     head.count += 1;
     head.repliers = [...new Set([stack.head.author_id, ...head.repliers])];
@@ -2426,41 +2467,55 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   const selection = arrivals && doc.getSelection?.();
   const ranges = selection && !selection.isCollapsed
     ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
-  const held = item => {
+  const held = (item, ignoreReadingHold = false) => {
     // A folded visit keeps its replies in view after reading and through later arrivals.
-    if (folded && (state.unreadKept.has(item.id) || state.explicitReplyFolds.has(item.id))) return true;
+    if (folded && (folded.sent === item.id || state.unreadKept.has(item.id) || state.explicitReplyFolds.has(item.id))) return true;
     const entry = byId.get(item.id);
     return item.id === stack.id && keepOpening ||
-      item.id === state.heldReply || state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
+      !ignoreReadingHold && item.id === state.heldReply ||
+      state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
       item.yours?.note === true || item.acts?.starred === true;
   };
   // An Ask can be on the cover or arrive while the dossier is open.
   // Its wait is temporary in either case, independent of the folded rows.
   const waiting = item => item !== stack.head && waitingForReader(item, state.viewer);
-  const ids = arrivals && foldReadOnArrival(stack, arrivals, {
+  // A live paint also reports the focused card as heldReply, the list's scroll anchor.
+  const focusedHead = arrivals && byId.get(stack.id)?.contains(doc.activeElement);
+  const options = {
     viewer: state.viewer, waiting, unread: item => state.headerUnread(item) ||
-      arrivals.has(item.id) && !item.addressees?.length,
+      arrivals?.has(item.id) && !item.addressees?.length,
     inUse: item => {
       const entry = byId.get(item.id);
-      return held(item) || Boolean(entry && (entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
+      return held(item, item === stack.head && focusedHead) || Boolean(entry && (
+        item !== stack.head && entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
     },
-  });
+  };
+  const snapshot = arrivals && arrivalSnapshot(stack, arrivals, options);
   // What the Record does with each card of an archive: it hides it (items),
   // or the card stays for the reader and is drawn whole (lifted), or the card
   // is unread, held or opened by a link and leaves the archive for good (gone).
   // A lifted card is still archived: a dossier closed later files it again.
-  const sorted = (archive, peeked) => {
+  const sorted = (archive, peeked, pins, releaseHeadFocus = false) => {
     const items = [], lifted = new Set(), gone = [];
+    let pinned = false;
     for (const item of [stack.head, ...stack.replies]) {
       if (!archive.has(item.id) || waiting(item)) continue;
-      if (state.headerUnread(item) || held(item) || peeked(item)) gone.push(item.id);
+      const released = releaseHeadFocus && item === stack.head;
+      if (state.headerUnread(item) || held(item, released) || peeked(item)) gone.push(item.id);
+      // Keep a pin beside the Record like a star, but retain its original
+      // archive membership so unpinning can restore the row and count.
+      else if (messagePinned(item, pins)) pinned = true;
       else if (staying.has(item.id)) lifted.add(item.id);
       else items.push(item);
     }
-    return { items, lifted, gone };
+    return { items, lifted, gone, pinned };
   };
-  if (ids) {
-    const fold = { archive: ids, ids: new Set(ids), shown: new Set() };
+  if (snapshot) {
+    const ids = snapshot.archive;
+    // Only focus can be released by a manual fold. Let the other rules decide first.
+    const headFocus = focusedHead && ids.delete(stack.id) ? 'held' : null;
+    if (headFocus) snapshot.outside.add(stack.id);
+    const fold = { ...snapshot, ids: new Set(ids), shown: new Set(), headFocus };
     for (const item of stack.replies) if (waiting(item)) fold.ids.delete(item.id);
     // The page may place this arrival by a layout that staying cards changed.
     // A reply sent later leaves such a dossier open (staysOpenAfterSend).
@@ -2470,6 +2525,8 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
     // when the page puts a fold off (app.mjs, deferRecordFolds): closed, the
     // dossier still shows its first and newest message alone. A Record the
     // dossier already has is brought up to date as before.
+    // Decide whether to create the Record without pins. A pin only lifts
+    // a card while drawing it and must not change what unpinning restores.
     const now = staying.size && !state.arrivalFolds.has(stack.id)
       ? sorted(ids, item => state.peeked.has(item.id) && state.landingPeeks.has(item.id)) : null;
     // Keeping just the focused message out of the archive is not enough:
@@ -2514,14 +2571,37 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
       state.arrivalFolds.set(stack.id, fold);
     }
   }
+  // The pin can be removed before the page releases a deferred fold.
+  includeLatePins(stack, state.deferredArrivalFolds.get(stack.id), state.messagePins, options);
   const fold = state.arrivalFolds.get(stack.id);
   if (!fold) return null;
+  includeLatePins(stack, fold, state.messagePins, options);
   const archive = fold.archive ?? fold.ids;
-  const { items, lifted, gone } = sorted(archive, item => state.peeked.has(item.id));
-  for (const id of gone) archive.delete(id);
+  const { items, lifted, gone, pinned } = sorted(archive, item => state.peeked.has(item.id),
+    state.messagePins, fold.headFocus === 'released');
+  for (const id of gone) {
+    archive.delete(id);
+    fold.outside?.add(id);
+  }
   // Scroll anchoring and fold motion read the effective ids directly.
   fold.ids = new Set(items.map(item => item.id));
-  return { record: { ...fold, items, lifted } };
+  return { record: { ...fold, items, lifted, pinned } };
+}
+
+function moreNewLine(section, stack, count, first, { state, doc }) {
+  const button = line(section, 'more-new', () => {
+    const node = element(doc, 'button', 'stack-earlier stack-more-new');
+    node.type = 'button';
+    return node;
+  });
+  button.textContent = `··· ${count} more new`;
+  button.onclick = () => {
+    setLevel(state, stack, 'open', { save: true });
+    state.peeked.add(first);
+    state.again();
+    state.on?.landReply?.(first, { highlight: true });
+  };
+  return button;
 }
 
 // The topic counts can name questions beyond the first page. Read just those
@@ -2562,6 +2642,32 @@ function moreWaitingLine(section, stack, covered, earlier, { state, doc, message
   return button;
 }
 
+function openChatLine(section, stack, visible, count, wholeReply, { state, unread, doc }) {
+  const button = line(section, 'chat-more', () => {
+    const node = element(doc, 'button', 'stack-earlier stack-chat-more');
+    node.type = 'button';
+    node.setAttribute('aria-controls', parts.get(section).replies.id);
+    return node;
+  });
+  // Replacing the text node mid-press can cancel a WebKit click.
+  const label = count + ' more in this chat · Open';
+  if (button.textContent !== label) button.textContent = label;
+  button.onclick = () => {
+    // A sighting can clear the header before a bubble changes, and opening
+    // the Reader can clear a bubble before its receipt reaches the header.
+    const first = visible.find(unread);
+    const peeks = visible.filter(item => state.peeked.has(item.id) ||
+      state.landingPeeks.has(item.id) || wholeReply(item) && item.acts?.folded);
+    setLevel(state, stack, 'open', { save: true });
+    for (const item of visible) if (item !== stack.head) state.kept.add(item.id);
+    for (const item of peeks) state.peeked.add(item.id);
+    if (first) state.peeked.add(first.id);
+    state.again();
+    if (first) state.on?.landReply?.(first.id, { highlight: true });
+  };
+  return button;
+}
+
 function paintStack(section, stack, byId, context) {
   const { state, keep, unread, nameOf, colorOf, doc, moved, prepareCenter } = context;
   const p = parts.get(section), head = exchangeEntryOf(byId, stack.head, true, context), single = !stack.replies.length;
@@ -2597,20 +2703,27 @@ function paintStack(section, stack, byId, context) {
   const level = single && !askDefault && !(center && earlierReplies) ? 'open'
     : center ? centerLevel(state, stack) : levelOf(state, stack.id);
   const centerClosed = center && level !== 'open';
-  const sent = center ? null : sentRow(state, stack, level);
+  // Recover the row from Core without recreating a visit's fold-after-send
+  // override. A saved open choice must still open the dossier on reload.
+  const chatClosed = chat && !state.only && !single && level !== 'open';
+  const receipt = !chatClosed && level === 'folded' && readerFeed(state) && !state.recordOpen.has(stack.id)
+    ? lastSentBeforeReplies(stack, state.viewer) : null;
+  const visitSent = center || chatClosed ? null : sentRow(state, stack, level);
+  const sent = receipt?.id ?? visitSent;
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
-  // In a feed dossier drawn open, a message that names the reader stays whole
+  // In an open feed dossier, messages to the reader and their own replies stay whole
   // until the reader folds it (stayingIn): in its folded runs, under a folded
   // exchange's row and beside the arrival Record. Every other level, the center
   // view and the dossiers beside it draw as they did.
   const stayedBefore = p.hadStaying;
   const staying = drawnOpen && !center ? stayingIn(state, stack) : NONE_STAY;
   if (!prepareCenter) p.hadStaying = staying.size > 0;
-  if (level === 'open') covered.clear();
+  if (level === 'open' || chatClosed) covered.clear();
   const folded = !state.only && level !== 'open' && (!single || askDefault)
-    ? foldedView(state, stack, state.headerUnread ?? unread, covered) : null;
+    ? foldedView(state, stack, state.headerUnread ?? unread, covered, chatClosed) : null;
+  if (folded && receipt) folded.sent = receipt.id;
   if (!prepareCenter) p.foldedView = folded;
   const wholeReply = item => folded?.whole.has(item.id) ?? false;
   const retainedReply = item => wholeReply(item) || Boolean(folded?.explicit.has(item.id));
@@ -2618,11 +2731,11 @@ function paintStack(section, stack, byId, context) {
   // explicit refold, put active older replies back before the newer ones.
   let rowStack = stack;
   if ((folded?.whole.size || folded?.explicit.size) && stack.filled?.size) {
-    const earlier = item => stack.filled.has(item.id) && !state.revealedFilled.has(item.id) && retainedReply(item);
+    const earlier = item => stack.filled.has(item.id) && !state.revealedFilled.has(item.id) && (retainedReply(item) || item.id === sent);
     const active = stack.replies.filter(earlier);
     if (active.length) rowStack = { ...stack, replies: [...active.reverse(), ...stack.replies.filter(item => !earlier(item))] };
   }
-  if (folded && state.headerUnread && !state.recordOpen.has(stack.id)) rowStack = closedStarOrder(rowStack, retainedReply);
+  if (!chatClosed && folded && state.headerUnread && !state.recordOpen.has(stack.id)) rowStack = closedStarOrder(rowStack, retainedReply, state.messagePins);
   // If this paint creates the first Record, the page may still roll it back
   // to keep the reading position. Include this arrival in that layout too.
   const trackingLive = p.liveReplies && context.arrivals?.size && !state.arrivalFolds.has(stack.id);
@@ -2630,7 +2743,7 @@ function paintStack(section, stack, byId, context) {
   const onArrival = center ? null : arrivalRecord(stack, byId, level, context, p.keepOpening, folded, staying,
     stayedBefore || staying.size > 0);
   const chatOpen = chat && drawnOpen && !state.only;
-  const arrival = askDefault || chatOpen ? null : onArrival?.record;
+  const arrival = askDefault || chatOpen || chatClosed ? null : onArrival?.record;
   const shownReplies = chatOpen ? new Set() : arrival?.shown;
   if (!prepareCenter) p.shownReplies = shownReplies;
   const arrivalOpen = Boolean(arrival && state.recordOpen.has(stack.id));
@@ -2669,7 +2782,7 @@ function paintStack(section, stack, byId, context) {
   const runView = keepMatters ? state.openRuns.get(stack.id) ??
     { kept: new Set(), opened: new Set(), shown: new Set(), prefixOpen: false, recompute: false } : null;
   if (runView) state.openRuns.set(stack.id, runView);
-  else if (!sent) state.openRuns.delete(stack.id);
+  else if (!visitSent) state.openRuns.delete(stack.id);
   // Fully open, the first message shows as any message does: whole, or its
   // folded row (item 471). Open, with more than seven messages, the earlier
   // ones wait behind one row until it is opened (item 476): a first message
@@ -2680,14 +2793,15 @@ function paintStack(section, stack, byId, context) {
   // level lets go of it, so the next opening counts again.
   let before = [];
   if (keepMatters || chatOpen) state.held.delete(stack.id);
-  else if (!arrival && !sent && !grouped) {
+  else if (!arrival && !visitSent && !grouped) {
     if (!drawnOpen) state.held.delete(stack.id);
     if (drawnOpen) before = earlierOf(stack, level, { held: state.held.get(stack.id) ?? null });
     if (drawnOpen) state.held.set(stack.id, [stack.head, ...stack.replies][before.length].id);
   }
   const earlierOpen = state.earlier.has(stack.id), headBefore = before.includes(stack.head);
   const held = state.held.get(stack.id) ?? null;
-  const open = !single && level === 'open' && (!headBefore || earlierOpen || stack.head.acts?.starred || state.whole.has(stack.id));
+  const keptWhole = item => starredOrPinned(item, state.messagePins);
+  const open = !single && level === 'open' && (!headBefore || earlierOpen || keptWhole(stack.head) || state.whole.has(stack.id));
   // Item 550: a stack gathered under a first message the page has not loaded
   // (stack-order.mjs, gather) is headed by one of its replies, a card of its
   // own before 550: folded, it shows whole, as each reply kept in view does,
@@ -2700,8 +2814,33 @@ function paintStack(section, stack, byId, context) {
   head.hidden = false;
   if (!single) opened(head);
   // Explicit navigation, a note and an active editor all keep their card.
-  const canFold = item => !item.acts?.starred && item.id !== state.heldReply && !state.peeked.has(item.id) &&
+  const canFold = item => !keptWhole(item) && item.id !== state.heldReply && !state.peeked.has(item.id) &&
     !state.writing.has(item.id) && !item.yours?.note && !item.yours?.reply;
+  const moreNew = new Set();
+  let moreNewButton = null;
+  if (receipt && folded) {
+    // The visible three can earn read receipts while the dossier is still
+    // closed. Keep their places until the reader changes the fold.
+    const newHere = item => state.unreadKept.has(item.id) || state.headerUnread(item);
+    const fresh = stack.replies.filter(item => item.seq > receipt.seq && wholeReply(item) && newHere(item))
+      .sort((a, b) => a.seq - b.seq);
+    const snapshot = earlierReplies?.newAfterSent;
+    // Loaded replies can overlap the sparse preview or arrive after it.
+    // Subtract only members already accounted for at the opening boundary.
+    const missing = snapshot?.sent_id === receipt.id ? Math.max(0, snapshot.count - stack.replies.filter(item =>
+      item.seq > receipt.seq && item.seq <= snapshot.through && (item.unread || newHere(item))).length) : 0;
+    const selection = fresh.length > 3 && doc.getSelection?.();
+    for (const item of fresh.slice(0, -3)) {
+      const entry = byId.get(item.id);
+      if (!canFold(item) || waitingForReader(item, state.viewer) || state.reading.has(item.id) ||
+          state.landingPeeks.has(item.id) || entry.dataset.windowReference || entry.contains(doc.activeElement) ||
+          selection && !selection.isCollapsed && selection.containsNode(entry, true)) continue;
+      moreNew.add(item.id);
+      folded.whole.delete(item.id);
+    }
+    const first = missing && !context.messages.has(snapshot.first_id) ? snapshot.first_id : fresh[0]?.id;
+    if (first && (missing || moreNew.size)) moreNewButton = moreNewLine(section, stack, missing + moreNew.size, first, context);
+  }
   const hideAsk = covered.has(stack.id) && !poppedHead && canFold(stack.head);
   const separate = center || single || Boolean(state.only) || poppedHead || hideAsk;
   const showToggle = !separate || askDefault || center && !state.only && (!single || Boolean(earlierReplies));
@@ -2709,11 +2848,15 @@ function paintStack(section, stack, byId, context) {
   const rootId = dossierOf(stack);
   const coverRecord = hasDossierRecord(state, stack, cover);
   const hasRecord = coverRecord || Boolean(arrival?.items.length);
-  const record = arrival ? hasRecord ? arrivalOpen : null
-    : !center && coverRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
+  // Chat replaces the Record control, but a covered agent exchange still
+  // needs its cover and a single click from the default head to open.
+  const closedCover = !center && coverRecord && level !== 'open';
+  const record = chatClosed ? null : arrival ? hasRecord ? arrivalOpen : null
+    : closedCover ? state.recordOpen.has(stack.id) : null;
   const isReplySource = item => state.replySources.has(item.id) && state.peeked.has(item.id);
-  let whole = centerClosed || single || open || stack.head.acts?.starred === true || poppedHead || stack.dossier !== stack.id || stack.head.yours?.note === true ||
+  let whole = centerClosed || single || open || keptWhole(stack.head) || poppedHead || stack.dossier !== stack.id || stack.head.yours?.note === true ||
     state.writing.has(stack.id) || record === false && isReplySource(stack.head);
+  if (chatClosed) whole = wholeReply(stack.head) || !canFold(stack.head) || poppedHead || stack.dossier !== stack.id;
   if (arrival) whole = !arrival.ids.has(stack.id);
   if (!drawnOpen && state.landingPeeks.has(stack.id)) whole = true;
   if (!record) {
@@ -2741,7 +2884,7 @@ function paintStack(section, stack, byId, context) {
     ? pendingQuestionForReader(stack, state.viewer, answer, context.messages) : null;
   const pending = question?.pending;
   const pendingEntry = pending && byId.get(pending.id);
-  const pendingSource = pending && (pending.acts?.starred || retainedReply(pending) || isReplySource(pending) || state.landingPeeks.has(pending.id) || pendingEntry?.dataset.windowReference);
+  const pendingSource = pending && (keptWhole(pending) || retainedReply(pending) || isReplySource(pending) || state.landingPeeks.has(pending.id) || pendingEntry?.dataset.windowReference);
   const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, pendingEntry, context);
   // Keep a question opened at the waiting row in that slot for the visit.
   // A direct answer can drop the waiting row while its editor still has focus.
@@ -2751,12 +2894,16 @@ function paintStack(section, stack, byId, context) {
   head.hidden = hideAsk && !record;
   if (!prepareCenter) p.hiddenAsk = head.hidden;
   if (head.hidden) whole = false;
-  const answerPair = pendingPair || pendingSource || answer && (answer.acts?.starred || retainedReply(answer) || isReplySource(answer) || byId.get(answer.id)?.dataset.windowReference)
+  const answerPair = pendingPair || pendingSource || answer && (keptWhole(answer) || retainedReply(answer) || isReplySource(answer) || byId.get(answer.id)?.dataset.windowReference)
     ? null : paintAnswerPair(section, answer, context);
   if (answerPair) answerPair.firstElementChild.hidden = heldQuestion(answer.reply_to);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? exchangeEntryOf(byId, answer, true, context) : null;
+  // A sparse star already belongs to the server's earlier count. The
+  // closed Chat header must not describe hidden resident replies as shown.
+  const totalReplies = chatClosed && Number.isSafeInteger(earlierReplies?.remaining)
+    ? earlierReplies.remaining + stack.replies.filter(item => item.seq >= earlierReplies.cursor).length : null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
-    moreReplies: Boolean(earlierReplies), hasRecord });
+    moreReplies: Boolean(earlierReplies) && totalReplies == null, totalReplies, hasRecord });
   const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
     namer: shown.typed?.by, dossierName: shown.name,
     privateRoot: stack.head.id === rootId && stack.head.whisper === true };
@@ -2766,7 +2913,8 @@ function paintStack(section, stack, byId, context) {
     state.folded.delete(stack.id);
     opened(head);
   }
-  const readHead = folded?.readAfterAsk.has(stack.id) && !poppedHead && canFold(stack.head);
+  const sentHead = receipt?.id === stack.id;
+  const readHead = (sentHead || folded?.readAfterAsk.has(stack.id)) && !poppedHead && canFold(stack.head);
   if (readHead || record && rootInRecord && !state.peeked.has(stack.id)) {
     state.recordRows.add(stack.id);
     state.folded.add(stack.id);
@@ -2775,7 +2923,10 @@ function paintStack(section, stack, byId, context) {
   const repliesLevel = centerClosed || level === 'head'
     ? folded?.whole.size || folded?.explicit.size || folded?.readAfterAsk.size ? 'folded' : 'head' : level;
   p.toggle.dataset.state = level;
-  Object.assign(section.dataset, { coordination: coordination ? 'agents' : '', compact: String(record === null && !separate && !whole && coordination && repliesLevel === 'head' && state.renaming !== stack.id && !stack.replies.some(item => item.acts?.starred || item.yours?.note === true || state.writing.has(item.id))) });
+  const compact = !closedCover && record === null && !separate && !whole && coordination &&
+    repliesLevel === 'head' && state.renaming !== stack.id &&
+    !stack.replies.some(item => keptWhole(item) || item.yours?.note === true || state.writing.has(item.id));
+  Object.assign(section.dataset, { coordination: coordination ? 'agents' : '', compact: String(compact) });
   p.toggle.setAttribute('aria-expanded', String(center || single ? level === 'open' : record === null && drawnOpen));
   const toggleLabels = state.headerUnread && !state.only
     ? { head: 'Closed dossier. Open dossier', folded: 'Closed dossier. Open dossier', open: 'Open dossier. Close dossier' }
@@ -2795,7 +2946,7 @@ function paintStack(section, stack, byId, context) {
       else { setLevel(state, stack, next); state.again(); }
       return;
     }
-    setLevel(state, stack, openFromPeek || !arrival && record !== null ? 'open' : LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.length], { save: !single });
+    setLevel(state, stack, openFromPeek || !arrival && closedCover ? 'open' : LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.length], { save: !single });
     state.on?.folded?.(stack, level); state.again();
   };
   const desired = [];
@@ -2805,7 +2956,7 @@ function paintStack(section, stack, byId, context) {
   // standalone reply would put a Fold button inside the selected text.
   const inHeldRun = runView && state.deferredArrivalFolds.get(stack.id)?.readingId &&
     runView.opened.has(state.heldReply) ? state.heldReply : null;
-  const rowOptions = { level: repliesLevel, kept: state.only ? kept : item => state.kept.has(item.id),
+  const rowOptions = { level: repliesLevel, pins: state.messagePins, kept: state.only ? kept : item => state.kept.has(item.id),
     writing: item => state.writing.has(item.id), unread, newReply: retainedReply,
     reading: item => item.id !== inHeldRun && reading(item) || folded?.readAfterAsk.has(item.id),
     revealed: item => !sent && state.revealedFilled.has(item.id),
@@ -2824,29 +2975,50 @@ function paintStack(section, stack, byId, context) {
     // A folded exchange keeps a star in view, and a message that stays for the reader too
     // (staying): its author settling the exchange is not the reader folding the message.
     const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id,
-      exchangeHidden: !row.open && !item.acts?.starred && !staying.has(item.id) &&
+      exchangeHidden: !row.open && !keptWhole(item) && !staying.has(item.id) &&
         !(liveReplies?.has(item.id) && !item.acts?.folded) }));
     return [{ kind: 'exchange', row }, ...(row.open ? editMarkerRows(members.flatMap(withJoin), { ...stack, replies: row.items }, null) : members)];
   });
   const exchangeHeading = grouped && paintExchangeHeading(section, grouped, context);
   let rows = exchangeRows ?? (single ? [] : runView
     ? splitOpenRuns(openDossierRows(runView, stack, byId, rowOptions, context, staying), runView) : rowsOf(rowStack, rowOptions));
-  if (chatOpen) {
+  let chatMore = null;
+  if (chatOpen || chatClosed) {
     const replies = [...stack.replies].sort((a, b) => a.seq - b.seq);
     // Keep the same nodes for cached pages and keep active fields, named
     // attention rows and navigation targets visible beyond the chosen tail.
     // The saved-view receipt can repaint after the switch hold has ended.
     // Keep its reading anchor for this window, without growing the recent tail.
     const count = state.on?.chatCount?.() ?? 7;
-    const anchor = !previouslyChat ? state.heldReply : p.chatWindow?.count === count ? p.chatWindow.anchor : null;
-    const visibleTail = chatWindow(replies, count, earlierReplies?.cursor, p.chatWindow,
-      item => item.id !== anchor && !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
+    const anchor = chatClosed ? null : !previouslyChat ? state.heldReply : p.chatWindow?.count === count ? p.chatWindow.anchor : null;
+    const stays = chatClosed && !center ? stayingIn(state, stack) : staying;
+    // Own replies outside the recent tail stay visible without taking a
+    // spot from that tail. Other authors keep Chat's existing paging rules.
+    const visibleTail = chatWindow(replies, count, earlierReplies?.cursor, chatClosed ? null : p.chatWindow,
+      item => item.id !== anchor && !(item.author_id === state.viewer && stays.has(item.id)) &&
+        !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
         !byId.get(item.id)?.dataset.windowReference);
-    p.chatWindow = { count, floor: visibleTail.floor, anchor };
+    p.chatWindow = chatClosed ? null : { count, floor: visibleTail.floor, anchor };
     const hidden = new Set(visibleTail.hidden);
+    if (chatClosed) {
+      // Count only cards in the opening window. Older pages have their own
+      // control. Keep the rows already on screen across the change of level.
+      const retained = whole ? [stack.head] : [], reveal = whole ? [] : [stack.head];
+      for (const item of replies) {
+        if (retainedReply(item) || !canFold(item) || state.landingPeeks.has(item.id) || byId.get(item.id)?.dataset.windowReference) {
+          retained.push(item);
+          hidden.delete(item);
+        } else if (!hidden.has(item)) {
+          reveal.push(item);
+          hidden.add(item);
+        }
+      }
+      if (reveal.length && !earlierReplies?.chatPending?.(stack))
+        chatMore = openChatLine(section, stack, retained, reveal.length, wholeReply, context);
+    }
     rows = replies.flatMap(item => hidden.has(item) ? [{ kind: 'reply', item, chatHidden: true }] :
       withJoin({ kind: 'reply', item }));
-    if (hidden.size) {
+    if (chatOpen && hidden.size) {
       const reveal = () => {
         p.chatWindow = { ...visibleTail.reveal(), anchor };
         state.again();
@@ -2914,10 +3086,10 @@ function paintStack(section, stack, byId, context) {
   // the last addressed card out, then an arrival can replace the archive.
   // A fold that never filed a card on its own still gets no extra row.
   if (!earlierReplies) p.earlierRun = null;
-  else if (arrival?.lifted.size || onArrival?.skippedArchive) {
+  else if (arrival?.lifted.size || arrival?.pinned || onArrival?.skippedArchive) {
     p.earlierRun ??= { opened: new Set(), shown: new Set(), prefixOpen: false, loadingEarlier: null };
   }
-  if (arrival && p.earlierRun && staying.size && record === null) {
+  if (arrival && p.earlierRun && drawnOpen && (staying.size || arrival.pinned) && record === null) {
     p.earlierRun.prefixOpen = false;
     paintOpenRun(section, stack, { kind: 'fold', items: [] }, p.earlierRun, true, earlierReplies, byId, desired, context);
   } else if (earlierReplies && !centerClosed && !runView && (arrival ? arrivalOpen : drawnOpen || single || record)) {
@@ -2932,6 +3104,7 @@ function paintStack(section, stack, byId, context) {
     if (button.textContent !== label) button.textContent = label;
     desired.push(button);
   }
+  if (sentHead && moreNewButton) desired.push(moreNewButton);
   if (exchangeHeading) desired.push(exchangeHeading);
   // A reply drawn starred stays as an unread one does: its star taken off, here or elsewhere, never folds it away under the reader (item 413).
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);
@@ -2947,22 +3120,24 @@ function paintStack(section, stack, byId, context) {
     if (row.kind === 'reply') {
       const item = row.item;
       const afterAsk = folded?.readAfterAsk.has(item.id);
-      const extraClosed = !afterAsk && !arrival && item.dossier_layout_extra && !drawnOpen && !state.only && !retainedReply(item) &&
+      const extraClosed = !chatClosed && !afterAsk && !arrival && item.dossier_layout_extra && !drawnOpen && !state.only && !retainedReply(item) &&
         item.id !== sent && canFold(item);
       // A latest, starred, parent or arrival row may still have been selected.
       const onCover = !record && covered.has(item.id) && canFold(item);
       const hidden = !byId.get(item.id)?.dataset.windowReference &&
-        Boolean(row.arrivalHidden || row.exchangeHidden || row.chatHidden || extraClosed || onCover) && (drawnOpen || !state.landingPeeks.has(item.id));
+        Boolean(row.arrivalHidden || row.exchangeHidden || row.chatHidden || extraClosed || onCover || moreNew.has(item.id)) && (drawnOpen || !state.landingPeeks.has(item.id));
       const entry = exchangeEntryOf(byId, item, !hidden, context);
       entry.hidden = hidden;
       if (row.exchange) entry.dataset.dossierExchange = row.exchange;
       else delete entry.dataset.dossierExchange;
       if (entry !== answerPeek) desired.push(entry);
+      if (item.id === sent && moreNewButton) desired.push(moreNewButton);
       runView?.shown.add(row.item.id);
       if (!hidden) shownReplies?.add(item.id);
       if (!hidden) exchangeShown?.add(item.id);
       const readRow = afterAsk && !record && canFold(item);
-      if (row.record || readRow || !arrival && !item.acts?.starred && row.item.id === sent && !state.writing.has(sent) && !state.peeked.has(sent)) {
+      if (row.record || readRow || (!arrival || receipt) && item.id === sent && !keptWhole(item) &&
+          !state.writing.has(sent) && !state.peeked.has(sent) && !item.yours?.note && !item.yours?.reply) {
         state.recordRows.add(row.item.id); state.folded.add(row.item.id);
       }
       if (row.context && row.folded) { state.contextRows.add(row.item.id); state.folded.add(row.item.id); }
@@ -2972,7 +3147,7 @@ function paintStack(section, stack, byId, context) {
       }
       if (!hidden && (!pendingPair || item.id !== pending.id || heldQuestion(item.id))) folded?.shown.add(item.id);
       // An earlier message reads as its row; one the reader folded keeps that row, a starred one stays whole.
-      if (row.earlier && !row.folded && !state.writing.has(row.item.id) && row.item.yours?.note !== true && row.item.acts?.starred !== true && !state.whole.has(row.item.id)) state.earlierRows.add(row.item.id);
+      if (row.earlier && !row.folded && !state.writing.has(row.item.id) && row.item.yours?.note !== true && !keptWhole(item) && !state.whole.has(row.item.id)) state.earlierRows.add(row.item.id);
       continue;
     }
     if (row.kind === 'earlier') {
@@ -3019,6 +3194,7 @@ function paintStack(section, stack, byId, context) {
       const entry = visible ? exchangeEntryOf(byId, item, true, context) : byId.get(item.id);
       entry.hidden = !state.only?.(item); desired.push(entry); }
   }
+  if (chatMore) desired.push(chatMore);
   const moreWaiting = !state.only && level !== 'open' && !record &&
     moreWaitingLine(section, stack, covered, earlierReplies, context);
   if (moreWaiting && record === null) {
@@ -3032,7 +3208,7 @@ function paintStack(section, stack, byId, context) {
       !covered.has(item.id) && (!latest || item.seq > latest.seq) ? item : latest, null)
     : !arrival && record === false && !state.only
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
-      if (folded?.shown.has(item.id) || covered.has(item.id) || item === stack.head && whole ||
+      if (folded?.shown.has(item.id) || moreNew.has(item.id) || covered.has(item.id) || item === stack.head && whole ||
           isReplySource(item) || openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
           answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
       return latest && compareReplies(latest, item, stack.dossier) >= 0 ? latest : item;
@@ -3106,6 +3282,8 @@ function paintStack(section, stack, byId, context) {
   if (answerPeek) paintReplyEcho(section, answerPeek, null, replyContext, false, echoParents);
   let previous = headVisible ? head : null;
   const withEchoes = [], openedQuestions = [];
+  const chatRows = chat && !record ? [] : null;
+  let lastChatSent;
   for (const entry of desired) {
     const id = entry.dataset.id, heldOpen = heldQuestion(id);
     if (pendingPair && id === pending.id && !heldOpen) entry.hidden = true;
@@ -3117,6 +3295,24 @@ function paintStack(section, stack, byId, context) {
       if (revision) openedQuestions.push(revision);
       if (entry === pendingPeek) openedQuestions.push(pendingPair);
       continue;
+    }
+    if (chatRows) {
+      // The opening card and non-message lines never start the clock.
+      // Feed the divider to the run painter, but keep the echo with its reply.
+      if (item && !entry.hidden && !('exchangePlaceholder' in entry.dataset) && (!state.only || state.only(item))) {
+        const sent = item.sent_ms;
+        if (Number.isSafeInteger(sent) && Number.isSafeInteger(lastChatSent) && sent - lastChatSent >= 3600000) {
+          const divider = line(section, `chat-time:${id}:${sent}`, () => {
+            const time = spokenNode(sent, 'chatBreak', doc);
+            time.className = 'chat-time-break';
+            return time;
+          });
+          withEchoes.push(divider);
+          chatRows.push(divider);
+        }
+        lastChatSent = sent;
+      }
+      chatRows.push(entry);
     }
     if (entry.dataset.id && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) {
       if (!grouped) delete entry.dataset.dossierExchange;
@@ -3147,7 +3343,7 @@ function paintStack(section, stack, byId, context) {
     // Reconcile runs from the rows actually shown, including Only new,
     // edits and arrivals. The opening message and Record keep their faces.
     paintChatReplies([head, answerPeek, ...openedQuestions], context, false);
-    paintChatReplies(desired, context, chat && !record, stack.head.id);
+    paintChatReplies(chatRows ?? desired, context, chat && !record, stack.head.id);
   }
   const recordEdits = record && coverRecord
     ? paintRecordRevisions(section, stack, [stack.head, ...stack.replies], context) : null;
@@ -3231,7 +3427,6 @@ function paintStack(section, stack, byId, context) {
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
   // In a compact exchange the opening card itself is the entire title bar.
-  const compact = section.dataset.compact === 'true';
   paintHeaderRefresh(doc, section, p, cover, firstTarget, coverContext,
     !unframed && stack.id === stack.dossier, headEcho ?? head, compact ? head : null);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
@@ -3262,7 +3457,7 @@ function paintStack(section, stack, byId, context) {
   Object.assign(section.dataset, { seq: String(stack.newest), fold: level, headOpen: String(whole || record === true), placed: String(stack.placed !== null),
     single: String(single), unframed: String(unframed), dossier: stack.dossier, empty: String(Boolean(state.only && ![stack.head, ...stack.replies].some(state.only))),
     renaming: String(state.renaming === stack.id), covered: String(Boolean(p.cover)) });
-  const first = (single || centerClosed || drawnOpen || record === true) && headVisible && stack.id === rootId ? stack.id : '';
+  const first = (single || centerClosed || chatClosed || drawnOpen || record === true) && headVisible && stack.id === rootId ? stack.id : '';
   // The newest reply can stay visible when the rest of the dossier is folded.
   const newestReply = stack.head.seq === stack.newest && stack.id !== rootId && headVisible
     ? stack.head : stack.replies.find(item => item.seq === stack.newest);
@@ -3440,7 +3635,7 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
     for (const item of [stack.head, ...stack.replies]) {
       if (!prepareCenter) index.set(item.id, { stack, item });
       paintState.earlierRows.delete(item.id); paintState.contextRows.delete(item.id); paintState.recordRows.delete(item.id);
-      if (!paintState.writing.has(item.id) && rowFolded(item, { peeked: each => paintState.peeked.has(each.id) })) paintState.folded.add(item.id);
+      if (!paintState.writing.has(item.id) && rowFolded(item, { pins: paintState.messagePins, peeked: each => paintState.peeked.has(each.id) })) paintState.folded.add(item.id);
       else paintState.folded.delete(item.id);
     }
     paintStack(section, stack, byId, { state: paintState, messages, keep, unread, nameOf, colorOf, doc, moved, prepareCenter });
@@ -3705,7 +3900,7 @@ export function arrangeStacks(list, messages, options = {}) {
   state.starred = starredDossiers(gathered, loadedStar);
   state.starredMembers = starredDossierMembers(gathered, loadedStar, state.starred);
   state.earlierRows = new Set(); state.contextRows = new Set(); state.recordRows = new Set();
-  state.folded = new Set(loaded.filter(item => !state.writing.has(item.id) && rowFolded(item, { peeked: each => state.peeked.has(each.id) })).map(item => item.id));
+  state.folded = new Set(loaded.filter(item => !state.writing.has(item.id) && rowFolded(item, { pins: state.messagePins, peeked: each => state.peeked.has(each.id) })).map(item => item.id));
   state.coordination = new Set(stacks.filter(stack => coordinationStack(stack, quiet)).map(stack => stack.id));
   list.dataset.showCoordination = String(state.showCoordination);
   const coordinationNews = stacks.some(stack => state.coordination.has(stack.id) && [stack.head, ...stack.replies].some(unread));

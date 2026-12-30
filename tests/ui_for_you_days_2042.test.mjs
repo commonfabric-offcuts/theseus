@@ -36,7 +36,7 @@ function surface(phone = false) {
     panel.paintRows(visible[0]?.item, visible, visible.length);
   }
   const outline = () => panel.list.children.filter(x => !x.hidden).map(x =>
-    x.classList.contains('dossier-calendar-heading') ? x.firstElementChild.text : x.dataset.dossier ?? x.textContent);
+    x.classList.contains('dossier-calendar-heading') ? x.firstElementChild.text : x.dataset.dossier ?? x.text);
   return { panel, add, paint, outline, changeDay: ms => { now = ms; panel.repaintDay(); } };
 }
 
@@ -79,11 +79,16 @@ test('2042 uses the arrival that set each wait’s rank, with the rail’s local
   add('old', +new Date(2025, 11, 31));
   add('missing', undefined);
   paint();
-  assert.deepEqual(outline(), ['Today3', 'action', 'confirmed', 'awake', 'Yesterday1', 'notice',
-    'Last week1', 'deadline', 'December 20251', 'old', 'Date unavailable1', 'missing']);
+  // An action result starts a separate calendar run under From schedules.
+  // Its arrival still sets the day, but it is not a waiting Ask.
+  assert.deepEqual(outline(), ['Today2', 'confirmed', 'awake', 'Yesterday1', 'notice',
+    'Last week1', 'deadline', 'December 20251', 'old', 'Date unavailable1', 'missing',
+    'From schedules · 0', 'Today1', 'action']);
+  assert.equal(panel.schedules.summary.textContent, '1 result');
   const groups = dossierCalendarRows([midnight, yesterday, +new Date(2026, 9, 31), +new Date(2025, 11, 31), undefined]
     .map(activity_ms => ({ activity_ms })), midnight).map(d => d.group);
-  assert.deepEqual(panel.list.querySelectorAll('.dossier-calendar-heading').map(h => h.firstElementChild.text.slice(0, -1)), groups);
+  assert.deepEqual(panel.list.querySelectorAll('.dossier-calendar-heading').map(h => h.firstElementChild.text.slice(0, -1)),
+    [...groups, groups[0]]);
 });
 
 test('2042 topic headings separate same-day rows, hidden waits and Undo receipts get no count', () => {

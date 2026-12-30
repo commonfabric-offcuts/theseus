@@ -1352,13 +1352,14 @@ MESSAGE_READS = {
                                 "uses canonical _message_access (visible plus topic/delivered reach), checks its author "
                                 "and open outcome; private messages are then refused as NOT_A_QUESTION, no words read "
                                 "and no hidden identity returned; wait and change recipients derive from this guarded row", 1),
-    "aim_next/dossier_defaults.py": ("The authorized reader's default records an internal sequence boundary over current "
-                                     "and moved topic members. The two maxima and history stay in Core. These reads "
-                                     "return no message IDs or words.", 2),
+    "aim_next/dossier_defaults.py": ("Topic boundaries cover current and moved topic members. The reader-wide setting "
+                                     "uses the global maximum sequence. All three maxima and history stay in Core. "
+                                     "No message IDs, words or sequence numbers leave these reads.", 3),
     "aim_next/dossier_feed.py": ("Feed candidates, ancestry and waits are scoped to visible messages or admitted roots. "
                                  "The aside lookup groups admitted roots by topic and tests the recent visible window "
                                  "before the full visible member walk. Health admits public rows and the reader's own "
-                                 "whispers, then uses the same visible sequences for root and archive walks.", 16),
+                                 "whispers, then uses the same visible sequences for root and archive walks. "
+                                 "The last sent reply comes only from the reader's own visible dossier members.", 17),
     "aim_next/dossier_order.py": ("position reads use a canonical root already checked by visible(); publication touches only its message readers, and its numeric topic ceiling returns no message identity or words; the explicit migration enumerates readers internally, groups messages under VISIBLE and resolves only visible roots; return detection uses MEMBERS under VISIBLE; frozen48 migration alone additionally reads each reached message parent/topic, admits each parent only in that topic and under its original whisper rule, and reads only the visible canonical root sequence, never words", 14),
     "aim_next/source_item_covers.py": ("Topic and owner metadata follow admitted roots. VISIBLE gates source, subject, "
                                        "release and sequence rows. StackRoots checks ancestry. Refresh queries route "
@@ -1434,7 +1435,7 @@ MESSAGE_READS = {
                            "VISIBLE, which keep a dossier above More for them (item 635); and the root of the dossier their star brings "
                            "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate. "
                            "Named position IDs, paged acts and both recent and fallback clock queries apply VISIBLE. "
-                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers", 60),
+                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers", 59),
     "aim_next/message_design.py": ("the opening's reply link, after _editable checks visibility, "
                                      "authorship and an open outcome; private messages are refused before writing", 1),
     "aim_next/message_links.py": ("publication and backfill derive rows internally. The link page and same-URL lookup "

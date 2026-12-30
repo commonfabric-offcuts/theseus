@@ -1,5 +1,37 @@
 import assert from 'node:assert/strict';
 
+// Desktop starts on a fresh t1 document with no local answer in flight.
+// Count Core's actionable dossiers independently of the rendered rail.
+async function desktopWaits372(view, oid, questions) {
+  const quiet = new Set((await view('unfollowed_outcomes', {})).outcomes);
+  assert.ok(!quiet.has(oid), 'the new outcome is followed');
+  const { count: dm } = await view('for_you', { workspace_id: 'w-people' });
+  assert.ok(Number.isSafeInteger(dm) && dm >= 0, 'private waits exclude shared People badges');
+  const seen = new Set();
+  let cursor = '', followed = 0, uncovered = 0;
+  do {
+    const page = await view('workspaces', { limit: 100, ...(cursor && { cursor }) });
+    for (const item of page.items) {
+      assert.ok(!seen.has(item.id), 'each outcome contributes once');
+      seen.add(item.id);
+      if (quiet.has(item.id)) {
+        assert.ok(Number.isSafeInteger(item.uncovered_waiting) && item.uncovered_waiting >= 0);
+        uncovered += item.uncovered_waiting;
+      } else {
+        const waits = item.wait_counts;
+        assert.ok([waits.questions, waits.to_accept].every(n => Number.isSafeInteger(n) && n >= 0));
+        if (item.id === oid) assert.deepEqual(waits, { questions, to_accept: 0 });
+        followed += waits.questions + waits.to_accept;
+      }
+    }
+    const next = page.next_cursor;
+    assert.ok(next === null || (typeof next === 'string' && next > cursor), 'workspaces cursor advances');
+    cursor = next;
+  } while (cursor !== null);
+  assert.ok(seen.has(oid), 'the synthetic outcome contributes to the desktop total');
+  return { followed, uncovered, dm };
+}
+
 // Synthetic public-command fixtures only. Both reading engines run these same
 // own cases. Physical keyboard/phone feel and asker withdrawal are not claimed.
 export async function waitingQuestions372Checks({ check, page, until, control, view, facts, shot, observations, engine }) {
@@ -15,6 +47,7 @@ export async function waitingQuestions372Checks({ check, page, until, control, v
       await control({ method: 'light_outcome', outcome: oid, title: 'Synthetic item 372', topic: { id: a, title: 'Synthetic A' } });
       await control({ method: 'light_outcome', outcome: oid, exists: true, topic: { id: b, title: 'Synthetic B' } });
       const c = (await view('conversation', { workspace_id: oid })).conversation.topic_id;
+      const baseline = phone ? null : await desktopWaits372(view, oid, 0);
       const records = [];
       for (const [topic, label] of [[a, 'A'], [b, 'B'], [c, 'Conversation first'], [c, 'Conversation second']]) {
         const body = `${oid} synthetic question [${label}]`;
@@ -73,8 +106,29 @@ export async function waitingQuestions372Checks({ check, page, until, control, v
         await until(async () => (await shown())?.open === false, oid + ': Reader closes');
         return actual.message_id;
       };
-      //14606/14618: phone keeps the drawer cycle; desktop uses the existing
-      // waiting pill and lit TOPIC rows, with no restored standing/cycle button.
+      // A desktop Ask lands in the feed. A prior highlight can persist during
+      // wrap, so require a fresh landing on the exact source after each press.
+      const landed = async (selector, expected) => {
+        const record = records.find(r => r.message_id === expected.message_id);
+        const target = record.topic_id === c
+          ? `#messages [data-question-source="${record.message_id}"].waiting-landing`
+          : `#messages .message-card[data-id="${record.message_id}"].waiting-landing`;
+        await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(target)})`), oid + ': previous landing clears');
+        await press(selector);
+        const seen = await until(() => p.evaluate(`(() => {
+          const el = document.querySelector(${JSON.stringify(target)});
+          if (!el?.checkVisibility() || document.querySelector('#reader[open]')) return false;
+          return { id: el.dataset.questionSource ?? el.dataset.id, text: el.innerText, url: location.href };
+        })()`).catch(() => false), oid + ': feed opens exact source ' + record.message_id);
+        assert.equal(new URL(seen.url).searchParams.get('topic'), record.topic_id);
+        assert.equal(seen.id, expected.message_id);
+        assert.ok(seen.text.includes(record.body));
+        observations.push({ name: 'item 372 opened source', engine, width, theme, selector, message_id: seen.id, url: seen.url });
+        await shot(p, oid + '-' + (++pressNumber) + '-' + seen.id);
+        return seen.id;
+      };
+      const badge = ' .rail-need[data-lands="waiting"]';
+      const openTopic = (row, ask) => phone ? opened(row, ask) : landed(row + badge, ask);
       const ensureOutline = async () => {
         if (phone && !await p.evaluate('document.querySelector("#rail").classList.contains("open")')) await press('#rail-open');
       };
@@ -100,21 +154,40 @@ export async function waitingQuestions372Checks({ check, page, until, control, v
         await ready();
         const disclosure=`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-disclosure`;
         if (!await p.evaluate(`document.querySelector(${JSON.stringify(disclosure)})?.getAttribute('aria-expanded')==='true'`)) await press(disclosure);
-        const places=await view('workspaces',{limit:100});
-        // Existing cover questions contribute separately to the rail total.
-        const expected=places.items.reduce((n,item)=>n+(item.light?.light==='waiting'&&item.light.short?.kind==='asks'?item.light.short.count:0)+(item.cover_waiting??0),0);
-        observations.push({name:'item372 expected desktop total',engine,width,theme,expected,places:places.items.map(({id,light,cover_waiting})=>({id,light,cover_waiting}))});
+        const current = await desktopWaits372(view, oid, 4);
+        assert.deepEqual(current, { ...baseline, followed: baseline.followed + 4 }, 'only four new questions count');
+        const expected = baseline.followed + baseline.uncovered + baseline.dm + 4;
+        observations.push({ name: 'item372 expected desktop total', engine, width, theme, baseline, current, expected });
         await until(()=>p.evaluate(`Number(document.querySelector('#outline-only-waiting .n')?.textContent)===${expected}`),oid+': pill counts all eligible questions');
         await press('#outline-only-waiting');
         assert.equal(await p.evaluate("document.querySelector('#outline-only-waiting').getAttribute('aria-pressed')"),'true');
         assert.equal(await p.evaluate("document.querySelectorAll('#outline .ol-waiting').length"),0,'desktop has no hidden cycle button');
-        for (const record of records) {
-          const row=`#outline a[data-topic-id="${record.topic_id}"]`;
-          await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row)})?.dataset.dimmed==='false'`),oid+': waiting topic stays lit');
-          cycle.push(await opened(row,{message_id:record.message_id}));
+        for (const record of records.filter(r => r.topic_id !== c)) {
+          const row = `#outline a[data-topic-id="${record.topic_id}"]`;
+          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(row)})?.dataset.dimmed==='false'`), oid + ': waiting topic stays lit');
+          cycle.push(await openTopic(row, record));
         }
-        assert.deepEqual(cycle,records.map(record=>record.message_id),'pill and topic rows reach both Conversation questions');
-        observations.push({name:'item372 desktop waiting pill',engine,width,theme,expected,cycle,control:'#outline-only-waiting',rows:'existing topic rows'});
+        // Conversation has a single balloon, which prefers unread messages.
+        // Open its two distinct waits through the topic's For you list.
+        const group = `#outline .ol-outcome[data-workspace-id="${oid}"][data-dimmed="false"]`;
+        const balloon = group + ' .ol-conversation-control';
+        await until(() => p.evaluate(`document.querySelector(${JSON.stringify(balloon)})?.querySelector('.ol-conversation-waiting')?.innerText === '2 Asks'`), oid + ': both Conversation Asks are lit');
+        await press(balloon);
+        await until(() => p.evaluate(`new URL(location.href).searchParams.get('topic') === ${JSON.stringify(c)}`), oid + ': Conversation opens');
+        await press('.topic-header-wait');
+        const conversation = records.filter(r => r.topic_id === c);
+        const listed = await until(() => p.evaluate(`(() => {
+          const ids = [...document.querySelectorAll('.for-you-window .for-you-list-row[data-dossier]')]
+            .filter(el => el.checkVisibility()).map(el => el.dataset.dossier);
+          return ids.length === 2 && ids;
+        })()`), oid + ': For you shows two Conversation Asks');
+        assert.deepEqual(listed.sort(), conversation.map(r => r.message_id).sort());
+        for (const record of conversation) {
+          const link = `.for-you-window [data-dossier="${record.message_id}"] a.for-you-dossier`;
+          cycle.push(await landed(link, record));
+        }
+        assert.deepEqual(cycle, records.map(record => record.message_id), 'desktop reaches both Conversation questions');
+        observations.push({name:'item372 desktop waiting pill',engine,width,theme,expected,cycle,control:'#outline-only-waiting',rows:'topic Ask pills and Conversation For you links'});
       }
       assert.equal(new Set(cycle.slice(0, 4)).size, 4, 'each counted source reached once, including second Conversation');
       const still = await view('outcome_light', { workspace_id: oid });
@@ -131,21 +204,34 @@ export async function waitingQuestions372Checks({ check, page, until, control, v
       const topicAsks = (await view('topic', { topic_id: a })).topic.asks.filter(q => q.actor_id === facts.actor)
         .sort((x, y) => x.since_ms - y.since_ms || x.message_id.localeCompare(y.message_id));
       assert.equal(topicAsks.length, 2);
-      // Wait for the real row's current public preview, then use its native
+      // Wait for the real row's current preview or Ask count, then use its native
       // navigation owner. A harness goto after the fixture write would bypass
       // the app's departure guard while the write's live reads are queued.
-      await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row)})?.querySelector('.topic-state')?.title.includes(${JSON.stringify(body)})`),oid+': row has read the second question');
+      if (phone) {
+        await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row)})?.querySelector('.topic-state')?.title.includes(${JSON.stringify(body)})`),oid+': row has read the second question');
+      } else {
+        await until(() => p.evaluate(`document.querySelector(${JSON.stringify(row + badge)})?.innerText === '2 Asks'`), oid + ': row has both Asks');
+        // WebKit can report a different timeOrigin on successive reads of
+        // one document. Keep the document itself across the desktop cycle.
+        await p.evaluate('void (window.waiting372Document = document)');
+      }
       await drawer();
-      await opened(row,topicAsks[phone?0:1]);
+      await openTopic(row, topicAsks[phone ? 0 : 1]);
       const topicCycle = [];
-      const pageOrigin = (await shown()).origin;
+      const pageOrigin = phone ? (await shown()).origin : null;
       for (let n = 0; n < 3; n++) {
         await drawer();
-        topicCycle.push(await opened(row, topicAsks[(n+(phone?1:0)) % 2]));
-        assert.equal((await shown()).origin, pageOrigin, 'topic-row press stays on this document');
+        topicCycle.push(await openTopic(row, topicAsks[(n+(phone?1:0)) % 2]));
+        if (phone) assert.equal((await shown()).origin, pageOrigin, 'topic-row press stays on this document');
+        else assert.ok(await p.evaluate('window.waiting372Document === document'), 'Ask press stays on this document');
       }
       const expectedTopicCycle=(phone?[1,0,1]:[0,1,0]).map(index=>topicAsks[index].message_id);
       assert.deepEqual(topicCycle, expectedTopicCycle,'the desktop row remembers its earlier oldest-question press');
+      if (!phone) {
+        const final = await view('outcome_light', { workspace_id: oid });
+        assert.deepEqual(final.facts.filter(f => f.kind === 'ask').map(f => f.message_id).sort(),
+          records.map(r => r.message_id).sort(), 'all five questions still wait after wrap');
+      }
       const overflow = await p.evaluate('document.documentElement.scrollWidth-innerWidth');
       assert.ok(overflow <= tolerances.viewportOverflowPx, `viewportOverflowPx=${tolerances.viewportOverflowPx}: ${overflow}`);
       observations.push({ name: 'item 372 synthetic records and cycles', engine, width, theme, tolerances, records, count: 4, facts: asks, cycle, topicCycle, overflow });
