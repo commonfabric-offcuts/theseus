@@ -363,8 +363,8 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     assert.deepEqual(p.errors, []);
   });
 
-  // Item 307: the selected topic's Ask badge and unread pip have separate
-  // destinations. An unrelated unread reply can keep a badge after the Ask clears.
+  // An Ask takes precedence on the outline row, even with an unread pip.
+  // An unrelated unread reply can keep a badge after the Ask clears.
   const row = '#outline .ol-outcome[data-workspace-id="w1"] a.nav-item[data-topic-id="t1"][aria-current="page"]';
   const drawer = async (p, width, open) => {
     if (!width) return;
@@ -419,7 +419,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
       const replyWords = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
       const label = [asks && '1 Ask waiting on you', replyWords].filter(Boolean).join(' · ');
       const unreadWords = `, ${unread} unread` + (addressed ? `, ${addressed} sent to you by name` : '');
-      expected = {
+      const marks = {
         waiting,
         header: waiting ? { state: 'waiting', mine: true, waitingOnYou: true } : null,
         badges: asks || replies ? [{ visible: true, role: 'img', text: asks ? 'Ask' : String(replies),
@@ -428,10 +428,12 @@ export async function whispersChecks({ check, page, until, control, view, facts,
         pips: asks || replies || unread ? [{ visible: true, hidden: 'true', lands: unread ? 'unread' : null }] : [],
         words: unread ? [unreadWords] : []
       };
+      // A retained summary may carry the wait count without the Ask id.
+      const destinations = waiting ? [`?topic=t1&message=${ask}&land=waiting`, '?topic=t1&at=waiting']
+        : [unread ? '?topic=t1&at=unread' : '?topic=t1&at=latest'];
+      expected = destinations.map(href => ({ ...marks, href }));
       seen = await railMarks(p);
-      const destinations = unread ? ['?topic=t1&at=unread'] : waiting ?
-        ['?topic=t1&at=waiting', `?topic=t1&message=${ask}&land=waiting`] : ['?topic=t1'];
-      return seen && destinations.includes(seen.href) && isDeepStrictEqual(seen, { ...expected, href: seen.href });
+      return expected.some(row => isDeepStrictEqual(seen, row));
     };
     try { await until(matches, 'the selected row shows the reader’s Ask, reply and unread counts'); }
     catch (error) { throw new Error(`${error.message}. Expected ${JSON.stringify(expected)}, saw ${JSON.stringify(seen)}`, { cause: error }); }
