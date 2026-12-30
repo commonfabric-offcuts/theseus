@@ -362,10 +362,11 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       assert.deepEqual(words.code, [`![code.png](attachment:${id}-media-0)`], `${label}: the line in a code span stays words`);
       // An image from the web is words, as in any message: its name a link to its address, and no picture.
       assert.deepEqual([words.text.includes('!web.png'), words.web, words.pictures], [true, ['web.png'], 1], `${label}: an image from the web stays words`);
-      // On startup the Reader can repaint the same revision before the
-      // first thumbnail read finishes. Every request must still name it.
+      // The Release 1256 control can read the same thumbnail twice when the
+      // Reader repaints on startup. Allow that one repaint and check every read.
       const reads = imageReads(p, id);
-      assert.ok(reads.length > 0, `${label}: the image is read`);
+      assert.ok(reads.length >= 1 && reads.length <= 2,
+        `${label}: expected one thumbnail read and at most one startup repaint, got ${reads.length}`);
       for (const read of reads)
         assert.deepEqual(read, [`${id}-media-0`, 'memory', id, 1], `${label}: reads only the attached image through the exact page revision`);
       assert.equal(await sideways(p), false, `${label}: nothing scrolls sideways`);
