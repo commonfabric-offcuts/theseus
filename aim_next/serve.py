@@ -138,7 +138,7 @@ def main(argv=None):
     try:
         if server.people_listener is None and server.outside_listener is None:
             announce()
-            server.serve_forever(poll_interval=0.2)
+            server.serve_forever(poll_interval=0.2, warm_index=True)
         else:
             serve_pair(server, announce)
     except KeyboardInterrupt:
