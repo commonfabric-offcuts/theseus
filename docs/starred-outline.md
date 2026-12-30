@@ -60,9 +60,10 @@ The root still identifies the dossier for copied links and new windows.
 The page checks the reader's waits on demand when the parent topic can
 have open questions. While the star refreshes or a live change to the
 sidebar or open topic is pending, the page checks for a waiting Ask again,
-even from another topic when the row shows none. If none waits,
-`dossier_oldest_unread` confirms
-the current unread destination before the page chooses the newest message.
+even from another topic when the row shows none. A row kept through a
+topic switch needs this check until the new sidebar refresh completes.
+If no Ask waits, `dossier_oldest_unread` confirms the current unread
+destination before the page chooses the newest message.
 A current, fully loaded dossier on the page uses its highest message
 sequence. A partial, stale or absent dossier requests the root and newest
 reply with `topic_messages`. Core follows indexed reply and join

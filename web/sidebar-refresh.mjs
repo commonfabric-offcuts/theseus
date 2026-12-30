@@ -107,6 +107,9 @@ export class SidebarChanges {
     this.cursors = snapshot.cursors;
     this.readOutcomesKey = snapshot.readOutcomesKey;
     this.initialized = snapshot.initialized;
+    // The previous run may have retired during a refresh. Even a quiet
+    // snapshot cannot cover a commit between the two live listeners.
+    this.pendingChange = Symbol();
     this.actorCheckpoint = this.workspaceCheckpoint = null;
     return true;
   }
@@ -114,7 +117,7 @@ export class SidebarChanges {
     if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
     // An announcement can change a star in another topic before its row
     // knows it needs a reload. Keep it pending through the projection read.
-    if (this.enabled && (refreshesContent(event) || refreshesReading(event))) this.pendingChange = event;
+    if (this.enabled && (refreshesContent(event) || refreshesReading(event))) this.pendingChange = Symbol();
   }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
   async next() {

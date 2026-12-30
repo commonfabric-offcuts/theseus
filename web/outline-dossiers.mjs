@@ -721,7 +721,8 @@ export class OutlineDossiers {
           const target = link.unreadTarget ?? link.pageTarget;
           const parent = this.outline.loadedTopic?.(state.parent);
           const checkWait = parent?.wait_counts?.questions !== 0;
-          const stale = Boolean(state.stale || state.busy || state.error || this.outline.sidebarChanges?.pendingChange);
+          const stale = Boolean(state.stale || state.busy || state.error ||
+            this.outline.retainedSidebar || this.outline.sidebarChanges?.pendingChange);
           const handles = this.outline.handles, epoch = this.epoch;
           // The shell may hold a navigation while it changes runs. Only
           // this run’s still-current outline row can authorize a local landing.

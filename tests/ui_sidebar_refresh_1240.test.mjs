@@ -69,6 +69,28 @@ test('2047 a star cannot trust the sidebar until it accepts the latest live chan
   assert.ok(!sidebar.pendingChange);
 });
 
+test('2047 retained stars wait for the new sidebar to accept its own change window', async () => {
+  const open = () => new owner.SidebarChanges({ bootstrap, current: () => true, context,
+    read: async (name, args) => page(args.scope, args.cursor) });
+  const retiring = open();
+  (await retiring.next()).accept();
+  const quiet = retiring.snapshot();
+  retiring.observe({ kind: 'commit', seq: 1 });
+  const late = await retiring.next();
+  // A change may also arrive in the gap after a quiet snapshot, when
+  // neither run is listening. Neither snapshot proves the row current.
+  for (const saved of [retiring.snapshot(), quiet]) {
+    const next = open();
+    assert.ok(next.resume(saved));
+    assert.ok(next.pendingChange);
+    const refresh = await next.next();
+    late.accept();
+    assert.ok(next.pendingChange, 'only the new owner can confirm the row');
+    refresh.accept();
+    assert.ok(!next.pendingChange);
+  }
+});
+
 for (const fallbackSucceeded of [true, false]) {
   test(`reconnecting before an outage refresh settles ${fallbackSucceeded ? 'accepts success' : 'retries failure'}`, async () => {
     const f = railFixture();

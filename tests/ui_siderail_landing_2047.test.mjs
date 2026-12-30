@@ -151,10 +151,17 @@ test('2047 a pending sidebar refresh invalidates Ask and unread even with a sett
   await press('.ol-dossier-words');
   paint(1);
   await press('.unread-count');
+  // A press queued while the topic is changing sees the retained rows
+  // before the next run has attached its sidebar listener.
+  row.subject.outline.retainedSidebar = { snapshot: {} };
+  row.subject.outline.sidebarChanges = null;
+  await press('.unread-count');
+  row.subject.outline.retainedSidebar = null;
+  row.subject.outline.sidebarChanges = sidebar;
   sidebar.pendingChange = null;
   await press('.unread-count');
-  assert.deepEqual(reads.map(([name]) => name), ['topic_dossier_counts', 'topic_dossier_counts']);
-  assert.deepEqual(structuredClone(app.log), [['mine', 'root'], ['mine', 'root'], ['oldest', 'root']]);
+  assert.deepEqual(reads.map(([name]) => name), Array(3).fill('topic_dossier_counts'));
+  assert.deepEqual(structuredClone(app.log), [['mine', 'root'], ['mine', 'root'], ['mine', 'root'], ['oldest', 'root']]);
 });
 
 test('2047 incomplete or stale stars confirm the tail and a later gesture cancels that read', async t => {
