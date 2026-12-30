@@ -57,8 +57,6 @@ def open_passkey_topic(store, pin):
 
 
 def measured_modules(packed, source, trace_topic_reads=False):
-    module = 'startup-app.mjs' if 'startup-app.mjs' in packed else 'api.mjs'
-    code = packed[module] if module in packed else source[module]
     points = {
         b'try { receipt = await send(); }':
             b"if (retry) globalThis.topicOpeningProbe?.retries.push('api');\n      try { receipt = await send(); }",
@@ -71,6 +69,11 @@ def measured_modules(packed, source, trace_topic_reads=False):
         points[view] = view + b"""
       globalThis.topicViewCallers?.push({ name, args, caller: new Error().stack });
 """
+    # The original api.mjs URL can serve a re-export. Locate the actual
+    # implementation, also on a single-chunk control or source fallback.
+    modules = packed or {'api.mjs': source['api.mjs']}
+    module, = [name for name, code in modules.items() if all(point in code for point in points)]
+    code = modules[module]
     for before, after in points.items():
         if code.count(before) != 1:
             raise ValueError('The retry probe needs the current app retry loops')

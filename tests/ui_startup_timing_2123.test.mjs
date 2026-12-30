@@ -6,6 +6,8 @@ import { prefetchNewBuild, takePrefetch, watchPrefetchDeparture } from '../web/n
 const build = 'a'.repeat(20), other = 'b'.repeat(20);
 const origin = 'https://example.test', dir = origin + '/b/' + build + '/';
 
+const chunks = ['hot', 0, 1, 2, 3, 4, 5, 6, 7].map(id => 'startup-app-' + id + '.mjs');
+
 async function record({ entries = {}, confirmed = build, serverBuild = build, kind = 'cold', prefetch = null } = {}) {
   const head = { querySelectorAll: () => [
     { src: dir + 'look.mjs' }, { href: dir + 'startup-look.mjs' }, { href: dir.replace(build, other) + 'app.mjs' },
@@ -34,7 +36,10 @@ test('2123 cold startup uses the matching build, first entries and last startup 
     [dir + 'look.mjs']: [{ responseEnd: 4 }],
     [dir + 'startup-look.mjs']: [{ responseEnd: 14 }],
     [dir + 'app.mjs']: [{ transferSize: 0, encodedBodySize: 91, responseEnd: 7 }, { transferSize: 600 }],
-    [dir + 'startup-app.mjs']: [{ transferSize: 400, encodedBodySize: 100, responseEnd: 11.25 }],
+    ...Object.fromEntries(chunks.map((name, i) => [dir + name, [
+      { transferSize: i * 10, encodedBodySize: 10, responseEnd: 11.25 - i },
+      { transferSize: 9999, encodedBodySize: 9999, responseEnd: 19 },
+    ]])),
     [dir + 'app.mjs?place=1']: [{ responseEnd: 17 }],
     [dir.replace(build, other) + 'app.mjs']: [{ responseEnd: 19 }],
   };
@@ -42,9 +47,22 @@ test('2123 cold startup uses the matching build, first entries and last startup 
   assert.equal(row.script_loaded_ms, 4);
   assert.deepEqual(row.startup, { build, prefetch: 'completed', dependencies_end_ms: 14,
     app: { transfer_bytes: 0, encoded_bytes: 91, response_end_ms: 7 },
-    startup_app: { transfer_bytes: 400, encoded_bytes: 100, response_end_ms: 11.25 } });
+    startup_app: { transfer_bytes: 360, encoded_bytes: 90, response_end_ms: 11.25 } });
   for (const changed of [{ kind: 'switch' }, { confirmed: other }, { serverBuild: other }, { serverBuild: null }])
     assert.ok(!('startup' in await record({ entries, prefetch: 'completed', ...changed })));
+});
+
+test('a missing or invalid part never becomes a partial byte or time total', async () => {
+  const entries = Object.fromEntries(['app.mjs', 'look.mjs', 'startup-look.mjs', ...chunks].map(name =>
+    [dir + name, [{ transferSize: 0, encodedBodySize: 1, responseEnd: 4 }]]));
+  const part = entries[dir + chunks[5]][0];
+  part.encodedBodySize = -1;
+  assert.deepEqual((await record({ entries })).startup.startup_app,
+    { transfer_bytes: 0, encoded_bytes: null, response_end_ms: 4 });
+  part.responseEnd = 22;
+  const { startup } = await record({ entries });
+  assert.deepEqual(startup.startup_app, { transfer_bytes: null, encoded_bytes: null, response_end_ms: null });
+  assert.equal(startup.dependencies_end_ms, null);
 });
 
 test('2123 missing and invalid resource values stay null independently of cache zeros', async () => {
@@ -153,13 +171,14 @@ test('2123 a cancelled departure cannot give a browser reload a fresh prefetch r
   assert.equal(takePrefetch(fresh, build), 'completed');
 });
 
-test('2123 visible prefetch tracks both chunks and preserves one attempt and the restricted-tab guard', async () => {
-  for (const outcome of ['completed', 'failed', 'timed-out', 'missing']) {
+test('2123 visible prefetch tracks all app chunks and preserves one attempt and the restricted-tab guard', async () => {
+  for (const outcome of ['completed', 'failed', 'timed-out', 'missing', 'legacy']) {
     const hints = [];
     let timeout, requests = 0;
     const win = Object.assign(new EventTarget(), { location: { origin }, navigator: {},
       setTimeout: (fn, ms) => { assert.equal(ms, 15000); timeout = fn; }, clearTimeout() {} });
-    const assets = outcome === 'missing' ? ['look.mjs', 'app.mjs'] : ['app.mjs', 'startup-app.mjs'];
+    const assets = outcome === 'legacy' ? ['app.mjs', 'startup-app.mjs'] : ['app.mjs', ...chunks];
+    if (outcome === 'missing') assets[4] = 'look.mjs';
     const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden',
       head: { append(link) { hints.push(link); } },
       createElement: name => name === 'template' ? { content: {
@@ -177,16 +196,21 @@ test('2123 visible prefetch tracks both chunks and preserves one attempt and the
     doc.visibilityState = 'visible';
     const started = prefetch(build);
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(hints.length, 2);
-    hints[0].onload();
+    for (let i = 0; i < assets.length - 1; i++) {
+      assert.equal(prefetch.status(build), 'pending');
+      hints[i].onload();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(hints.length, assets.length);
     await prefetch(build);
     assert.equal(prefetch.status(build), 'pending');
     if (outcome === 'timed-out') timeout();
-    else if (outcome === 'failed') hints[1].onerror();
-    else hints[1].onload();
+    else if (outcome === 'failed') hints.at(-1).onerror();
+    else hints.at(-1).onload();
     await started;
     await prefetch(build);
-    assert.equal(prefetch.status(build), outcome === 'missing' ? 'failed' : outcome);
+    const expected = { missing: 'failed', legacy: 'completed' };
+    assert.equal(prefetch.status(build), expected[outcome] ?? outcome);
     assert.equal(requests, 1);
   }
 });

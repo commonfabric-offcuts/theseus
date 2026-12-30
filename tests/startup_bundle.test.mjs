@@ -41,6 +41,22 @@ test('the committed startup archive matches the web modules in the release tree'
   const archive = JSON.parse(expanded);
   assert.equal(archive.source, digest.digest('hex'),
     'The startup archive is stale. In tools/web-bundle, run npm ci and npm run build, then commit the archive.');
-  assert.ok(served, 'The server did not load and serve startup-app.mjs from the committed archive.');
+  assert.ok(served, 'The server did not load and serve every startup chunk from the committed archive.');
   assert.equal(modules, Object.keys(archive.files).length);
+});
+
+test('startup keeps the entry separate and groups app dependencies by stable module path', async () => {
+  const { files } = JSON.parse(gunzipSync(await readFile(join(web, 'startup-modules.json.gz'))));
+  const hot = new Set(['reply-stacks', 'stack-order', 'stack-feed', 'message-menu', 'message-palette',
+    'stack-menu-items', 'dossier-settings', 'dossier-chat', 'open-dossiers', 'topic-navigation',
+    'freshness', 'command-checks'].map(name => name + '.mjs'));
+  const chunks = ['hot', 0, 1, 2, 3, 4, 5, 6, 7].map(key => 'startup-app-' + key + '.mjs');
+  assert.deepEqual(Object.keys(files).filter(name => name.startsWith('startup-app')).sort(), chunks.sort());
+  for (const chunk of chunks) assert.ok(files['app.mjs'].includes(`'./${chunk}'`), chunk);
+  for (const name of hot) assert.ok(files[name].includes("from './startup-app-hot.mjs'"), name);
+  for (const name of ['api.mjs', 'outline-rail.mjs', 'reader.mjs', 'action-timing.mjs']) {
+    const bucket = createHash('sha256').update(name).digest()[0] % 8;
+    assert.ok(files[name].includes(`from './startup-app-${bucket}.mjs'`), name);
+  }
+  assert.ok(!files['look.mjs'].includes('startup-app-'));
 });

@@ -52,7 +52,7 @@ PREFIX = "/b/"
 BOOT = "boot.js"
 BOOT_TAG = b'<script src="/boot.js"></script>'
 STARTUP_ARCHIVE = "startup-modules.json.gz"
-STARTUP_CHUNKS = frozenset(("startup-app.mjs", "startup-look.mjs"))
+STARTUP_CHUNKS = frozenset("startup-app-%s.mjs" % key for key in ("hot", *range(8)))
 STARTUP_ARCHIVE_LIMIT = 16 * 1024 * 1024  # Expanded JSON bytes, including all module facades.
 
 
@@ -168,7 +168,10 @@ def _startup_modules(root, files):
         return {}
     modules = packed["files"]
     names = set(modules)
-    if source.keys() - names or names - source.keys() - STARTUP_CHUNKS:
+    # The look entry may have no dependencies. Require either the entire app
+    # split or its single-chunk predecessor, even when all nine parts are missing.
+    app_chunks = names - source.keys() - {"startup-look.mjs"}
+    if source.keys() - names or app_chunks not in (STARTUP_CHUNKS, {"startup-app.mjs"}):
         return {}
     try:
         return {name: code.encode("utf-8") for name, code in modules.items()}

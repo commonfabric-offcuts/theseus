@@ -14,6 +14,7 @@ const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--
 const { control, exit, errors } = fixtureControl(child);
 const notes = { engine, base, openings: [], errors: [], hints: [] };
 const key = 'aim-next.startup-prefetch.v1';
+const chunks = ['hot', 0, 1, 2, 3, 4, 5, 6, 7].map(id => 'startup-app-' + id + '.mjs');
 let browser, facts;
 
 async function stored(page, action, label, expected = null) {
@@ -52,7 +53,14 @@ async function stored(page, action, label, expected = null) {
   assert.equal(startup.build, saved.build);
   assert.equal(startup.prefetch, expected, label);
   assert.deepEqual(startup.app, raw['app.mjs']);
-  assert.deepEqual(startup.startup_app, raw['startup-app.mjs']);
+  const parts = chunks.map(name => raw[name]);
+  const combined = (field, reduce) => parts.some(item => item[field] === null) ? null :
+    parts.map(item => item[field]).reduce(reduce);
+  assert.deepEqual(startup.startup_app, {
+    transfer_bytes: combined('transfer_bytes', (a, b) => a + b),
+    encoded_bytes: combined('encoded_bytes', (a, b) => a + b),
+    response_end_ms: combined('response_end_ms', (a, b) => Math.max(a, b)),
+  });
   const ends = Object.values(raw).map(entry => entry.response_end_ms);
   assert.equal(startup.dependencies_end_ms, ends.includes(null) ? null : Math.max(...ends));
   if (label === 'cold') for (const part of [startup.app, startup.startup_app]) {
@@ -78,7 +86,7 @@ async function changeBuild(page, reload) {
       .filter(path => path.startsWith('/b/' + build + '/'));
   }, { build, reload });
   notes.hints.push(hints);
-  for (const file of ['app.mjs', 'startup-app.mjs'])
+  for (const file of ['app.mjs', ...(base ? ['startup-app.mjs'] : chunks)])
     assert.equal(hints.filter(path => path.endsWith('/' + file)).length, 1);
   if (reload) {
     await page.locator('.connection-dot').click();
@@ -143,13 +151,28 @@ try {
   await stored(page, () => page.reload(), 'repeat after topic click');
   await page.addInitScript(() => {
     const get = performance.getEntriesByName.bind(performance);
-    performance.getEntriesByName = (url, type) => url.endsWith('/startup-app.mjs') ? [] : get(url, type);
+    performance.getEntriesByName = (url, type) => url.endsWith('/startup-app-5.mjs') ? [] : get(url, type);
   });
   await stored(page, () => page.reload(), 'unavailable');
   if (!base) {
     assert.ok(notes.openings.some(row => row.startup.app.transfer_bytes === 0));
     assert.ok(notes.openings.some(row => row.startup.startup_app.transfer_bytes === 0));
     assert.equal(notes.openings.at(-1).startup.startup_app.transfer_bytes, null);
+  }
+  if (!base) {
+    // Any facade can be the first import. Test every initial evaluation
+    // order in a fresh document, without an already initialized app graph.
+    const prefix = facts.origin + '/b/' + notes.openings.at(-1).build + '/';
+    const probe = await context.newPage();
+    await probe.route(facts.origin + '/chunk-probe', route =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+    notes.firstImports = [];
+    for (const name of chunks) {
+      await probe.goto(facts.origin + '/chunk-probe');
+      await probe.evaluate(async url => { await import(url); }, prefix + name);
+      notes.firstImports.push(name);
+    }
+    await probe.close();
   }
   assert.deepEqual(notes.errors, []);
   notes.passed = true;

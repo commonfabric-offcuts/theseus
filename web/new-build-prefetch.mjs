@@ -1,3 +1,5 @@
+import { startupAppChunks } from './startup-chunks.mjs';
+
 // Warm only the immutable startup assets of the build named by the server.
 const buildStamp = /^[0-9a-f]{20}$/;
 const startup = 'link[rel="stylesheet"][href], link[rel="modulepreload"][href], script[type="module"][src]';
@@ -5,7 +7,7 @@ const startup = 'link[rel="stylesheet"][href], link[rel="modulepreload"][href], 
 function assetsFromHead(doc, html, origin, build) {
   const start = html.indexOf('<head>');
   const end = html.indexOf('</head>', start);
-  if (start < 0 || end < 0) return [];
+  if (start < 0 || end < 0) return new Map();
   // A template keeps the new page's scripts and resource hints inert.
   const head = doc.createElement('template');
   head.innerHTML = html.slice(start + '<head>'.length, end);
@@ -13,7 +15,7 @@ function assetsFromHead(doc, html, origin, build) {
   for (const element of head.content.querySelectorAll(startup)) {
     const path = element.getAttribute('href') ?? element.getAttribute('src');
     const url = new URL(path, origin);
-    if (url.origin !== origin || !url.pathname.startsWith('/b/' + build + '/') || url.search || url.hash) return [];
+    if (url.origin !== origin || !url.pathname.startsWith('/b/' + build + '/') || url.search || url.hash) return new Map();
     assets.set(url.pathname, element.rel === 'stylesheet' ? 'style' : 'module');
   }
   return assets;
@@ -64,7 +66,6 @@ export function prefetchNewBuild(doc, win, fetcher = (...args) => globalThis.fet
     if (!buildStamp.test(build) || (outcomes.has(build) && outcomes.get(build) !== 'skipped')) return;
     if (!eligible()) { outcomes.set(build, 'skipped'); return; }
     outcomes.set(build, 'pending');
-    const chunks = new Set(['app.mjs', 'startup-app.mjs'].map(file => '/b/' + build + '/' + file));
     const controller = new AbortController();
     const stop = outcome => {
       if (outcomes.get(build) === 'pending') outcomes.set(build, outcome);
@@ -81,7 +82,14 @@ export function prefetchNewBuild(doc, win, fetcher = (...args) => globalThis.fet
     try {
       const page = await fetcher('/', { ...options, cache: 'no-store' });
       if (!page.ok || !page.headers.get('content-type')?.startsWith('text/html')) return;
-      const assets = [...assetsFromHead(doc, await page.text(), win.location.origin, build)];
+      const head = assetsFromHead(doc, await page.text(), win.location.origin, build);
+      const prefix = '/b/' + build + '/';
+      // A rollback can advertise the old single chunk. A partial split must
+      // still fail even if every advertised link finished loading.
+      const legacy = head.has(prefix + 'startup-app.mjs') && !startupAppChunks.some(file => head.has(prefix + file));
+      const required = legacy ? ['startup-app.mjs'] : startupAppChunks;
+      const chunks = new Set(['app.mjs', ...required].map(file => prefix + file));
+      const assets = [...head];
       // Start in document order, with a small batch so the current page can keep reading.
       for (let offset = 0; offset < assets.length && eligible() && !controller.signal.aborted; offset += 3) {
         await Promise.all(assets.slice(offset, offset + 3).map(async ([path, type]) => {

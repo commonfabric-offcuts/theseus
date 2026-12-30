@@ -8,6 +8,28 @@ import { rollup } from 'rollup';
 const web = fileURLToPath(new URL('../../web/', import.meta.url));
 const archive = join(web, 'startup-modules.json.gz');
 const entries = ['look.mjs', 'app.mjs'];
+// Frequently edited modules stay together. Hash web-relative paths so a
+// checkout move or a new dependency cannot reshuffle the remaining modules.
+const hot = new Set(['reply-stacks', 'stack-order', 'stack-feed', 'message-menu', 'message-palette',
+  'stack-menu-items', 'dossier-settings', 'dossier-chat', 'open-dossiers', 'topic-navigation',
+  'freshness', 'command-checks'].map(name => name + '.mjs'));
+
+// These modules read each other's bindings during initial evaluation. A
+// facade can start the graph at any chunk, so hash each group by one stable
+// path. Imports used only inside functions can safely cross chunk cycles.
+const groupPath = new Map();
+for (const [owner, ...members] of [
+  ['api', 'lines'],
+  ['in-place-navigation', 'rails', 'topic-preview', 'new-build-prefetch'],
+  ['editor', 'writing-helpers', 'dossier-writing', 'outcome-conversation'],
+  ['deck-page', 'notebook-page'],
+  ['rail-menu-commands', 'image-stars', 'image-rail-menu'],
+  ['new-person-appearance', 'rail-prefs'],
+  ['wiki-schedule', 'cover-schedule'],
+  ['designed-card', 'designed-card-families', 'designed-card-layouts-826'],
+]) {
+  for (const member of members) groupPath.set(member + '.mjs', owner + '.mjs');
+}
 
 async function moduleNames(directory = '') {
   const names = [];
@@ -50,12 +72,18 @@ try {
     entryFileNames: '[name].mjs',
     chunkFileNames: 'startup-[name].mjs',
     onlyExplicitManualChunks: true,
+    minifyInternalExports: false,
+    hoistTransitiveImports: false,
     manualChunks(id, { getModuleInfo }) {
       look ??= dependencies(input.look, getModuleInfo);
       app ??= dependencies(input.app, getModuleInfo);
       if (entryIds.includes(id)) return;
       if (look.has(id)) return 'look';
-      if (app.has(id)) return 'app';
+      if (app.has(id)) {
+        const name = id.slice(web.length);
+        if (hot.has(name)) return 'app-hot';
+        return 'app-' + (createHash('sha256').update(groupPath.get(name) ?? name).digest()[0] % 8);
+      }
     },
   });
   const files = Object.fromEntries(output.sort((a, b) => a.fileName < b.fileName ? -1 : 1)

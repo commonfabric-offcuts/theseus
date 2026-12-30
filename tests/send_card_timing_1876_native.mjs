@@ -22,7 +22,7 @@ const executablePath = engine === 'chromium' ? chrome : webkit;
 if (engine === 'chromium') assert(executablePath);
 const api = createRequire(import.meta.url)(core);
 const build = pencilBuild(['action-timing.mjs', 'pending-sends.mjs', 'stack-feed.mjs', 'session.mjs', 'card-reading.mjs']);
-assert(Object.keys(build).some(path => path.endsWith('/startup-app.mjs')), 'Rebuild the startup archive for this source.');
+assert(Object.keys(build).some(path => /\/startup-app(?:-hot)?\.mjs$/.test(path)), 'Rebuild the startup archive for this source.');
 const evidence = { head: execFileSync('git', ['rev-parse','HEAD'], { encoding:'utf8' }).trim(),
   engine, width, look, frames, observe, earlier, rapid, build, runs: [], pageErrors: 0, fixture: 'people_passkeys_358 on the disposable scale seed' };
 const browser = await api[engine].launch({ executablePath });
