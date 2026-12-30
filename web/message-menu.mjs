@@ -800,7 +800,12 @@ export class MessageMenu {
     const header = title ?? at.closest('.stack-toggle');
     const entry = header ? null : this.entryOf(at);
     const stop = header ?? (entry && (cardIn(entry).hidden ? entry.querySelector('.fold-line') : cardIn(entry)));
-    if (!stop || stop === this.doc.activeElement || !stop.getClientRects().length) return;
+    if (stop && stop === focused) {
+      // Moving back over a keyboard-selected bubble also ends keyboard input.
+      if (!selectDossier && stop.dataset?.chatBubble) this.host.toggleAttribute('data-dossier-pointer', true);
+      return;
+    }
+    if (!stop || !stop.getClientRects().length) return;
     // A hover can move focus while the browser still considers it keyboard focus.
     if (!selectDossier) this.host.toggleAttribute('data-dossier-pointer', true);
     if (title) stop.tabIndex = -1;

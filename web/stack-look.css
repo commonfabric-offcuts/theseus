@@ -4094,7 +4094,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   overflow:visible;
   overflow-wrap:anywhere;
   text-align:start;
-  font-size:.98rem;
+  /* Keep controls and credits compact. The preview uses Cards leading. */
   line-height:1.38;
 
   &[hidden] { display:none; }
@@ -4114,10 +4114,11 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
       :root[data-agent-cards=grey]:not([data-look=black]) & { --chat-ink:var(--stack-folder-ink); }
     }
   }
-  /* The usual light Copy highlight washes out code over vivid Black folders. */
+  /* Vivid Black folders need a darker tint to keep contrast on hover and Copy. */
   @media (prefers-color-scheme:light) {
-    :root[data-look=black][data-agent-colors=vivid] &[data-chat-bubble=outline] > .message-preview .md-code {
-      --reading-code-fill:rgb(0 0 0 / .12);
+    :root[data-look=black][data-agent-colors=vivid] &[data-chat-bubble=outline] {
+      --chat-hover-fill:rgb(0 0 0 / .08);
+      & > .message-preview .md-code { --reading-code-fill:rgb(0 0 0 / .12); }
     }
   }
   /* The first visible reply shares the Cards landing position. */
@@ -4161,7 +4162,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     font-weight:650;
     line-height:1;
   }
-  &.lit > .chat-surface { box-shadow:0 0 0 2px var(--focus); }
+  &.lit > .chat-surface {
+    background-color:var(--chat-hover-fill,color-mix(in srgb,var(--chat-ink) 4%,var(--message-card-surface)));
+  }
   & > :is(.message-author,.message-reply-to,.message-preview,.message-reactions) { grid-column:3; min-width:0; }
   & > .message-author {
     grid-row:1;
@@ -4247,6 +4250,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     color:var(--chat-ink);
   }
   & > .message-edit-in-card[data-showing-save] ~ .message-preview { display:none; }
+  & > .message-edit-in-card[data-showing-save] > .message-edit-saving-words {
+    font-size:inherit;
+    line-height:inherit;
+  }
   & > .message-preview,
   & > .message-edit-in-card[data-showing-save] > .message-edit-saving-words {
     --passage-ink:var(--chat-ink);
@@ -4262,9 +4269,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     overflow:visible;
     mask:none;
     overflow-wrap:anywhere;
-    font-size:inherit;
-    line-height:inherit;
-    & > :is(p,.md-p) { margin:0; color:inherit; }
+    /* Join top-level paragraphs only. Preserve line breaks inside them. */
+    & > :is(p,.md-p) { display:inline; margin:0; color:inherit; }
+    & .md-quote { color:inherit; }
     & a { color:inherit; text-decoration:underline; }
   }
   & > .message-preview :is(strong,b,h1,h2,h3,h4,.md-heading) { color:var(--chat-ink); }
@@ -4273,7 +4280,6 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     --reading-code-fill:rgb(0 0 0 / .12);
     &.inline-code-editable { background:rgb(0 0 0 / .08); }
   }
-  & > .message-preview > :is(p,.md-p) { margin:0; color:inherit; }
   & > .message-preview a { color:inherit; text-decoration:underline; }
   & > .message-reactions {
     grid-row:reactions;
@@ -4320,7 +4326,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     cursor:default;
   }
 }
-#messages .reply-stack[data-view=chat] .stack-replies .message-fold.lit > [data-chat-bubble] > .chat-surface {
+/* A hover can move focus even while the browser reports :focus-visible. */
+#messages:not([data-dossier-pointer]) .reply-stack[data-view=chat] .stack-replies [data-chat-bubble].lit:focus-visible > .chat-surface {
   box-shadow:0 0 0 2px var(--focus);
 }
 
