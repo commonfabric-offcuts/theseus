@@ -2737,13 +2737,13 @@ function restoreListAnchor(saved, { painted = false } = {}) {
           interaction && entry.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING)) newAbove.add(entry.dataset.id);
   }
 }
-function rememberListAnchor(landing = false, waitingCard = null) {
+function rememberListAnchor(landing = false, waitingCard = null, replacement = null) {
   if (landing) {
     anchorHold = null;
     listEndHold = null;
     anchorWatch?.interaction.rebase();
     if (anchorWatch) anchorWatch.waitingLanding = waitingCard ? {
-      card: waitingCard, top: waitingCard.getBoundingClientRect().top, y: window.scrollY,
+      card: waitingCard, replacement, top: waitingCard.getBoundingClientRect().top, y: window.scrollY,
       serial: landingSerial, request: windowReadSerial, access: listAccessEpoch,
     } : null;
     if (anchorWatch?.waitingLanding) finishWaitingLanding(anchorWatch.waitingLanding);
@@ -2767,8 +2767,8 @@ function trackFeedPanel(read) {
   }
   return read;
 }
-// A rail Ask is highlighted without taking focus. Even with the header in
-// view, keep that first position while the cover and pin strip fill in.
+// A rail Ask, dossier header or focused wait can land before the covers
+// above it know who can reply. Hold the actual landing through those reads.
 function finishWaitingLanding(place) {
   // A count can queue a second read after 250 ms. Let that and the deferred
   // first paint start, then follow only reads that can move this feed.
@@ -2780,7 +2780,7 @@ function finishWaitingLanding(place) {
   };
   const check = () => {
     if (anchorWatch?.waitingLanding !== place) return;
-    const pending = [...anchorWatch.panelReads, topicSharedLinks?.pending,
+    const pending = [...anchorWatch.panelReads, directoryRead, topicSharedLinks?.pending,
       attention?.running, views?.dossierPaging?.countFlight, stackFeed?.singleDossierWorkflow?.flight].filter(Boolean);
     if (pending.length) {
       void Promise.allSettled(pending).then(schedule);
@@ -2792,15 +2792,18 @@ function finishWaitingLanding(place) {
   schedule();
 }
 function settleWaitingLanding(list, place) {
-  const { card, top } = place;
   if (retired || topicUnavailable || authorityReviewPending() || !list?.isConnected || list.hidden ||
       place.serial !== landingSerial || place.request !== windowReadSerial || place.access !== listAccessEpoch ||
-      !list.contains(card) || typingField(document.activeElement)) {
+      typingField(document.activeElement)) {
     anchorWatch.waitingLanding = null;
     return;
   }
-  const box = card.getBoundingClientRect();
-  if (!box.height) { anchorWatch.waitingLanding = null; return; }
+  // Repainting the cover can replace a focused line. Only its own source
+  // in the same dossier can inherit that position.
+  if (!list.contains(place.card)) place.card = place.replacement?.();
+  const { card, top } = place;
+  const box = card && list.contains(card) && card.getBoundingClientRect();
+  if (!box?.height) { anchorWatch.waitingLanding = null; return; }
   // A normal feed paint may have compensated already. Never undo a scroll.
   if (Math.abs(box.top - top) <= 1) { place.y = window.scrollY; return; }
   if (window.scrollY !== place.y) { anchorWatch.waitingLanding = null; return; }
@@ -6456,7 +6459,7 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
       if (roomy) { roomy(); roomy = null; }
       landDossierAnchor($('messages'), target, feedViewportTop() + 16, false);
     } else revealLanding(target);
-    rememberListAnchor(true);
+    rememberListAnchor(true, atHeader ? target : null);
     lightWaitingCard(target);
     return true;
   }
@@ -6544,10 +6547,15 @@ async function landOnTopicWait(message, serial = ++landingSerial, {
         inWindow = messageWindows?.landCoverWait(root, source);
         return Boolean(inWindow);
       };
+      const waitLine = () => dossierSection(root)?.querySelector(
+        `:scope > .dossier-cover [data-cover-wait-source="${CSS.escape(source)}"]`);
       const focusWait = line => {
         line.tabIndex = -1;
         line.focus({ preventScroll: true });
-        if (line !== inWindow) line.scrollIntoView({ block: 'nearest' });
+        if (line !== inWindow) {
+          line.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+          rememberListAnchor(true, line, waitLine);
+        }
         lightWaitingCard(line);
         return true;
       };
@@ -6573,8 +6581,7 @@ async function landOnTopicWait(message, serial = ++landingSerial, {
         : await landAtDossierHeader(root, null, null, { current, reveal: true, snoozed: preview, landWindow });
       if (landed) {
         if (!current()) return false;
-        const cover = dossierSection(root)?.querySelector(':scope > .dossier-cover');
-        const line = inWindow ?? cover?.querySelector(`[data-cover-wait-source="${CSS.escape(source)}"]`);
+        const line = inWindow ?? waitLine();
         if (!inWindow) revealCoverDetails(line);
         if (line?.getClientRects().length) return focusWait(line);
       }
@@ -10546,7 +10553,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   landDossierAnchor(list, anchor, top, keepSaved);
   if (keepSaved && window.scrollY > 0)
     savedDossierHold = { root, offset: anchor.getBoundingClientRect().top, y: window.scrollY, serial: landingSerial, saved: true };
-  rememberListAnchor(true);
+  rememberListAnchor(true, keepSaved ? null : anchor);
   return true;
 }
 function feedViewportTop() {
@@ -13389,6 +13396,8 @@ async function initialize() {
       $('things').inert = false;
       coverAsks.useJournal(journal);
       syncCardReplies();
+      // First sighting runs before the mutation observer can see new Reply rows.
+      if (anchorWatch?.waitingLanding) settleWaitingLanding($('messages'), anchorWatch.waitingLanding);
       noteRead();
       finishWritingArrival?.();
     })().finally(() => {
@@ -13404,7 +13413,7 @@ async function initialize() {
         if (openingMessageLink && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending()) $('messages').inert = false;
       }
     });
-    return writingRecovery;
+    return trackFeedPanel(writingRecovery);
   };
   let messageAnswer, memoryAnswer, workspace;
   try {

@@ -223,12 +223,13 @@ test('1869 a confirmed position cannot revive a withdrawn Ask on the cover or su
 
 // Use the real landing, highlight, feed settlement and short-page room code.
 // Model a whole-pixel scroll port with fractional card positions.
-async function railPlace({ waiting = true, height = 720 } = {}) {
-  const { env, card, calls } = fixture();
+async function railPlace({ waiting = true, height = 720, landing = 'rail', directoryRead = null } = {}) {
+  const { env, card, calls } = fixture({ row: false, visible: landing !== 'folded' });
   const scrolls = [], properties = new Map(), classes = new Set();
   const style = { getPropertyValue: key => properties.get(key) ?? '', getPropertyPriority: () => '',
     setProperty: (key, value) => properties.set(key, value), removeProperty: key => properties.delete(key) };
-  const list = { isConnected: true, contains: node => node === card, style };
+  const list = { isConnected: true, contains: node => node === card || node === title || node === state.line, style,
+    setAttribute() {}, removeAttribute() {} };
   const state = { growth: 0, typing: false, stale: false, links: {} };
   const padding = side => parseFloat(style.getPropertyValue('padding-' + side)) || 0;
   const documentElement = { get scrollHeight() {
@@ -246,25 +247,137 @@ async function railPlace({ waiting = true, height = 720 } = {}) {
   delete env.rememberListAnchor;
   const anchors = between('function rememberListAnchor(', 'function releaseTopArrivals(');
   const room = between('function holdRoom(', 'function inView(');
-  const api = run(handlers + anchors + room + `
-    return { landOnMessage, trackFeedPanel, settle: rememberListAnchor, gesture: () => windowReadSerial++,
-      navigate: () => landingSerial++, revoke: () => listAccessEpoch++ };`, {
+  const header = between('async function landAtDossierHeader(', 'function feedViewportTop(');
+  const title = { ...card, getClientRects: () => [{}] };
+  if (landing === 'folded') card.getBoundingClientRect = () => ({ height: 0 });
+  const section = env.dossierSection('root');
+  const waitLine = () => ({
+    ...card, scrollIntoView() { window.scrollY = 100; },
+    getBoundingClientRect: () => ({ top: top() + 580, height: 44 }),
+  });
+  if (landing === 'wait') {
+    state.line = waitLine();
+    const cover = { querySelector: selector => selector === '[data-cover-wait-source="ask"]' ? state.line : null };
+    section.querySelector = selector => selector === ':scope > .dossier-cover' ? cover :
+      selector.startsWith(':scope > .dossier-cover ') ? cover.querySelector(selector.slice(':scope > .dossier-cover '.length)) : null;
+    env.views.dossierPaging.agentAttention = { waiting_by_author: { author: { first: 'root', first_message_id: 'ask' } } };
+  }
+  const recovery = between('  const recoverTopicWriting =', '  let messageAnswer, memoryAnswer, workspace;');
+  const api = run(handlers + anchors + room + header + `
+    return { landOnMessage, landAtDossierHeader, landOnTopicWait, trackFeedPanel, settle: rememberListAnchor,
+      settleWaitingLanding,
+      gesture: () => windowReadSerial++,
+      navigate: () => landingSerial++, revoke: () => listAccessEpoch++, endDirectory: () => { directoryRead = null; } };`, {
     ...env, anchorWatch: watch, listEndHold: null, paintNewAbove() {}, window, innerHeight: 960,
-    topicSharedLinks: state.links, attention: null, afterPaint: (_, read) => read()?.(),
+    directoryRead, topicSharedLinks: state.links, attention: null, afterPaint: (_, read) => read()?.(),
+    dossierHandle: () => title, reader: null, showLine() {}, revealCoverDetails() {}, stayedWhy(error) { throw error; },
     document: { documentElement }, $: () => list, getComputedStyle: () => style,
     typingField: () => state.typing, authorityReviewPending: () => state.stale,
     setTimeout: fn => { state.expire = fn; },
   });
-  assert.equal(await api.landOnMessage('ask', { exact: true, waiting }), true);
-  assert.equal(calls.filter(call => call === 'reveal card').length, 1);
-  if (waiting) assert.ok(!calls.includes('focus card') && classes.has('waiting-landing'));
+  if (landing === 'rail') {
+    assert.equal(await api.landOnMessage('ask', { exact: true, waiting }), true);
+    assert.equal(calls.filter(call => call === 'reveal card').length, 1);
+    if (waiting) assert.ok(!calls.includes('focus card') && classes.has('waiting-landing'));
+  } else if (landing === 'folded') {
+    assert.equal(await api.landOnMessage('ask', { exact: true, question: true, foldCover: true }), true);
+  } else if (landing === 'wait') assert.equal(await api.landOnTopicWait('ask'), true);
+  else assert.equal(await api.landAtDossierHeader('root'), true);
   const check = () => {
     const pending = state.check;
     state.check = null;
     pending();
   };
-  return { ...api, state, top, list, window, scrolls, padding, check, watch };
+  const recover = (pending, addRows) => {
+    const node = {};
+    const start = run(recovery + 'return recoverTopicWriting;', {
+      writingRecovery: null, journal: {}, registry: { inline: {} }, holdCardReplyRestores: true,
+      retired: false, topicUnavailable: false, shell: {}, recoveryAccess: 1, listAccessEpoch: 1,
+      authorityReviewPending: () => false, openingMessageLink: false, $: id => id === 'messages' ? list : node, document: {},
+      retryTopicWriting() {}, initializeInlineComposer: () => pending, finishCoverRecovery() {},
+      coverAsks: { useJournal: addRows }, syncCardReplies() {}, finishWritingArrival: null,
+      trackFeedPanel: api.trackFeedPanel, anchorWatch: watch, settleWaitingLanding: api.settleWaitingLanding,
+      noteRead() { state.firstSight = top(); },
+    });
+    return start();
+  };
+  return { ...api, state, top, list, window, scrolls, padding, check, watch, waitLine, recover };
 }
+
+test('1871 slow writing recovery adjusts before the first sighting, without waiting for observers', async () => {
+  const f = await railPlace({ landing: 'header', height: 1900 }), first = f.top();
+  const composer = Promise.withResolvers();
+  const pending = f.recover(composer.promise, () => { f.state.growth = 7 * 28; });
+  f.state.check?.();
+  composer.resolve();
+  await pending;
+  assert.equal(f.state.firstSight, first);
+  f.settle();
+  assert.deepEqual(f.scrolls, [196]);
+  assert.equal(f.watch.panelReads.size, 0);
+});
+
+test('1871 late Reply rows hold both an unread header and a folded Ask fallback through recipient reads', async () => {
+  for (const landing of ['header', 'folded']) for (const row of [28, 44]) {
+    const directory = Promise.withResolvers();
+    const f = await railPlace({ landing, height: 1900, directoryRead: directory.promise });
+    const first = f.top();
+    f.state.check?.();
+    f.settle();
+    assert.deepEqual(f.scrolls, [], 'no row, no adjustment');
+    f.state.growth = row * 7;
+    f.settle();
+    f.settle();
+    assert.equal(f.top(), first);
+    assert.deepEqual(f.scrolls, [row * 7]);
+    // The regular feed paint already absorbed all of this change.
+    f.state.growth -= row;
+    f.window.scrollY -= row;
+    f.settle();
+    assert.equal(f.top(), first);
+    assert.equal(f.scrolls.length, 1);
+    f.endDirectory();
+    directory.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    f.check();
+    assert.equal(f.watch.waitingLanding, null);
+  }
+});
+
+test('1871 a focused wait takes over after its own scroll and follows only the same source', async () => {
+  const f = await railPlace({ landing: 'wait', height: 1900 });
+  const top = () => f.state.line.getBoundingClientRect().top, first = top();
+  assert.equal(f.window.scrollY, 100);
+  for (let i = 0; i < 2; i++) {
+    f.state.line = f.waitLine();
+    f.state.growth += 44;
+    f.settle();
+    assert.equal(top(), first);
+    assert.equal(f.watch.waitingLanding.card, f.state.line);
+  }
+  f.state.line = null;
+  f.state.growth += 44;
+  f.settle();
+  assert.equal(f.watch.waitingLanding, null);
+  assert.deepEqual(f.scrolls, [44, 44]);
+});
+
+test('1871 scrolling during a pending correction releases the header even if the reader scrolls back', async () => {
+  const f = await railPlace({ landing: 'header', height: 1900 });
+  const composer = Promise.withResolvers();
+  f.trackFeedPanel(composer.promise);
+  assert.ok(f.watch.waitingLanding, 'a correction is pending when the reader scrolls');
+  f.check();
+  f.state.growth = 196;
+  f.window.scrollY = 80;
+  f.settle();
+  f.window.scrollY = 0;
+  composer.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  f.settle();
+  assert.equal(f.watch.waitingLanding, null);
+  assert.deepEqual(f.scrolls, []);
+});
 
 test('1869 a late panel above a rail Ask holds its first position on short and scrollable pages', async () => {
   for (const height of [720, 1900]) {

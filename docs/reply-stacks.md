@@ -960,6 +960,12 @@ their acts.
   returns it to its last admission position and still permits no reply to lift
   it. A join uses its destination's position; a split restores the source.
   See [the record contract](dossier-order.md).
+- **Opening a dossier.** While the composer and directory load, the feed
+  keeps the dossier header at the same height on screen. If a jump focuses
+  a waiting line on the cover, that line holds its place instead. The feed
+  measures how far the target moved as Reply buttons appeared above it.
+  Covers without a Reply button leave no gap. Scrolling, typing or choosing
+  another destination ends the adjustment.
 - **Folding.** A stack has exactly two states, shared by its chevron,
   keyboard commands, header and menu (item 394 took away the header-only
   state, now that a swipe moves a dossier out of the way):
