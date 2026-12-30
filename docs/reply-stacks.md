@@ -32,6 +32,11 @@ Tapping keeps the usual touch controls below the bubble. After a tap,
 the first mouse move only places the pointer. A further move or keyboard
 navigation restores the desktop tools even on the same bubble.
 
+On desktop, Reply from the Chat message bar raises the bubble and its
+reply box over a single dim layer. Escape or a click outside keeps the
+draft and returns to the same reading line. The new-message button shows
+replies that arrived while writing.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 

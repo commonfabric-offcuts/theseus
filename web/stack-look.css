@@ -4013,6 +4013,28 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. The title, cover, editor and structured replies stay full width. */
 .message-author > .chat-for-you { display:none; }
+#messages .reply-stack[data-chat-reply-isolated] { z-index:70; }
+#messages .reply-stack[data-chat-reply-isolated] .message-card[data-chat-reply-focus] {
+  z-index:71;
+  pointer-events:none;
+  & > :is(.chat-surface,.message-preview,.message-author,.message-reactions,.message-reply-to,.reply-wait,.card-reply-composer) {
+    pointer-events:auto;
+  }
+}
+.chat-reply-dim,
+.chat-reply-dim:hover,
+.chat-reply-dim:active {
+  position:fixed;
+  inset:0;
+  z-index:70;
+  margin:0;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:rgb(0 0 0 / .38);
+  cursor:default;
+}
+
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
   --chat-gutter:2.25rem;
