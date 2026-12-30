@@ -25,6 +25,13 @@ export function glideShelf(grid, from, to, previous, tiles) {
 }
 
 const foldTranslations = new WeakSet();
+const chatFolds = new WeakMap();
+
+// Leaving Chat removes the styles on which these copies depend. Reveal each
+// real row immediately, even if more than one bubble was closing.
+export function finishChatFolds(replies) {
+  for (const child of replies.children) chatFolds.get(child)?.();
+}
 
 // A second fold takes over the visible position of its entry. Under the
 // scroll hold, retire earlier fold translations on the entry and its dossier.
@@ -55,6 +62,7 @@ const under = (entry, view) => {
   for (let node = entry; node && node !== node.ownerDocument.body; node = node.parentElement) {
     if (node.matches?.('#messages, .stack-feed, .message-window-body')) break;
     for (let next = node.nextElementSibling; next; next = next.nextElementSibling) {
+      if (chatFolds.has(next)) continue;
       const at = box(next); if (!at) continue;
       if (at.top > foot) break;
       out.push([next, at.top]);
@@ -110,18 +118,25 @@ function animateFold(doc, after, from, below, ghost, folding) {
       for (const attr of ['id', 'data-id', 'data-seq', 'data-floating-entry', 'data-floating-root', 'data-cover-window-entry', 'data-dossier-ask']) part.removeAttribute(attr);
     }
     ghost.querySelector?.('.message-window-header')?.remove();
-    const winBody = after.closest?.('.message-window-body'), bodyBox = winBody && box(winBody);
-    const left = bodyBox ? from.left - bodyBox.left + (winBody.scrollLeft || 0) : from.left;
-    const top = bodyBox ? from.top - bodyBox.top + (winBody.scrollTop || 0) : from.top;
-    Object.assign(ghost.style, { position: bodyBox ? 'absolute' : 'fixed', left: `${left}px`, top: `${top}px`, width: `${from.width}px`, height: `${from.height}px`,
-      margin: '0', zIndex: bodyBox ? '1' : '30', pointerEvents: 'none', overflow: 'hidden', boxSizing: 'border-box' });
+    // Chat paints the bubble through its reply list. Append out of flow at the
+    // end so the copy never splits two adjacent replies or their echoes.
+    const winBody = after.closest?.('.message-window-body');
+    const bubble = ghost.hasAttribute?.('data-chat-bubble') || ghost.querySelector?.(':scope > [data-chat-bubble]');
+    const replies = !winBody && bubble ? after.closest?.('.reply-stack[data-view=chat] .stack-replies') : null;
+    const host = replies ?? winBody, bounds = host && box(host);
+    const left = bounds ? from.left - bounds.left + (host.scrollLeft || 0) - (replies?.clientLeft || 0) : from.left;
+    const top = bounds ? from.top - bounds.top + (host.scrollTop || 0) - (replies?.clientTop || 0) : from.top;
+    Object.assign(ghost.style, { position: bounds ? 'absolute' : 'fixed', left: `${left}px`, top: `${top}px`, width: `${from.width}px`, height: `${from.height}px`,
+      margin: '0', zIndex: bounds ? '1' : '30', pointerEvents: 'none', overflow: 'hidden', boxSizing: 'border-box' });
     ghost.classList.add('fold-ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
-    (bodyBox ? winBody : doc.body).append(ghost);
+    (bounds ? host : doc.body).append(ghost);
     const shut = Math.max(0, from.height - to.height);
-    ghost.animate([{ clipPath: 'inset(0 0 0 0 round 10px)', opacity: 1 }, { clipPath: `inset(0 0 ${shut}px 0 round 10px)`, opacity: 0 }],
-      { duration: FOLD, easing: EASE, fill: 'forwards' }).finished.catch(() => {}).finally(() => ghost.remove());
+    const closing = ghost.animate([{ clipPath: 'inset(0 0 0 0 round 10px)', opacity: 1 }, { clipPath: `inset(0 0 ${shut}px 0 round 10px)`, opacity: 0 }],
+      { duration: FOLD, easing: EASE, fill: 'forwards' });
+    closing.finished.catch(() => {}).finally(() => ghost.remove());
     const row = floatingHeader ? (after.querySelector?.('.message-folded') ?? after) : after;
-    row.animate([{ opacity: 0 }, { opacity: 0, offset: .35 }, { opacity: 1 }], { duration: FOLD, easing: 'ease-out' });
+    const fade = row.animate([{ opacity: 0 }, { opacity: 0, offset: .35 }, { opacity: 1 }], { duration: FOLD, easing: 'ease-out' });
+    if (replies) chatFolds.set(ghost, () => { closing.cancel(); fade.cancel(); });
   } else {
     const open = Math.max(0, to.height - from.height);
     const card = after.querySelector?.('.message-card') ?? after;

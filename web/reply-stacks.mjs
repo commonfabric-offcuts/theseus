@@ -1,6 +1,6 @@
 import { isDismissOnlyMessage } from './question-state.mjs';
 import { noticeRetry, noticeTools } from './notice-actions.mjs';
-import { recordToggle as createRecordToggle } from './fold-motion.mjs';
+import { finishChatFolds, recordToggle as createRecordToggle } from './fold-motion.mjs';
 import { emojiGroups } from './emoji-reactions.mjs';
 import { CLOSE_IN_DOCK, PUT_AWAY } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
@@ -2620,6 +2620,7 @@ function paintStack(section, stack, byId, context) {
   const view = state.savedLevels?.get(stack.id)?.view ?? 'cards';
   const chat = view === 'chat';
   const previouslyChat = section.dataset.view === 'chat';
+  if (previouslyChat && !chat) finishChatFolds(p.replies);
   if (section.dataset.view !== view) section.dataset.view = view;
   const dossierCover = stackCover(stack, { alone: true, provenance: true });
   const poppedHead = Boolean(head.dataset.windowReference);
