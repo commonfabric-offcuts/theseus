@@ -834,9 +834,12 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     assert.deepEqual(await until(() => cardLight(p), 'the light comes on live, with no reload'),
       { text: '1', className: 'unread-count changed', said: ', changed since you read it, 1 new revision' });
     await shot(p, 'notebook-topic-light');
+    await p.evaluate(`globalThis.revisedNotebookTile=document.querySelector(${JSON.stringify(card)})`);
     await openCard();
     await until(() => changesShown(p), 'what changed shows above the page');
     await until(async () => (await cardLight(p)) === null, 'the light goes out once the page is read');
+    assert.equal(await p.evaluate(`globalThis.revisedNotebookTile===document.querySelector(${JSON.stringify(card)})`), true,
+      'recording a read repaints the mark without replacing the tile');
     await closeSheet(p);
     assert.deepEqual(p.errors, []);
   });

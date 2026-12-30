@@ -18584,6 +18584,7 @@ function notebookSheetOf() {
     },
     popOut: page => page && run(() => floatNotebook(page.item, { bottomRight: true, opener: notebookSheet.place?.opener })),
     dockable: true,
+    onClose: () => { if (topic && views && inline?.bar.state === 'writing') inline.bar.fold(); },
     fullHref: (id, mode) => routeHref({ kind: 'cards', id, ...(mode === 'text' ? { view: 'text' } : {}) }),
     feed: topic && views ? { topicId: topic.id, read: (name, args) => pipelineView(name, args),
       open: (id, message) => openDestination({ kind: 'topic', id, message, land: true }, 'the dossier') } : null,

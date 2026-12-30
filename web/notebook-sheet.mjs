@@ -80,9 +80,10 @@ export class NotebookSheet {
   // records a read and answers the revision read before, or null. source(ref): a page at a revision.
   constructor({ make, fullHref, openStack, goBack, popOut, closeDeleted, read,
     reads = () => null, source = null, feed = null, dockable = Boolean(feed), doc = globalThis.document,
-    bootstrap = null, externalStarChanges = () => false, inlineHost = null, dockInline = null, inlineDetached = null }) {
+    bootstrap = null, externalStarChanges = () => false, inlineHost = null, dockInline = null, inlineDetached = null, onClose = null }) {
     Object.assign(this, { make, fullHref, openStack, goBack, popOut, closeDeleted, read, reads, source, feed, dockable, doc, bootstrap, externalStarChanges, inlineHost });
     this.inlineDetached = inlineDetached;
+    this.onClose = onClose;
     this.listening = new AbortController();
     this.actorStars = bootstrap && read ? new ActorStarChanges({ bootstrap, read: (name, args) => this.read(name, args), current: () => !this.listening.signal.aborted }) : null;
     this.docked = false; this.dockWanted = notebookDockWanted();
@@ -724,6 +725,7 @@ export class NotebookSheet {
     this.root.hidden = true; this.showing = false;
     panes.things?.setNotebookPage?.(null);
     if (this.aside) return;
+    this.onClose?.();
     // Back where the person was reading: the modal, keys, wheel and finger keep the feed still, and
     // should anything else have moved it while the sheet was up (its scrollbar, say), it goes back; the focus goes
     // back to what opened the page.

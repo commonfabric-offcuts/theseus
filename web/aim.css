@@ -1761,7 +1761,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 /* Keep the phone image cap; its writing uses the shared in-place box. */
 @media(max-width:760px){.deck-image>.image-thumb{max-height:min(30dvh,14rem)}}
 .deck-writing.deck-dropping{outline:2px dashed var(--accent);outline-offset:2px}
-/* A card's image where its page is read (the Reader, a page in place): at the size it reads at, never wider than the words nor taller than most of the screen, its name under it; an image the page does not carry is its name alone. */
+/* Notebook images in the Reader and on a page opened in place use a 3rem thumbnail with its name below. Missing images show their name alone. */
 .md-image{display:block}.page-image{display:flex;flex-direction:column;align-items:flex-start;gap:.25rem;margin:.35rem 0;min-width:0;max-width:100%;white-space:normal}
 .page-image>.image-thumb:not([hidden]){display:block;width:3rem;height:3rem;min-width:3rem;min-height:3rem;max-width:100%;object-fit:contain;object-position:center;border-radius:.5rem;border:1px solid var(--line);background:var(--soft)}
 .page-image-name{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}.page-image[data-state=missing]>.page-image-name{padding:.4rem .6rem;border:1px dashed var(--line);border-radius:.5rem}

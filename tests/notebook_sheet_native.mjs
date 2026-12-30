@@ -903,7 +903,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         }
         const before = await composer(p);
         // Only Reader hides its Send button on a folded line (38aa93647).
-        assert.deepEqual([before.compose, before.panel, before.send, before.disabled], [state === 'line' ? 'line' : 'writing', state === 'panel' ? 'plus' : null, true, state === 'line'], `${said}, as the page opens: ${JSON.stringify(before)}`);
+        // Tabs at later widths may reopen the words kept on this device.
+        assert.deepEqual([before.compose, before.panel, before.send, before.disabled], [state === 'line' ? 'line' : 'writing', state === 'panel' ? 'plus' : null, true, !before.words.trim()], `${said}, as the page opens: ${JSON.stringify(before)}`);
         if (state !== 'line') assert.ok(before.words.includes(` Kept ${state} ${label}.`), `${said}: the words are in the composer: ${JSON.stringify(before)}`);
         // The page opens from its link: on a laptop by the keys (the focus on the link, as Tab puts it, and Return), so
         // a + panel open stays open until the page hides the composer; on a phone by a finger.
