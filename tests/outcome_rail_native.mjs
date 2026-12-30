@@ -5346,19 +5346,27 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   });
 
   await check('rail a reply whose send is not confirmed holds no move through reload and Back. Each operation recovers separately even with identical words', async () => {
-    const [topic, other] = ['rail-doubt-t', 'rail-doubt-u'];
+    await interruptedRail(false);
+    await interruptedRail(true);
+  });
+
+  async function interruptedRail(overlap) {
+    const topic = overlap ? 'rail-doubt-overlap' : 'rail-doubt-t', other = topic + '-away';
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Doubt topic' }, { id: other, title: 'Elsewhere topic' }] });
+    const incoming = 'An independent editor for the second send';
+    const parent = overlap ? (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-incoming',
+      topic_id: topic, sender: 'aim-core', join: true, addressees: [facts.actor], body: incoming })).result.message_id : null;
     const words = 'A reply whose send is lost';
     // Refuse only receipt reads for the exact interrupted Send. Keep the gate
     // through a real reload and let all navigation, saves and resolution use Core.
     function loseSend(topic) {
       const key = 'rail-interrupted:' + topic, send = window.fetch.bind(window);
-      const trace = JSON.parse(sessionStorage.getItem(key)) ?? { attempts: [], checks: [], resolved: [] };
+      const trace = JSON.parse(sessionStorage.getItem(key)) ?? { attempts: [], checks: [], resolved: [], blocked: [] };
       const save = () => sessionStorage.setItem(key, JSON.stringify(trace));
       const doc = crypto.randomUUID();
       window.railLoss = { trace, doc, resume(id) {
-        if (trace.blocked !== id) throw Error('Wrong receipt');
-        trace.blocked = null;
+        if (!trace.blocked.includes(id)) throw Error('Wrong receipt');
+        trace.blocked = trace.blocked.filter(other => other !== id);
         save();
         window.dispatchEvent(new Event('online'));
       } };
@@ -5368,7 +5376,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         try { data = JSON.parse(init?.body); } catch { return send(input, init); }
         if (url.pathname === '/api/view' && data?.name === 'operation' &&
             trace.attempts.some(a => a.id === data.args?.operation_id)) {
-          const id = data.args.operation_id, blocked = id === trace.blocked;
+          const id = data.args.operation_id, blocked = trace.blocked.includes(id);
           trace.checks.push({ id, blocked, doc, here: new URL(location.href).searchParams.get('topic') === topic });
           save();
           if (blocked) return new Response(JSON.stringify({ error: { code: 'SERVER_BUSY', retryable: true } }),
@@ -5392,7 +5400,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         const attempt = { id: data.operation_id, submission: data.args.submission_id };
         trace.attempts.push(attempt);
         const n = trace.attempts.length;
-        trace.blocked = attempt.id;
+        trace.blocked.push(attempt.id);
         save();
         if (n > 2) throw Error('Unexpected duplicate Send');
         // Check the frozen submission and its pending card before either loss.
@@ -5403,7 +5411,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         throw new TypeError('Interrupted rail Send');
       };
     }
-    const p = await page('rail-doubt', null, true, { url: facts.origin + '/?topic=' + topic, beforeNavigate: async q => {
+    const p = await page(topic, null, true, { url: facts.origin + '/?topic=' + topic, beforeNavigate: async q => {
       await q.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + loseSend.toString() + ')(' + JSON.stringify(topic) + ')' });
       await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop);
       await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
@@ -5431,9 +5439,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     })()`), 'the exact pending card keeps the frozen words');
     const blockedRead = (a, count = 0) => until(async () => (await trace()).checks.filter(c => c.id === a.id && c.blocked && c.here).length > count,
       'automatic recovery checks the interrupted operation with the receipt unavailable');
-    const interrupt = async index => {
+    const interrupt = async (index, button = '#inline-send') => {
       assert.equal((await trace()).attempts.length, index, 'no automatic resend before the press');
-      await press(p, '#inline-send');
+      await press(p, button);
       const a = await until(async () => (await trace()).attempts[index], 'native Send reaches transport');
       assert.ok(a.id && a.submission);
       const frozen = await view('submission', { submission_id: a.submission });
@@ -5455,7 +5463,31 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await arrived(p, '?topic=' + topic, 'Doubt topic', 'Back returns to the original topic');
       await blockedRead(a, reads);
       await retained(a);
-      assert.equal((await trace()).blocked, a.id);
+      assert.ok((await trace()).blocked.includes(a.id));
+    };
+    // A pending dossier prevents another root send from that box. Use a card's
+    // own reply editor to put the same words in flight alongside the first ID.
+    const sendAlongside = async () => {
+      const preview = `#messages .message-card[data-id="${parent}"] > .message-preview`;
+      const toggle = `#messages .reply-stack[data-stack="${parent}"] > .stack-toggle[aria-expanded="false"]`;
+      const visible = selector => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+      await until(async () => await visible(preview) || await visible(toggle), 'the independent source or its cover is drawn');
+      if (!await visible(preview)) await press(p, toggle);
+      await until(() => visible(preview), 'the incoming message is visible');
+      await p.evaluate(`document.querySelector(${JSON.stringify(preview)}).scrollIntoView({block:'center'})`);
+      await p.point(preview, 'move');
+      const more = '.message-bar [data-act="more"]';
+      await until(() => visible(more), 'the message bar is ready');
+      await press(p, more);
+      const openReader = '.message-menu-list button[data-menu-key="open-reader"]:enabled';
+      await until(() => visible(openReader), 'the message offers Open in Reader');
+      await press(p, openReader);
+      await until(() => p.evaluate(`document.querySelector('#reader').open &&
+        document.querySelector('#source-body').textContent === ${JSON.stringify(incoming)}`), 'Reader is on the other source');
+      await press(p, '#writing-body');
+      await p.send('Input.insertText', { text: words });
+      await until(() => p.evaluate("!document.querySelector('#send-reply').disabled"), 'the separate editor can send');
+      return interrupt(1, '#send-reply');
     };
     const resume = async a => {
       await p.evaluate(`window.railLoss.resume(${JSON.stringify(a.id)})`);
@@ -5504,14 +5536,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await roundTrip(first);
       await checkPosts([]);
       assert.deepEqual((await trace()).resolved, []);
-      await resume(first);
-      await checkBeforeRetry(first);
-      await openBox();
-      await until(() => p.evaluate(`document.querySelector('#inline-writing-body').value === ${JSON.stringify(words)}
-        && document.querySelector('#inline-save-state').textContent.trim() === "Didn't send. Send again."
-        && !document.querySelector('#inline-send').disabled`), 'only the confirmed failure restores the words for manual retry');
-      await checkPosts([]);
-      const second = await interrupt(1);
+      if (!overlap) {
+        await resume(first);
+        await checkBeforeRetry(first);
+        await openBox();
+        await until(() => p.evaluate(`document.querySelector('#inline-writing-body').value === ${JSON.stringify(words)}
+          && document.querySelector('#inline-save-state').textContent.trim() === "Didn't send. Send again."
+          && !document.querySelector('#inline-send').disabled`), 'only the confirmed failure restores the words for manual retry');
+        await checkPosts([]);
+      }
+      const second = overlap ? await sendAlongside() : await interrupt(1);
       assert.notEqual(second.id, first.id);
       assert.notEqual(second.submission, first.submission);
       const sent = await receipt(second.id);
@@ -5520,18 +5554,28 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.equal(sent.operation_id, second.id);
       assert.ok(id && second.answer.operation_id === second.id && second.answer.result.message_id === id);
       await checkPosts([id]);
+      assert.equal((await view('source', { source_ref: { kind: 'message', id } })).reply_to ?? null, parent);
       await roundTrip(second);
+      if (overlap) {
+        await retained(first);
+        assert.deepEqual((await trace()).blocked, [first.id, second.id]);
+      }
       await resume(second);
       await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(pending(second))}) &&
-        document.querySelectorAll('#messages .message-card[data-id="${id}"]').length === 1`), 'the confirmed card replaces the interrupted retry once');
-      assert.equal((await receipt(first.id)).error.code, 'SEND_NOT_RECEIVED');
+        document.querySelectorAll('#messages .message-card[data-id="${id}"]').length === 1`), 'the confirmed card replaces the interrupted send once');
+      if (overlap) {
+        await retained(first);
+        assert.deepEqual((await trace()).blocked, [first.id]);
+        assert.equal((await receipt(first.id)).status, 'unknown');
+        assert.equal((await view('submission', { submission_id: first.submission })).send_receipt, null);
+      } else assert.equal((await receipt(first.id)).error.code, 'SEND_NOT_RECEIVED');
       assert.equal((await receipt(second.id)).result.message_id, id);
-      assert.deepEqual((await trace()).resolved, [first.id]);
+      assert.deepEqual((await trace()).resolved, overlap ? [] : [first.id]);
       assert.deepEqual((await trace()).attempts.map(a => a.id), [first.id, second.id]);
       await checkPosts([id]);
       assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
-  });
+  }
 
   await check('rail a star Theseus was too busy to take and a reply whose send is lost, together as on live: the line says the star with its card, no notice draws over another, nothing holds the move, the star is made once after the page has gone, and on coming back the card shows it and the reply its Review button', async () => {
     for (const [size, theme] of [['laptop', 'light'], ['phone', 'dark']]) {
