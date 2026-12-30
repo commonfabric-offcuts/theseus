@@ -3,6 +3,8 @@ import { ROLE_LABELS } from './role-chips.mjs';
 import { seatModels } from './seat-journal.mjs';
 import { TeamAgentEditor } from './team-agent-editor.mjs';
 
+const SAVE_WARNING = 'Wait for Setup to finish saving.';
+
 function element(doc, tag, words, cls) {
   const node = doc.createElement(tag);
   if (words !== undefined) node.textContent = words;
@@ -78,7 +80,10 @@ export class TeamInlineSetup {
           host: this.editorHost, actor: this.actor, name: this.name, workspace: this.page.workspace,
           hosted: this.row.kind === 'hosted', attempts, read: this.page.read, send: this.page.send,
           current: this.current, cancel: () => this.leave(), updated: () => this.page.reload(), inline: true,
-          setBusy: busy => { this.done.disabled = this.writing || busy; },
+          setBusy: busy => {
+            this.done.disabled = this.writing || busy;
+            if (!busy) this.clearSaveWarning();
+          },
         });
         await this.editor.load();
         if (this.current() && this.editor.advanced) this.editor.advanced.append(this.connections());
@@ -122,10 +127,16 @@ export class TeamInlineSetup {
     return true;
   }
 
+  clearSaveWarning() {
+    if (!this.writing && !this.editor?.saving && this.notice.textContent === SAVE_WARNING)
+      this.notice.textContent = '';
+  }
+
   prepareToLeave() {
     if (!this.current()) return true;
     if (this.writing || this.editor?.saving) {
-      this.notice.textContent = 'Wait for Setup to finish saving.';
+      this.notice.textContent = SAVE_WARNING;
+      this.notice.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
       return false;
     }
     if (this.holdsRetirement()) {
@@ -163,7 +174,10 @@ export class TeamInlineSetup {
           else if (this.current()) this.notice.textContent = receipt?.error?.message ?? 'The color could not be saved.';
         } catch (error) {
           if (this.current()) this.notice.textContent = error.message;
-        } finally { this.writing = false; }
+        } finally {
+          this.writing = false;
+          this.clearSaveWarning();
+        }
       }, `agent-${color} agent-setup-swatch`);
       chip.dataset.color = color;
       chip.setAttribute('aria-label', color);
@@ -510,6 +524,7 @@ export class TeamInlineSetup {
       return null;
     } finally {
       this.writing = control.disabled = this.retry.disabled = false;
+      this.clearSaveWarning();
       this.done.disabled = Boolean(this.editor?.saving);
       this.retry.hidden = !this.pending.size;
     }
