@@ -32,6 +32,24 @@ def _node_invocation(receipts):
     return hashlib.sha256(b"\n".join(lines[2:4])).hexdigest()
 
 
+def _recorded_invocation(folder, piece, comparison):
+    # Core's ordinary comparison includes its author, time and expiry, but
+    # does not include the command. Only reuse proof for that exact record.
+    if not comparison or comparison.get("status") != "passed":
+        return None
+    try:
+        proof = json.loads((folder / "NODE-INVOCATION.json").read_bytes())
+    except (FileNotFoundError, ValueError):
+        return None
+    if isinstance(proof, dict) and proof.get("piece_id") == piece and proof.get("comparison") == comparison:
+        return proof.get("node_invocation_sha256")
+
+
+def _save_invocation(folder, piece, reading, invocation):
+    proof = dict(piece_id=piece, comparison=reading["node_comparison"], node_invocation_sha256=invocation)
+    _atomic_write(folder / "NODE-INVOCATION.json", _json_bytes(proof))
+
+
 def _result(code, output):
     lines = output.splitlines()
     if code == 0 and any(line.startswith("no new node failure") for line in lines):
@@ -91,8 +109,11 @@ def compare(folder, receipts, early):
     _atomic_write(receipt, _json_bytes(evidence))
     saved = reading.get("node_comparison") or {}
     same_result = all(saved.get(key) == evidence[key] for key in ("base_commit", "carry_commit", "status", "reason"))
-    if approved and (not same_result or result["status"] == "failed" or saved["expires_ms"] <= int(time.time() * 1000)):
-        recorder.compare(spec["piece"], state, result, receipt)
+    if approved and (not same_result or result["status"] == "failed" or saved["expires_ms"] <= int(time.time() * 1000)
+                     or _recorded_invocation(folder, spec["piece"], saved) != evidence["node_invocation_sha256"]):
+        recorded = recorder.compare(spec["piece"], state, result, receipt)
+        if result["status"] == "passed":
+            _save_invocation(folder, spec["piece"], recorded, evidence["node_invocation_sha256"])
     if approved and result["status"] == "passed":
         argv = ["/usr/bin/python3", "-I", str(KIT / "land_detached.py"), str(folder)]
         offer = recorder.offer(spec["piece"], spec["base"], spec["source"], argv)

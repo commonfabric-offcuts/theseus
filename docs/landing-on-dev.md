@@ -140,6 +140,12 @@ combined failure for those two items.
 
 When the individual comparisons were already recorded, `compare` without
 `--with-sources` checks only the group and runs through lane admission.
+The kit matches each recorded pass to `NODE-INVOCATION.json` in the item’s
+landing folder. Missing proof, a different recorded pass or a different
+command requires a new `--with-sources` comparison. Members prepared for
+batch comparison without an individual pass have no prior result to match.
+Before attributing a failure, the kit checks the command on the failed run,
+each subset probe and any repeat on a previously prepared carry.
 In either case the approved sources must still be current to record a group.
 The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to

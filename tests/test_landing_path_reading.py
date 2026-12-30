@@ -158,7 +158,7 @@ class LandingPathReadingCase(unittest.TestCase):
                     try:
                         release_group.compare(folder, out, 5000)
                     except release_group.Refused as error:
-                        if not combined_fails:
+                        if not combined_fails or combined_invocation != "a" * 64:
                             raise
                         self.assertIn("items 4 and 7 after both passed separately", str(error))
                         return subprocess.CompletedProcess(argv, 2)
@@ -220,11 +220,84 @@ class LandingPathReadingCase(unittest.TestCase):
             attempt(source_invocation=None)
             attempt(source_invocation="b" * 64)
             attempt(combined_invocation="b" * 64)
+            attempt(combined_fails=True, combined_invocation="b" * 64)
+
+    def test_recorded_individual_passes_need_matching_proof_in_a_fresh_group_attempt(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root).resolve()
+            settings = {"work": root, "live": str(work / "live")}
+            items, pieces = [4, 7, 9], ["p4", "p7", "p9"]
+            spec = {"kind": "ordinary", "items": items, "source_piece_ids": pieces, "base": BASE,
+                    "source": CANDIDATE, "tree": "e" * 40, "wt": str(work / "group")}
+            folder = release_group.group_folder(work, spec)
+            folder.mkdir()
+            (folder / "SPEC.json").write_text(json.dumps(spec))
+            states = {}
+            for item, piece in zip(items, pieces):
+                (work / f"{item}-land").mkdir()
+                source = dict(number=item, piece_id=piece, carry=str(item) * 40, node_comparison_sha256="f" * 64)
+                comparison = dict(status="passed", base_commit=BASE, carry_commit=source["carry"], at_ms=100)
+                states[piece] = dict(release_group_source=source, landing_path=dict(node_comparison=comparison))
+            recorder = Mock()
+            recorder.path_state.side_effect = states.__getitem__
+            result = dict(status="passed", reason=None, started_ms=100, finished_ms=200, node_invocation_sha256="a" * 64)
+            heads = {work / "live": BASE, work / "group": CANDIDATE}
+
+            def fresh():
+                receipts = Path(tempfile.mkdtemp(dir=work))
+                return release_group.compare(folder, receipts, 5000)
+
+            with patch.object(release_group, "_head", side_effect=heads.__getitem__), \
+                    patch.object(release_group, "verify_carry", return_value=(spec["tree"], None)), \
+                    patch.object(release_group, "Recorder", return_value=recorder), \
+                    patch.object(release_group.config, "load", return_value=settings), \
+                    patch.object(release_group, "current_options", return_value={"revision": 7}), \
+                    patch.object(release_group, "run_suite", return_value=(result, "digest")) as suite, \
+                    patch.object(release_group, "_bisect_failed_compare") as bisect:
+                with self.assertRaisesRegex(release_group.Refused, "invocation"):
+                    fresh()
+                suite.assert_not_called()
+                for item, piece in zip(items, pieces):
+                    compare_ordinary._save_invocation(work / f"{item}-land", piece, states[piece]["landing_path"], "a" * 64)
+                saved = states["p4"]["landing_path"]["node_comparison"]
+                saved["at_ms"] += 1
+                with self.assertRaisesRegex(release_group.Refused, "invocation"):
+                    fresh()
+                saved["at_ms"] -= 1
+                for status, digest in (("passed", "b" * 64), ("failed", "b" * 64), ("failed", None)):
+                    result.update(status=status, node_invocation_sha256=digest)
+                    with self.assertRaisesRegex(release_group.Refused, "invocation"):
+                        fresh()
+                bisect.assert_not_called()
+                recorder.group.assert_not_called()
+                result.update(status="passed", node_invocation_sha256="a" * 64)
+                fresh()
+                recorder.group.assert_called_once()
 
     def test_group_source_scheduler_refuses_inside_a_lane_admission(self):
         with patch.object(release_group, "inside_admission", return_value=True):
             with self.assertRaisesRegex(release_group.Refused, "directly"):
                 release_group.compare_with_sources({}, None, None, {}, 0)
+
+    def test_only_a_complete_failure_with_an_invocation_can_start_bisection(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            binding = work / "binding.txt"
+            binding.write_text("carry a\nlive b\nnode /bin/node v22\nsuite $NODE --test --test-concurrency=4\ndate\n")
+            with patch.object(release_group.subprocess, "run") as run:
+                for code in (3, 4, 5):
+                    run.return_value = subprocess.CompletedProcess([], code, b"case failed\n")
+                    result, _ = release_group.run_suite(work, work, work, work)
+                    self.assertEqual(result["status"], "failed")
+                    self.assertEqual(result["node_invocation_sha256"], compare_ordinary._node_invocation(work))
+                for code in (0, 2):
+                    run.return_value = subprocess.CompletedProcess([], code, b"missing summary\n")
+                    with self.assertRaisesRegex(release_group.Refused, "Incomplete"):
+                        release_group.run_suite(work, work, work, work)
+                binding.write_text("missing signature\n")
+                run.return_value = subprocess.CompletedProcess([], 3, b"case failed\n")
+                with self.assertRaisesRegex(release_group.Refused, "invocation"):
+                    release_group.run_suite(work, work, work, work)
 
     def test_a_failed_final_group_recheck_names_both_items_and_keeps_timing(self):
         with tempfile.TemporaryDirectory() as root:
@@ -809,11 +882,18 @@ class LandingPathReadingCase(unittest.TestCase):
                                                                             return_value=success):
                 recorder.return_value.path_state.return_value = state
                 recorder.return_value.offer.return_value = None
+                old = dict(status="passed", reason=None, base_commit=BASE, carry_commit=carry, expires_ms=10**15)
+                reading["node_comparison"] = old
+                compare_ordinary._save_invocation(folder, "p", reading, "b" * 64)
+                recorder.return_value.compare.return_value = dict(node_comparison=dict(old, at_ms=200))
                 self.assertEqual(compare_ordinary.compare(folder, receipts, early=True), 0)
                 recorder.return_value.compare.assert_called_once_with("p", state, {
                     "status": "passed", "reason": None}, receipts / "comparison.json")
                 evidence = json.loads((receipts / "comparison.json").read_text())
                 self.assertEqual(evidence["node_invocation_sha256"], compare_ordinary._node_invocation(receipts))
+                self.assertEqual(compare_ordinary._recorded_invocation(folder, "p", dict(old, at_ms=200)),
+                                 evidence["node_invocation_sha256"])
+                self.assertIsNone(compare_ordinary._recorded_invocation(folder, "p", old))
             with patch.object(compare_ordinary.config, "load", return_value={"live": folder / "live"}), patch.object(
                     compare_ordinary, "_head", side_effect=[carry, BASE]), patch.object(
                     compare_ordinary, "Recorder") as recorder, patch.object(compare_ordinary.subprocess, "run") as suite:

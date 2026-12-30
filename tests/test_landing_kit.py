@@ -1104,7 +1104,7 @@ class Carry(Seat):
             settings = {'work': str(folder.parent), 'live': str(live)}
             receipts = folder / 'comparison'
             receipts.mkdir()
-            passed = dict(status='passed', reason=None, started_ms=100, finished_ms=200)
+            passed = dict(status='passed', reason=None, started_ms=100, finished_ms=200, node_invocation_sha256='a' * 64)
             with patch.object(release_group.config, 'load', return_value=settings), \
                     patch.object(release_group, 'Recorder') as recorder, \
                     patch.object(release_group, 'current_options', return_value={'revision': 1}), \
