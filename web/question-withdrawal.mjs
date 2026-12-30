@@ -1,6 +1,6 @@
 // Item 891: one viewer's display rule, derived only from the existing fact.
 export function ownWithdrawnQuestion(item, viewer) {
-  return Boolean(viewer && item?.intent === 'ask' && item.author_id === viewer && item.withdrawal);
+  return Boolean(viewer && item?.intent === 'ask' && (item.author_id ?? item.author) === viewer && item.withdrawal);
 }
 
 // Item 366: a separate act on one's own question, in the existing message menus.

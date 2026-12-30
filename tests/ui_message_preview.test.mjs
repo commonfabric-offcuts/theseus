@@ -9,6 +9,21 @@ import { StackFeed } from '../web/stack-feed.mjs';
 import { dossierPage } from '../web/notebook-dossiers.mjs';
 import { dossierTitle } from '../web/outline-dossiers.mjs';
 
+test('2091 withdrawing the opening changes dossier previews only for the asker', async () => {
+  const root = { id: 'q', topic_id: 't', body: 'Is the track open?', author_id: 'me', intent: 'ask',
+    withdrawal: { by: 'me' }, stack_position: { root_id: 'q' } };
+  assert.equal(dossierPreview(root, { viewer: 'me' }), 'Dossier');
+  assert.equal(dossierPreview(root, { viewer: 'you' }), root.body);
+  assert.equal(dossierPreview({ ...root, withdrawal: null }, { viewer: 'me' }), root.body);
+  assert.equal(messagePreview(root), root.body);
+  assert.equal(dossierTitle({ body: root.body, own_withdrawn: true }), 'Dossier');
+  assert.equal(dossierTitle({ body: root.body, own_withdrawn: true, name: 'Race day' }), 'Race day');
+  assert.equal(dossierPreview({ ...root, body: '', attachment_name: 'route.pdf' }, { viewer: 'me' }), 'Dossier');
+  const read = async () => ({ items: [root], next_cursor: null });
+  assert.equal((await dossierPage(read, 't', null, undefined, 'me')).items[0].title, 'Dossier');
+  assert.equal((await dossierPage(read, 't', null, undefined, 'you')).items[0].title, root.body);
+});
+
 // Tony's reply that item 447 was raised on: a quoted line, a bare quote line, a blank line, then his own words.
 const TONY = '> - Release 69, 1:06 AM: moving messages/dossiers below More...\n>\n\nbank this - not a request but lets discuss:\n\nWhat if a dossier put aside said why?';
 

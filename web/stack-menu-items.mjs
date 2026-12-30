@@ -71,5 +71,5 @@ export function stackMenuItems(s, act) {
     choice('join-down', 'Join the stack below…', 'joindown', ['down'], { keys: '⇧⌘↓' }),
     ...(s.placed ? [choice('reset', 'Reset position', 'unpin')] : []),
     ...(s.undo ? [choice('undo', 'Undo', 'undo', [], { keys: '⌘Z' })] : [])];
-  return { first: items, last: s.phone ? [choice('moves', 'Move or join…', 'move', [moves])] : moves };
+  return { first: items, last: s.phone ? [choice('moves', 'Move or join…', 'move', [moves], { submenu: true })] : moves };
 }

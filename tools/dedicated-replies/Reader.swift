@@ -210,7 +210,7 @@ final class Reader {
                 let activation = clock()
                 var state = Checkpoint(generation: generation, policy: fingerprint, store: messages.identity,
                                        activation: activation, boundary: messages.high, checked: now,
-                                       cursor: messages.high, high: messages.high, active: true)
+                                       cursor: messages.high, high: messages.high, active: true, read_ns: 0)
                 state.reconcileGroups(policy)
                 try store.save(state)
                 #if OFFLINE
@@ -277,12 +277,23 @@ final class Reader {
                 }
                 if let event = candidate {
                     try verify(messages)
-                    if try !spool.publish(event) { break }
+                    if try !spool.publish(event, row: id) { break }
                     #if OFFLINE
                     interruptFixture("after_event")
                     #endif
                 }
                 state.cursor = id
+            }
+            if let (ns, receipt) = try messages.latestRead(state: &state, policy: policy, now: snapshotTime,
+                                                           beforeRead: { try verify(messages) }) {
+                try verify(messages)
+                if try spool.publish(receipt) {
+                    #if OFFLINE
+                    interruptFixture("after_read")
+                    #endif
+                    state.read_ns = ns
+                    state.readSearch = nil
+                }
             }
             try verify(messages)
             let result = deferred ? Fault.early : spool.report

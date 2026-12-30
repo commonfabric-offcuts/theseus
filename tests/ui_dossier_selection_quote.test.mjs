@@ -137,8 +137,10 @@ test('item 674 original repaint quarantine fails reselect then final source rest
 const swipeSource = readFileSync(new URL('../web/message-fold-swipe.mjs', import.meta.url), 'utf8');
 const swipeMethod = swipeSource.match(/^export function touchSwipe\([^\n]*\) \{\n[\s\S]*?^\}\n/m)[0].replace(/^export /, '');
 function swipeCheck(method) {
-  const bind = vm.runInNewContext(method + '\ntouchSwipe', { ACROSS: 80, VERTICAL: 40, endDrag() {},
-    consumeTail: () => false, commitTouchSwipe() {} });
+  // Keep the real document guard and commit path around both versions of
+  // touchSwipe. This fixture dispatches only to the surface listeners.
+  const script = swipeSource.replace(swipeMethod, () => method).replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
+  const bind = vm.runInNewContext(script + '\ntouchSwipe', { listen() {} });
   for (const selected of [true, false]) {
     const acts = [], listeners = new Map();
     let isCollapsed = true, prevented = false;

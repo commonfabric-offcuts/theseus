@@ -152,6 +152,8 @@ try {
       assert.deepEqual(await page.locator('[data-open-dossier][aria-current=true]').evaluateAll(
         (els, id) => els.map(el => el.dataset.openDossier).filter(root => root !== id), item.id), []);
       if (item === middle) assert.deepEqual(await state(), row.before);
+      if (scenario === 'reply' && item === middle)
+        await page.waitForFunction(id => document.activeElement?.dataset.id === id, middle.star);
       row.checks.push(phase);
     }
     const address = origin + '/?topic=' + topic_id;
@@ -180,6 +182,9 @@ try {
         await press(center(middle).locator('.stack-head .stack-star[aria-label="Go to starred message"]').first());
         await page.waitForFunction(id => document.activeElement?.dataset.id === id, middle.star);
         row.checks.push('focused starred reply');
+        await visit(origin + '/?topic=t1');
+        await click(middle);
+        await verify(middle, 'closed reply from another topic');
       }
       if (['plain', 'manual', 'answered'].includes(scenario)) {
         const direct = new URL(row.href, origin);

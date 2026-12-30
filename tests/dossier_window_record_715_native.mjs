@@ -34,7 +34,8 @@ try {
         method: 'agent_message', topic_id: topic, operation_id: topic + '-post-' + ++serial,
         sender, join: !joined.has(sender), whole_topic: true, body, post_args: parent ? {
           reply_to: parent, reply_without_quote: 'Following the workshop plan.',
-          addressees: [actor], intent: 'tell', ...(exchange && { exchange }),
+          // These room updates must be eligible for filing after they are read.
+          ...(exchange && { exchange }),
         } : { divergence_reason: 'A separate workshop dossier for the window fixture.' },
       });
       joined.add(sender);

@@ -182,7 +182,12 @@
   body.rail-resizing{cursor:col-resize;user-select:none}
 }
 .rail-resize{display:none}
-@media (pointer:fine) and (min-width:761px){.rail-resize{display:block}.workspace-layout>.rail:not([hidden]){grid-column:1;grid-row:1}.rail[hidden]+.rail-resize{display:none}}
+@media (pointer:fine) and (min-width:761px){
+  .rail-resize{display:block}
+  .workspace-layout>.rail:not([hidden]){grid-column:1;grid-row:1}
+  /* The handle is a sibling, so it doesn't inherit the outline's inertness under Things. */
+  .rail:is([hidden],[inert])+.rail-resize{display:none}
+}
 
 /* The docked Notebook (aim.css, 1280px and wider) splits what the rail leaves in two, measured for an 18rem rail;
    a Compact or dragged rail is another width, so the split is measured from the rail's own width. */
