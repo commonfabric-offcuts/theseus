@@ -998,34 +998,29 @@ move to another build is a load.
   time Search opens. The Knowledge tab and Pencil Search fact cards load
   their module on demand. Leaving either surface or choosing another fact
   cancels a pending mount.
-- Every module is served under its build, `/b/<stamp>/<name>`. `index.html`
-  names its entry that way, so each relative import, including each run of
-  `app.mjs`, carries the build. An import map before the
-  entry sends an absolute address (`/api.mjs`, as a check imports it) to the
-  same build. Before them, and before the page's stylesheets, where
-  `index.html` names it, comes the page's boot (`web/boot.js`), written in
-  whole, below: an inline script after a stylesheet would hold the page's
-  parsing until the stylesheet came. The page's Content-Security-Policy allows
-  those two inline scripts by their hashes.
-- The server also accepts `/c/<stem>.<hash>.mjs` and `.js` paths, preserving
+- The document names its build in `meta[name=aim-next-build]`. The entry
+  scripts and module preloads use `/c/<stem>.<hash>.mjs` or `.js`, preserving
   subdirectories. The hash is the first 12 hex digits of SHA-256 over the
-  current build’s uncompressed module bytes, including any startup archive
-  replacements and chunks. Both listeners serve the same immutable bytes
-  and gzip variants as the stamped path. Unknown or unhashed paths under
-  `/c/` return 404. The page still uses stamped URLs.
+  served bytes, including archive replacements and chunks. Both listeners
+  serve these immutable bytes and their gzip variants. A missing or mismatched
+  hash returns 404. Stylesheets, fonts and images retain `/b/<stamp>/`.
+- The import map maps both `/name` and `/c/name` directly to the same content
+  URL so absolute and relative imports share one module instance. Unchanged
+  modules retain their cache entries across releases. The inline boot script
+  precedes the stylesheets. The page policy hashes both it and the import map.
 - An address under another build is refused (404), and so is a module asked
   for with a query outside a build: the run of a page opened before builds
   were stamped. A module asked for plainly outside a build is still the file
   as it stands, for a document that is not a page.
 - The page has one dynamic import for a fresh run of `app.mjs`
   (`in-place-navigation.mjs`). On a confirmed build the import uses
-  `./app.mjs#place=N`. The fragment makes a distinct module for each run
+  the mapped app URL with `#place=N`. The fragment makes a distinct module for each run
   while the browser can reuse its immutable response. The run's existing
   bootstrap confirms the build before setting up the page. A different
   stamp or a refused session at this point loads the destination afresh,
   including when a deploy arrived just after the first build check.
   If the server answers the build check without a stamp, the run keeps the
-  `./app.mjs?place=N` fetch and its existing fallback on refusal.
+  mapped app URL with `?place=N` and its existing fallback on refusal.
   If that import or the destination's bootstrap fails during an outage, the
   shell waits for a reachable server before loading the destination.
 - A page whose `index.html` came from one server and whose modules are asked

@@ -1,3 +1,4 @@
+import { documentBuild } from './page-modules.mjs';
 import { linkHref, railLinkGestures } from './rail-links.mjs';
 // Moving between topics, Conversations, outcomes and Outcomes home without the
 // page loading again (items 272 and 901; docs/rails.md). The outline on the left
@@ -17,8 +18,8 @@ import { linkHref, railLinkGestures } from './rail-links.mjs';
 // stops the move, as it stopped a load.
 //
 // A document runs one build (aim_next/web_build.py, docs/rails.md): its
-// modules come from /b/<build>/, and the fresh run of app.mjs is imported
-// beside them, so it shares the modules the document already holds. Before a
+// import map names the modules, and the fresh run uses the same entry URL
+// with a place suffix, so it shares the modules the document already holds. Before a
 // move the shell reads the build the server serves now; when a deploy has
 // changed it, the place loads afresh, as a link would, rather than run the new
 // build's app.mjs beside the old build's modules. An in-place run on a
@@ -209,13 +210,14 @@ function buildPause(ms, signal) {
 export class Shell {
   // reads: { depart, stay }, the page asking Theseus nothing more while it
   // loads another, and again once it stays (api.mjs).
-  // build: this document's build, from the address of its entry module, which
-  // every module it loads shares (aim_next/web_build.py refuses another);
+  // build: the document stamp, independent of its cached module URLs.
   // served(): the build the server serves now (servedBuild). With no build (a
   // check's own document), a move reads nothing first.
-  constructor({ doc = globalThis.document, win = globalThis.window, load = (place, cached) => import(cached ? `./app.mjs#place=${place}` : `./app.mjs?place=${place}`), reads = { depart, stay },
-    build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
+  constructor({ doc = globalThis.document, win = globalThis.window, load, reads = { depart, stay },
+    build = documentBuild(doc?.head) ?? buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
     pause = buildPause } = {}) {
+    // Adding a query or fragment before resolution would miss the exact import-map key.
+    load ??= (place, cached) => import(import.meta.resolve('./app.mjs') + (cached ? '#' : '?') + 'place=' + place);
     Object.assign(this, { doc, win, load, reads, build, served, pause });
     this.topicPreview = new TopicPreview(doc, listen);
     this.topicPanels = new TopicPanelSpace(doc);

@@ -525,6 +525,8 @@ def normalize_browser_error(error: str | None, *, checkout: str | None = None) -
         s = s.replace("file://" + prefix, "WT/").replace(prefix, "WT/")
     # Build stamps served at /b/<hex>/
     s = re.sub(r"/b/[0-9a-f]{12,64}/", "/b/<stamp>/", s)
+    # Preserve the module and extension. Only its 12-digit content hash varies.
+    s = re.sub(r"(/c/[\w./-]+)\.[0-9a-f]{12}(\.m?js)\b", r"\1.<hash>\2", s)
     # Localhost test server ports
     s = re.sub(r"(?:127\.0\.0\.1|localhost):\d+", "127.0.0.1:<port>", s)
     # Non-greedy host/runner checkout and temp paths (stops before quotes/JSON punctuation)
