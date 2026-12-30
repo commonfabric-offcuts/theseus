@@ -68,8 +68,8 @@ async function measure(scene, name, button) {
   }
 }
 
-async function scene({ origin, agent, actor }, look, colorScheme, cover, grey = false) {
-  const key = [look || 'bookends', colorScheme, cover ? 'cover' : 'dossier'].join('-') + (grey ? '-grey' : '');
+async function scene({ origin, agent, actor }, look, colorScheme, cover, grey, type) {
+  const key = [look || 'bookends', colorScheme, cover ? 'cover' : 'dossier', grey && 'grey', type].filter(Boolean).join('-');
   const result = { key, samples: [] };
   report.scenes.push(result);
   const topic_id = 'workshop-' + key;
@@ -90,10 +90,11 @@ async function scene({ origin, agent, actor }, look, colorScheme, cover, grey = 
   page = await browser.newPage({ viewport: { width: 1280, height: 940 }, colorScheme, reducedMotion: 'reduce' });
   page.setDefaultTimeout(8500);
   page.on('pageerror', error => report.errors.push(error.message));
-  await page.addInitScript(({ look, grey }) => {
+  await page.addInitScript(({ look, grey, type }) => {
     localStorage.setItem('theseus-look', look);
+    localStorage.setItem('theseus-type', type);
     if (grey) localStorage.setItem('theseus-agent-cards', 'grey');
-  }, { look, grey });
+  }, { look, grey, type });
   await page.goto(origin + '/?topic=' + topic_id);
   const ready = page.locator('body[data-ready=true]');
   await ready.waitFor();
@@ -106,6 +107,7 @@ async function scene({ origin, agent, actor }, look, colorScheme, cover, grey = 
   await panel.waitFor();
   result.served = await verifyPencilBuild(page, build);
   assert.equal(await page.locator('html').getAttribute('data-look'), look || null);
+  assert.equal(await page.locator('html').getAttribute('data-type'), type || null);
   assert.equal(await page.locator('html').getAttribute('data-agent-cards'), grey ? 'grey' : null);
   assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), colorScheme === 'dark');
   const id = await post('Your key is at the front desk.', false);
@@ -130,7 +132,8 @@ try {
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
   for (const look of ['paper', 'black', '']) for (const scheme of ['light', 'dark'])
-    for (const cover of [false, true]) for (const grey of [false, true]) await scene(facts, look, scheme, cover, grey);
+    for (const cover of [false, true]) for (const grey of [false, true])
+      for (const type of ['', 'terminal']) await scene(facts, look, scheme, cover, grey, type);
   assert.deepEqual(report.errors, []);
   const failures = report.scenes.flatMap(s => s.samples.filter(r => r.contrast < 4.5).map(r => [s.key, r.name, r.phase]));
   if (before) {
