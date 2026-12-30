@@ -4325,18 +4325,22 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 @media (max-width:760px) {
   .chat-reply-dim { touch-action:none; }
   #messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble][data-chat-reply-focus] {
+    /* Reduce the gaps first when a landscape keyboard leaves little room. */
+    --reply-height:var(--vv-height,100dvh);
+    --reply-space:clamp(.125rem,(var(--reply-height) - 12rem) / 5,.75rem);
+    --reply-inset:min(.5rem,var(--reply-space));
     position:fixed;
     inset-inline:.75rem;
-    top:calc(var(--vv-top,0px) + .5rem);
-    bottom:calc(100% - var(--vv-top,0px) - var(--vv-height,100dvh) + .5rem);
+    top:calc(var(--vv-top,0px) + var(--reply-inset));
+    bottom:calc(100% - var(--vv-top,0px) - var(--reply-height) + var(--reply-inset));
     width:auto;
     margin:auto 0;
     height:fit-content;
     /* The ordinary inline reply removes the card height cap with !important. */
-    max-height:calc(var(--vv-height,100dvh) - 1rem) !important;
-    grid-template-rows:auto [context] auto [bubble] .5rem [words] minmax(0,1fr)
-      [reactions] auto .5rem [tools] 0 [waiting] auto [editor] auto [composer] auto;
-    padding:.75rem;
+    max-height:calc(var(--reply-height) - 2 * var(--reply-inset)) !important;
+    grid-template-rows:auto [context] auto [bubble] var(--reply-inset) [words] minmax(0,1fr)
+      [reactions] auto var(--reply-inset) [tools] 0 [waiting] auto [editor] auto [composer] auto;
+    padding:var(--reply-space) .75rem;
     border-radius:var(--stack-r-sheet);
     background:var(--stack-folder);
     & > .message-preview {
@@ -4345,7 +4349,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
       overscroll-behavior:contain;
     }
     & > .card-reply-composer {
-      margin-top:.65rem;
+      margin-top:min(.65rem,var(--reply-space));
       padding-bottom:0;
       & > .reply-target {
         padding-inline-end:4rem;
@@ -4366,7 +4370,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
         background:transparent;
         border:none;
       }
-      & textarea { max-height:clamp(3rem,calc(var(--vv-height,100dvh) * .3),9rem); }
+      & textarea {
+        max-height:clamp(2.75rem,min(var(--reply-height) * .3,var(--reply-height) - 11rem),9rem);
+      }
     }
   }
 }

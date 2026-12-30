@@ -80,24 +80,25 @@ async function scene(facts, look, scheme, long = false) {
         const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
         return { top, bottom, left, right, height, hit: el.contains(hit) || hit?.className, scroll: el.scrollHeight };
       };
-      return { top: visualViewport.offsetTop, bottom: visualViewport.offsetTop + visualViewport.height,
+      return { width: innerWidth, top: visualViewport.offsetTop, bottom: visualViewport.offsetTop + visualViewport.height,
         rows: getComputedStyle(card).gridTemplateRows, cardHeight: card.getBoundingClientRect().height,
         bubble: bounds(':scope > .chat-surface'), words: bounds(':scope > .message-preview'),
         composer: bounds(':scope > .card-reply-composer'), field: bounds('.field-box textarea'),
-        send: bounds('button.compose-send'), back: bounds('.chat-reply-back'),
+        excerpt: bounds('.reply-target'), send: bounds('button.compose-send'), back: bounds('.chat-reply-back'),
         active: document.activeElement.id, y: scrollY, place: history.state?.aimPlace,
         filters: [...document.querySelectorAll('#messages .message-card')].filter(c =>
           getComputedStyle(c).filter !== 'none' || (getComputedStyle(c).backdropFilter || getComputedStyle(c).webkitBackdropFilter || 'none') !== 'none').length };
     });
     result.layouts.push({ phase, ...info });
     if (before) return;
-    for (const key of ['bubble', 'words', 'composer', 'field', 'send', 'back']) {
+    for (const key of ['bubble', 'words', 'composer', 'field', 'excerpt', 'send', 'back']) {
       const box = info[key];
       assert.ok(box && box.height > 0 && box.top >= info.top - 1 && box.bottom <= info.bottom + 1 &&
-        box.left >= 0 && box.right <= 390, phase + ' ' + key + ' ' + JSON.stringify(info));
+        box.left >= 0 && box.right <= info.width, phase + ' ' + key + ' ' + JSON.stringify(info));
     }
     for (const key of ['words', 'field', 'send', 'back']) assert.equal(info[key].hit, true, phase + ' ' + key);
-    assert.ok(info.words.height >= 20, "at least one readable line of the source");
+    if (info.bottom - info.top >= 265) assert.ok(info.words.height >= 20, 'at least one readable line of the source');
+    assert.match(await composer.locator('.reply-target').textContent(), /The 7:10/);
     assert.ok(info.bubble.bottom <= info.composer.top);
     assert.equal(info.filters, 0);
     assert.equal(await dim.count(), 1);
@@ -159,6 +160,17 @@ async function scene(facts, look, scheme, long = false) {
       await keyboard(328, 42);
       await shot('tall');
       await measure('long draft');
+      if (long) {
+        await page.setViewportSize({ width: 667, height: 375 });
+        for (const height of [265, 220, 185]) {
+          await keyboard(height);
+          await measure('landscape-' + height);
+          await shot('landscape-' + height);
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+        await keyboard(328, 42);
+        await measure('portrait again');
+      }
       // Shortening a fixed reply must not add scroll room to the page
       // behind it. Changing that room can trigger another resize.
       const feedHeight = () => page.locator('#messages').evaluate(list => list.offsetHeight);
@@ -190,10 +202,22 @@ async function scene(facts, look, scheme, long = false) {
       await posted.waitFor();
       await frames();
       assert.equal(await posted.count(), 1);
-      assert.ok(await posted.evaluate(el => {
-        const box = el.getBoundingClientRect();
-        return box.top >= 0 && box.bottom <= innerHeight;
-      }));
+      // History traversal and a live repaint may both finish after the receipt first appears.
+      result.sent = await posted.evaluate(async el => {
+        const start = performance.now();
+        let above = Infinity, below = Infinity, samples = 0;
+        do {
+          await new Promise(requestAnimationFrame);
+          const box = el.getBoundingClientRect();
+          const header = document.querySelector('.topic-header-bar');
+          above = Math.min(above, box.top - (header?.getBoundingClientRect().bottom ?? 0));
+          below = Math.min(below, innerHeight - box.bottom);
+          samples++;
+          if (!el.isConnected || !box.height) throw Error('posted reply disappeared');
+        } while (performance.now() - start < 1000);
+        return { above, below, samples };
+      });
+      assert.ok(result.sent.above >= 0 && result.sent.below >= 0, JSON.stringify(result.sent));
       await shot('sent');
     }
     assert.deepEqual(result.errors, []);

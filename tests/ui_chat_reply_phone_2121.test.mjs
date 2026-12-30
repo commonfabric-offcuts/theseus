@@ -54,3 +54,36 @@ test('2121 a refused Back keeps the editor, and rotating or retiring releases ju
   assert.equal(root.children.length, 0);
   assert.deepEqual(stack.children, [replies]);
 });
+
+test('2121 only the current phone Send follows the posted card through a late repaint', () => {
+  for (const mode of ['phone', 'desktop', 'read elsewhere', 'new gesture']) {
+    const f = fixture();
+    f.get('messages').append(f.get('sent'));
+    const capture = f.runObservation(`
+      const source = $('source'), posted = $('sent');
+      isolatedChatReply = { card: source, releasePhone: ${mode === 'desktop' ? 'null' : '() => {}'} };
+      messageEntries.set('sent', posted);
+      globalThis.cardIn = node => node;
+      captureWritingPlace = () => {
+        const gesture = readingGesture;
+        return { room: $('messages'), current: () => gesture === readingGesture };
+      };
+      takeWritingPlace = settleWritingPlace = rememberListAnchor = () => {};
+      revealLanding = node => { node.revealed = true; };
+      captureDossierSend(source, null)
+    `);
+    const item = {};
+    capture(item);
+    if (mode === 'new gesture') f.runObservation('readingGesture++');
+    f.runObservation('dossierSends').get(item)('sent', () => mode !== 'read elsewhere');
+    const mark = f.runObservation('listActAnchor');
+    assert.equal(Boolean(f.get('sent').revealed), mode === 'phone', mode);
+    if (mode !== 'phone') { assert.equal(mark, null); continue; }
+    assert.equal(mark.id, 'sent');
+    assert.equal(mark.top, f.get('sent').getBoundingClientRect().top);
+    assert.equal(mark.sent, true);
+    const touch = f.events.find(([kind, type]) => kind === 'document-handler' && type === 'touchstart');
+    touch[2]({});
+    assert.equal(f.runObservation('listActAnchor'), null);
+  }
+});

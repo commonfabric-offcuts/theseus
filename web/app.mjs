@@ -1123,6 +1123,7 @@ function captureCenterPost(topicId, current = () => true) {
 
 function captureDossierSend(card, field) {
   if (bootstrap.actor_kind !== 'human') return;
+  const phoneReply = isolatedChatReply?.releasePhone && isolatedChatReply.card === card;
   const place = captureWritingPlace(field?.closest('.field-box') ?? field);
   const feed = stackFeed, root = FOLD_DOSSIER_AFTER_SEND && card && feed?.dossierToFoldAfterSend(card);
   return item => {
@@ -1147,6 +1148,15 @@ function captureDossierSend(card, field) {
       settledPageSends.add(item);
       if (writingPlace?.item === item) clearWritingPlace(true);
       else if (releasedWritingRooms.get(place.room)?.item === item) trimWritingRooms();
+      // A late read can fold the long source above a reply. Keep the sent
+      // card in place through those paints, until the next reading gesture.
+      if (!phoneReply || !current() || !place.current() || registry.current || registry.pendingOpen) return;
+      const entry = messageEntries.get(id);
+      if (!entry || !place.room.contains(entry)) return;
+      const posted = cardIn(entry);
+      revealLanding(posted);
+      listActAnchor = { list: place.room, views, id, top: posted.getBoundingClientRect().top, sent: true };
+      rememberListAnchor(true);
     });
   };
 }
@@ -2695,7 +2705,7 @@ function restoreListAnchor(saved, { painted = false } = {}) {
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
     const owner = hold === replacement ? anchor : hold;
     const top = section ? landing.offset : afterAct ? afterAct.mark.top : interaction?.top ?? line?.top ?? tops.get(owner);
-    const atNaturalLimit = afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
+    const atNaturalLimit = afterAct?.mark.sent || afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
     // A cover can disappear or shrink by more than the feed can scroll
     // back. Close just that remainder, without leaving space above the list.
     const closeAtTop = !section && !afterAct && !backward.has(hold) &&
@@ -2722,8 +2732,8 @@ function restoreListAnchor(saved, { painted = false } = {}) {
         listEndHold = { anchor, views, y: window.scrollY, top: tops.get(anchor), point: line, gesture: readingGesture };
       }
     }
-    // The natural end of the page can stop short of the header. Keep the
-    // visible landing that fits instead of filling the view with padding.
+    // A fold from above or a sent reply may reach the natural end of
+    // the page. Keep the landing that fits without adding padding.
     if (atNaturalLimit) afterAct.mark.top = hold.getBoundingClientRect().top;
     if (section) landing.y = window.scrollY;
     retainArrivalAnchor(saved, section || anchor);
