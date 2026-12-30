@@ -1922,6 +1922,19 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail → and ← move between the outline, the messages and the right rail, each keeping its place; ↑ ↓ ⌘→ ⌘← work in the right rail; Return opens the Reader, whose reply the keys leave alone, and Escape gives the message back', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-kbd-p2', title: 'Panes second' }] });
+    // A dossier belongs to one topic. Give both topics the same nondefault
+    // Archived control so the rail can keep a real row across the move.
+    for (const topic_id of ['t1', 'rail-kbd-p2']) {
+      const operation_id = 'rail-panes-file-' + topic_id;
+      const sent = await control({ method: 'agent_message', operation_id, topic_id, sender: 'person',
+        whole_topic: true, body: 'A filed note for ' + topic_id });
+      assert.equal(sent.status, 'committed');
+      const message_id = sent.result.message_id;
+      const note = await view('source', { source_ref: { kind: 'message', id: message_id } });
+      const filed = await control({ method: 'stack_act', operation_id: operation_id + '-aside', sender: facts.actor,
+        kind: 'stack.aside', message_id, args: { through: note.seq } });
+      assert.equal(filed.status, 'committed');
+    }
     const p = await open('rail-kbd-panes', '/?topic=t1');
     await settled(p, 'the topic is up');
     await showDesktopTopic(p, 'w1', 't1');
@@ -1971,14 +1984,19 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.key('ArrowLeft');
     assert.equal(await keyedAt(p), lit, 'plain ← crosses back to the last lit message');
     assert.equal(await sectionOpen(), true, 'crossing leaves the section open');
-    // Leave the keys on a specific row. A reset to the default heading
-    // would otherwise look like a remembered position after changing topics.
+    // Only walk to Archived before leaving. On return the very first
+    // crossing must restore it, even though Dossiers is still the first row.
+    const archived = '#things .shelf-archive-toggle[role=treeitem][aria-controls="archive-panel"]';
+    const archiveShown = () => p.evaluate(`document.querySelector('${archived}')?.checkVisibility()`);
+    const archiveFocused = () => p.evaluate(`document.activeElement.matches('${archived}') && document.activeElement.checkVisibility()`);
+    await until(archiveShown, 'Archived is in the first topic’s rail');
     await leaveFeed('ArrowRight');
     assert.equal(await keyedAt(p), 'things:dossiers', '→ comes back to the heading');
-    await p.key('ArrowDown');
-    assert.equal(await focusedDossier(), dossier, '↓ selects the same dossier before leaving the topic');
+    const stops = await p.evaluate("document.querySelectorAll('#things [role=treeitem]').length");
+    for (let n = 0; n < stops && !await archiveFocused(); ++n) await p.key('ArrowDown');
+    assert.ok(await archiveFocused(), '↓ reaches Archived before leaving the topic');
     await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), lit, '← leaves the dossier for the same message');
+    assert.equal(await keyedAt(p), lit, '← leaves Archived for the same message');
     await leaveFeed('ArrowLeft');
     assert.equal(await keyedAt(p), 'topic:t1', '← from the messages comes back to the topic in the outline');
     assert.equal(await p.evaluate("Boolean(document.querySelector('#messages .lit'))"), false, 'the outline alone owns the highlight');
@@ -2002,6 +2020,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.key('Enter');
     await arrived(p, '?topic=rail-kbd-p2', 'Panes second', 'Return opens the other topic in place');
     await settled(p, 'the other topic is up');
+    await until(archiveShown, 'Archived is also in the second topic’s rail');
     await until(async () => await keyedAt(p) === 'topic:rail-kbd-p2', 'the keys stay on the topic opened');
     await walkToTopic('topic:t1');
     await p.key('Enter');
@@ -2011,10 +2030,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await until(async () => await keyedAt(p) === 'topic:t1', 'the keys stay on the topic');
     await until(() => p.evaluate(`[...document.querySelectorAll('#things [data-open-dossier]')]
       .some(e=>e.dataset.openDossier===${JSON.stringify(dossier)}&&e.checkVisibility())`), 'the original dossier is visible again');
+    await until(archiveShown, 'Archived is visible again beside the open dossiers');
     await p.key('ArrowRight');
     await feedMessage(p, '→ goes to the messages again');
     await leaveFeed('ArrowRight');
-    assert.equal(await focusedDossier(), dossier, '→ returns to the same dossier after switching topics and back');
+    assert.ok(await archiveFocused(), '→ returns directly to Archived after switching topics and back');
     await p.key('ArrowLeft');
     // Move past a folded dossier to a message with a visible passage.
     for (let n = 0; n < 4 && await p.evaluate("Boolean(document.activeElement?.matches?.('.stack-head-card') && document.activeElement.closest('.reply-stack')?.dataset.headOpen === 'false')"); ++n) await p.key('ArrowDown');
