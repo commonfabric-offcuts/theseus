@@ -115,7 +115,7 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   }
   function mouseDown(target) {
     let prevented = false;
-    host.listeners.mousedown?.({ target, preventDefault() { prevented = true; } });
+    host.listeners.mousedown?.({ target, button: 0, preventDefault() { prevented = true; } });
     return prevented;
   }
   function captureClick(target, detail = 1, pointerId, pointerType, timeStamp = 0) {
@@ -128,6 +128,25 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   }
   return { doc, focusIn, clickCapture, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, pointerCancel, mouseDown, captureClick, make, move, native: () => native };
 }
+
+test('2117 the first touch activates Unstar on an unselected Chat bubble but still selects ordinary card space', () => {
+  for (const side of ['own', 'peer']) {
+    const { a, b, make, pointerDown, mouseDown, captureClick } = fixture();
+    a.dataset.chatBubble = b.dataset.chatBubble = side;
+    const feedback = make('div', 'starred-fold-feedback', a);
+    const unstar = make('button', '', feedback);
+    let actions = 0;
+    unstar.onclick = () => actions++;
+    pointerDown(unstar, 'mouse');
+    assert.equal(mouseDown(unstar), false);
+    pointerDown(unstar, 'touch');
+    assert.equal(mouseDown(unstar), true, 'defer focus so the toolbar cannot move Unstar before release');
+    assert.deepEqual(captureClick(unstar), [false, false]);
+    assert.equal(actions, 1);
+    pointerDown(b, 'touch');
+    assert.deepEqual(captureClick(b), [true, true]);
+  }
+});
 
 for (const landing of ['title', 'author', 'metadata', 'section']) {
   test('1907 all capture listeners keep Chat selected for fold and reopen after a tap lands on ' + landing, () => {

@@ -11,7 +11,7 @@ import { DONE_GAP } from '../web/message-fold-swipe.mjs';
 const [out, engine, flag] = process.argv.slice(2);
 const before = flag === '--before';
 const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['stack-feed.mjs', 'message-fold-swipe.mjs', 'stack-look.css', 'dossier-chat.mjs']);
+const build = pencilBuild(['stack-feed.mjs', 'message-fold-swipe.mjs', 'stack-look.css', 'dossier-chat.mjs', 'message-menu.mjs']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -29,7 +29,7 @@ async function singleDossier({ origin, actor, instance_id, token }) {
   assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
 }
 
-async function seed({ actor, agent, origin }, topic_id) {
+async function seed({ actor, agent, origin }, topic_id, ownStar) {
   const peer = 'fixture-other-person';
   await control({ method: 'navigation_topics', topics: [
     { id: topic_id, title: 'Morning report', participants: [agent, peer] },
@@ -43,7 +43,7 @@ async function seed({ actor, agent, origin }, topic_id) {
     sender, body, read: true, whole_topic: true, post_args });
   const root = await post(agent, 'What changed overnight?', { divergence_reason: 'Check the morning report.' });
   const reply = (sender, words) => post(sender, words, { reply_to: root });
-  const starred = await reply(peer, 'Two checks remain.\nBoth need review.');
+  const starred = await reply(ownStar ? actor : peer, 'Two checks remain.\nBoth need review.');
   const own = await reply(actor, 'I can check the release this morning.\nI will report back after the review.');
   const next = await reply(actor, 'I will also check the notes.\nThey arrived yesterday.');
   const other = await reply(peer, 'The morning report is ready.\nPlease check the last entry.');
@@ -53,10 +53,11 @@ async function seed({ actor, agent, origin }, topic_id) {
   return { root, own, next, other, starred, url: origin + '/?topic=' + topic_id };
 }
 
-async function scene(facts, width, look, colorScheme, feed = false) {
-  const phone = width === 390, key = [engine, width, look, colorScheme].join('-') + (feed ? '-feed' : '');
+async function scene(facts, width, look, colorScheme, mode = 'single') {
+  const phone = width === 390, feed = mode !== 'single', unstar = mode === 'unstar';
+  const key = [engine, width, look, colorScheme].join('-') + (feed ? '-' + mode : '');
   if (process.env.CHAT_SWIPE_CASE && key !== process.env.CHAT_SWIPE_CASE) return;
-  const data = await seed(facts, key);
+  const data = await seed(facts, key, unstar);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     hasTouch: phone, isMobile: phone, colorScheme, reducedMotion: 'reduce' });
   const report = { key, writes: [], errors: [], folds: [], gestures: [] };
@@ -154,6 +155,8 @@ async function scene(facts, width, look, colorScheme, feed = false) {
       report.passed = true;
       return;
     }
+    const selected = () => card(data.starred).evaluate(el => el.classList.contains('lit'));
+    if (phone && unstar) assert.equal(await selected(), false);
     await swipe(words(data.starred));
     await page.locator('#stack-said').filter({ hasText: 'Starred messages stay in view; unstar it to fold.' }).waitFor({ state: 'attached' });
     const feedback = card(data.starred).locator('.starred-fold-feedback');
@@ -173,15 +176,23 @@ async function scene(facts, width, look, colorScheme, feed = false) {
     }
     assert.deepEqual(writes, []);
     assert.ok(await words(data.starred).isVisible());
-    if (feed) {
+    if (unstar) {
+      // Selecting the card first would mask a capture listener stealing the tap.
+      if (phone) assert.equal(await selected(), false);
+      const button = feedback.getByRole('button', { name: 'Unstar' });
+      const result = await receipt('message.star', data.starred, () => press(button));
+      assert.equal(result.starred, false);
+      await feedback.waitFor({ state: 'detached' });
+    } else if (feed) {
       await setting('Off');
       await receipt('stack.aside', data.root, () => swipe(words(data.starred)));
       assert.deepEqual(writes, [['stack.aside', data.root]]);
       report.passed = true;
       return;
     }
-    for (const id of [data.own, data.other]) {
-      const side = id === data.own ? 'own' : 'peer';
+    const own = unstar ? data.starred : data.own;
+    for (const id of [own, data.other]) {
+      const side = id === own ? 'own' : 'peer';
       assert.equal(await card(id).getAttribute('data-chat-bubble'), side);
       const result = await receipt('message.fold', id, () => swipe(words(id)));
       assert.equal(result.folded, true);
@@ -194,6 +205,11 @@ async function scene(facts, width, look, colorScheme, feed = false) {
     }
     await swipe(line(data.other));
     await shot('folded');
+    if (unstar) {
+      assert.deepEqual(writes, [['message.star', own], ['message.fold', own], ['message.fold', data.other]]);
+      report.passed = true;
+      return;
+    }
     await setting('Off');
     await receipt('stack.clear_new', data.root, () => swipe(words(data.next)));
     await section.waitFor({ state: 'hidden' });
@@ -213,7 +229,10 @@ async function scene(facts, width, look, colorScheme, feed = false) {
 try {
   const facts = await control({ method: 'ready' });
   browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [390, 1280]) await scene(facts, width, 'paper', 'light', true);
+  for (const width of [390, 1280]) {
+    await scene(facts, width, 'paper', 'light', 'feed');
+    if (!before) await scene(facts, width, 'paper', 'light', 'unstar');
+  }
   await singleDossier(facts);
   for (const width of [390, 1280]) for (const look of ['paper', 'black'])
     for (const scheme of ['light', 'dark']) await scene(facts, width, look, scheme);

@@ -81,6 +81,7 @@ function pressOf(doc) {
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
+const FOLD_FEEDBACK_BUTTON = '.starred-fold-feedback button';
 
 // On touch screens the count can move out from under the finger, leaving
 // Update or the adjacent Archive button there. Remember only a newly
@@ -339,6 +340,10 @@ export class MessageMenu {
     // The compatibility mouse press would focus the opening card (and
     // move the tab) before click. Let claim focus the tab on the click.
     host.addEventListener('mousedown', event => {
+      // Focusing the bubble here inserts the touch toolbar under the finger
+      // and moves Unstar away before mouseup. Leave focus to the click.
+      if (this.touch && event.button === 0 &&
+          event.target.closest?.(FOLD_FEEDBACK_BUTTON)?.closest('[data-chat-bubble]')) event.preventDefault();
       // A touch bar under the preceding Chat bubble takes up space. If
       // focus moves on mouse down, WebKit can release over a different
       // reply. Let click claim focus for the folded line or its byline.
@@ -453,6 +458,7 @@ export class MessageMenu {
           && !event.target.closest?.('.message-preview-cue, [data-designed-words], .inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
+          && !(card.dataset.chatBubble && event.target.closest?.(FOLD_FEEDBACK_BUTTON))
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
