@@ -257,14 +257,26 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         assert.ok(hover&&selected,'pixel instrument finds both native paint bands: '+
           JSON.stringify({x,rect,shared,hover,selected,hoverPaint:hoverBackground,selectedPaint}));
         assert.equal(paintedBand(selectionPixels,x,top,bottom,[255,0,255]),null,'wrong-color negative control is not a selection');
+        const center = rect.y + rect.height / 2;
+        assert.ok(hover.top <= center && center < hover.bottom && selected.top <= center && center < selected.bottom,
+          'both screenshots paint the line being measured: ' + JSON.stringify({ center, hover, selected }));
         bands.push({x,hover,selected});
         lines.add(rect.y);
-        // Chrome paints a selection over the whole line box, and the hover matches it exactly. Safari
-        // paints less on some lines (docs/device-evidence.md), so there the hover only has to cover it.
-        if(p.selectionWithinHover)expect(hover.top<=selected.top&&selected.bottom<=hover.bottom,theme+`: the hover covers all that a native selection paints (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
-        else expect(Math.abs(hover.top-selected.top)<=1&&Math.abs(hover.bottom-selected.bottom)<=1,theme+`: hover and native selection have the same painted vertical extent (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
       }
       assert.ok(lines.size>=2,'wrapped hover is measured on both lines');
+      // Pointer Light fills the full row on every wrapped line. A partial
+      // native selection can meet the first line at one x and the second at
+      // another, so combine its measured vertical bounds from both samples.
+      const selectedTop = Math.min(...bands.map(({ selected }) => selected.top));
+      const selectedBottom = Math.max(...bands.map(({ selected }) => selected.bottom));
+      for (const { hover, selected } of bands) {
+        // Safari paints less on some lines. It still has to paint inside the hover.
+        if (p.selectionWithinHover)
+          expect(hover.top <= selected.top && selected.bottom <= hover.bottom, theme+
+            `: the hover covers native selection (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
+        else expect(Math.abs(hover.top - selectedTop) <= 1 && Math.abs(hover.bottom - selectedBottom) <= 1, theme+
+          `: hover and native selection match in height across the wrapped passage (hover ${hover.top}-${hover.bottom}, selection ${selectedTop}-${selectedBottom})`);
+      }
       const previous=await field(p);await p.key('Enter');
       assert.equal(await field(p),previous+'> '+selection.text.split('\n').join('\n> ')+'\n\n','native partial selection quotes exactly');
       await p.key('z',4);assert.equal(await field(p),previous,'Undo restores the draft');
