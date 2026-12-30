@@ -199,7 +199,7 @@ class CardFooter {
 export class MessageMenu {
   // host: #messages. messages(): current feed including dossier heads. viewer, kind:
   // who reads. reply(id, card): the Reader on it, the cursor in the reply.
-  // inlineReply(id, card): the card's Reply in that source card.
+  // inlineReply(id, card, opener): the card's Reply in that source card.
   // foldMessage(item): fold the open Chat reply for this viewer.
   // thumb(item, on) and answer(item, yes|no): the person's acts.
   // expand(card, item): reads a cut-off card on in place. more(item, button):
@@ -1349,7 +1349,7 @@ export class MessageMenu {
     this.acted(item.id);
     // A finger can press Fold on a bar that the mouse just revealed.
     if (name === 'fold' && card.dataset.chatBubble && !this.buttons.fold.hidden) return this.foldMessage?.(item);
-    if (name === 'reply') return this.inlineReply(item.id, card);
+    if (name === 'reply') return this.inlineReply(item.id, card, this.buttons.reply);
     if (name === 'emoji') return card.querySelector('.emoji-add')?.openPicker?.(this.buttons.emoji);
     if (name === 'pop' && !this.doc.documentElement?.hasAttribute('data-touch-card-tools') && this.canPopOut?.(item)) {
       this.popOut?.(item.id);
