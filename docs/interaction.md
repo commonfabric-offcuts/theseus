@@ -419,8 +419,11 @@ the usual marks and waits. Follow restores the global counts immediately.
   moves within its paragraph; a paragraph that is wholly the cursor's moves
   past the next one. A phone's keyboard has no such key. A card being written
   on the cards page has them too (docs/decks.md). (`web/line-move.mjs`)
-- **The saving sign** says when the writing was last saved: "Saved to Theseus ·
-  4:40 AM", or the time it was kept on this device (docs/times.md).
+- **The save dot** keeps the time of the last save. In the topic composer
+  and Reader, hover over the dot to see “Saved to Theseus” and the time
+  when there’s room. In a narrow composer the recipient takes priority.
+  Touch keeps the compact dot. A device-only save still says where the
+  writing is kept (docs/times.md).
 
 ## Keys across the panes
 
@@ -866,8 +869,8 @@ page painted. Its checks, by rule:
 - ⌥↑ and ⌥↓: "reading ⌥↑ and ⌥↓ move the line …", in the composer and the
   Reader, and "notebook while a card is written, option-Up and option-Down …"
   on the cards page; which line moves: `tests/ui_line_move.test.mjs`.
-- The saving sign's time: "reading the save status says when the writing was
-  saved …".
+- The save dot's timestamp, shown on pointer hover and kept in the DOM on touch:
+  "reading the saved dot keeps the save time and reveals it on pointer hover …".
 - @names add recipients as the person types, and an explicit audience choice
   holds when Core prepares the send. Prose, inline code, code fences and quoted
   lines share fixtures in `tests/ui_at_names.test.mjs` and

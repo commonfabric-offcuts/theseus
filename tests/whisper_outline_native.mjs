@@ -350,7 +350,7 @@ const card = id => `#messages .message-card[data-id="${id}"]`;
 
 // A real on-disk source mutation, read by a fresh page. Every control gets new
 // fixture operation identities. Never count an arbitrary error as a killed mutant.
-async function withMutant(run, old, replacement, restart) {
+async function withMutant(run, old, replacement, restart, expected = /704 frame:/) {
   const original = await readFile(cssFile, 'utf8');
   if (!original.includes('/* Item 704: whisper frames */')) return; // the red-before commit
   assert.equal(original.split(old).length, 2, 'the mutation has exactly one source target');
@@ -360,7 +360,7 @@ async function withMutant(run, old, replacement, restart) {
     assert.equal(await readFile(cssFile, 'utf8'), changed, 'mutation actually applied');
     await restart();
     console.log('item 704 MUTANT applied', digest(original), digest(changed), old);
-    await assert.rejects(() => run('mutant-' + digest(changed).slice(0, 8)), /704 frame:/, 'the native frame assertion kills this mutation');
+    await assert.rejects(() => run('mutant-' + digest(changed).slice(0, 8)), expected);
     console.log('item 704 MUTANT killed');
   } finally {
     await writeFile(cssFile, original);
@@ -377,8 +377,19 @@ async function withMutant(run, old, replacement, restart) {
 // public cards are deliberately kept and asserted separately.
 const frameExpression = selector => `(()=>{const e=document.querySelector(${q(selector)}),s=getComputedStyle(e),b=e.getBoundingClientRect();
   return {border:['Top','Right','Bottom','Left'].map(k=>[s['border'+k+'Style'],s['border'+k+'Color'],parseFloat(s['border'+k+'Width'])]),
-    outline:s.outlineStyle,ring:parseFloat(s.outlineWidth),shadow:s.boxShadow,box:{x:b.x,right:b.right,width:b.width,height:b.height},viewport:innerWidth,
+    outline:s.outlineStyle,outlineColor:s.outlineColor,ring:parseFloat(s.outlineWidth),shadow:s.boxShadow,box:{x:b.x,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height},viewport:innerWidth,viewportHeight:innerHeight,
     text:e.textContent,visible:!!e.getClientRects().length}})()`;
+export function noSolidRim(shadows) {
+  if (shadows === 'none') return true;
+  // Computed colors can contain commas. Split shadow layers outside colors.
+  return shadows.split(/,(?![^()]*\))/).every(layer => {
+    const lengths = layer.match(/-?(?:[0-9]*\.)?[0-9]+px\b/g)?.map(parseFloat) ?? [];
+    if (lengths.length < 2 || lengths.length > 4) return false;
+    const [x, y, blur = 0, spread = 0] = lengths;
+    if (/\binset\b/.test(layer)) return spread <= 0;
+    return blur > 0 || (spread <= 0 && Math.abs(x) <= 1 && Math.abs(y) <= 1);
+  });
+}
 function holdsFrame(f, selected, border = true) {
   assert.ok(f.visible && f.box.width > GEOMETRY_TOLERANCE_PX && f.box.height > GEOMETRY_TOLERANCE_PX, '704 frame: visible drawing');
   assert.ok(f.box.x >= -GEOMETRY_TOLERANCE_PX && f.box.right <= f.viewport + GEOMETRY_TOLERANCE_PX, '704 frame: within the page (2px tolerance)');
@@ -386,7 +397,13 @@ function holdsFrame(f, selected, border = true) {
     assert.equal(style, 'dashed', '704 frame: existing dotted whisper edge');
     assert.ok(width > 0 && color !== 'transparent' && !color.endsWith(', 0)'), '704 frame: every edge has visible ink');
   }
-  assert.equal(f.shadow, 'none', '704 frame: no solid spread ring around a whisper');
+  if (border) assert.equal(f.shadow, 'none', '704 frame: no shadow on the whisper card');
+  else {
+    assert.ok(noSolidRim(f.shadow), '704 frame: no solid spread ring around the whisper dossier');
+    assert.equal(f.outline, 'dashed', '704 frame: dashed dossier edge');
+    assert.ok(f.ring > 0 && f.outlineColor !== 'transparent' && !f.outlineColor.endsWith(', 0)'),
+      '704 frame: dossier edge has visible ink');
+  }
   if (selected) {
     assert.equal(f.outline, 'dashed', '704 frame: dotted selection/focus rectangle');
     assert.ok(Math.abs(f.ring - 2) <= RING_TOLERANCE_PX, '704 frame: selection stays visible (0.25px tolerance)');
@@ -405,7 +422,8 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
     const run = async (phase, devices = widths, schemes = themes) => {
       const errors = [];
       for (const device of devices) for (const theme of schemes) {
-        const topic = `outline704-${engine}-${state}-${device}-${theme}-${phase}`;
+        // Leave room for operation suffixes on the fresh mutant and restored fixtures.
+        const topic = 'outline704-' + digest([engine, state, device, theme, phase].join('/')).slice(0, 20);
         const ids = await h.seed(topic, [
           ['public', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Public words keep their normal frame.' }],
           ['alone', { sender: 'person', whisper: true, addressees: ['aim-core'], body: 'Private standalone words.' }],
@@ -416,6 +434,11 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           message_id: ids.reply, sender: 'aim-core', kind: 'note', body: 'Other actor private note sentinel704' });
         if (state.includes('folded')) await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold', message_id: ids.reply,
           operation_id: topic + '-fold', args: { folded: true } });
+        if (state.includes('header')) {
+          const folded = await control({ method: 'stack_act', sender: facts.actor, kind: 'stack.level', message_id: ids.root,
+            operation_id: topic + '-fold-header', args: { level: 'folded' } });
+          assert.equal(folded.status, 'committed');
+        }
         const p = await h.open(topic, device, topic, ids.alone, '', '/?topic=' + topic,
           pg => pg.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }));
         try {
@@ -423,6 +446,8 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           const mobile = device !== 'laptop', selected = state.endsWith('selected');
           const root = `#messages .reply-stack[data-stack="${ids.root}"]`;
           const dossier = state.startsWith('dossier');
+          if (state.includes('header')) await until(() => p.evaluate(`document.querySelector(${q(root)})?.dataset.headOpen === 'false'`),
+            '704 the whisper dossier shows its closed header');
           if (dossier && !state.includes('header')) {
             const toggle = root + ' > .stack-toggle';
             await h.centre(p, toggle);
@@ -433,10 +458,15 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           const target = state.includes('header') ? card(id) + ' > .stack-head .stack-who'
             : state.includes('folded') ? card(id) + ' > .message-folded > .folded-author' : h.words(id);
           await h.centre(p, target);
-          if (selected) {
-            // Keyboard selection draws the extra dashed focus stroke on a
-            // compact dossier. A pointer leaves only its privacy edge.
-            if (state.includes('folded') || state.includes('header')) {
+          const headerFocus = () => p.evaluate(`document.activeElement.matches(${q(root + ' > .stack-toggle:focus-visible')})`);
+          if (selected && state.includes('header')) {
+            // Down from the compact head reaches the chevron and clears the message light.
+            await p.evaluate(`document.querySelector(${q(card(id))}).focus({preventScroll:true})`);
+            await p.key('ArrowDown');
+            await until(headerFocus, '704 Down reaches the whisper chevron');
+            assert.deepEqual(await h.lit(p), [], '704 keyboard focus on the chevron leaves no card lit');
+          } else if (selected) {
+            if (state.includes('folded')) {
               await p.key('ArrowDown');
               for (let n = 0; n < 12 && !(await h.lit(p)).includes(id); n++) await p.key('ArrowDown');
             } else if (mobile) await h.tap(p, target); else await p.point(target, 'move');
@@ -447,21 +477,35 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
             await p.point(h.words(ids.public), 'move');
             await h.centre(p, target);
           }
-          await p.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
+          // Moving away may cancel the hover transition. Wait for the remaining finite animations.
+          await p.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity)
+            .map(a => a.finished.catch(error => { if (error.name !== 'AbortError' || a.playState !== 'idle') throw error; })))
+            .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
           const selector = state.includes('header') ? root : card(id);
+          // Focusing the chevron can move the mobile feed after the initial scroll.
+          // Keep both the tab and the folder in the captured viewport.
+          if (state.includes('header')) await until(() => p.evaluate(`(async () => {
+            const folder = document.querySelector(${q(root)}), tab = folder.querySelector('.stack-head-card > .stack-head');
+            folder.scrollIntoView({block:'center', behavior:'instant'});
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const box = tab.getBoundingClientRect(), x = box.left + box.width / 2;
+            // A fixed phone bar can cover the top stroke while leaving the title visible.
+            return box.top >= 2 && folder.getBoundingClientRect().bottom <= innerHeight - 2 &&
+              tab.contains(document.elementFromPoint(x, box.top + 1)) &&
+              tab.contains(document.elementFromPoint(x, box.top + box.height / 2));
+          })()`), '704 the complete folder and its unobstructed tab are in view');
           const f = await p.evaluate(frameExpression(selector));
           const header = state.includes('header') ? await p.evaluate(frameExpression(card(id) + ' > .stack-head')) : null;
           await shot(p, `item-704-${state}-${device}-${theme}-${phase}`);
-          const tabShadow = header ? await p.evaluate(`getComputedStyle(document.querySelector(${q(card(id) + ' .stack-name')}),'::before').boxShadow`) : null;
+          const tabShadow = header ? await p.evaluate(`getComputedStyle(document.querySelector(${q(card(id) + ' > .stack-head')}),'::before').boxShadow`) : null;
           observations.push({ name: `item 704 ${state}`, phase, device, theme, frame: f, header, tabShadow });
           try {
             if (header) {
-              assert.equal(tabShadow, 'none', '704 frame: no nested solid tab rectangle');
+              assert.ok(noSolidRim(tabShadow), '704 frame: no nested solid tab rectangle');
               holdsFrame(f, selected, false); holdsFrame(header, selected, false);
-              assert.equal(f.outline, 'dashed', '704 frame: folded dossier keeps whisper edge');
-              assert.equal(header.outline, 'dashed', '704 frame: nested dossier tab keeps whisper edge');
             } else holdsFrame(f, selected);
-            assert.equal((await h.lit(p)).includes(id), selected, 'the fixture exercises the named selection state');
+            if (header) assert.equal(await headerFocus(), selected, 'the chevron has the named keyboard focus state');
+            assert.equal((await h.lit(p)).includes(id), selected && !header, 'the fixture exercises the named card light state');
             const ordinary = await p.evaluate(frameExpression(card(ids.public)));
             assert.ok(ordinary.border.every(([style]) => style !== 'dashed'), 'public cards do not become whispers');
             assert.ok(!await p.evaluate('document.querySelector("#reader").open'), 'selection opens no composer');
@@ -476,14 +520,16 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
     const header = state.includes('header'), selected = state.endsWith('selected');
     const old = header ? selected ? '/*704-header-selection*/outline:2px dashed var(--focus)' : '/*704-header*/outline:1px dashed var(--whisper-line)' : selected
       ? '/*704-selection*/outline:2px dashed var(--focus)' : '/*704-card*/border-style:dashed';
-    await withMutant(phase => run(phase, ['laptop'], ['light']), old, old.replace('dashed', 'solid'), restart);
+    await withMutant(phase => run(phase, ['laptop'], ['light']), old, old.replace('dashed', 'solid'), restart,
+      header ? /704 frame: dashed dossier edge/ : undefined);
     if (state === 'feed-rest') {
       const rim = '/*704-card*/border-style:dashed;border-color:var(--whisper-line);box-shadow:none';
       await withMutant(phase => run(phase, ['laptop'], ['light']), rim, rim.replace('box-shadow:none', 'box-shadow:0 0 0 2px #000'), restart);
     }
     if (state === 'dossier-header-selected') {
       const tab = '/*704-header-selection*/outline:2px dashed var(--focus);outline-offset:0;box-shadow:none;--stack-tab-shadow:none';
-      await withMutant(phase => run(phase, ['laptop'], ['light']), tab, tab.replace('--stack-tab-shadow:none', '--stack-tab-shadow:0 0 0 2px var(--stack-ring)'), restart);
+      await withMutant(phase => run(phase, ['laptop'], ['light']), tab, tab.replace('--stack-tab-shadow:none', '--stack-tab-shadow:0 0 0 2px var(--stack-ring)'), restart,
+        /704 frame: no nested solid tab rectangle/);
     }
   });
 }

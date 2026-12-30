@@ -639,12 +639,12 @@
   },
   {
    "item": 31,
-   "act": "Another person's card the person has read sits on the read fill",
+   "act": "Another person's read card mixes its own tint into the read fill",
    "break": [
     [
      "web/aim.css",
-     ".message-card[data-read]:not(.own-message):not(.agent-card){--muted:#56616a;background:var(--read-card)}",
-     ".message-card[data-read]:not(.own-message):not(.agent-card){--muted:#56616a}"
+     "  &:is(.agent-card,.person-card) {\n    --message-card-surface:color-mix(",
+     "  &:is(.agent-card) {\n    --message-card-surface:color-mix("
     ]
    ],
    "check": {
@@ -658,8 +658,8 @@
    "break": [
     [
      "web/aim.css",
-     ".message-card.agent-card[data-read]{background:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}",
-     ".message-card.agent-card[data-read]{}"
+     "  &:is(.agent-card,.person-card) {\n    --message-card-surface:color-mix(",
+     "  &:is(.person-card) {\n    --message-card-surface:color-mix("
     ]
    ],
    "check": {
@@ -669,12 +669,12 @@
   },
   {
    "item": 31,
-   "act": "Talk between agents is dimmed",
+   "act": "Quiet agent talk keeps opaque words and a subdued frame",
    "break": [
     [
-     "web/aim.css",
-     ".message-fold[data-talk=agents]>.fold-line,.message-card[data-talk=agents]{opacity:.62;",
-     ".message-fold[data-talk=agents]>.fold-line,.message-card[data-talk=agents]{opacity:1;"
+     "web/stack-look.css",
+     "@property --talk-frame-opacity { syntax:\"<number>\"; inherits:true; initial-value:.62; }",
+     "@property --talk-frame-opacity { syntax:\"<number>\"; inherits:true; initial-value:1; }"
     ]
    ],
    "check": {
@@ -816,7 +816,7 @@
   },
   {
    "item": 61,
-   "act": "The topic's composer shows the time beside \"Saved to Theseus\"",
+   "act": "The topic composer keeps its saved timestamp and reveals it on hover",
    "break": [
     [
      "web/inline-composer.mjs",
@@ -826,12 +826,12 @@
    ],
    "check": {
     "native": "reading",
-    "case": "the save status says when the writing was saved"
+    "case": "the saved dot keeps the save time and reveals it on pointer hover"
    }
   },
   {
    "item": 61,
-   "act": "The Reader shows the time beside \"Saved to Theseus\"",
+   "act": "The Reader keeps its saved timestamp and reveals it on hover",
    "break": [
     [
      "web/reader.mjs",
@@ -841,7 +841,7 @@
    ],
    "check": {
     "native": "reading",
-    "case": "the save status says when the writing was saved"
+    "case": "the saved dot keeps the save time and reveals it on pointer hover"
    }
   },
   {
@@ -2424,8 +2424,8 @@
    "break": [
     [
      "web/stack-order.mjs",
-     "  return actsOf(item).starred === true || kept(item) || item.seq === newestReply(stack) || Boolean(stack.branches?.has(item.id));",
-     "  return actsOf(item).starred === true || item.seq === newestReply(stack) || Boolean(stack.branches?.has(item.id));"
+     "      ? record || newReply(item) || reading(item) || peeked(item)",
+     "      ? record || reading(item) || peeked(item)"
     ]
    ],
    "check": {

@@ -1,7 +1,7 @@
 // Browser-free controls for the owned native interception lifecycle.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { commandRoutes704, undecidedWhisper704 } from './whisper_outline_native.mjs';
+import { commandRoutes704, noSolidRim, undecidedWhisper704 } from './whisper_outline_native.mjs';
 
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 for (const state of ['saving', 'refused', 'exception']) test(`704 ${state}: release and await every continuation and response before unroute`, async () => {
@@ -39,4 +39,17 @@ test('704 undecided contract accepts absent/null and rejects an explicit public 
   for (const whisper of [undefined, null]) undecidedWhisper704({ whisper, addressees: ['fixture-agent'] }, 'fixture-agent');
   assert.throws(() => undecidedWhisper704({ whisper: false, addressees: ['fixture-agent'] }, 'fixture-agent'), /no explicit privacy choice/);
   assert.throws(() => undecidedWhisper704({ addressees: ['fixture-agent', 'other'] }, 'fixture-agent'), /reply-to-whisper default/);
+});
+
+test('704 dossier shadows allow the lift and hairline but reject solid rings and offset copies', () => {
+  const hairline = 'rgba(84, 70, 42, 0.14) 0px 1px 0px 0px';
+  const lift = 'rgba(84, 70, 42, 0.22) 0px 10px 18px -8px';
+  const inset = 'inset rgba(255, 255, 255, 0.05) 0px 1px 0px 0px';
+  assert.ok(noSolidRim('none'));
+  assert.ok(noSolidRim(`${hairline}, ${lift}`));
+  assert.ok(noSolidRim(`${inset}, ${lift}`));
+  assert.ok(noSolidRim('rgb(0, 0, 0) -1px -1px 0px 0px'));
+  for (const solid of ['0px 0px 0px 1px', '2px 0px 0px 0px', '0px -2px 0px 0px', '0px 0px 3px 1px inset']) {
+    assert.equal(noSolidRim(`${lift}, rgb(0, 0, 0) ${solid}, ${hairline}`), false, solid);
+  }
 });
