@@ -7829,7 +7829,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       observations.push({name:'item1101 initially revealed head',engine,device,theme,acts:initialActs,shape:await shape()});
       await capture(`item-1101-${device}-${theme}-revealed`);
       await until(async () => (await shape()).whole, '1101 first message shows whole after earlier messages open');
-      await light(p, device, ids.root);
+      const preview = card(ids.root) + ' > .message-preview';
+      await aimAtCorner(p, preview);
       const expected = on => ({ level:'open',head:'true',folded:on,earlier:false,whole:!on,row:on,sideways:false });
       await becomes(shape, expected(false), '1101 drawn head shows its whole message');
       const before = (await actsOf(topic, ids.root))?.fold_revision ?? 0;
@@ -7871,8 +7872,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const kept = await actsOf(topic, ids.root), origin = await p.evaluate('performance.timeOrigin');
       await p.send('Page.reload');
       await until(() => p.evaluate(`performance.timeOrigin!==${origin}&&document.body?.dataset.ready==='true'&&Boolean(document.querySelector(${JSON.stringify(card(ids.root))}))`).catch(() => false), '1101 reload is a new ready document');
-      await showHead(); await light(p, device, ids.root);
+      await showHead();
       await becomes(shape, expected(false), '1101 fresh document reads the saved unfold without a temporary head row');
+      await aimAtCorner(p, preview);
       assert.equal((await actsOf(topic, ids.root)).fold_revision, kept.fold_revision, 'reload/open/read adds no personal fold');
       assert.equal(await readerOn(p), null, 'no fold action opens the Reader');
       await capture(`item-1101-${device}-${theme}-reloaded`);
