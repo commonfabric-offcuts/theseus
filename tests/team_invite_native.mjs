@@ -215,7 +215,10 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     const checkDraft = async where => {
       assert.ok(await drawn(p, `${agentDraft} [data-outcome="${workspace}"][aria-pressed=true]`), where);
       assert.equal(await text(p, createButton), 'Create', where);
-      assert.ok(await drawn(p, createButton) && await drawn(p, agentName) && await drawn(p, codex), where);
+      assert.ok(await drawn(p, createButton) && await drawn(p, agentName), where);
+      for (const program of ['hosted', 'claude-code', 'codex', 'carbon']) {
+        assert.ok(await drawn(p, `${agentDraft} button[data-program="${program}"]`), `${where}: ${program} is drawn`);
+      }
       assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(agentName)}).value`), name, where);
       assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[data-agent-draft] button[data-program]')]
         .map(e => [e.textContent, e.getAttribute('aria-pressed')])`),
@@ -262,7 +265,11 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     const parts = [`You are ${name}. You run in Codex.`, `Your Theseus ID is ${id}; people address you as @${id}.`,
       `You serve the outcome “${title}”.`, `/sign-in/${id}.profile.json. It is private:`, 'docs/agent-guide.md',
       'First confirm your sign-in by running the command above with `sign-in` at the end.', 'Use native `watch --once`'];
+    const secrets = await control({ method: 'secrets' });
     const checkPrompt = async where => {
+      // A textarea's current value need not appear in the page markup.
+      const shown = await p.evaluate(`document.documentElement.outerHTML + document.querySelector(${JSON.stringify(prompt)}).value`);
+      assert.ok(secrets.every(secret => !shown.includes(secret)), `${where}: no sign-in secret on the page or in the prompt`);
       assert.equal(await p.evaluate(`document.querySelectorAll(${JSON.stringify(roster)}).length`), 1, where);
       assert.ok(await drawn(p, card + ' .agent-card-header button.pill-name'), where);
       assert.ok(await drawn(p, status), where);
@@ -274,8 +281,6 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
         (document.querySelector(${JSON.stringify(prompt)}))`), true, where);
     };
     await checkPrompt('the private sign-in instructions match the agent and outcome');
-    const shown = await p.evaluate(`document.documentElement.outerHTML + document.querySelector(${JSON.stringify(prompt)}).value`);
-    for (const secret of await control({ method: 'secrets' })) assert.equal(shown.includes(secret), false, 'no sign-in secret on the page');
     if (touch) {
       await fits(p, 'the prompt', { scope, check: checkPrompt });
     } else {
@@ -294,6 +299,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
         }, 'Copy is reachable on the roster card');
         await p.point(copy);
         await until(async () => await text(p, note) === 'Copied.', 'the copy is confirmed');
+        await checkPrompt('immediately after Copy');
         assert.deepEqual(await p.evaluate('window.copyChecks'), [true]);
       } finally {
         await p.evaluate('(() => { delete navigator.clipboard.writeText; delete window.copyChecks; })()');
