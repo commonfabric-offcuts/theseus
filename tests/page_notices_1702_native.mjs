@@ -173,8 +173,7 @@ try {
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     // Exercise the installed page and navigation writers, not a separate mock tray.
     await page.evaluate(async () => {
-      const app = document.querySelector('script[type=module][src$="/app.mjs"]');
-      const { showLine } = await import(new URL('lines.mjs', app.src));
+      const { showLine } = await import('/lines.mjs');
       showLine(document.getElementById('app-status'), 'This message was edited. Open it again for the new words.', { tone: 'note' });
       showLine(document.getElementById('topic-navigation-status'), Error('This dossier is no longer available in the feed.'));
     });
@@ -254,8 +253,7 @@ async function checkDirectComposer() {
       await pill.waitFor();
       // Reuse a tray that was created before the page became a DM.
       if (phone && look === 'black') await page.evaluate(async () => {
-        const app = document.querySelector('script[type=module][src$="/app.mjs"]');
-        const { mountToast } = await import(new URL('toast-tray.mjs', app.src));
+        const { mountToast } = await import('/toast-tray.mjs');
         const messages = document.getElementById('messages');
         const earlier = document.createElement('div');
         earlier.hidden = true;

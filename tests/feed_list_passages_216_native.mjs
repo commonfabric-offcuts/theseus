@@ -170,8 +170,7 @@ try {
     try {
       await moveTo(clippedRow, 'edge');
       const drawn = await clipped.evaluate(async node => {
-        const runtime = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-        const { drawnText } = await import(new URL('message-format.mjs', runtime));
+        const { drawnText } = await import('/message-format.mjs');
         return drawnText(node);
       });
       assert.ok(drawn.length < longItem.length && longItem.startsWith(drawn), `Expected a clipped source excerpt, got ${drawn.length}`);

@@ -106,9 +106,8 @@ function inspect(card) {
 
 // Exercise the same view switch without clicking away the native selection.
 async function switchSelection() {
-  const url = document.querySelector('script[type=module][src$="/app.mjs"]').src;
-  const { paintChatReplies, clearChatReply } = await import(new URL('dossier-chat.mjs', url));
-  const { formatWords } = await import(new URL('message-format.mjs', url));
+  const { paintChatReplies, clearChatReply } = await import('/dossier-chat.mjs');
+  const { formatWords } = await import('/message-format.mjs');
   const card = document.createElement('div'), words = document.createElement('span');
   const item = { id: 'switch', author_id: 'me', body: 'First.\n\nSecond.' };
   const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() };

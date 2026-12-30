@@ -199,8 +199,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   const openReader = async (p, device, id, starts) => {
     const locator = '#edit-test-reader-link';
     await p.evaluate(`(async () => {
-      const script = document.querySelector('script[type="module"][src$="/app.mjs"]');
-      const { linkNode, writtenLink } = await import(new URL('links.mjs', script.src));
+      const { linkNode, writtenLink } = await import('/links.mjs');
       const url = new URL(location.href);
       url.searchParams.set('message', ${JSON.stringify(id)});
       const link = linkNode(document, 'Read the message', writtenLink(url.href));

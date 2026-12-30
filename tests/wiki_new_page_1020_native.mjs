@@ -19,8 +19,7 @@ const finishReads = async page => {
   // The driver leaves the document below. Use the app's departure handling so
   // that its background reads cannot start during WebKit's navigation.
   await page.evaluate(async () => {
-    const app = document.querySelector('script[type=module][src$="/app.mjs"]');
-    const { depart } = await import(new URL('./api.mjs', app.src).href);
+    const { depart } = await import('/api.mjs');
     depart();
   });
   const reads = pageReads.get(page);

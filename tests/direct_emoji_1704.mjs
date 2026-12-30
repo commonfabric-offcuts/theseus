@@ -53,9 +53,8 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
   if (!control) {
     const sample = page.locator('[data-test-badges]');
     report.synthetic = await ok.evaluate(async el => {
-      const url = document.querySelector('script[type=module][src$="/app.mjs"]').src;
-      const {paintMessageEmoji} = await import(new URL('emoji-reactions.mjs',url));
-      const {paintReactions} = await import(new URL('reactions.mjs',url));
+      const {paintMessageEmoji} = await import('/emoji-reactions.mjs');
+      const {paintReactions} = await import('/reactions.mjs');
       const copy = el.cloneNode(true);
       copy.removeAttribute('data-id');
       copy.dataset.testBadges = '';

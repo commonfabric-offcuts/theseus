@@ -23,8 +23,7 @@ let browser;
 // Read the served page's own state as well as its DOM. A pending fold may
 // have rolled back to an earlier layout. Reading it must not apply it.
 async function geometry(node, names) {
-  const src = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-  const { stackState, drawn } = await import(new URL('reply-stacks.mjs', src).href);
+  const { stackState, drawn } = await import('/reply-stacks.mjs');
   const list = document.getElementById('messages'), state = stackState(list), root = node.dataset.stack;
   const box = element => {
     if (!element?.getClientRects().length) return null;

@@ -1,3 +1,4 @@
+import { graphFromHtml } from './served_modules.mjs';
 // Run from a checkout of the code being measured. Use the same fixture and Chrome for each comparison.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -141,11 +142,11 @@ async function verifyRetryProbe(browser, origin) {
   const context = await browser.newContext();
   try {
     const index = await (await context.request.get(origin)).text();
-    const build = index.match(/\/b\/[a-f0-9]{20}\//)?.[0];
-    assert.ok(build, 'The fixture advertises its browser build.');
+    const { imports } = graphFromHtml(index);
+    assert.ok(imports['/api.mjs'], 'The fixture advertises its API module.');
     const page = await context.newPage();
     const counts = {};
-    await page.route('**/probe-retries', route => route.fulfill({ contentType: 'text/html', body: '<title>Retry probe</title>' }));
+    await page.route('**/probe-retries', route => route.fulfill({ contentType: 'text/html', body: `<script type="importmap">${JSON.stringify({ imports })}</script><title>Retry probe</title>` }));
     await page.route('**/api/view', route => {
       const sample = route.request().postDataJSON().args.sample;
       counts[sample] = (counts[sample] ?? 0) + 1;
@@ -156,9 +157,9 @@ async function verifyRetryProbe(browser, origin) {
     });
     await page.goto(origin + '/probe-retries');
     const capture = observe(page, origin);
-    const result = await page.evaluate(async prefix => {
-      const { Api, repeatBusyRead } = await import(prefix + 'api.mjs');
-      const { HealthLight } = await import(prefix + 'health-light.mjs');
+    const result = await page.evaluate(async () => {
+      const { Api, repeatBusyRead } = await import('/api.mjs');
+      const { HealthLight } = await import('/health-light.mjs');
       const api = new Api('');
       const retries = [];
       window.topicOpeningProbe = { retries };
@@ -173,7 +174,7 @@ async function verifyRetryProbe(browser, origin) {
       const readLoop = retries.splice(0);
       const other = await api.view('health_light', { sample: 'other-refusal' }).catch(error => error.details.error.code);
       return { independent, apiLoop, readLoop, other, finalRetries: retries };
-    }, build);
+    });
     const requests = await capture.stop();
     assert.deepEqual(counts, { independent: 2, 'api-loop': 2, 'read-loop': 2, 'other-refusal': 1 });
     assert.deepEqual(result, {

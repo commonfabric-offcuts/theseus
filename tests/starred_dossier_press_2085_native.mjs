@@ -56,8 +56,7 @@ try {
   await page.screenshot({ path: out + '/before.png' });
   report.point = await row.evaluate(async (link, { target, topic }) => {
     // Use the mounted outline from this page's build, including its bundled modules.
-    const app = document.querySelector('script[type=module][src$="/app.mjs"]');
-    const { panes } = await import(new URL('./panes.mjs', app.src).href);
+    const { panes } = await import('/panes.mjs');
     const dossiers = panes.outline.dossiers, state = dossiers.states.get(topic);
     if (state.links.get(link.dataset.dossierId) !== link) throw Error('Expected the mounted star');
     const paint = (next = state) => dossiers.paint(next);

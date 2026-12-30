@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Retained 757 cases, current native gestures, strict engine/source and cleanup proof.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -83,9 +84,9 @@ try {
     await page.waitForFunction(() => document.body.dataset.ready === 'true');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.look ?? 'bookends'), look);
     await page.locator(card(first)).waitFor();
-    const app = await page.evaluate(() => [...document.scripts].find(s => s.src.includes('/app.mjs')).src);
+    const asset = await pageAssets(page);
     for (const file of ['dossier-cover.mjs', 'stack-order.mjs', 'reader.mjs', 'stack-feed.mjs', 'cover-refresh.mjs']) {
-      const served = await page.request.get(new URL('./' + file, app).href);
+      const served = await page.request.get(asset(file));
       assert.equal(served.status(), 200, 'served module status: ' + file);
       assert.equal(createHash('sha256').update(await served.body()).digest('hex'), hashes['web/' + file], 'exact served SHA256: ' + file);
     }

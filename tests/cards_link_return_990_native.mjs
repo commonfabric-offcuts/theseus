@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Real Return input against scratch Core/HTTP. No product handler is invoked.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -43,7 +44,7 @@ try{
         assert.equal((await control({method:'agent_page',operation_id:item,item_id:item,topic_id:'t1',title:'Source990 '+serial,body})).status,'committed');
         const url=origin+(surface==='full'?`/?cards=${item}&view=cards`:`/?topic=t1&page=${item}`);
         await page.goto(url);await page.waitForFunction(()=>document.body.dataset.ready==='true');
-        const moduleURL=await page.evaluate(()=>new URL('./deck-page.mjs',[...document.scripts].find(s=>s.src.includes('/app.mjs')).src).href);
+        const moduleURL=(await pageAssets(page))('deck-page.mjs');
         assert.equal(createHash('sha256').update(await (await page.request.get(moduleURL)).body()).digest('hex'),hashes['web/deck-page.mjs']);
         assert.equal(await page.evaluate(()=>document.documentElement.dataset.look??''),look==='bookends'?'':look);
         assert.equal(await page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches),theme==='dark');
