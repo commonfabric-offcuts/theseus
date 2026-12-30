@@ -1299,6 +1299,28 @@ class NodeSuite(Seat):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn('every case that passed on live runs on the carry', out.stdout)
 
+    def test_only_a_changed_cause_can_trigger_bisection_from_the_cause_check(self):
+        suite = self.SUITE + "test('shared failure', () => { throw Error(String(ready)) });\n"
+        carry, live = self.trees('false', suite)
+        (live / 'tests' / 'a.test.mjs').write_text(suite)
+        git(live, 'commit', '-qam', 'fail the same case with a different cause')
+        changed = self.check(carry, live)
+        self.assertEqual(changed.returncode, 4, changed.stdout + changed.stderr)
+        self.assertIn('CHANGED CAUSE on the carry', changed.stdout)
+
+        # Simulate losing access to the TAP after the shell validated both summaries.
+        reader = self.kit / 'cause_compare.py'
+        reader.write_text("import sys\nsys.argv[1] += '.missing'\n" + reader.read_text())
+        missing = self.check(carry, live)
+        self.assertIn('cannot read the TAP', missing.stdout)
+        self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)
+        for unexpected in (3, 5):
+            reader.write_text(f'raise SystemExit({unexpected})\n')
+            self.assertEqual(self.check(carry, live).returncode, 2)
+        reader.write_text('raise SystemExit(0)\n')
+        (self.kit / 'execution_compare.py').write_text('raise SystemExit(4)\n')
+        self.assertEqual(self.check(carry, live).returncode, 2)
+
     def test_comparison_uses_the_temp_root_for_the_instance_from_landing_config(self):
         self.assertNotIn('THESEUS_INSTANCE', self.env)
         carry, live = self.trees('true')

@@ -9,7 +9,7 @@
 # Exit 5: a case that passed on live is skipped, todo, cancelled or gone on the carry, and SPEC (the landing's SPEC.json)
 # names no reason for it in execution_changes (listed; execution_compare.py). Exit 2: a suite did not run to its summary, ran no test, cancelled a case, its
 # summary does not add up, its result lines or plan do not match its counts, it ran a fraction of the suite, its summary and its failing identities disagree, node's return code disagrees with its
-# summary, or the carry's failure count rose without a named new failure.
+# summary, the carry's failure count rose without a named new failure, or a comparison helper could not finish.
 set -u
 . "$(dirname "$0")/kit.sh"
 if [ "${THESEUS_COMPARISON_WRAPPED:-}" != 1 ]; then
@@ -152,10 +152,13 @@ if [ "$CF" -gt "$LF" ] && [ -z "$NEW" ]; then echo "the carry fails $CF cases to
 if [ -n "$NEW" ]; then echo "NEW FAILURES on the carry (not on live):"; echo "$NEW"; exit 3; fi
 # A test failing on both trees for different reasons passes a comparison of names; its normalized cause must match too.
 /usr/bin/python3 -I "$K/cause_compare.py" "$OUT/carry.tap" "$OUT/live.tap"; CRC=$?
-[ "$CRC" = 0 ] || exit 4
+# Only a completed comparison can trigger group bisection. A read error is inconclusive.
+[ "$CRC" = 4 ] && exit 4
+[ "$CRC" = 0 ] || exit 2
 # A case that passed on live must still run on the carry; a skip or a lost body adds no failing name.
 /usr/bin/python3 -I "$K/execution_compare.py" "$OUT/carry.events.jsonl" "$OUT/live.events.jsonl" ${SPEC:+"$SPEC"}; ERC=$?
-[ "$ERC" = 0 ] || exit "$ERC"
+[ "$ERC" = 5 ] && exit 5
+[ "$ERC" = 0 ] || exit 2
 [ "$record_carry" != yes ] || cache record carry "$ct" "$ch"
 [ "$record_live" != yes ] || cache record live "$lt" "$lh"
 echo "no new node failure (live carries $(wc -l < "$OUT/live.fails" | tr -d ' ') known)"
