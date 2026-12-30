@@ -117,7 +117,23 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       // Sample a real space between source words: an opaque article background
       // can hide the pane's correct computed color.
       const behindWords=async()=>{
-        const point=await p.evaluate(`(()=>{const t=document.querySelector('#source-body [data-start]').firstChild,n=t.textContent.indexOf(' '),r=document.createRange();r.setStart(t,n);r.setEnd(t,n+1);const b=r.getBoundingClientRect();return {x:Math.floor(b.x+b.width/2),y:Math.floor(b.y+b.height/2)}})()`);
+        const point = await p.evaluate(`(() => {
+          const body = document.querySelector('#source-body');
+          const words = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+          for (let node; (node = words.nextNode());) {
+            if (!node.parentElement.closest('[data-start]')) continue;
+            const match = /\\S \\S/.exec(node.data);
+            if (!match) continue;
+            const range = document.createRange();
+            range.setStart(node, match.index + 1);
+            range.setEnd(node, match.index + 2);
+            const box = range.getBoundingClientRect();
+            if (box.width && box.height)
+              return { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2) };
+          }
+          return null;
+        })()`);
+        assert.ok(point, 'a visible space between words of the Reader source');
         const pixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
         assert.ok(point.x>=0&&point.x<pixels.width&&point.y>=0&&point.y<pixels.height,'source background sample is inside the screenshot');
         return {point,pixel:pixels.pixel(point.x,point.y)};

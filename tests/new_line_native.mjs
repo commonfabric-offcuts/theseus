@@ -135,9 +135,16 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
         opacity: line ? getComputedStyle(line).opacity : null, inert: line?.inert ?? null, after: match?.id ?? null };
     })(${JSON.stringify(seeds)})`);
   };
-  // Where what the page holds ends, in the window: main's last box with main's padding below it.
-  const END = `(()=>{const m=document.querySelector('main'),last=[...m.children].filter(e=>e.getClientRects().length&&!['absolute','fixed'].includes(getComputedStyle(e).position)).at(-1);
-    return last.getBoundingClientRect().bottom+parseFloat(getComputedStyle(last).marginBottom)+parseFloat(getComputedStyle(m).paddingBottom)})()`;
+  // The page ends after the last in-flow box, main's padding, and the bench's
+  // bottom margin. The margin is part of the layout even with no New line room.
+  const END = `(() => {
+    const main = document.querySelector('main');
+    const last = [...main.children].filter(node => node.getClientRects().length &&
+      !['absolute', 'fixed'].includes(getComputedStyle(node).position)).at(-1);
+    const style = getComputedStyle(main);
+    return last.getBoundingClientRect().bottom + parseFloat(getComputedStyle(last).marginBottom) +
+      parseFloat(style.paddingBottom) + parseFloat(style.marginBottom);
+  })()`;
   // How far the page scrolls past what it holds: its end beyond the window and beyond main's last box with main's
   // padding. While a New line shows, the page keeps room to scroll it to the top (docs/attention.md); once it has
   // faded, or is gone, none beyond what the view reaches, and none once the person scrolls up.
