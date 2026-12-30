@@ -35,7 +35,7 @@ from .passkey_helper import HealthProbe
 from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
-from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS
+from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS, VIEWS
 from .stale_asks import serving_clock
 from . import web_build
 from .delegation import OPERATOR_WRITER
@@ -59,7 +59,8 @@ class RequestError(Exception):
 
 
 class ReadTicket:
-    def __init__(self, number, read_class, arrived, deadline, disconnected, event):
+    def __init__(self, number, read_class, arrived, deadline, disconnected, event, observation):
+        self.observation = observation
         self.number, self.read_class, self.deadline = number, read_class, deadline
         self.arrived = arrived
         self.disconnected, self.event = disconnected, event
@@ -108,7 +109,24 @@ class ReadAdmission:
                            "read_class": ticket.read_class, "state": ticket.state,
                            "at": self.clock(), "lanes": self._snapshot()})
 
+    def observe_foreground(self, destination, kind, request_deadline):
+        # Snapshot the original holder before this caller can join another read.
+        # Retain its timing only, never a ticket, socket or sharing key.
+        with self.lock:
+            lane = self.lanes["foreground"]
+            arrived = self.clock()
+            active = lane["active"]
+            holder = active.observation.work if active and active.observation else None
+            deadline = min(request_deadline, arrived + lane["queue_timeout_ms"] / 1000)
+        work = request_trace.ForegroundWork(kind, self.clock)
+        return request_trace.ForegroundRead(destination, work, holder, arrived, deadline)
+
     def _settle(self, ticket, state):
+        if ticket.observation is not None and state != "released":
+            # A different thread may grant the ticket long before its owner wakes.
+            ticket.observation.ended = self.clock()
+            if state == "granted" and ticket.state == "new" and ticket.observation.holder is None:
+                ticket.observation.immediate = True
         if state in ("full", "expired") or (state == "granted" and ticket.state == "waiting"):
             self.waits.record(self.clock(), ticket.arrived, state != "granted")
         ticket.state = state
@@ -136,7 +154,7 @@ class ReadAdmission:
         if lane["active"] is None and lane["queue"]:
             self._grant(lane, lane["queue"].pop(0))
 
-    def acquire(self, read_class, request_deadline, disconnected=lambda: False, arrived=None):
+    def acquire(self, read_class, request_deadline, disconnected=lambda: False, arrived=None, observation=None):
         """arrived (on this clock) starts the queue window; it defaults to now."""
         with self.lock:
             lane = self.lanes[read_class]
@@ -146,7 +164,7 @@ class ReadAdmission:
             ticket = ReadTicket(self.number, read_class, arrived,
                                 min(request_deadline, arrived
                                     + lane["queue_timeout_ms"] / 1000.0),
-                                disconnected, self.event_factory())
+                                disconnected, self.event_factory(), observation)
             self._advance(lane)
             if disconnected():
                 self._settle(ticket, "withdrawn")
@@ -196,6 +214,7 @@ class SharedRead:
         self.joined = []
         self.result = self.error = None
         self.began = False
+        self.granted_at = None
         self.next = None
 
     def join(self, request, disconnected, arrived):
@@ -244,7 +263,7 @@ class SharedReads:
         self.lock = threading.Lock()
         self.waiting = {}
 
-    def read(self, key, run, disconnected, arrived=None):
+    def read(self, key, run, disconnected, arrived=None, observation=None):
         """run(begun, disconnected) reads, calling begun() once its lane is granted.
 
         arrived orders requests on the admission clock; None joins any read."""
@@ -260,6 +279,9 @@ class SharedReads:
         while shared.runner is not request:
             shared.done.wait()
             if shared.began:
+                # A joiner keeps its own arrival and holder across handoffs.
+                if observation is not None:
+                    observation.ended = shared.granted_at
                 if shared.error is not None:
                     raise shared.error
                 return shared.result
@@ -269,6 +291,8 @@ class SharedReads:
         def begun():
             with self.lock:
                 shared.began = True
+                if observation is not None:
+                    shared.granted_at = observation.ended
                 if self.waiting.get(key) is shared:
                     del self.waiting[key]
         try:
@@ -753,8 +777,39 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _read_store(self, view, kind, read_class, *, capabilities, key=None):
+        admission = self.server.read_admission
+        factory = self.server.store_factory
+        observation = None
+        if admission is not None and read_class == "foreground" and isinstance(factory, ProfileStores):
+            destination = request_trace.foreground_destination(getattr(factory.profile, "db_path", None))
+            if destination is not None:
+                if key is not None and kind not in VIEWS:
+                    kind = "other"
+                observation = admission.observe_foreground(destination, kind, self.deadline)
+        if observation is None:
+            arrived = admission.clock() if admission is not None and key is not None else None
+            disconnected = self._read_disconnected
+        else:
+            # Shared reads retain each caller's original queue window. Bootstrap
+            # has no sharing key and starts its window inside acquire as usual.
+            arrived = observation.arrived if key is not None else None
+
+            def disconnected():
+                return observation.observe_disconnect(self._read_disconnected)
+
+        def run(begun, gone):
+            return self._store_call(view, capabilities=capabilities, begun=begun, disconnected=gone,
+                                    arrived=arrived, read_class=read_class, observation=observation)
+
+        with observation.observe() if observation is not None else nullcontext():
+            if key is None:
+                return run(lambda: None, disconnected)
+            return self.server.shared_reads.read(key, run, disconnected, arrived, observation)
+
     def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False):
+                    disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False,
+                    observation=None):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
@@ -764,7 +819,8 @@ class Handler(BaseHTTPRequestHandler):
         timing = getattr(self, "_action_timing", None)
         try:
             if admission is not None:
-                ticket = admission.acquire(read_class, self.deadline, disconnected or self._read_disconnected, arrived)
+                ticket = admission.acquire(read_class, self.deadline, disconnected or self._read_disconnected,
+                                           arrived, observation)
             else:
                 if slot_wait is None:
                     acquired = slots.acquire(blocking=False)
@@ -901,10 +957,8 @@ class Handler(BaseHTTPRequestHandler):
             if value["name"] == "people":
                 read_class = "background"
             key = (self.request_actor, session, read_class, json.dumps(value, sort_keys=True, separators=(",", ":")))
-            # A request keeps the queue window it started with, even when it
-            # joins a shared read and then asks for itself.
             admission = self.server.read_admission
-            arrived = None if admission is None else admission.clock()
+
             def view(store):
                 if value["name"] == "topic_opening":
                     with topic_open_timing.observe_caches() as passes:
@@ -918,10 +972,8 @@ class Handler(BaseHTTPRequestHandler):
                     store = self._people_admin_store(store)
                 return store.view(self.request_actor, value["name"], value["args"])
 
-            result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                view, capabilities=value["name"] == "capabilities" and not value["args"],
-                begun=begun, disconnected=disconnected, arrived=arrived, read_class=read_class),
-                self._read_disconnected, arrived)
+            result = self._read_store(view, value["name"], read_class,
+                                      capabilities=value["name"] == "capabilities" and not value["args"], key=key)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
                 busy, busy_refresh = self.server.busy_answers.snapshot()
@@ -1122,8 +1174,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/bootstrap":
             self._authorize()
-            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}),
-                                            capabilities=True)
+            capabilities = self._read_store(lambda store: store.view(self.request_actor, "capabilities", {}),
+                                            "bootstrap", self._read_class(), capabilities=True)
             error = capabilities.get("error")
             if isinstance(error, dict) and error.get("code") in (
                     "AUTHORITY_BUSY", "AUTHORITY_CHANGED", "INVALID_BINDING"):

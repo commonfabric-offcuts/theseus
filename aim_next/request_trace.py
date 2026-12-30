@@ -35,6 +35,7 @@ _READ_CAUSES = frozenset({
     'answered_in', 'yours', 'edit_session', 'discussion', 'wheelhouse',
 })
 _read_cause = ContextVar('sqlite_read_cause', default='other')
+_foreground_work = ContextVar('sqlite_foreground_work', default=None)
 
 
 @contextmanager
@@ -68,6 +69,80 @@ def output_path(path, operation, setting):
     if not _OPERATION.fullmatch(operation) or not _window_open(int(start)):
         return None
     return path.with_name(f'{path.name}.request-trace-{start}.jsonl'), int(start)
+
+
+def foreground_destination(path):
+    setting = os.environ.get(SETTING)
+    if setting and path is not None:
+        return output_path(Path(path).absolute(), 'foreground_admission', setting)
+    return None
+
+
+class ForegroundWork:
+    """A slot holder's kind and write acquisition interval, shared with waiters."""
+
+    def __init__(self, kind, clock):
+        self.kind, self.clock = kind, clock
+        self.write_wait = None
+
+    @contextmanager
+    def waiting_for_write(self):
+        started = self.clock()
+        self.write_wait = (started, None)
+        try:
+            yield
+        finally:
+            self.write_wait = (started, self.clock())
+
+
+class ForegroundRead:
+    """One HTTP caller, including callers that only join a shared Store read."""
+
+    def __init__(self, destination, work, holder, arrived, deadline):
+        self.destination, self.work, self.holder = destination, work, holder
+        self.arrived, self.deadline = arrived, deadline
+        self.ended = self.withdrawn = None
+        self.immediate = False
+
+    @contextmanager
+    def observe(self):
+        token = _foreground_work.set(self.work)
+        try:
+            yield
+        finally:
+            _foreground_work.reset(token)
+            self.publish()
+
+    def observe_disconnect(self, disconnected):
+        gone = disconnected()
+        if gone and self.withdrawn is None:
+            self.withdrawn = self.work.clock()
+        return gone
+
+    def publish(self):
+        if self.ended is None:
+            return
+        end = min(self.ended, self.deadline)
+        if self.withdrawn is not None:
+            end = min(end, self.withdrawn)
+        wait = self.holder.write_wait if self.holder is not None else None
+        overlap = 0
+        if wait is not None:
+            start, stop = wait
+            overlap = (end if stop is None else min(end, stop)) - max(self.arrived, start)
+        own = self.work.write_wait
+        _append(self.destination, {
+            'operation': 'foreground_admission',
+            'request_kind': self.work.kind,
+            'holder_kind': self.holder.kind if self.holder is not None else None,
+            'queue_wait_ms': 0 if self.immediate else _milliseconds(end - self.arrived),
+            'holder_write_wait_overlap_ms': _milliseconds(overlap),
+            'write_lock_wait_ms': _milliseconds(own[1] - own[0]) if own is not None else 0,
+        })
+
+
+def _milliseconds(seconds):
+    return round(max(0, seconds) * 1000, 3)
 
 
 def _window_open(start):
@@ -140,8 +215,13 @@ class Connection(sqlite3.Connection):
         span = {'mode': mode, 'begin_at_ns': time.time_ns()}
         clock = time.monotonic_ns()
         self._trace['transactions'].append(span)
+        work = _foreground_work.get() if mode == 'immediate' and self._trace['operation'].startswith('view/') else None
         try:
-            result = super().execute(sql, parameters)
+            if work is None:
+                result = super().execute(sql, parameters)
+            else:
+                with work.waiting_for_write():
+                    result = super().execute(sql, parameters)
         except sqlite3.Error as error:
             span.update(result='begin_' + _failure(error), end_at_ns=time.time_ns())
             raise

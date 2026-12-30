@@ -1,0 +1,267 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+import http.client
+import json
+import os
+import sqlite3
+import threading
+import time
+from unittest.mock import patch
+
+from aim_next import request_trace, server, Store
+from aim_next.profile import Profile
+import reader_fixture
+from test_http_read_admission import eventually
+
+
+class ForegroundTrace(reader_fixture.ReaderCase):
+    def setUp(self):
+        super().setUp()
+        message = self.committed(self.command("message.post", {
+            "body": "private words", "addressees": ["agent-a"], "intent": "tell",
+        }, target={"topic_id": "t1"}))["message_id"]
+        self.source_args = {"source_ref": {"kind": "message", "id": message}}
+        profile = Profile("test-instance", "agent-a", self.path, **self.binding)
+        web = self.path.parent / "web"
+        web.mkdir()
+        self.http = server.create_server(server.ProfileStores(profile), "test-instance", "agent-a", web, token="test")
+        self.addCleanup(self.http.server_close)
+        worker = threading.Thread(target=self.http.serve_forever, args=(0.01,), daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(self.http.shutdown)
+        self.now = 0
+        self.admission = self.http.read_admission
+        self.admission.clock = lambda: self.now
+        start = int(time.time())
+        self.trace = self.path.with_name(f"{self.path.name}.request-trace-{start}.jsonl")
+        setting = patch.dict(os.environ, {request_trace.SETTING: f"{start}:{self.path}"})
+        setting.start()
+        self.addCleanup(setting.stop)
+
+    def request(self, name, args=None, lane="foreground", status=200, error=None):
+        with closing(http.client.HTTPConnection(*self.http.server_address, timeout=8)) as client:
+            headers = {"Authorization": "Bearer test", "Origin": self.http.origin,
+                       "Content-Type": "application/json", "X-AIM-Read-Class": lane}
+            if name == "bootstrap":
+                client.request("GET", "/api/bootstrap", headers=headers)
+            else:
+                client.request("POST", "/api/view", json.dumps({"name": name, "args": args or {}}), headers)
+            response = client.getresponse()
+            body = json.load(response)
+            self.assertEqual(response.status, status, body)
+            self.assertNotIn("holder", str(response.headers))
+            if error is not None:
+                self.assertEqual(body["error"]["code"], error)
+            elif status == 200:
+                self.assertNotIn("error", body)
+            return body
+
+    @staticmethod
+    def row(kind, holder=None, queued=0, overlap=0, own=0):
+        return dict(operation="foreground_admission", request_kind=kind, holder_kind=holder,
+                    queue_wait_ms=queued, holder_write_wait_overlap_ms=overlap, write_lock_wait_ms=own)
+
+    def test_private_opt_in_only_bounded_kinds_and_durations(self):
+        with patch.dict(os.environ, {request_trace.SETTING: ""}):
+            self.request("workspaces")
+        with patch.dict(os.environ, {request_trace.SETTING: f"{int(time.time())}:/different"}):
+            self.request("workspaces")
+        self.assertFalse(self.trace.exists())
+        self.request("workspaces")
+        self.request("actors", lane="background")
+        self.request("bootstrap")
+        self.request("private-unknown", {"message_id": "m-secret", "topic_id": "t-private"}, error="UNKNOWN_VIEW")
+        rows = [json.loads(line) for line in self.trace.read_text().splitlines()]
+        self.assertEqual([r for r in rows if r["operation"] == "foreground_admission"],
+                         [self.row("workspaces"), self.row("bootstrap"), self.row("other")])
+        self.assertEqual(self.trace.stat().st_mode & 0o777, 0o600)
+
+    @contextmanager
+    def contention(self):
+        # Real first-exposure read under an independent SQLite writer. Only
+        # the admission clock is synthetic. Capture concurrent appends before
+        # the trace sink can drop a sample on a nonblocking file lock.
+        started = threading.Event()
+        start = request_trace.Connection.start_trace
+        rows = []
+
+        def trace(db, *args):
+            start(db, *args)
+            db.set_trace_callback(lambda sql: started.set() if sql == "BEGIN IMMEDIATE" else None)
+
+        def record(destination, row):
+            if row["operation"] == "foreground_admission":
+                rows.append(row)
+
+        with patch.object(request_trace.Connection, "start_trace", trace), patch.object(request_trace, "_append", record), \
+                ThreadPoolExecutor(max_workers=6) as pool, closing(sqlite3.connect(self.path)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            holder = pool.submit(self.request, "source", self.source_args)
+            self.assertTrue(started.wait(3), "the read reached BEGIN IMMEDIATE")
+            yield pool, writer, rows
+            writer.rollback()
+            holder.result(timeout=5)
+
+    def queued(self, count):
+        eventually(lambda: self.admission.snapshot()["foreground"]["waiting"] == count)
+
+    def joined(self):
+        def waiting():
+            with self.http.shared_reads.lock:
+                return any(s.joined for s in self.http.shared_reads.waiting.values())
+        eventually(waiting)
+
+    def test_own_write_and_per_caller_overlap_across_two_holders(self):
+        reading, resume = threading.Event(), threading.Event()
+        view = Store.view
+
+        def pause(store, actor, name, args, **kwargs):
+            if name == "workspaces":
+                reading.set()
+                self.assertTrue(resume.wait(4))
+            return view(store, actor, name, args, **kwargs)
+
+        with patch.object(Store, "view", pause), self.contention() as (pool, writer, rows):
+            self.now = 0.125
+            first = pool.submit(self.request, "workspaces")
+            self.queued(1)
+            self.now = 0.375
+            joined = pool.submit(self.request, "workspaces")
+            self.joined()
+            self.now = 0.625
+            second = pool.submit(self.request, "actors")
+            self.queued(2)
+            self.now = 1
+            writer.rollback()
+            try:
+                self.assertTrue(reading.wait(3))
+                self.now = 1.25
+                late = pool.submit(self.request, "actors")
+                self.joined()
+                self.now = 2
+            finally:
+                resume.set()
+            self.assertEqual(first.result(), joined.result())
+            self.assertEqual(second.result(), late.result())
+        self.assertCountEqual(rows, [
+            self.row("source", own=1000),
+            self.row("workspaces", "source", 875, 875),
+            self.row("workspaces", "source", 625, 625),
+            self.row("actors", "source", 1375, 375),
+            self.row("actors", "workspaces", 750, 0),
+        ])
+
+    def test_expiry_stops_overlap_and_passes_read_to_its_later_caller(self):
+        with self.contention() as (pool, writer, rows):
+            self.now = 0.25
+            expired = pool.submit(self.request, "actors", status=503)
+            self.queued(1)
+            self.now = 2
+            later = pool.submit(self.request, "actors")
+            self.joined()
+            self.now = 5.5
+            self.assertEqual(expired.result(timeout=2)["error"]["code"], "SERVER_BUSY")
+            self.queued(1)
+            self.now = 6
+            writer.rollback()
+            later.result(timeout=3)
+        self.assertCountEqual(rows, [
+            self.row("source", own=6000),
+            self.row("actors", "source", 5000, 5000),
+            self.row("actors", "source", 4000, 4000),
+        ])
+
+    def test_withdrawn_runner_stops_counting_while_joiner_keeps_the_request_alive(self):
+        observed = threading.Event()
+        callers = []
+
+        def disconnected(handler):
+            if not callers:
+                callers.append(handler)
+            if handler is callers[0] and self.now >= 0.5:
+                observed.set()
+                return True
+            return False
+
+        with self.contention() as (pool, writer, rows), patch.object(server.Handler, "_read_disconnected", disconnected):
+            self.now = 0.125
+            runner = pool.submit(self.request, "workspaces")
+            self.queued(1)
+            self.now = 0.25
+            joined = pool.submit(self.request, "workspaces")
+            self.joined()
+            self.now = 0.5
+            self.assertTrue(observed.wait(2))
+            with self.admission.lock:
+                self.now = 1
+            writer.rollback()
+            self.assertEqual(runner.result(), joined.result())
+        self.assertCountEqual(rows, [
+            self.row("source", own=1000),
+            self.row("workspaces", "source", 375, 375),
+            self.row("workspaces", "source", 750, 750),
+        ])
+
+    def test_failed_begin_records_its_wait_without_changing_the_busy_answer(self):
+        start = request_trace.Connection.start_trace
+
+        def trace(db, *args):
+            start(db, *args)
+
+            def step(sql):
+                if sql == "BEGIN IMMEDIATE":
+                    self.now = 0.25
+            db.set_trace_callback(step)
+
+        with closing(sqlite3.connect(self.path)) as writer, patch("aim_next.store.WRITE_BUSY_MS", 0), \
+                patch.object(request_trace.Connection, "start_trace", trace):
+            writer.execute("BEGIN IMMEDIATE")
+            self.request("source", self.source_args, error="DATABASE_BUSY")
+        self.request("workspaces")
+        rows = [json.loads(line) for line in self.trace.read_text().splitlines()]
+        self.assertEqual([r for r in rows if r["operation"] == "foreground_admission"],
+                         [self.row("source", own=250), self.row("workspaces")])
+
+    def test_only_the_acquisition_counts_inside_a_longer_read(self):
+        # Let the waiter queue before the holder tries to write. Advance the
+        # clock inside SQLite, then again while the holder still has its slot.
+        reading, resume = threading.Event(), threading.Event()
+        start, view = request_trace.Connection.start_trace, Store.view
+
+        def trace(db, *args):
+            start(db, *args)
+
+            def step(sql):
+                if sql == "BEGIN IMMEDIATE":
+                    self.now = 0.75
+            db.set_trace_callback(step)
+
+        def pause(store, actor, name, args, **kwargs):
+            if name != "source":
+                return view(store, actor, name, args, **kwargs)
+            reading.set()
+            self.assertTrue(resume.wait(4))
+            answer = view(store, actor, name, args, **kwargs)
+            self.now = 1
+            return answer
+
+        rows = []
+        with patch.object(request_trace, "_append", lambda _, row: rows.append(row)), \
+                patch.object(Store, "view", pause), patch.object(request_trace.Connection, "start_trace", trace), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            source = pool.submit(self.request, "source", self.source_args)
+            try:
+                self.assertTrue(reading.wait(3))
+                self.now = 0.125
+                waiter = pool.submit(self.request, "workspaces")
+                self.queued(1)
+                self.now = 0.5
+            finally:
+                resume.set()
+            source.result()
+            waiter.result()
+        self.assertCountEqual([r for r in rows if r["operation"] == "foreground_admission"],
+                              [self.row("source", own=250), self.row("workspaces", "source", 875, 250)])
