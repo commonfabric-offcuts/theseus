@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -246,6 +245,7 @@ def deliver(job, script, authorize):
 
 def _worker(job, script, origin, sender_revision, db_path, instance_id, binding, recipient=DEFAULT_RECIPIENT):
     from aim_next.store import Store, StoreError
+    import sqlite3  # Store selects the guarded SQLite binding before this script uses it.
 
     def authorize(take_fence):
         store = Store(db_path, instance_id, expected_binding=json.loads(binding))

@@ -48,8 +48,13 @@ export function focusedDossier(host, target = host.ownerDocument.activeElement) 
 // Whether some of the element is actually drawn in the viewport and its
 // scrolling ancestors. A retained .lit or DOM focus outside that area is no
 // visible promise. This reads geometry only; it never scrolls or moves focus.
-function returnShown(el, doc) {
-  if (!el?.isConnected || el.closest('[inert], [hidden]') || !el.getClientRects().length) return false;
+function returnShown(el, doc, { inertPreview = false } = {}) {
+  if (!el?.isConnected) return false;
+  // Saving words are deliberately inert to prevent quoting them. They can
+  // still paint, but an inert ancestor (for example an open modal) wins.
+  if (inertPreview ? el.hidden || el.parentElement?.closest('[inert], [hidden]') :
+    el.closest('[inert], [hidden]')) return false;
+  if (!el.getClientRects().length) return false;
   const win = doc.defaultView, box = el.getBoundingClientRect();
   let left = Math.max(0, box.left), right = Math.min(win.innerWidth, box.right);
   let top = Math.max(0, box.top), bottom = Math.min(win.innerHeight, box.bottom);
@@ -64,6 +69,8 @@ function returnShown(el, doc) {
   return right > left && bottom > top;
 }
 
+export { returnShown as visibleInViewport };
+
 // null: leave the key to writing/pop-ups or an actually ringed control;
 // { entry, dossier? }: this message or the dossier's existing Reply owner;
 // {}: this page's pencil sheet.
@@ -75,7 +82,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
   if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button, #messages .wheelhouse a[href], #messages .wheelhouse button, ' +
       '#messages > button[data-wh-focus], #messages .one-dossier-caught-up button') && returnShown(at, doc)) return null;
-  if (at?.matches?.('.inline-code-copy, .fence-copy')) return null;
+  if (at?.matches?.('.inline-code-copy, .fence-copy, .chat-more')) return null;
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
   if (at?.closest?.('.agent-card-waits, .agent-card-coordinate, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.closest?.('.agent-wheelhouse') && at.matches('.agent-wheelhouse-row, button, a[href]')) return null;

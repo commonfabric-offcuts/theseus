@@ -458,6 +458,7 @@ test('1810 repainting a notice removes Record and window Reply while keeping rea
   card.focus();
   const calls = [], menu = Object.assign(Object.create(MessageMenu.prototype), {
     doc, viewer: 'owner', host: doc.body, lit: card, item: () => item, acted() {},
+    buttons: { reply: doc.createElement('button') },
     inlineReply: () => calls.push('reply'), quote: () => calls.push('quote'),
     returnHost: () => ({ querySelectorAll: () => [card] }), passages: { chosen: () => null },
   });

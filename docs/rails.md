@@ -154,7 +154,10 @@ thread. Message text and the cards on the outcome page keep ordinary links.
 
 Choose **Open in new tab** from a topic, outcome, Conversation balloon or
 starred dossier in the left rail, or from the topic header. The new tab
-follows the link and the original tab stays in place. The action is absent
+follows the link and the original tab stays in place. A topic opened in
+a fresh tab expands its outcome alone. The desktop rail scrolls to that
+outcome without moving the feed or taking keyboard focus. Scrolling or
+using the rail during loading takes precedence. The action is absent
 when several rows are selected.
 
 The left rail shows activity on topics, folded folders and outcomes.
@@ -185,7 +188,7 @@ then its own topics. Alias rows keep the topic's marks and destination and
 show where it lives. Done and Archived at the bottom of a folder count and
 list its home topics. The outcome's own Done and Archived lines are for
 unfiled topics. A person's
-folder disclosures are kept on their device. A double-click on a folder name
+folder disclosures are kept in their current tab. A double-click on a folder name
 selects the name in the inline rename box. The two clicks toggle immediately,
 leaving the folder in the state where it began. The first click identifies
 the name, even if folding puts a badge under the second click. Return saves
@@ -212,7 +215,7 @@ When topics fold, a `"＋ N more topics"` button (`"＋ 1 more topic"` when one 
 folded, `aria-expanded="false"`) sits after the visible rows in the rail's key
 tree. Pressing it opens every topic in place in list order and turns the button
 at the list's end into `"− Show fewer"` (`aria-expanded="true"`), keeping focus
-on the button and remembering the open choice per outcome in local storage
+on the button and remembering the open choice per outcome in this tab
 until `"− Show fewer"` is pressed. Outcomes with seven or fewer topics show no
 button. Starred dossier rows fold and unfold with their topic, the Done and
 Archived foot stays unchanged, and changes to which topics need the reader wait
@@ -347,12 +350,23 @@ rail.
   overrides both states with a white boat on red. Clearing it restores the
   current waiting highlight or green. The PNG, home-screen icon, passkey
   pages and tab title keep their existing behavior.
-- **Open and folded.** Each outcome keeps its own open or folded state in
-  localStorage on this device, scoped to the reader and instance. Each change
-  merges with the latest stored choices, so another tab's navigation cannot
-  overwrite a fold. Navigation and reload preserve every manual choice (944).
-  Before an all command, desktop outcomes without a saved choice start folded.
-  A phone retains its open-current arrival behavior.
+- **Open and folded.** A new tab on an outcome or topic opens that outcome
+  alone. Tab and Window in a floating dossier start the same way.
+  On upgrade, the first tab for each reader and instance inherits their old
+  shared folds once, even if it opens on Home. Other tabs that were open
+  before the upgrade inherit those folds on their first reload or history
+  return. When a topic press meets a new release, the departing tab saves
+  its outline. A matching reader and session identify that tab even though
+  the browser reports a new navigation. The saved rows still need their
+  normal freshness checks. Fresh tabs open their destination and keep their choices
+  on reload. A tab's existing choices take priority over the import.
+  Desktop moves and reloads preserve manual choices, even a folded
+  current outcome. A phone opens the current outcome on arrival. Outcome
+  and folder choices are scoped to this tab, reader and instance. The tab
+  also keeps the rail scroll position, topic disclosures, right rail sections,
+  shelf folds and last Settings section. Switching tabs still brings in
+  live updates. Appearance, widths, hotkeys, archive layout and Wheelhouse
+  detail stay on the device.
   The existing keys open
   or fold one outcome or all outcomes (⌘→ ⌘←, → ←, ⇧⌘→ ⇧⌘←;
   docs/interaction.md, "Keys across the panes"). Open-all and Fold-all keep a
@@ -361,8 +375,10 @@ rail.
   New/Waiting filters temporarily open all outcomes they show and leave the
   kept choices intact. Each disclosure is an ordinary Tab-reachable button
   with `aria-expanded` and `aria-controls`; the name row also retains the
-  tree's expanded state. If device storage is unavailable, choices hold for
-  the current page. Cross-device dossier state is separate work (858).
+  tree's expanded state. If tab storage is unavailable, choices hold for
+  the current page. If a fresh tab cannot record that it skipped the
+  upgrade and storage recovers before reload, it may then inherit the
+  old folds. Cross-device dossier state is separate work (858).
 - **Order.** Outcomes keep the order the `workspaces` view gives them, and
   topics their stable default position, newest topics first, until the reader places them with ⌘↑
   and ⌘↓: then their own order, which Core keeps for them on every device
@@ -959,6 +975,14 @@ move to another build is a load.
   builds. A verified tab outline snapshot
   keeps the desktop rail's scroll offset with its rows, so the restored rail
   can draw at the same position before it reads again.
+- The launcher prepares the index in the background from the startup
+  snapshot after listener checks and the readiness announcement. Servers
+  started directly with `serve_forever()` prepare it on the first page
+  request unless the caller opts in with `warm_index=True`. A page
+  request during preparation waits for that same document. Short session
+  checks can proceed. The local and people listeners insert the current session
+  token before applying gzip for clients that accept it. The response varies
+  by `Accept-Encoding`, stays `no-store` and keeps the same script hashes.
 - The startup archive groups the page's static imports into a shared module
   and keeps each original module URL available with the same exports. The
   server checks the source hash and module names against `web/` and limits
@@ -1034,6 +1058,14 @@ move to another build is a load.
   The visible page can fetch that build's immutable startup assets at low
   priority while the notice is open. Reload continues to use the ordinary
   browser navigation if the background fetch is unavailable or incomplete.
+  Reload and a cross-build topic click both snapshot the two startup
+  chunks' prefetch status before leaving. On actual departure the tab
+  stores the target build, status, time and departing Navigation API
+  entry ID in session storage. The next document removes this record on
+  read. It uses it only within a minute of navigation start, for the
+  matching build and previous entry. A restored page clears any leftover
+  record on departure and cannot hand off the same build twice. A copied
+  tab, unavailable storage or missing history gives an unknown result. See [opening observations](health.md#topic-opening-observations).
   Reload goes through the browser's own ask while the guard holds, and the
   box reopens with its latest unsaved text on this device, or with the
   saved writing if there is no local edit. An active tab keeps ownership

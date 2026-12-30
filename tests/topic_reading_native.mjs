@@ -94,6 +94,8 @@ export const readingSeed = control => async (topic, said, before = null) => {
 // grant(names): Chrome's own grant of permissions (clipboard-read, ...) to the page's
 // origin, as a person's earlier "Allow" leaves it; Safari's engine has none. engine: 'chrome' or 'webkit'.
 // windows: the browser's own windows, as it opens them: list() gives each page's id and address, close(id) closes one.
+export const ITEM_800_REPLY_REASON = 'Exercise the actual private-note corner on this reply.';
+
 export async function readingChecks({ check, page, until, view, control, shot, facts, observations, grant = null, windows, engine = 'chrome' }) {
   // A topic of the person's own, with aim-core and aim-ux in it, and messages
   // said in order: each [name, {sender, body, ...}] as the fixture's agent_message takes it.
@@ -340,14 +342,13 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         }
         assert.fail('native Shift-Tab did not reach '+selector);
       };
+      const hasReplyReason = key => key === 'covered' || key === 'quietReply';
       const openNote=async(key,byKey=false,want=noteFor(key))=>{
         const selector=card(ids[key])+' > .note-corner';await whole(ids[key]);assertGeometry(await geometry(ids[key]));
         if(byKey){await nativeFocus(selector);await p.key('Enter');}else await press(p,device,selector);
         await until(()=>p.evaluate(`document.querySelector('#reader').open&&document.querySelector('#writing-label').textContent==='Private note'&&document.querySelector('#writing-body').value===${JSON.stringify(want)}`),'native input opens the exact own note');
-        const shownBody = ['covered','quietReply'].includes(key)
-          ? bodies[key].replace('\n\n> Exercise the actual private-note corner on this reply.\n\n','\nExercise the actual private-note corner on this reply.')
-          : bodies[key]; // Reader textContent renders the already-asserted Markdown quote.
-        assert.equal(await readerOn(p),shownBody);
+        const shownBody = hasReplyReason(key) ? ITEM_800_REPLY_REASON + bodies[key] : bodies[key];
+        assert.equal(await readerOn(p), shownBody);
         assert.equal(await p.evaluate("document.querySelector('#destination-label').hidden"),true);
         await readback(key,want);
       };
@@ -360,7 +361,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           ['quietRoot',{sender:'aim-core',addressees:['aim-ux'],body:bodies.quietRoot}],
           ['quietReply',{sender:'aim-core',reply_to:'quietRoot',addressees:['aim-ux'],body:bodies.quietReply,read:true}],
           ['plain',{sender:'aim-core',addressees:[facts.actor],body:bodies.plain,read:true}]
-        ].map(([key,args])=>[key,{...args,...(args.reply_to ? {reply_without_quote:'Exercise the actual private-note corner on this reply.'} : {divergence_reason:'Independent private-note fold route: '+key})}]), async()=>{
+        ].map(([key,args])=>[key,{...args,...(args.reply_to ? {reply_without_quote:ITEM_800_REPLY_REASON} : {divergence_reason:'Independent private-note fold route: '+key})}]), async()=>{
           // Real public setup, before the first addressed send. join admits its
           // sender only; aim-core joining cannot make aim-ux reachable.
           const operation=topic+'-admit-ux';
@@ -406,7 +407,15 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           sources:[...sourceIds].map(id=>({id,root:byId.get(id).stack_position.root_id,reply_to:byId.get(id).reply_to})),
           mainReplies:main.replies.map(m=>m.id),quietReplies:quiet.replies.map(m=>m.id)});
         for(const key of ['auto','root','covered','quietRoot','quietReply']){
-          const m=feed.items.find(m=>m.id===ids[key]);assert.equal(m.yours.note,true);assert.equal(m.acts.folded,true);assert.equal(m.body,['covered','quietReply'].includes(key)?'Reply without a quote:\n\n> Exercise the actual private-note corner on this reply.\n\n'+bodies[key]:bodies[key]);bodies[key]=m.body;assert.equal(m.author_id,'aim-core');
+          const m = feed.items.find(item => item.id === ids[key]);
+          assert.equal(m.yours.note, true);
+          assert.equal(m.acts.folded, true);
+          assert.equal(m.body, hasReplyReason(key) ? `> ${ITEM_800_REPLY_REASON}\n\n${bodies[key]}` : bodies[key]);
+          if (hasReplyReason(key)) {
+            assert.equal(m.reply_basis.reason, ITEM_800_REPLY_REASON);
+            assert.equal(m.reply_basis.reason_format, 2);
+          }
+          assert.equal(m.author_id, 'aim-core');
           assert.equal(JSON.stringify(m).includes('Own private words'),false,'feed carries no private body');
         }
         phase('real-Core-setup-and-committed-readback');

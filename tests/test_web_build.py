@@ -4,6 +4,7 @@ from __future__ import annotations
 named by a stamp; every module is served under that build, and an address under another build is refused."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import gzip
 import http.client
@@ -367,8 +368,8 @@ class WebBuildTests(unittest.TestCase):
             self.assertEqual(compress.call_count, 2)
 
 
-class ServedBuildTests(unittest.TestCase):
-    def setUp(self):
+class _ServedBuildCase(unittest.TestCase):
+    def start(self, **serve_options):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.web = Path(self.tmp.name)
@@ -378,7 +379,8 @@ class ServedBuildTests(unittest.TestCase):
         self.compressible = b"export const repetitions = '" + b"Workshop " * 80000 + b"';\n"
         (self.web / "large.mjs").write_bytes(self.compressible)
         self.server = create_server(lambda: None, "new-test", "test-owner", self.web, token="test-session")
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       kwargs={"poll_interval": .01, **serve_options}, daemon=True)
         self.thread.start()
         self.addCleanup(self.stop)
 
@@ -396,14 +398,107 @@ class ServedBuildTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_open_page_renews_its_session_without_building_the_cold_html(self):
-        for mode in ("active", "passive"):
-            status, headers, body = self.get("/", {"X-AIM-Session-Check": mode})
-            self.assertEqual(status, 200)
-            self.assertEqual(headers["Cache-Control"], "no-store")
-            self.assertIn(b'<meta name="aim-next-session" content="test-session">', body)
-            self.assertNotIn(b"app.mjs", body)
+
+class IndexWarmupTests(_ServedBuildCase):
+    def test_default_server_leaves_the_index_cold_until_a_page_request(self):
+        with mock.patch("aim_next.server.AIMHTTPServer.start_index_warmup") as warm:
+            self.start()
+            self.assertTrue(self.server.owns_index)
+            # A successful API read proves the server passed its startup hook.
+            self.assertEqual(self.get("/api/build")[0], 200)
+            warm.assert_not_called()
             self.assertFalse(self.server.build._index_cache)
+            self.assertIn(b"app.mjs", self.get("/")[2])
+            self.assertTrue(self.server.build._index_cache)
+
+    def test_server_without_an_index_skips_the_warmup_thread(self):
+        with tempfile.TemporaryDirectory() as root:
+            with create_server(lambda: None, "new-test", "test-owner", Path(root)) as server:
+                with mock.patch("aim_next.server.ThreadingHTTPServer.serve_forever"), \
+                        mock.patch("aim_next.server.threading.Thread") as thread:
+                    server.serve_forever(warm_index=True)
+                    thread.assert_not_called()
+
+    def test_racing_request_shares_the_build_while_probes_remain_responsive(self):
+        building, requested, release = threading.Event(), threading.Event(), threading.Event()
+        preloads, asset = web_build.modulepreloads, web_build.Build.asset
+
+        def hold(*args):
+            building.set()
+            if not release.wait(10):
+                raise TimeoutError("test did not release the index build")
+            return preloads(*args)
+
+        def observe(build, path, query):
+            requested.set()
+            return asset(build, path, query)
+
+        with mock.patch.object(web_build, "modulepreloads", side_effect=hold) as build, \
+                mock.patch.object(web_build.Build, "asset", observe), ThreadPoolExecutor(1) as pool:
+            self.start(warm_index=True)
+            try:
+                self.assertTrue(building.wait(3), "the server starts building before the first request")
+                self.assertEqual(self.get("/api/build")[0], 200)
+                status, _, probe = self.get("/", {"X-AIM-Session-Check": "passive"})
+                self.assertEqual(status, 200)
+                self.assertIn(b'content="test-session"', probe)
+                self.assertFalse(requested.is_set())
+                page = pool.submit(self.get, "/", {"Accept-Encoding": "gzip"})
+                self.assertTrue(requested.wait(3), "the handler reached the shared index during warmup")
+                self.assertFalse(page.done())
+                self.assertFalse(self.server.build._index_cache)
+            finally:
+                release.set()
+            status, headers, packed = page.result(timeout=3)
+            self.assertEqual((status, headers["Content-Encoding"]), (200, "gzip"))
+            self.assertIn(b"app.mjs", gzip.decompress(packed))
+            self.assertEqual(self.get("/")[2], gzip.decompress(packed))
+            self.assertTrue(self.server.build._index_cache)
+            build.assert_called_once()
+
+    def test_first_document_uses_the_finished_background_build(self):
+        started = threading.Event()
+        worker = []
+        preloads = web_build.modulepreloads
+
+        def observe(*args):
+            worker.append(threading.current_thread())
+            started.set()
+            return preloads(*args)
+
+        with mock.patch.object(web_build, "modulepreloads", side_effect=observe) as build:
+            self.start(warm_index=True)
+            self.assertTrue(started.wait(3))
+            worker[0].join(3)
+            self.assertFalse(worker[0].is_alive())
+            self.assertTrue(self.server.build._index_cache)
+            self.assertIn(b"app.mjs", self.get("/index.html")[2])
+            build.assert_called_once()
+
+    def test_failed_warmup_leaves_the_request_path_free_to_retry(self):
+        failed = threading.Event()
+        with mock.patch.object(web_build, "modulepreloads", side_effect=[ValueError("transient"), ""]) as build, \
+                mock.patch("aim_next.server._stderr", side_effect=lambda event: failed.set()):
+            self.start(warm_index=True)
+            self.assertTrue(failed.wait(3))
+            self.assertEqual(self.get("/api/build")[0], 200)
+            self.assertIn(b"app.mjs", self.get("/")[2])
+            self.assertEqual(build.call_count, 2)
+
+
+class ServedBuildTests(_ServedBuildCase):
+    setUp = _ServedBuildCase.start
+
+    def test_open_page_renews_its_session_without_building_the_cold_html(self):
+        with mock.patch.object(web_build.Build, "asset") as asset:
+            for mode in ("active", "passive"):
+                status, headers, body = self.get("/", {"X-AIM-Session-Check": mode, "Accept-Encoding": "gzip"})
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertNotIn("Content-Encoding", headers)
+                self.assertIn(b'<meta name="aim-next-session" content="test-session">', body)
+                self.assertNotIn(b"app.mjs", body)
+            asset.assert_not_called()
         self.assertIn(b"app.mjs", self.get("/")[2])
         self.assertTrue(self.server.build._index_cache)
 
@@ -425,10 +520,27 @@ class ServedBuildTests(unittest.TestCase):
                 self.assertEqual((status, raw), (200, self.compressible))
                 self.assertNotIn("Content-Encoding", headers)
                 self.assertEqual(headers["Vary"], "Accept-Encoding")
-        status, headers, raw = self.get("/", {"Accept-Encoding": "gzip"})
+
+    def test_index_gzip_matches_the_rendered_document_and_its_script_policy(self):
+        status, plain, html = self.get("/")
         self.assertEqual(status, 200)
-        self.assertNotIn("Content-Encoding", headers)
-        self.assertIn(b'content="test-session"', raw)
+        self.assertNotIn("Content-Encoding", plain)
+        self.assertIn(b'content="test-session"', html)
+        self.assertNotIn(b"__AIM_SESSION_TOKEN__", html)
+        self.assertIn("script-src 'self' '%s' '%s';" % self.server.build.script_hashes, plain["Content-Security-Policy"])
+        for path in ("/", "/index.html?topic=example"):
+            for accept, encoded in (("gzip", True), ("br, GZip;q=0.5", True), ("identity", False),
+                                    ("gzip;q=0, *;q=1", False), ("gzip;q=.1, identity;q=.9", False)):
+                with self.subTest(path=path, accept=accept):
+                    status, headers, raw = self.get(path, {"Accept-Encoding": accept})
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers.get("Content-Encoding"), "gzip" if encoded else None)
+                    self.assertEqual(headers["Vary"], "Accept-Encoding")
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+                    self.assertEqual(headers["Connection"], "close")
+                    self.assertEqual(headers["Content-Security-Policy"], plain["Content-Security-Policy"])
+                    self.assertEqual(int(headers["Content-Length"]), len(raw))
+                    self.assertEqual(gzip.decompress(raw) if encoded else raw, html)
 
     def test_the_server_says_its_build_serves_under_it_and_refuses_another(self):
         stamp = self.server.build.stamp

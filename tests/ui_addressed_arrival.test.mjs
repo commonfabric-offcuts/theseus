@@ -11,8 +11,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
-import { arrangeStacks, drawn, entries, setLevel, stackState } from '../web/reply-stacks.mjs';
+import { arrangeStacks, drawn, entries, setLevel, stackState, setMessagePins } from '../web/reply-stacks.mjs';
 import { captureRecordFolds, recordFoldAnchor } from '../web/fold-motion.mjs';
+import { messagePinned } from '../web/stack-order.mjs';
+import { readNamedMessagePages } from '../web/named-message-reads.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 const query = Element.prototype.querySelectorAll;
 Element.prototype.querySelectorAll = function(selector) {
@@ -74,6 +76,13 @@ function dossier(count, level, over = {}, options = {}) {
     return ids;
   };
   const arrive = (author = 'agent-b', extra = {}) => arriveMany([{ author, extra }])[0];
+  const receiveOwnReply = () => {
+    // A local send receipt redraws the stack without an incoming arrival.
+    const sent = message(++next, { author_id: reader, author_kind: 'human' });
+    add(sent);
+    draw();
+    return sent.id;
+  };
   const stack = (id = 'm1') => state.stacks.find(each => each.id === id);
   const setTo = to => { setLevel(state, stack(), to); draw(); };
   // Each message as W (whole), f (its one-line row) or - (not shown).
@@ -108,11 +117,91 @@ function dossier(count, level, over = {}, options = {}) {
   // it, null to leave it open (web/stack-feed.mjs).
   const afterSend = (id = 'm3') => StackFeed.prototype.dossierToFoldAfterSend.call(
     { list, state, stackFor: () => stack(), openedThisVisit: null }, cards.get(id).children[0]);
-  return { state, messages, cards, list, draw, arrive, arriveMany, setTo, stack, look, shown, rows, recordRow, earlierOffered, hidden, archive, lines, afterSend };
+  return { state, messages, cards, list, draw, arrive, arriveMany, receiveOwnReply, setTo, stack, look, shown, rows, recordRow, earlierOffered, hidden, archive, lines, afterSend };
 }
 const tells = { 3: toReader, 4: toReader, 5: toReader, 6: toReader, 7: toReader, 8: toReader };
 const plainClosed = 'm1:W m2:- m3:- m4:- m5:- m6:- m7:- m8:- m9:- m10:- m11:- m12:W m13:W';
 const openWithTells = 'm1:W m2:- m3:W m4:W m5:W m6:W m7:W m8:W m9:- m10:- m11:- m12:W';
+
+test('the first own receipt cancels the pending Cards fold and a closed dossier stays closed', () => {
+  const open = dossier(12, 'open');
+  assert.equal(open.afterSend(), 'm1', 'a fold is possible before the first receipt');
+  for (let pass = 0; pass < 2; pass++) {
+    const id = open.receiveOwnReply();
+    assert.equal(open.afterSend(id), null, 'foldAfterSend rechecks the sent entry');
+    assert.equal(open.shown(id), true);
+    assert.notEqual(open.cards.get(id).dataset.folded, 'true');
+    assert.equal(open.state.arrivalFolds.has('m1'), false);
+  }
+  const closed = dossier(12, 'folded', { 3: { author_id: reader, author_kind: 'human' } });
+  for (let pass = 0; pass < 2; pass++) {
+    const id = closed.receiveOwnReply();
+    assert.equal(closed.afterSend(id), null);
+    assert.equal(closed.state.levels.get('m1'), 'folded');
+    assert.equal(closed.shown('m3'), false);
+    assert.equal(closed.shown(id), true);
+  }
+});
+
+test('Fold through releases earlier own replies but leaves a later one whole in Cards and Chat', () => {
+  const own = { author_id: reader, author_kind: 'human' };
+  for (const view of ['cards', 'chat']) {
+    const page = dossier(20, 'open', { 2: own, 4: own, 6: own });
+    page.state.savedLevels.set('m1', { view, level: 'open' });
+    page.draw();
+    const feed = {
+      list: page.list, state: page.state, messages: () => page.messages, undos: [],
+      actsOf: id => page.messages.get(id).acts, remember() {}, settled() {}, say() {},
+      act(kind, item, args, shown, { committed }) {
+        assert.equal(kind, 'message.fold_through');
+        const folds = shown.map(([id, acts]) => {
+          Object.assign(page.messages.get(id).acts, acts);
+          return { message_id: id };
+        });
+        committed({ folds });
+      },
+      cardAct: () => page.draw(),
+    };
+    for (const id of ['m2', 'm4', 'm6']) assert.ok(drawn(page.list, id));
+    StackFeed.prototype.foldThrough.call(feed, page.stack(), page.messages.get('m4'));
+    for (const id of ['m2', 'm4']) {
+      assert.equal(page.messages.get(id).acts.folded, true);
+      assert.ok(!drawn(page.list, id) || page.cards.get(id).dataset.folded === 'true');
+    }
+    assert.ok(drawn(page.list, 'm6'));
+    assert.notEqual(page.cards.get('m6').dataset.folded, 'true');
+  }
+});
+
+test('16 own replies stay whole across arrivals and Cards/Chat switches without taking over the recent tail', () => {
+  const ids = Array.from({ length: 16 }, (_, i) => 2 + i * 2);
+  const own = Object.fromEntries(ids.map(n => [n, { author_id: reader, author_kind: 'human' }]));
+  const page = dossier(40, 'open', own);
+  const latest = Array.from({ length: 7 }, (_, i) => 'm' + (34 + i));
+  const visible = () => [...page.messages.keys()].slice(1).filter(id => drawn(page.list, id));
+  const check = () => {
+    for (const n of ids) {
+      const id = 'm' + n;
+      assert.ok(drawn(page.list, id), id);
+      assert.notEqual(page.cards.get(id).dataset.folded, 'true', id);
+    }
+    assert.equal(page.afterSend('m2'), null);
+  };
+  check();
+  for (let pass = 0; pass < 2; pass++) {
+    page.state.savedLevels.set('m1', { view: 'chat', level: 'open' });
+    page.draw();
+    check();
+    assert.deepEqual(visible(), [...ids.map(n => 'm' + n), ...latest]);
+    const incoming = page.arrive();
+    latest.push(incoming);
+    check();
+    page.state.savedLevels.set('m1', { view: 'cards', level: 'open' });
+    page.draw();
+    check();
+    latest.shift();
+  }
+});
 
 test('switching between Chat and Cards preserves the Chat tail and the addressed replies in the arrival Record', () => {
   const page = dossier(12, 'open', tells);
@@ -182,10 +271,19 @@ test('open: the reader\'s own fold files a message that names them, at an arriva
   assert.equal(page.shown('m5'), true);
 });
 test('open: a message that names the reader and was withdrawn, or the reader\'s own, is filed as before', () => {
-  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human' } });
+  // The reader has folded their own reply. Arrival must still file it.
+  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human', acts: { folded: true } } });
   page.arrive();
   assert.equal(page.shown('m4'), false);
   assert.equal(page.shown('m6'), false);
+  assert.equal(page.shown('m5'), true);
+});
+test('open: a withdrawn message is filed while the reader’s own reply stays whole', () => {
+  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human' } });
+  page.arrive();
+  assert.equal(page.shown('m4'), false);
+  assert.equal(page.shown('m6'), true);
+  assert.equal(page.cards.get('m6').dataset.folded === 'true', false);
   assert.equal(page.shown('m5'), true);
 });
 test('open, by its runs: the rule is asked at each draw, and the dossier\'s stored kept set is the release\'s', () => {
@@ -357,7 +455,10 @@ test('a reply sent from a dossier in which no message stays is handled as in the
   assert.equal(page.state.arrivalFolds.has('m1'), true);
   assert.equal(page.afterSend(), null);
   const other = dossier(12, 'open', { 5: { addressees: ['agent-z'] }, 6: { ...toReader, acts: { folded: true } }, 7: { ...toReader, author_id: reader, author_kind: 'human' } });
-  assert.equal(other.afterSend(), 'm1', 'to others, folded by the reader, the reader\'s own: none stays');
+  assert.equal(other.afterSend(), null, 'the reader’s own reply keeps the dossier open');
+  other.messages.get('m7').acts.folded = true;
+  other.draw();
+  assert.equal(other.afterSend(), 'm1', 'all protected replies are now personally folded');
 });
 test('a reply sent from an open dossier that holds a message that names the reader never folds it', () => {
   const page = small(smallTells);
@@ -876,7 +977,7 @@ test('open: with every agent message a tell to the reader, the Record holds only
 // between). No browser was run for these cases.
 const appText = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const cut = name => {
-  const found = new RegExp(`^function ${name}\\([\\s\\S]*?^}\\n`, 'm').exec(appText);
+  const found = new RegExp(`^(?:async )?function ${name}\\([\\s\\S]*?^}\\n`, 'm').exec(appText);
   assert.ok(found, 'web/app.mjs has a function ' + name);
   return found[0];
 };
@@ -933,7 +1034,7 @@ function onPage(scrollY, act) {
       captureOpeningFrame: () => null, feedDistance: () => 1000, feedOf: () => ({ arrange: () => page.draw() }),
     };
     const fns = new Function('env', `with (env) { let recordFoldEnd = null;\n${source}\nreturn { beforeRecordArrival, deferRecordFolds, applyDeferredRecordFolds }; }`)(env);
-    const ids = new Set(batch.map((_, index) => 'm' + (page.messages.size + 1 + index)));
+    const ids = new Set(batch.map((_, index) => 'm' + (page.cards.size + 1 + index)));
     const saved = fns.beforeRecordArrival(ids, null, false);
     page.arriveMany(batch);
     fns.deferRecordFolds(saved);
@@ -1057,4 +1158,530 @@ test('the page\'s arrival path, at the top of the page: opened, arrivals, the re
     assert.equal(plain.lines(), 'm1 [··· earlier replies] m7');
     assert.equal(named.lines(), 'm1 [··· earlier replies] m2 [··· 4 replies] m7', 'reopened: by its runs, with the message that still names the reader whole');
   });
+});
+
+// Pin to top is a separate, confirmed topic summary. It never sets a star.
+const messagePins = (page, ...ids) => setMessagePins(page.state, ids.map(id => ({ pin: { id, kind: 'message', root_id: 'm1' } })));
+const assertPinned = (page, id) => {
+  assert.equal(page.shown(id), true, page.lines());
+  assert.equal(drawn(page.list, id), true);
+  assert.notEqual(page.cards.get(id).dataset.folded, 'true');
+  assert.notEqual(page.cards.get(id).dataset.starred, 'true');
+  assert.ok(!page.state.earlierRows.has(id));
+};
+
+for (const level of ['open', 'folded', 'head']) test('2045 message pin takes the star position twice in a twenty-message dossier at ' + level, () => {
+  const page = dossier(20, level, { 4: { acts: { folded: true } }, 7: { acts: { starred: true } } });
+  const stars = dossier(20, level, { 4: { acts: { folded: true, starred: true } }, 7: { acts: { starred: true } } });
+  const ordinary = page.lines();
+  for (let cycle = 0; cycle < 2; cycle++) {
+    messagePins(page, 'm4');
+    assertPinned(page, 'm4');
+    assert.equal(page.lines(), stars.lines());
+    assert.deepEqual(page.state.starredMembers.get('m1').ids, ['m7']);
+    assert.deepEqual(page.messages.get('m4').acts, { folded: true });
+    messagePins(page);
+    assert.equal(page.lines(), ordinary);
+    assert.equal(page.shown('m4'), false);
+    assert.equal(drawn(page.list, 'm4'), false);
+  }
+});
+
+test('2045 the same pin follows the open and closed dossier, without creating a star or keeping the unpinned reply', () => {
+  const page = dossier(20, 'open');
+  messagePins(page, 'm4');
+  for (const level of ['folded', 'open', 'folded', 'open']) {
+    page.setTo(level);
+    assertPinned(page, 'm4');
+    assert.equal(page.state.starred.size, 0);
+    assert.equal(page.state.kept.has('m4'), false);
+  }
+  messagePins(page);
+  assert.equal(page.shown('m4'), false);
+});
+
+test('2045 message pins leave the newest seven and the earlier count intact, including the head and the boundary', () => {
+  const page = dossier(20, 'open', {}, { headerUnread: null });
+  const original = page.lines(), held = page.state.held.get('m1');
+  assert.equal(held, 'm14');
+  for (const seq of [1, 4, 13, 14, 20]) {
+    const stars = dossier(20, 'open', { [seq]: { acts: { starred: true } } }, { headerUnread: null });
+    messagePins(page, 'm' + seq);
+    assertPinned(page, 'm' + seq);
+    assert.equal(page.lines(), stars.lines());
+    assert.equal(page.state.held.get('m1'), held);
+    for (let n = 14; n <= 20; n++) assert.ok(page.shown('m' + n));
+    messagePins(page);
+    assert.equal(page.lines(), original);
+  }
+  messagePins(page, 'm4');
+  page.rows('.stack-earlier')[0].onclick();
+  assertPinned(page, 'm4');
+  messagePins(page);
+  assert.equal(page.state.earlierRows.has('m4'), true);
+});
+
+for (const level of ['open', 'folded']) test('2045 unpin restores the arrival Record and rechecks the same archive at ' + level, () => {
+  const page = dossier(20, level), baseline = dossier(20, level);
+  const stars = dossier(20, level, { 4: { acts: { starred: true } } });
+  messagePins(page, 'm4');
+  for (const each of [page, baseline, stars]) each.arrive();
+  for (let cycle = 0; cycle < 2; cycle++) {
+    assertPinned(page, 'm4');
+    assert.equal(page.lines(), stars.lines());
+    assert.equal(page.recordRow(), stars.recordRow());
+    for (const each of [page, stars]) each.rows('.stack-record-toggle')[0].onclick();
+    assertPinned(page, 'm4');
+    assert.equal(inOrder(page), inOrder(stars));
+    for (const each of [page, stars]) each.rows('.stack-record-toggle')[0].onclick();
+    messagePins(page);
+    assert.equal(page.hidden(), baseline.hidden());
+    assert.equal(page.lines(), baseline.lines());
+    messagePins(page, 'm4');
+  }
+});
+
+test('2045 applying a deferred Record observes a pin added during the hold and restores the count on unpin', () => {
+  onPage(0, arrive => {
+    const page = dossier(20, 'open'), apply = arrive(page);
+    assert.equal(page.state.deferredArrivalFolds.get('m1').ids.has('m4'), true);
+    messagePins(page, 'm4');
+    apply();
+    assertPinned(page, 'm4');
+    assert.equal(page.recordRow(), '17 earlier messages');
+    messagePins(page);
+    assert.equal(page.recordRow(), '18 earlier messages');
+    assert.equal(page.shown('m4'), false);
+  });
+});
+
+for (const [count, addressed] of [[4, 3], [3, 2]]) {
+  test('2045 a pin before arrival preserves the Record decision with a reader message at m' + addressed, () => {
+    for (const unpinAt of ['open', 'folded']) {
+      const make = () => dossier(count, 'open', { [addressed]: toReader }, more);
+      const page = make(), control = make();
+      messagePins(page, 'm2');
+      for (const each of [page, control]) each.arrive();
+      assertPinned(page, 'm2');
+      for (const each of [page, control]) each.setTo(unpinAt);
+      assertPinned(page, 'm2');
+      messagePins(page);
+      for (const level of [unpinAt, 'folded', 'open']) {
+        for (const each of [page, control]) each.setTo(level);
+        assert.equal(page.recordRow(), control.recordRow(), level);
+        assert.equal(page.lines(), control.lines(), level);
+        assert.equal(page.hidden(), control.hidden(), level);
+      }
+    }
+  });
+}
+
+for (const when of ['before load', 'before unpin', 'after unpin']) test('2045 late pin restores the same Record when applied ' + when, () => {
+  onPage(0, arrive => {
+    const page = dossier(20, 'open'), control = dossier(20, 'open');
+    const reply = page.messages.get('m4'), card = page.cards.get('m4');
+    page.messages.delete(reply.id);
+    card.remove();
+    page.draw();
+    const apply = arrive(page);
+    arrive(control)();
+    assert.equal(page.state.deferredArrivalFolds.get('m1').archive.has(reply.id), false);
+    messagePins(page, reply.id);
+    if (when === 'before load') apply();
+    page.messages.set(reply.id, reply);
+    page.list.append(card);
+    page.draw();
+    if (when === 'before unpin') apply();
+    assertPinned(page, reply.id);
+    if (when !== 'after unpin') assert.equal(page.recordRow(), '17 earlier messages');
+    messagePins(page);
+    if (when === 'after unpin') apply();
+    assert.equal(page.recordRow(), '18 earlier messages');
+    assert.equal(page.hidden(), control.hidden());
+    assert.equal(page.shown(reply.id), false);
+  });
+});
+
+test('2045 adding an older pin keeps the newest read by each recent author and a previously held reply', () => {
+  let writing = true;
+  const page = dossier(20, 'open', { 4: { author_id: 'agent-c' } }, {
+    on: { unfold() {}, writingSource: id => writing && id === 'm5' },
+  });
+  const reply = page.messages.get('m4'), card = page.cards.get('m4');
+  page.messages.delete('m4');
+  card.remove();
+  page.arrive();
+  writing = false;
+  const before = page.hidden();
+  messagePins(page, 'm4', 'm5');
+  page.messages.set(reply.id, reply);
+  page.list.append(card);
+  page.draw();
+  assertPinned(page, 'm4');
+  messagePins(page);
+  assert.equal(page.hidden(), before);
+  for (const id of ['m4', 'm5', 'm20', 'm21']) assert.equal(page.shown(id), true, id);
+});
+
+test('2045 pinning the only filed reply leaves one working way to load earlier replies', () => {
+  let loads = 0, available = true;
+  const page = dossier(3, 'open', {}, { on: {
+    unfold() {}, earlierReplies: () => available ? { load() { loads++; } } : null,
+  } });
+  page.arrive();
+  for (const open of [false, true]) {
+    assert.equal(page.recordRow(), '1 earlier message');
+    if (open) page.rows('.stack-record-toggle')[0].onclick();
+    messagePins(page, 'm2');
+    assertPinned(page, 'm2');
+    assert.equal(page.recordRow(), null);
+    page.draw();
+    const controls = page.rows('.stack-earlier');
+    assert.equal(controls.length, 1);
+    controls[0].onclick({});
+    assert.equal(loads, open ? 2 : 1);
+    messagePins(page);
+    assert.equal(page.recordRow(), '1 earlier message');
+    assert.equal(page.shown('m2'), false);
+  }
+  messagePins(page, 'm2');
+  available = false;
+  page.draw();
+  assert.equal(page.rows('.stack-earlier').length, 0);
+});
+
+test('2045 only available message pins lift a settled reply and duplicate summaries never repaint it', () => {
+  const page = byExchange('open'), draw = page.state.again;
+  let paints = 0;
+  page.state.again = function counted() { paints++; draw(); page.state.again = counted; };
+  const other = ['picture', 'file', 'cover', 'dossier', 'wiki_page', 'page', 'link'].map(kind => ({ pin: { kind, id: 'm2', root_id: 'm1' } }));
+  const msg = { kind: 'message', id: 'm2', root_id: 'm1' };
+  setMessagePins(page.state, [...other, { pin: { ...msg, moved: true } }, { pin: { ...msg, gone: true } }]);
+  assert.equal(paints, 0);
+  assert.equal(page.shown('m2'), false);
+  setMessagePins(page.state, [...other, { pin: msg }]);
+  assertPinned(page, 'm2');
+  assert.equal(page.shown('m3'), false);
+  setMessagePins(page.state, [{ pin: { ...msg, title: 'Renamed' } }]);
+  assert.equal(paints, 1);
+  messagePins(page);
+  assert.equal(paints, 2);
+  assert.equal(page.shown('m2'), false);
+});
+
+// Run the actual page lookup and its post-hold validation. Only transport,
+// the page owner and the final cache write are adapters.
+function sparseCards({ response = {}, held = () => {}, stars = [], loaded = [] } = {}) {
+  const section = { dataset: { fold: 'folded', dossier: 'm1' }, isConnected: true };
+  const state = { starredMembers: new Map([['m1', { ids: stars }]]),
+    messagePins: new Map([['m4', 'm1'], ['m8', 'offscreen']]) };
+  const reads = [], writes = [], messages = new Map(['m1', ...loaded].map(id => [id, {}]));
+  const views = { dossierPaging: { topicId: 'orchard' }, messages, messagesPage(page) {
+    for (const card of page.items) {
+      messages.set(card.id, card);
+      writes.push(card.id);
+    }
+    return true;
+  } };
+  const env = { $, views, stackState: () => state, dossierSection: root => root === 'm1' ? section : null,
+    messagePinned, readNamedMessagePages, listAccessEpoch: 1, readingStopped: false, openDossierPage: () => true,
+    stackFeed: null, bootstrap: {}, checkedView: data => data, windowTargets: new Set(), paintViews() {},
+    pressHold: { over: () => held(state) }, api: { view(name, { topic_id, message_ids }) {
+      reads.push([name, topic_id, ...message_ids]);
+      return { next_cursor: null, items: message_ids.map(id => ({ id, topic_id, stack_position: { root_id: 'm1' },
+        acts: { starred: stars.includes(id) }, ...(id === 'm4' ? response : {}) })) };
+    } } };
+  function $() { return section; }
+  const source = cut('loadDossierStarsAndPins') + cut('loadDossierMembers');
+  const load = new Function('env', `with (env) {
+    const starReads = new WeakMap(), pinReads = new WeakMap();
+    ${source}
+    return loadDossierStarsAndPins;
+  }`)(env);
+  return { reads, writes, state, section, async draw() {
+    load();
+    await new Promise(done => setImmediate(done));
+  } };
+}
+
+test('2045 missing unstarred pins load once in displayed dossiers and leave star reads intact', async () => {
+  const f = sparseCards({ stars: ['m7'] });
+  await f.draw();
+  await f.draw();
+  assert.deepEqual(f.reads, [['topic_messages', 'orchard', 'm7'], ['topic_messages', 'orchard', 'm4']]);
+  assert.deepEqual(f.writes.sort(), ['m4', 'm7']);
+  assert.deepEqual(f.state.starredMembers.get('m1').ids, ['m7']);
+  const both = sparseCards({ stars: ['m4', 'm7'] });
+  await both.draw();
+  assert.deepEqual(both.reads, [['topic_messages', 'orchard', 'm4', 'm7']]);
+  const loaded = sparseCards({ loaded: ['m4'] });
+  await loaded.draw();
+  assert.deepEqual(loaded.reads, []);
+});
+
+test('2045 a stale or unavailable pin cannot enter the page or block a valid star', async () => {
+  for (const response of [{ stack_position: { root_id: 'other' } }, { topic_id: 'moved' },
+    { withheld: true }, { removal: {} }, { withdrawal: {} }, { acts: { trashed: true } }]) {
+    const f = sparseCards({ response, stars: ['m7'] });
+    await f.draw();
+    assert.deepEqual(f.writes, ['m7'], JSON.stringify(response));
+  }
+});
+
+test('2045 unpin or move while a sparse read waits for a press discards the returned reply', async () => {
+  for (const held of [state => state.messagePins.clear(), state => state.messagePins.set('m4', 'other')]) {
+    const f = sparseCards({ held });
+    await f.draw();
+    assert.deepEqual(f.reads, [['topic_messages', 'orchard', 'm4']]);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test('2045 pin visibility survives switching between Chat and Cards without expanding the Chat tail', () => {
+  const page = dossier(20, 'open');
+  messagePins(page, 'm4');
+  for (const view of ['chat', 'cards', 'chat', 'cards']) {
+    page.state.savedLevels.set('m1', { view, level: 'open' });
+    page.draw();
+    assertPinned(page, 'm4');
+    if (view === 'chat') {
+      const visible = [...page.messages.keys()].slice(1).filter(page.shown);
+      assert.deepEqual(visible, ['m4', 'm14', 'm15', 'm16', 'm17', 'm18', 'm19', 'm20']);
+    }
+  }
+  messagePins(page);
+  assert.equal(page.shown('m4'), false);
+});
+
+test('2045 a pinned reply stays whole in the center and a stale pin never follows a moved card', () => {
+  const page = dossier(20, null, { 4: { stack_position: { root_id: 'm1' } } }, center);
+  const ordinary = page.lines();
+  messagePins(page, 'm4');
+  assertPinned(page, 'm4');
+  setMessagePins(page.state, [{ pin: { kind: 'message', id: 'm4', root_id: 'other' } }]);
+  assert.equal(page.lines(), ordinary);
+  assert.equal(page.shown('m4'), false);
+});
+
+test('2045 unpinning preserves independent reasons to show the message', () => {
+  for (const over of [{ acts: { starred: true } }, toReader, { yours: { note: true } }]) {
+    const page = dossier(20, 'open', { 4: over });
+    const original = page.lines();
+    messagePins(page, 'm4');
+    messagePins(page);
+    assert.equal(page.lines(), original);
+    assert.equal(page.shown('m4'), true);
+    assert.equal(drawn(page.list, 'm4'), true);
+  }
+});
+
+function agentChat2119(view, level = null, covered = true) {
+  const acts = covered ? { cover: { stands: 'Ready for review.', waiting: [] }, cover_revision: 1 } : {};
+  const page = dossier(2, null, {
+    1: { author_id: 'agent-b', author_kind: 'agent', addressees: ['agent-a'], acts },
+    2: { addressees: ['agent-b'] },
+  }, { quiet: item => item.author_kind === 'agent' });
+  page.state.showCoordination = true;
+  page.state.savedLevels.set('m1', { view, level });
+  page.draw();
+  const section = page.state.sections.get('m1');
+  assert.equal(section.dataset.coordination, 'agents');
+  return { page, section, toggle: section.querySelector('.stack-toggle') };
+}
+
+for (const view of ['chat', 'cards']) for (const level of [null, 'folded']) {
+  test(`2119 covered agent ${view} keeps its cover at ${level ?? 'default'}`, () => {
+    const { page, section, toggle } = agentChat2119(view, level);
+    assert.equal(toggle.dataset.state, level ?? 'head');
+    assert.equal(section.dataset.compact, 'false');
+    assert.equal(page.rows('.dossier-cover').length, 1);
+    assert.equal(Boolean(page.recordRow()), view === 'cards');
+  });
+
+  test(`2119 covered agent ${view} opens directly from ${level ?? 'default'} twice`, () => {
+    const { page, toggle } = agentChat2119(view, level);
+    for (let pass = 0; pass < 2; pass++) {
+      assert.equal(toggle.dataset.state, level ?? 'head');
+      toggle.onclick();
+      assert.equal(toggle.dataset.state, 'open');
+      assert.equal(page.shown('m2'), true);
+      page.setTo(level ?? 'head');
+    }
+  });
+}
+
+test('2119 uncovered read agent exchanges keep their quiet title', () => {
+  for (const view of ['chat', 'cards']) {
+    const { section, toggle } = agentChat2119(view, null, false);
+    assert.equal(section.dataset.compact, 'true');
+    toggle.onclick();
+    assert.equal(toggle.dataset.state, 'folded');
+  }
+});
+
+function closedChat2119(count, extra, fresh, hooks = {}, header = fresh) {
+  const landings = [], saved = [];
+  const unread = item => fresh.has(item.id);
+  const page = dossier(count, 'folded', extra, { unread, headerUnread: item => header.has(item.id),
+    on: { level: (_, level) => saved.push(level), landReply: id => landings.push(id), ...hooks } });
+  page.state.savedLevels.set('m1', { view: 'chat', level: 'folded' });
+  page.draw();
+  const visible = () => [...page.messages.keys()].filter(id => id === 'm1'
+    ? page.state.sections.get('m1').dataset.headOpen === 'true' : page.shown(id));
+  const control = () => page.rows('.stack-chat-more')[0];
+  return { ...page, control, visible, landings, saved };
+}
+
+test('2119 a redraw leaves the Open label alone until the hidden count changes', () => {
+  const fresh = new Set();
+  const page = closedChat2119(4, {}, fresh);
+  const button = page.control();
+  let label = button.textContent;
+  assert.equal(label, '4 more in this chat · Open');
+  // This DOM stores text as a string. Even an identical write would replace
+  // the real text node while WebKit is tracking a press.
+  const writes = [];
+  Object.defineProperty(button, 'textContent', {
+    get() { return label; },
+    set(value) { writes.push(value); label = value; },
+  });
+  page.draw();
+  page.draw();
+  assert.equal(page.control(), button);
+  assert.deepEqual(writes, []);
+  fresh.add('m4');
+  page.draw();
+  page.draw();
+  assert.equal(page.control(), button);
+  assert.deepEqual(writes, ['3 more in this chat · Open']);
+  button.onclick();
+  assert.deepEqual(page.landings, ['m4']);
+  assert.equal(page.control(), undefined);
+});
+
+test('2119 closed Chat keeps all new and starred replies whole and opens at the first new one', () => {
+  const fresh = new Set(['m7', 'm4', 'm5', 'm6']);
+  const page = closedChat2119(10, { 2: { acts: { starred: true } }, 4: { acts: { folded: true } },
+    6: { acts: { starred: true } }, 9: { author_id: reader, author_kind: 'human' } }, fresh);
+  for (let pass = 0; pass < 2; pass++) {
+    const before = page.visible();
+    assert.deepEqual(before, ['m2', 'm4', 'm5', 'm6', 'm7']);
+    for (const id of before) {
+      assert.ok(drawn(page.list, id));
+      assert.notEqual(page.cards.get(id).dataset.folded, 'true');
+      assert.ok(page.cards.get(id).dataset.chatBubble);
+    }
+    assert.equal(page.recordRow(), null);
+    assert.equal(page.control().textContent, '4 more in this chat · Open');
+    page.control().onclick();
+    assert.deepEqual(page.visible().filter(id => !before.includes(id)), ['m1', 'm8', 'm9', 'm10']);
+    assert.equal(page.control(), undefined);
+    assert.equal(page.landings[pass], 'm4');
+    assert.equal(page.saved[pass], 'open');
+    page.setTo('folded');
+  }
+});
+
+test('2119 Open targets the first new bubble even when a sighting already reduced the header count', () => {
+  const fresh = new Set(['m16', 'm18', 'm19']);
+  const header = new Set(fresh);
+  const page = closedChat2119(38, { 4: { acts: { starred: true } } }, fresh, {}, header);
+  // Scrolling to the bottom can settle a receipt for the first visible
+  // bubble. Its new styling stays on the page for this visit.
+  header.delete('m16');
+  page.draw();
+  assert.deepEqual(page.visible(), ['m4', 'm16', 'm18', 'm19']);
+  page.control().onclick();
+  assert.deepEqual(page.landings, ['m16']);
+});
+
+test('2119 Open skips a bubble read in the Reader while its header receipt is pending', () => {
+  for (const starred of [false, true]) {
+    const fresh = new Set(['m16', 'm18']);
+    const page = closedChat2119(20, { 16: { acts: { starred } } }, fresh, {}, new Set(fresh));
+    fresh.delete('m16');
+    page.draw();
+    assert.deepEqual(page.visible(), ['m16', 'm18']);
+    page.control().onclick();
+    assert.deepEqual(page.landings, ['m18']);
+  }
+});
+
+test('2119 Open makes no jump after the last visible new bubble is read', () => {
+  const fresh = new Set(['m16']);
+  const page = closedChat2119(20, { 16: { acts: { starred: true } } }, fresh);
+  fresh.clear();
+  page.draw();
+  assert.deepEqual(page.visible(), ['m16']);
+  page.control().onclick();
+  assert.deepEqual(page.landings, []);
+});
+
+test('2119 the label follows the open Chat window, including an older own reply and excluding unloaded history', () => {
+  const page = closedChat2119(20, { 3: { author_id: reader, author_kind: 'human' }, 4: { acts: { starred: true } },
+    18: { yours: { note: true } } }, new Set(['m6', 'm16']), {
+    earlierReplies: () => ({ remaining: 52, cursor: 2 }), chatCount: () => 5 });
+  const before = page.visible();
+  assert.deepEqual(before, ['m4', 'm6', 'm16', 'm18']);
+  assert.equal(page.control().textContent, '5 more in this chat · Open');
+  page.control().onclick();
+  assert.deepEqual(page.visible().filter(id => !before.includes(id)), ['m1', 'm3', 'm17', 'm19', 'm20']);
+  assert.deepEqual(page.landings, ['m6']);
+});
+
+test('2119 closed Chat has no empty disclosure and no effect on switching back to Cards', () => {
+  const fresh = new Set(['m1', 'm2', 'm3']);
+  const page = closedChat2119(3, {}, fresh);
+  assert.deepEqual(page.visible(), ['m1', 'm2', 'm3']);
+  assert.equal(page.control(), undefined);
+  fresh.clear();
+  page.setTo('open');
+  page.setTo('folded');
+  assert.deepEqual(page.visible(), []);
+  assert.equal(page.control().textContent, '3 more in this chat · Open');
+  page.state.savedLevels.set('m1', { view: 'cards', level: 'folded' });
+  page.draw();
+  assert.equal(page.control(), undefined);
+  assert.equal(page.look(), dossier(3, 'folded').look());
+});
+
+test('2119 unstar and an addressed personal fold keep their place across Open', () => {
+  const page = closedChat2119(12, { 2: { acts: { starred: true } }, 3: { acts: { folded: true } } },
+    new Set(), { chatCount: () => 5 });
+  page.messages.get('m2').acts.starred = false;
+  page.state.peeked.add('m3');
+  page.state.landingPeeks.add('m3');
+  page.draw();
+  assert.deepEqual(page.visible(), ['m2', 'm3']);
+  assert.equal(page.control().textContent, '6 more in this chat · Open');
+  page.control().onclick();
+  assert.deepEqual(page.visible(), ['m1', 'm2', 'm3', 'm8', 'm9', 'm10', 'm11', 'm12']);
+  assert.notEqual(page.cards.get('m3').dataset.folded, 'true');
+  assert.deepEqual(page.landings, []);
+});
+
+test('2119 a read opening message and reply are released together off screen', () => {
+  const fresh = new Set(['m1', 'm2']);
+  const page = closedChat2119(4, { 1: { author_id: 'agent-a', author_kind: 'agent' } }, fresh);
+  fresh.clear();
+  StackFeed.prototype.cameBack.call(page, () => true);
+  assert.deepEqual(page.visible(), ['m1', 'm2']);
+  StackFeed.prototype.cameBack.call(page, () => false);
+  assert.deepEqual(page.visible(), []);
+  assert.equal(page.control().textContent, '4 more in this chat · Open');
+});
+
+test('2119 wait for the opening window before offering a count and use current unread state on tap', () => {
+  let loading = true;
+  const fresh = new Set(['m4', 'm5']);
+  const page = closedChat2119(8, {}, fresh, { earlierReplies: () => ({ cursor: 2, remaining: 10, chatPending: () => loading }) });
+  assert.equal(page.control(), undefined);
+  assert.deepEqual(page.visible(), ['m4', 'm5']);
+  loading = false;
+  page.draw();
+  assert.equal(page.control().textContent, '6 more in this chat · Open');
+  fresh.delete('m4');
+  page.control().onclick();
+  assert.deepEqual(page.landings, ['m5']);
+  assert.equal(page.visible().length, 8);
 });
