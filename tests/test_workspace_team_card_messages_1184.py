@@ -231,17 +231,17 @@ class TeamCardMessagesCase(ReaderCase):
                     self.assertTrue(any("SEARCH m USING INDEX public_actor_writing" in step for step in reads[0]),
                                     reads)
                     # StackRoots.prefetch may scan its JSON input. Both message lookups must seek by ID.
-                    prefetch = {sql: plan for sql, plan in plans.items()
+                    prefetch = [sql for sql in queries
                                 if sql.startswith("SELECT m.id AS child, p.id,") and "FROM json_each(" in sql
-                                and ") wanted CROSS JOIN messages m " in sql and "LEFT JOIN messages p " in sql}
-                    self.assertTrue(prefetch, plans)
-                    for plan in prefetch.values():
-                        for alias in ("m", "p"):
-                            seek = f"SEARCH {alias} USING INDEX sqlite_autoindex_messages_1 (id=?)"
-                            self.assertTrue(any(step.startswith(seek) for step in plan), (seek, plan))
+                                and ") wanted CROSS JOIN messages m " in sql and "LEFT JOIN messages p " in sql]
+                    self.assertEqual(len(prefetch), 1, plans)
+                    plan = plans[prefetch[0]]
+                    for alias in ("m", "p"):
+                        seek = f"SEARCH {alias} USING INDEX sqlite_autoindex_messages_1 (id=?)"
+                        self.assertTrue(any(step.startswith(seek) for step in plan), (seek, plan))
                     bad = [(sql, step) for sql, steps in plans.items() for step in steps
                            if step.startswith("SCAN ")
-                           and not (sql in prefetch and step.startswith("SCAN wanted VIRTUAL TABLE INDEX "))
+                           and not (sql == prefetch[0] and step.startswith("SCAN wanted VIRTUAL TABLE INDEX "))
                            and not any(
                                step.startswith("SCAN " + alias) for alias in
                                ("requested", "found", "t VIRTUAL", "wait VIRTUAL", "newest", "(subquery-", "json_each",
