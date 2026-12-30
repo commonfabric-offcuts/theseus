@@ -3863,16 +3863,19 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   await check('reading replies gather into a stack under the message they answer, oldest first, folded to the newest and any unread, and its line opens the rest', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-stack-' + device;
-      // An unrelated message and a nested reply exercise membership as well as order.
-      const ids = await seed(topic, [['other', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'A message on its own.' }],
-        ['root', { sender: 'aim-core', addressees: [facts.actor], body: 'The message the replies answer.' }],
+      // Only the later replies can lift this stack above the unrelated message.
+      const ids = await seed(topic, [['root', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'The message the replies answer.' }],
         ['one', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply one.' }],
-        ['two', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply two.', read: true }],
+        ['two', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply two.' }],
+        ['other', { sender: 'aim-core', addressees: [facts.actor], body: 'A message on its own.', read: true }],
         ['three', { sender: 'aim-core', reply_to: 'two', addressees: [facts.actor], body: 'Reply three, to reply two.' }],
         ['four', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply four, the newest.' }]]);
-      // Only the newest is read after reply two. Three must stay visible on its own merits.
+      // Read four separately so three must stay visible on its own merits.
       const messages = async () => (await view('topic_messages', { topic_id: topic })).items;
-      const { seq } = (await messages()).find(m => m.id === ids.four);
+      const order = new Map((await messages()).map(m => [m.id, m.seq]));
+      assert.ok(order.get(ids.two) < order.get(ids.other) && order.get(ids.other) < order.get(ids.three),
+        device + ': the singleton separates the older replies from the newer ones');
+      const seq = order.get(ids.four);
       await fixtureCommand(facts, topic + '-read-newest', 'topic.read_through', { topic_id: topic }, { from_seq: seq, seq });
       assert.deepEqual((await messages()).filter(m => m.unread).map(m => m.id), [ids.three]);
       const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.root] })).items[0].stack_position;
