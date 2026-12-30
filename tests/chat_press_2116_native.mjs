@@ -47,13 +47,15 @@ async function scene(facts, width, look, colorScheme) {
   const data = await seed(facts, key);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme });
-  const report = { key, errors: [], writes: [], steps: [] };
+  const report = { key, errors: [], writes: [], pins: [], paddingHits: [], steps: [] };
   reports.push(report);
   const { writes, steps } = report;
   page.on('pageerror', e => report.errors.push(e.message));
+  let phase = 'loading';
   page.on('request', request => {
     if (!request.url().endsWith('/api/command')) return;
     const cmd = request.postDataJSON();
+    if (cmd.kind === 'topic_pin.set') report.pins.push({ phase, id: cmd.target.message_id });
     if (['message.fold', 'message.star', 'message.fold_through'].includes(cmd.kind))
       writes.push([cmd.kind, cmd.target.message_id]);
   });
@@ -94,7 +96,7 @@ async function scene(facts, width, look, colorScheme) {
       for (const kind of ['pointerdown', 'mousedown', 'mouseup', 'click']) document.addEventListener(kind, e => {
         const c = e.target.closest('.message-card');
         const b = c?.querySelector('.chat-surface')?.getBoundingClientRect();
-        window.actions.push([kind, e.target.className, c?.dataset.id, e.clientX, e.clientY, b?.y, b?.bottom, document.elementFromPoint(e.clientX,e.clientY)?.className]);
+        window.actions.push([kind, e.target.className, c?.dataset.id, e.clientX, e.clientY, b?.y, b?.bottom, document.elementFromPoint(e.clientX,e.clientY)?.className, e.target.closest('[data-act]')?.dataset.act]);
       }, true);
     });
     await page.goto(data.url);
@@ -109,12 +111,66 @@ async function scene(facts, width, look, colorScheme) {
     const { own, other, note, linked, starred } = data;
     await center(words(own));
     await shot('open');
+    const open = async (id, action) => {
+      await center(card(id));
+      if (phone) await card(id).focus();
+      else await words(id).hover();
+      await card(id).and(page.locator('.lit')).waitFor();
+      phase = action + ' open';
+      if (action === 'More') {
+        await press(page.locator('.message-bar [data-act=more]:visible'));
+        await press(page.locator('.message-menu-list button[data-menu-key=open-reader]:visible'));
+      } else await page.keyboard.press(action);
+      await reader.waitFor();
+      const text = await words(id).textContent();
+      assert.ok((await reader.locator('#source-body').innerText()).includes(text.split('.')[0]));
+      assert.deepEqual(report.pins, []);
+      phase = action + ' close';
+      await press(reader.locator('#reader-close'));
+      await reader.waitFor({ state: 'hidden' });
+      assert.deepEqual(report.pins, []);
+      steps.push(action + ' opened Reader');
+    };
+    // Padding is part of the painted bubble, unlike the empty opposite gutter.
+    const padding = async id => {
+      // After Reader closes the previous toolbar may still cover this
+      // point. Check the hit and let Playwright follow the moving card.
+      phase = 'padding';
+      const target = card(id);
+      const point = await page.waitForFunction(el => {
+        const box = el.querySelector('.chat-surface').getBoundingClientRect();
+        const x = box.left + 6, y = box.top + box.height / 2;
+        if (document.elementFromPoint(x, y) !== el) return false;
+        const row = el.getBoundingClientRect();
+        return { x: x - row.left - el.clientLeft, y: y - row.top - el.clientTop };
+      }, await target.elementHandle());
+      const position = await point.jsonValue();
+      if (phone) await target.tap({ position });
+      else await target.click({ position });
+      const hit = await page.evaluate(() => window.actions.findLast(event => event[0] === 'click'));
+      report.paddingHits.push(hit);
+      assert.equal(hit[2], id, 'padding press reached the intended reply');
+      assert.match(hit[1], /\bmessage-card\b/, 'padding press hit the card itself');
+      assert.deepEqual(report.pins, []);
+      steps.push('padding hit ' + id);
+    };
     if (before) {
       await select(own, () => press(words(own)));
       await press(words(own));
       await reader.waitFor();
       assert.equal(writes.length, 0);
       steps.push('old second press opens Reader');
+      await press(reader.locator('#reader-close'));
+      await reader.waitFor({ state: 'hidden' });
+      // Repeat the same transition on the old build, where padding
+      // selected the bubble without writing a fold.
+      await open(other, 'More');
+      await center(card(own));
+      if (phone) await select(own, () => padding(own));
+      await padding(own);
+      assert.ok(await words(own).isVisible());
+      assert.equal(writes.length, 0);
+      assert.equal(await reader.count(), 0);
     } else {
       for (const [id, side] of [[own, 'own'], [other, 'peer'], [note, 'outline']]) {
         await center(words(id));
@@ -177,31 +233,8 @@ async function scene(facts, width, look, colorScheme) {
       await card(data.parent).and(page.locator('.lit')).waitFor();
       steps.push('link and parent');
       assert.equal(writes.length, initial);
-      const open = async (id, action) => {
-        await center(card(id));
-        if (phone) await card(id).focus();
-        else await words(id).hover();
-        await card(id).and(page.locator('.lit')).waitFor();
-        if (action === 'More') {
-          await press(page.locator('.message-bar [data-act=more]:visible'));
-          await press(page.locator('.message-menu-list button[data-menu-key=open-reader]:visible'));
-        } else await page.keyboard.press(action);
-        await reader.waitFor();
-        const text = await words(id).textContent();
-        assert.ok((await reader.locator('#source-body').innerText()).includes(text.split('.')[0]));
-        await press(reader.locator('#reader-close'));
-        await reader.waitFor({ state: 'hidden' });
-        steps.push(action + ' opened Reader');
-      };
       for (const id of [own, other]) for (const action of ['Space', 'Enter', 'More']) await open(id, action);
       assert.equal(writes.length, initial);
-      // Padding is part of the painted bubble, unlike the empty opposite gutter.
-      const padding = async id => {
-        const box = await card(id).locator('.chat-surface').boundingBox();
-        const x = box.x + 6, y = box.y + box.height / 2;
-        if (phone) await page.touchscreen.tap(x, y);
-        else await page.mouse.click(x, y);
-      };
       await center(card(own));
       if (phone) await select(own, () => padding(own));
       assert.equal((await receipt('message.fold', own, () => padding(own))).folded, true);
@@ -230,6 +263,8 @@ async function scene(facts, width, look, colorScheme) {
       await line(starred).waitFor();
       steps.push('star refused, unstar and fold');
     }
+    assert.deepEqual(report.pins, []);
+    assert.equal(await page.locator('#topic-pins .topic-pin').count(), 0);
     assert.deepEqual(report.errors, []);
     report.passed = true;
   } catch (error) {
