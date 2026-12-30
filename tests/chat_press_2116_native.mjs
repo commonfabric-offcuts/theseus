@@ -53,15 +53,20 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
   reports.push(report);
   const { writes, steps } = report;
   const sourceReads = [], sends = [];
+  const origin = new URL(data.url).origin;
+  const postsTo = (request, path) => {
+    const url = new URL(request.url());
+    return request.method() === 'POST' && url.origin === origin && url.pathname === path;
+  };
   page.on('pageerror', e => report.errors.push(e.message));
   let phase = 'loading';
   page.on('request', request => {
-    if (request.url().endsWith('/api/view') && request.method() === 'POST') {
+    if (postsTo(request, '/api/view')) {
       const view = request.postDataJSON();
-      if (view?.name === 'source' && view.args?.source_ref?.kind === 'message')
-        sourceReads.push(view.args.source_ref.id);
+      const ref = view?.args?.source_ref ?? view?.args;
+      if (view?.name === 'source' && ref?.kind === 'message') sourceReads.push(ref.id);
     }
-    if (!request.url().endsWith('/api/command')) return;
+    if (!postsTo(request, '/api/command')) return;
     const cmd = request.postDataJSON();
     if (cmd.kind === 'message.post') sends.push(cmd.target);
     if (cmd.kind === 'topic_pin.set') report.pins.push({ phase, id: cmd.target.message_id });
@@ -79,8 +84,12 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
   const reader = page.locator('#reader[open]');
   async function receipt(kind, id, action) {
     const count = writes.length;
-    const [response] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/command') &&
-      r.request().postDataJSON()?.kind === kind), action()]);
+    const [response] = await Promise.all([page.waitForResponse(response => {
+      const request = response.request();
+      if (!postsTo(request, '/api/command')) return false;
+      const command = request.postDataJSON();
+      return command.kind === kind && command.target.message_id === id;
+    }), action()]);
     const r = await response.json();
     assert.equal(r.status, 'committed');
     assert.equal(r.result.message_id, id);
@@ -99,7 +108,9 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
     steps.push('select');
   }
   try {
-    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    await page.addInitScript(({ origin, look }) => {
+      if (location.origin === origin) localStorage.setItem('theseus-look', look);
+    }, { origin, look });
     await page.addInitScript(isShortcut => {
       window.actions = [];
       if (isShortcut) {
@@ -249,12 +260,14 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
         await words(own).waitFor();
         await pastDeadline();
         assert.equal(await reader.count(), 0, 'touch never opens Reader');
-        await center(card(other));
-        const rapid = await point(other, 'padding');
+        await center(words(other));
+        await resetTrace();
         await receipt('message.fold', other, async () => {
-          await page.touchscreen.tap(rapid.x, rapid.y);
-          await page.touchscreen.tap(rapid.x, rapid.y);
+          await words(other).tap();
+          await words(other).tap();
         });
+        assert.deepEqual((await trace()).clicks.map(click => click.id), [other, other],
+          'both touch taps reached the same reply after the toolbar moved');
         await line(other).waitFor();
         assert.equal(await reader.count(), 0, 'rapid double-tap folds');
         steps.push('touch selected, folded and unfolded');
@@ -296,6 +309,7 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
           assert.equal(await noComposer(), 0);
           if (draft) {
             const field = reader.locator('#writing-body');
+            await field.waitFor();
             if (draft.write) await field.fill(draft.text);
             else assert.equal(await field.inputValue(), draft.text, 'Reader restores its own draft');
           }
@@ -364,8 +378,9 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
         const starts = await Promise.all([point(own, 'padding'), point(other, 'padding')]);
         const count = writes.length;
         const both = [own, other].map(id => page.waitForResponse(response => {
-          if (!response.url().endsWith('/api/command')) return false;
-          const command = response.request().postDataJSON();
+          const request = response.request();
+          if (!postsTo(request, '/api/command')) return false;
+          const command = request.postDataJSON();
           return command.kind === 'message.fold' && command.target.message_id === id;
         }));
         for (const { x, y } of starts) await page.mouse.click(x, y);
@@ -492,7 +507,13 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
     report.trace = await page.evaluate(() => window.actions);
     await shot('failure').catch(() => {});
     console.error(key, error.stack.slice(0, 585));
-  } finally { await page.close(); }
+  } finally {
+    if (shortcut) {
+      report.sourceReads = sourceReads;
+      report.chatTrace = await page.evaluate(() => ({ clicks: window.chatClicks, updates: window.chatUpdates })).catch(() => null);
+    }
+    await page.close();
+  }
 }
 
 try {
