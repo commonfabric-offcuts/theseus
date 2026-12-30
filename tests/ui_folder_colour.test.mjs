@@ -12,12 +12,12 @@ const aim = readFileSync(new URL('../web/aim.css', import.meta.url), 'utf8');
 const look = readFileSync(new URL('../web/stack-look.css', import.meta.url), 'utf8');
 const full = hex => hex.length === 4 ? '#' + [...hex.slice(1)].map(c => c + c).join('') : hex;
 // The declarations of the first rule for selector in text, from offset on.
-const rule = (text, selector, from = 0) => {
+const declarations = (text, selector, from = 0) => {
   const at = text.indexOf(selector + '{', from);
   assert.ok(at >= 0, `the stylesheet sets ${selector}`);
-  const body = text.slice(at + selector.length + 1, text.indexOf('}', at));
-  return Object.fromEntries([...body.matchAll(/--([\w-]+):([^;]+)/g)].map(m => [m[1], m[2].trim()]));
+  return text.slice(at + selector.length + 1, text.indexOf('}', at));
 };
+const rule = (...args) => Object.fromEntries([...declarations(...args).matchAll(/--([\w-]+):([^;]+)/g)].map(m => [m[1], m[2].trim()]));
 const rgb = hex => [1, 3, 5].map(i => parseInt(full(hex).slice(i, i + 2), 16));
 const luminance = c => c.map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
@@ -35,9 +35,10 @@ const resolve = (value, vars) => {
 
 const darkAim = aim.slice(aim.indexOf('@media(prefers-color-scheme:dark){.agent-'));
 const darkLook = look.indexOf('@media(prefers-color-scheme:dark){.reply-stack[data-color=agent]');
+const folderFace = '.reply-stack[data-color=agent]';
 const themes = {
-  light: { folder: rule(look, '.reply-stack[data-color=agent]:not(.only-new *)'), agents: aim, cards: rule(aim, '.message-card.agent-card,.message-card.person-card') },
-  dark: { folder: rule(look, '.reply-stack[data-color=agent]:not(.only-new *)', darkLook), agents: darkAim },
+  light: { folder: rule(look, folderFace), agents: aim },
+  dark: { folder: rule(look, folderFace, darkLook), agents: darkAim },
 };
 
 test('a coloured folder keeps its words, meta, star and New at 4.5:1 or better on it and under the pointer, for every agent colour, in light and dark', () => {
@@ -61,5 +62,7 @@ test('the coloured folder covers a whole face: it sets the folder\'s own colours
   }
   // Nowhere does the stack look draw a coloured left edge.
   assert.doesNotMatch(look, /border-left(-color)?:[^;}]*(--agent|--accent|--stack-ring)/);
-  assert.doesNotMatch(look, /box-shadow:inset\s+\d/);
+  for (const from of [0, darkLook]) {
+    assert.doesNotMatch(declarations(look, folderFace, from), /(?:^|;)\s*(?:border[\w-]*|box-shadow)\s*:/);
+  }
 });
