@@ -2476,7 +2476,10 @@ const measurePhoneBar = window.CSS?.supports('top: anchor(bottom)') === false;
 // A later gesture owns its own place (including More and keyboard navigation).
 // Reads/settlement have no gesture, so keep the acted identity until then.
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
-  document.addEventListener(kind, event => {
+  // The rail dispatches a click synchronously on document keydown. Count
+  // that gesture before the click captures it, including on in-place runs.
+  const source = kind === 'keydown' ? window : document;
+  source.addEventListener(kind, event => {
     clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart');
     // Horizontal momentum can still belong to the gesture that folded a card.
     const foldTail = kind === 'wheel' && listActAnchor?.folding &&
@@ -6484,6 +6487,7 @@ async function landOnTopicWait(message, serial = ++landingSerial, {
     if (header?.id !== id) throw Error('The topic identity could not be confirmed.');
     let waits = refresh ? [] : Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
     const isChecking = id => header.asks?.some(ask => ask.message_id === id && ask.checking);
+    const inactive = id => header.asks?.some(ask => ask.message_id === id && (ask.checking || ask.until_ms));
     // An observer may have followed a Conversation link to somebody else's
     // question. Preserve that exact inspection only while it is still offered.
     const inspection = refresh && message && header.kind === 'conversation' &&
@@ -6501,9 +6505,9 @@ async function landOnTopicWait(message, serial = ++landingSerial, {
     if (!current()) return false;
     let ask = coverWait ? null : named ? message : firstActiveQuestionOf(header, bootstrap.actor);
     // The topic can reread before the waiting projection. Resolve that badge
-    // against the current waits when its cached source has moved into Checking.
+    // against the current waits when its cached source was snoozed or moved into Checking.
     if (!ask && !coverWait && (header.kind === 'conversation' || !waits.length ||
-        isChecking(waits[0].first_message_id))) {
+        inactive(waits[0].first_message_id))) {
       const answer = checkedView(await registry.cleanup.list(options =>
         api.view('topic_dossier_counts', { topic_id: id }, options)), bootstrap.instance_id);
       waits = Object.values(validDossierCounts(answer, id).waiting_by_author ?? {});
@@ -12964,7 +12968,8 @@ async function initialize() {
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
   const anchoredQuestion = ['question', 'cover', 'ask'].includes(anchoredLand);
-  const addressedDossier = anchored && (anchoredDossier || anchoredQuestion);
+  const anchoredStar = route.starRoot;
+  const addressedDossier = anchored && (anchoredDossier || anchoredQuestion || anchoredStar);
   const addressGesture = addressedDossier ? readingGesture : null;
   let addressRefusal;
   const menuArrival = route.act ? { ...route } : null;
@@ -12998,6 +13003,8 @@ async function initialize() {
       if (!atWaiting) {
         anchoredSource = opening?.landing ?? checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
           { readClass: 'foreground', openingTrigger: 'link_destination' }), bootstrap.instance_id);
+        if (anchoredStar && (anchoredSource.topic_id !== topicId || anchoredSource.dossier?.root_id !== anchoredStar))
+          throw Error('This message is no longer in the selected dossier.');
         topicId = anchoredSource.topic_id;
       }
     } catch (error) {
@@ -13005,7 +13012,7 @@ async function initialize() {
       if (openingMessageLink) attention.refresh();
       // A stale dossier link can still name a readable topic. Let the
       // normal topic access check finish before showing the refusal there.
-      if (!anchoredDossier || !bootstrap.steady_dossier_order?.enabled || !refusedDossierRead(error)) throw error;
+      if (!(anchoredDossier || anchoredStar) || !bootstrap.steady_dossier_order?.enabled || !refusedDossierRead(error)) throw error;
       addressRefusal = error;
     }
   }
@@ -14803,6 +14810,7 @@ async function initialize() {
             }
             const landed = atWaiting ? await openWaitingAddress() :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
+                starRoot: anchoredStar, cardOnly: Boolean(anchoredStar),
                 readClosed: !menuArrival, question: anchoredQuestion, exact: anchoredQuestion, source: anchoredSource,
                 foldCover: anchoredLand === 'cover', askCard: anchoredLand === 'ask' });
             if (!landed) return;
@@ -15504,6 +15512,71 @@ function isDossierLanding(target) {
   return target.kind === 'topic' && target.message && !target.act && (target.land === 'dossier' || target.land === true);
 }
 
+// A null cursor confirms the whole dossier, including a lone root. A
+// missing cursor, a partial preview or an eviction cannot prove the tail.
+// Use message sequence, independent of visual order and personal folds.
+function residentStarredMessage(target, root) {
+  const paging = views?.dossierPaging;
+  if (target.id !== topic?.id || paging?.topicId !== target.id || paging.hasEvicted ||
+      paging.replies.get(root) !== null || !target.drawnStarredDossier?.() || !drawnStarredRoot(root) ||
+      [...freshness.dirty.keys()].some(key => key === 'messages' || /^(whisper|removal|withdrawal):/.test(key)))
+    return null;
+  let newest = views.messages.get(root);
+  for (const item of views.messages.values()) {
+    if (item.stack_position?.root_id !== root) continue;
+    if (item.topic_id !== target.id || !Number.isSafeInteger(item.seq) || !item.id) return null;
+    if (item.seq > newest.seq) newest = item;
+  }
+  return newest.id;
+}
+
+// Stars name a dossier and its oldest unread, but have no Ask or newest
+// message field. Resolve those only on a press, under the page's move guard.
+async function starredRailTarget(target, current) {
+  const { root, checkWait } = target.starredDossier, topic_id = target.id;
+  const read = async (name, args) => checkedView(await api.view(name, { topic_id, ...args }), bootstrap.instance_id);
+  const card = message => ({ kind: 'topic', id: topic_id, message, land: true, starRoot: root });
+  if (checkWait) {
+    const counts = validDossierCounts(await read('topic_dossier_counts'), topic_id);
+    if (!current()) return null;
+    const wait = counts.waiting_roots?.find(row => row.root_id === root);
+    const asks = wait?.answers?.asks;
+    if (asks?.length) {
+      const id = asks.find(([id]) => id === counts.first_ask_id)?.[0] ?? asks[0][0];
+      if (typeof id !== 'string' || !id) throw Error('The waiting question could not be confirmed.');
+      return card(id);
+    }
+    // A dossier with non-question waits as well as Asks can omit answers.
+    // Never borrow a question from a different dossier in that topic.
+    if (wait && !wait.answers && counts.first_ask_id) {
+      const header = (await read('topic')).topic;
+      if (!current()) return null;
+      if (header?.id !== topic_id) throw Error('The topic could not be confirmed.');
+      const ids = header.asks.filter(ask => activeAskFor(ask, bootstrap.actor) && !ask.until_ms).map(ask => ask.message_id);
+      while (ids.length) {
+        const message_ids = ids.splice(0, 100);
+        const positions = await read('stack_positions', { message_ids });
+        if (!current()) return null;
+        if (positions.topic_id !== topic_id) throw Error('The dossier could not be confirmed.');
+        const own = positions.items.find(row => row.stack_position.root_id === root && message_ids.includes(row.message_id));
+        if (own) return card(own.message_id);
+      }
+    }
+  }
+  if (target.land === true) return target;
+  const resident = residentStarredMessage(target, root);
+  if (resident) return resident === root ? target : card(resident);
+  // A dossier page always includes the root, then its newest replies.
+  // Core returns the selected messages in ascending sequence order.
+  const page = await read('topic_messages', { dossier_id: root, limit: 2 });
+  if (!current()) return null;
+  if (!page.items?.some(item => item.id === root) || page.items.some(item =>
+      item.topic_id !== topic_id || item.stack_position?.root_id !== root || !item.id))
+    throw Error('The latest message in this dossier could not be confirmed.');
+  const newest = page.items.at(-1).id;
+  return newest === root ? target : card(newest);
+}
+
 function openRailDestination(target, title, options) {
   if (topicAgents && !options?.popped && isDossierLanding(target)) {
     // A title or unread badge chooses Feed. An older move waiting on a
@@ -15519,6 +15592,20 @@ function openRailDestination(target, title, options) {
 // from: the link pressed, which takes the focus back when the Reader closes.
 async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null, draftOpening = null } = {}) {
   const landing = ++landingSerial;
+  if (target.starredDossier) {
+    topicNavigation?.cancelPending();
+    const rowCurrent = target.starredDossier.current;
+    const serial = topicNavigation?.serial, access = listAccessEpoch, gesture = readingGesture;
+    const current = () => !retired && landingSerial === landing && topicNavigation?.serial === serial &&
+      listAccessEpoch === access && gesture === readingGesture && rowCurrent();
+    try {
+      target = await starredRailTarget(target, current);
+      if (!target || !current()) return false;
+    } catch (error) {
+      if (current()) stayedWhy(error);
+      return false;
+    }
+  }
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
     if (topic.workspace_id === 'w-people') {
@@ -15603,6 +15690,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
       const question = ['question', 'cover', 'ask'].includes(target.land);
       if (question && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
+        starRoot: target.starRoot, cardOnly: Boolean(target.starRoot),
         readClosed: !target.act, question, exact: question, foldCover: target.land === 'cover',
         askCard: target.land === 'ask', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);

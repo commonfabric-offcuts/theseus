@@ -53,9 +53,14 @@ The client then requests the remaining visible topics. An older server uses
 the original scoped views for visible rows.
 
 Rows join the outline's single Tab stop and native arrow navigation as children
-of their topic. Return, a click or a phone tap opens the canonical root in its
-actual topic. This landing reads at most 30 messages, including the root and
-the newest visible members of its dossier. Core follows indexed reply and join
+of their topic. Return, a click or a phone tap on the title or unread badge
+opens the reader's waiting Ask in that dossier, then the oldest unread
+message if no Ask waits, then the newest visible message if all are read.
+The root still identifies the dossier for copied links and new windows.
+The page checks the reader's waits on demand when the parent topic can
+have open questions. A current, fully loaded dossier on the page uses the
+highest message sequence in that dossier. A partial, stale or absent dossier
+requests just the root and newest reply with `topic_messages`. Core follows indexed reply and join
 links within the dossier. The feed retains its separate topic paging ranges.
 A filled marker names a starred dossier when a reply carries the star, and
 the first message's toggle keeps its own meaning. The dossier is revealed

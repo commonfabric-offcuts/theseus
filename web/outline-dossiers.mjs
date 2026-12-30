@@ -5,7 +5,7 @@ import { swipeLanding } from './after-paint.mjs';
 import { glyph } from './glyphs.mjs';
 import { observePictureStar } from './image-stars.mjs';
 import { attachmentTitle, dossierPreview } from './message-preview.mjs';
-import { arrange, routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
+import { arrange, routeHref, paintUnread } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
@@ -717,16 +717,23 @@ export class OutlineDossiers {
             return this.openWindow(link);
           } else if (!plain(event)) return;
           event.preventDefault();
-          const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;
-          if (this.pageStars || target !== link.pageTarget) return this.outline.open(target, link.starTitle);
+          if (this.pageStars) return this.outline.open(link.pageTarget, link.starTitle);
+          const target = link.unreadTarget ?? link.pageTarget;
+          const parent = this.outline.loadedTopic?.(state.parent);
+          const checkWait = parent?.wait_counts?.questions !== 0;
+          if (!checkWait && link.unreadTarget) return this.outline.open(target, link.starTitle);
           const handles = this.outline.handles, epoch = this.epoch;
           // The shell may hold a navigation while it changes runs. Only
           // this run’s still-current outline row can authorize a local landing.
           const useDrawn = () => handles === this.outline.handles && epoch === this.epoch &&
             link.isConnected && target === link.pageTarget && !state.stale && !state.busy && !state.error;
-          // Cross-topic navigation clones the route. Keep this local check out of the cloned route.
-          const landing = useDrawn() ? Object.defineProperty({ ...target }, 'drawnStarredDossier', { value: useDrawn }) : target;
-          this.outline.open(landing, link.starTitle);
+          // Resolve only a plain press. The local lookup and reuse guard
+          // stay out of history, copied links and the cloned cross-topic route.
+          const current = () => epoch === this.epoch && state.links.get(id) === link &&
+            link.unreadTarget?.message === (target.land === true ? target.message : undefined);
+          const landing = Object.defineProperty({ ...target }, 'starredDossier', { value: { root: id, checkWait, current } });
+          if (useDrawn()) Object.defineProperty(landing, 'drawnStarredDossier', { value: useDrawn });
+          return this.outline.open(landing, link.starTitle);
         };
         state.links.set(id, link);
       }
@@ -747,8 +754,8 @@ export class OutlineDossiers {
           counted = `, ${item.unread} unread`;
           if (item.oldest_unread?.id) {
             badge.dataset.lands = 'unread';
-            link.unreadTarget = {...target, message:item.oldest_unread.id, land:true};
-            counted += '. Return shows the oldest unread message';
+            link.unreadTarget = {...target, message:item.oldest_unread.id, land:true, starRoot:id};
+            counted += '. Return shows the waiting Ask or oldest unread message';
           } else delete badge.dataset.lands;
         }
       }
