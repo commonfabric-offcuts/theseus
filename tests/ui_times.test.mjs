@@ -67,6 +67,21 @@ function timers(start) {
   };
 }
 
+test('2110 Chat breaks keep the local time as midnight, the year and daylight saving change', t => {
+  const now = clock.now; t.after(() => { clock.now = now; });
+  const { doc } = page();
+  clock.now = () => at(2026, 11, 31, 23, 59);
+  const nodes = [at(2026, 11, 31, 9, 41), at(2026, 11, 30, 16, 10), at(2026, 11, 27, 16, 10)]
+    .map(ms => spokenNode(ms, 'chatBreak', doc));
+  doc.body.append(...nodes);
+  assert.deepEqual(nodes.map(n => n.textContent), ['Today 9:41 AM', 'Yesterday 4:10 PM', 'Dec 27, 4:10 PM']);
+  clock.now = () => at(2027, 0, 1, 0, 1);
+  repaintTimes(doc);
+  assert.deepEqual(nodes.map(n => n.textContent), ['Yesterday 9:41 AM', 'Dec 30, 2026, 4:10 PM', 'Dec 27, 2026, 4:10 PM']);
+  clock.now = () => at(2026, 2, 9, 0, 30);
+  assert.equal(spokenNode(at(2026, 2, 8, 0, 10), 'chatBreak', doc).textContent, 'Yesterday 12:10 AM');
+});
+
 test('Notebook edit dates follow the reader’s day and keep the year only for other years', t => {
   const now = clock.now; t.after(() => { clock.now = now; });
   const { doc } = page();

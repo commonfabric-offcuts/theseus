@@ -320,10 +320,12 @@ in the filing sheet before confirmation. Other message actions include
 
 Dossier and card menus start with Reply and the icon row. When available,
 Mark done (⇧⌘→), Archive and Close or Put away come next, followed by Snooze
-or Withdraw question. Quote in and Open in precede Pin to top, Tags…,
+or Withdraw question. Quote in and Open in precede Show as, Pin to top, Tags…,
 File to wiki…, Move dossier to and Update cover. Other actions follow, and
 Move to Trash and Retract or Unsend finish the menu. Close and Put away
-display “· or swipe right” in the menu. Mark done applies to the whole
+display “· or swipe right” in the menu. Show as offers Cards and Chat side
+by side, with the dossier’s current view selected. Choosing it again closes
+the menu and leaves the saved view alone. Mark done applies to the whole
 dossier, even on a reply. A
 floating card keeps Mark done when its dossier leaves the feed. A
 right-click on a floating dossier window’s header opens the dossier menu,

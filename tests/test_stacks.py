@@ -126,8 +126,10 @@ class StarCase(StackCase):
 
 
 class FoldCase(StackCase):
+    """Use human openings when measuring acts in isolation. Agent openings publish a shared cover."""
+
     def test_a_fold_is_the_readers_own_held_in_core_and_no_one_elses_view_changes(self):
-        message = self.post()
+        message = self.post(actor="owner")
         folded = self.committed(self.fold(message))
         self.assertEqual((folded["folded"], folded["fold_revision"], folded["changed"]), (True, 1, True))
         self.assertEqual((self.acts(message)["folded"], self.acts(message)["fold_revision"]), (True, 1), "the reader's page reads it folded")
@@ -147,7 +149,7 @@ class FoldCase(StackCase):
         self.assertEqual((self.acts(message)["starred"], self.acts(message)["star_revision"]), (False, 0))
 
     def test_an_act_names_the_newest_act_its_reader_had_heard_of_in_the_topic_before_it(self):
-        first, second = self.post(), self.post()
+        first, second = self.post(actor="owner"), self.post(actor="owner")
         folded = self.committed(self.fold(first))
         self.assertEqual(folded.get("acts_before"), 0, "the topic's first act follows none")
         # Another reader's own act is theirs alone: this reader never hears of it.
@@ -181,7 +183,7 @@ class FoldCase(StackCase):
         self.assertEqual(self.rows("fold"), [])
 
     def test_a_reader_who_cannot_read_a_message_cannot_fold_it(self):
-        message = self.post()
+        message = self.post(actor="owner")
         asked = self.post("Between us?", actor="owner", addressees=["agent-a"], whisper=True)
         self.rejected(self.fold(message, actor="other-reader"), "FORBIDDEN")
         self.rejected(self.fold(asked, actor="agent-b"), "FORBIDDEN")
@@ -203,7 +205,7 @@ class FoldCase(StackCase):
         self.committed(self.fold(head, on=False, revision=1))
 
     def test_the_acts_view_carries_a_fold_for_its_reader_alone(self):
-        folded, plain = self.post("Folded"), self.post("Plain")
+        folded, plain = self.post("Folded", actor="owner"), self.post("Plain", actor="owner")
         self.committed(self.fold(folded))
         page = self.store.view("owner", "message_acts", {"topic_id": "t1"})
         self.assertEqual([(item["message_id"], item["acts"]["folded"], item["acts"]["fold_revision"]) for item in page["items"]], [(folded, True, 1)])
@@ -323,13 +325,14 @@ class AnsweredFoldCase(StackCase):
     def test_a_reply_folds_the_message_it_answers_for_the_person_alone_in_the_same_act(self):
         self.participation("other-reader", True)
         message, other = self.post("Can you look?"), self.post("Something else")
+        before = self.sql("SELECT max(seq) FROM changes")[0][0]
         receipt = self.command("message.post", {"body": "Looked", "reply_to": message}, target={"topic_id": "t1"}, actor="owner", op="reply-once")
         reply = self.committed(receipt)["message_id"]
         self.assertEqual(self.folded(message), (True, 1), "the message replied to reads folded for the person who replied")
         self.assertEqual(self.rows("fold"), [(message, "owner", "owner", '{"folded":true}', 1)], "one fold row, theirs, made by them")
         self.assertIn({"kind": "acts", "id": "t1", "version": self.sql("SELECT max(id) FROM message_acts")[0][0]}, receipt["affected"],
                       "the reply's own answer says the person's acts changed")
-        self.assertEqual(self.told(), [("actor", "owner")], "only the person who replied is told")
+        self.assertEqual(self.told(after=before), [("actor", "owner")], "only the person who replied is told")
         self.assertEqual((self.folded(message, "other-reader"), self.folded(message, "agent-a")), ((False, 0), (False, 0)), "nobody else's view changes")
         self.assertEqual((self.folded(other), self.folded(reply)), ((False, 0), (False, 0)), "nor does any other message fold, the reply included")
         self.assertEqual(self.command("message.post", {"body": "Looked", "reply_to": message}, target={"topic_id": "t1"}, actor="owner", op="reply-once"),
@@ -379,20 +382,21 @@ class AnsweredFoldCase(StackCase):
         self.committed(self.thumb(message))
         self.assertEqual(self.folded(message), (False, 4), "a later thumbs-up preserves explicit Unfold")
 
-    def test_replying_to_your_own_message_folds_it_too(self):
+    def test_replying_to_your_own_message_leaves_it_open(self):
         mine = self.post("My plan", actor="owner")
         self.committed(self.command("message.post", {"body": "And one more thing", "reply_to": mine}, target={"topic_id": "t1"}, actor="owner"))
-        self.assertEqual(self.folded(mine), (True, 1))
+        self.assertEqual(self.folded(mine), (False, 0))
+        self.assertEqual(self.rows("fold"), [])
 
-    def test_an_agents_reply_folds_the_author_only_and_its_thumb_adds_no_fold(self):
+    def test_an_agents_reply_and_thumb_leave_both_readers_choices_alone(self):
         mine = self.post("For the agent", actor="owner")
         self.committed(self.command("message.post", {"body": "Done", "reply_to": mine,
                                                       "reply_without_quote": "The fixture answers the complete request"},
                                     target={"topic_id": "t1"}, actor="agent-a"))
-        self.assertEqual((self.folded(mine, "agent-a"), self.folded(mine)), ((False, 0), (True, 1)))
+        self.assertEqual((self.folded(mine, "agent-a"), self.folded(mine)), ((False, 0), (False, 0)))
         self.committed(self.thumb(mine, actor="agent-a"))
-        self.assertEqual((self.folded(mine, "agent-a"), self.folded(mine)), ((False, 0), (True, 1)), "an agent thumb changes no fold")
-        self.assertEqual(len(self.rows("fold")), 1, "only the955 author-personal reply fold was recorded")
+        self.assertEqual((self.folded(mine, "agent-a"), self.folded(mine)), ((False, 0), (False, 0)), "an agent thumb changes no fold")
+        self.assertEqual(self.rows("fold"), [])
 
     def test_an_answer_to_a_go_ahead_ask_is_a_reply_and_folds_the_ask(self):
         ask = self.post("May I ship the copy?", addressees=["owner"], intent="ask", go_ahead=True)

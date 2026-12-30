@@ -1,24 +1,46 @@
 // Chat is a presentation of the existing reply cards. Keep the card node,
 // its controls and editing state, and never measure words to classify a reply.
-import { parseBlocks } from './message-format.mjs';
+import { drawnDisplayRules, parseBlocks, rangeOf, redrawMessageWords, sourcePosition, spaceChatParagraphs } from './message-format.mjs';
 import { cardIn, chatFold } from './fold.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { messageWriter } from './message-attribution.mjs';
+import { watchChatWords } from './chat-disclosure.mjs';
 
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
 const plain = blocks => blocks.every(block => block.kind === 'paragraph' ||
   (block.kind === 'quote' && block.blocks && plain(block.blocks)));
 
-export function bubbleReply(item) {
-  if (!item || item.design || item.attachments?.length || item.record || item.record_card ||
-      item.removal || item.withdrawal || item.withheld || item.preview || item.release ||
-      item.question || item.options?.length || !item.body || item.body.length > 1200) return false;
+export function bubbleReply(item, viewer) {
+  if (!item || item.record || item.record_card || item.removal || item.withdrawal || item.withheld) return false;
+  if (viewer && item.author_id === viewer) return true;
+  if (item.design || item.attachments?.length || item.preview || item.release ||
+      item.question || item.options?.length || !item.body) return false;
+  // Both sides can show rich words. Only the thread pointer calls without
+  // a viewer and needs the bounded plain-text parse and its matching quote.
+  if (viewer) return true;
+  if (item.body.length > 1200) return false;
   const cached = parsed.get(item);
   if (cached?.body === item.body) return cached.short;
-  const short = Array.from(item.body).length <= 600 && plain(parseBlocks(item.body));
-  parsed.set(item, { body: item.body, short });
+  const blocks = Array.from(item.body).length <= 600 ? parseBlocks(item.body) : null;
+  const short = blocks !== null && plain(blocks);
+  const quote = short && blocks.length > 1 && blocks[0].kind === 'quote' ? blocks[0].words.text : null;
+  parsed.set(item, { body: item.body, short, quote });
   return short;
+}
+
+// Use the same parsed first block as the bubble. A saved passage can
+// outlive an edit to its parent. Never hide it behind unrelated words.
+export function chatParentQuote(item, parent) {
+  if (!bubbleReply(item)) return null;
+  const { quote } = parsed.get(item), basis = item.reply_basis;
+  if (!quote?.trim()) return null;
+  if (basis) {
+    if (basis.source?.id !== item.reply_to || basis.excerpt !== quote) return null;
+    // The loaded parent can be just a preview of the cited revision.
+    if (parent?.preview && parent.revision && parent.revision === basis.source.revision) return quote;
+  }
+  return (parent?.body ?? item.reply_to_excerpt)?.includes(quote) ? quote : null;
 }
 
 // The owner decides the side. A change of owner or credited writer needs
@@ -89,12 +111,46 @@ function eligible(entry, item, state) {
   if (state.folded.has(item.id)) return !item.record && !item.record_card &&
     !item.removal && !item.withdrawal && !item.withheld;
   return (!state.writing.has(item.id) || item.author_id === state.viewer ||
-    cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
+    cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
 }
 
-function decorate(entry, item, run, nameOf, root) {
+// Own plain Cards have one literal text node. Only this representation
+// needs a redraw on a view switch. Keep a selection across a remote switch.
+function redrawPlain(words) {
+  const selection = words.ownerDocument.getSelection?.();
+  const range = selection?.rangeCount === 1 && !selection.isCollapsed && selection.getRangeAt(0);
+  const inside = range && words.contains(range.startContainer) && words.contains(range.endContainer);
+  const start = inside ? sourcePosition(range.startContainer, range.startOffset) : null;
+  const end = inside ? sourcePosition(range.endContainer, range.endOffset, true) : null;
+  const backward = inside && selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+  redrawMessageWords(words, drawnDisplayRules(words));
+  if (start === null || end === null) return;
+  const mapped = rangeOf(words, start, end);
+  if (!mapped) return;
+  const a = [mapped.startContainer, mapped.startOffset], b = [mapped.endContainer, mapped.endOffset];
+  selection.setBaseAndExtent(...(backward ? b : a), ...(backward ? a : b));
+}
+
+// A pop-out takes the original node out of the stack and uses Cards.
+export function clearChatReply(entry) {
+  decorate(entry, null, null, {});
+}
+
+// A run has only one byline. Keep each question's edit credit with its
+// recipients even when the next send has no visible byline of its own.
+function askLabel(item, nameOf) {
+  const names = ids => ids.map(id => nameOf(id) || id).join(', ');
+  const original = item.addressees?.length && (item.intent === 'ask' || item.added_edit_asks?.length)
+    ? (item.intent === 'ask' ? 'Asks ' : 'To ') + names(item.addressees) : null;
+  if (!item.added_edit_asks?.length) return original;
+  const added = names(item.added_edit_asks);
+  return original ? original + ' · asks ' + added + ' (added in an edit)' : 'Asks ' + added + ' (asked in an edit)';
+}
+
+function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide) {
   const card = cardIn(entry);
-  if (!run && !card.dataset.chatBubble) return;
+  if (!run && !cardSide && !card.dataset.chatBubble && !card.dataset.chatCard) return;
+  const switchView = Boolean(run) !== Boolean(card.dataset.chatBubble);
   // The row and its words stay in place. A grid layer behind the content
   // supplies a tight box for the fill and the toolbar's one geometry read.
   let surface = surfaces.get(card);
@@ -116,26 +172,46 @@ function decorate(entry, item, run, nameOf, root) {
   const hidePrefix = ownWords && ownWords !== item.body;
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
   mark(card, 'chatBubble', run?.side);
+  // The reading pass can run before a view switch. Reconcile the same wait
+  // row here too, including when this card goes back to Cards or folds.
+  const ask = run?.side === 'own' && !state.folded.has(item.id) ? askLabel(item, nameOf) : null;
+  if (state && (ask || card.dataset.chatAsk)) {
+    mark(card, 'chatAsk', ask);
+    state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
+  }
+  mark(card, 'chatCard', cardSide);
+  if (switchView) {
+    const words = card.querySelector?.(':scope > .message-preview');
+    if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
+    else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
+  }
+  watchChatWords(card, run && run.side !== 'own' && !state.folded.has(item.id) ? item : null);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
-  mark(card, 'chatFace', run?.end && run.side !== 'own' ? initials(nameOf(item.author_id) || item.author_id) : null);
+  const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
+  mark(card, 'chatFace', face ? initials(nameOf(item.author_id) || item.author_id) : null);
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 
-export function paintChatReplies(entries, { state, messages, nameOf }, active, root) {
+export function paintChatReplies(entries, context, active, root) {
+  const { state, messages } = context;
   const items = [], rows = [];
   for (const entry of entries) {
     const id = entry?.dataset.id;
     const item = id && active && !entry.hidden && !('exchangePlaceholder' in entry.dataset) &&
       (!state.only || state.only(messages.get(id))) && messages.get(id);
-    if (!item) {
-      if (id) decorate(entry, null, null, nameOf);
-      if (active && entry && !entry.hidden && !id) { rows.push(null); items.push(null); }
+    const shown = chatPresentation(item, state);
+    if (shown && eligible(entry, shown, state)) {
+      rows.push(entry);
+      items.push(shown);
       continue;
     }
-    rows.push(entry);
-    const shown = chatPresentation(item, state);
-    items.push(eligible(entry, shown, state) ? shown : null);
+    // Each visible card has its own sender and separates adjacent bubble runs.
+    // Record and Earlier summaries are navigation rows, not reply cards.
+    const reply = item && !state.recordRows.has(id) && !state.earlierRows.has(id);
+    const side = reply ? (item.author_id === state.viewer ? 'own' : 'peer') : null;
+    if (id) decorate(entry, item || null, null, context, root, side);
+    if (item || (active && entry && !entry.hidden && !id)) { rows.push(null); items.push(null); }
   }
   const runs = chatRuns(items, state.viewer);
-  for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], nameOf, root);
+  for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], context, root);
 }

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openMessageMenu} from '../web/message-menu.mjs';
+import {stackMenuItems} from '../web/stack-menu-items.mjs';
 import {Element,miniDocument} from './fixtures/mini_dom.mjs';
 
 function page() {
@@ -40,6 +41,43 @@ function opening(t,options={}) {
   const f=page(),menu=openMessageMenu({...f,items:offered(),label:'This message',...options});
   t.after(()=>menu?.close(false));return {...f,menu};
 }
+
+test('2109 dossier and loaded rail palettes put both view choices directly above the pins', t => {
+  for (const label of ['This dossier', 'This message']) for (const view of ['cards', 'chat']) {
+    const calls = [];
+    const { first } = stackMenuItems({ head: true, view }, (...args) => calls.push(args));
+    const items = [item('pin-dossier', 'Whole dossier', 'pin'), item('Tags…'), ...first,
+      item('open-tab', 'Tab', 'openpage')];
+    const { menu, doc } = opening(t, { label, items });
+    const groups = menu.root.querySelectorAll('.palette-pair');
+    assert.deepEqual(groups.map(group => group.getAttribute('aria-label')), ['Open in', 'Show as', 'Pin to top']);
+    const [cards, chat] = buttons(groups[1]);
+    assert.deepEqual(names(groups[1]), ['Cards', 'Chat']);
+    for (const button of [cards, chat]) {
+      assert.equal(button.getAttribute('role'), 'menuitemradio');
+      assert.equal(button.getAttribute('aria-checked'), String(button.dataset.dossierView === view));
+      assert.equal(button.dataset.dossierView, button.textContent.toLowerCase());
+    }
+    cards.focus();
+    key(menu.root, 'ArrowRight');
+    assert.equal(doc.activeElement, chat);
+    key(menu.root, 'ArrowDown');
+    assert.equal(doc.activeElement, buttons(groups[2])[0]);
+    key(menu.root, 'ArrowUp');
+    key(menu.root, 'ArrowLeft');
+    assert.equal(doc.activeElement, cards);
+    assert.deepEqual(calls, []);
+    press(view === 'chat' ? cards : chat);
+    assert.deepEqual(calls, [['dossier-view', view === 'chat' ? 'cards' : 'chat']]);
+  }
+});
+
+test('2109 view choices require a known view on the dossier opening', () => {
+  for (const flags of [{ head: false }, { view: null }, { reader: true }, { messageOnly: true }]) {
+    const { first, last } = stackMenuItems({ head: true, view: 'chat', ...flags }, () => {});
+    assert.ok(![...first, ...last].some(row => row.dossierView));
+  }
+});
 
 test('1091 agent reply palette has marks, ordered rows, paired starts and grouped actionable keys',t=>{
   const {menu,doc}=opening(t),root=menu.root;

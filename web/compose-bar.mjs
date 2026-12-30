@@ -215,6 +215,8 @@ function trackKeyboard(win, doc) {
     if (typing && full - vv.height > KEYBOARD_MIN) root.style.setProperty('--keyboard', `${Math.round(full - vv.height)}px`);
     root.style.setProperty('--vv-height', `${Math.round(vv.height)}px`);
     root.style.setProperty('--vv-top', `${Math.round(vv.offsetTop)}px`);
+    // The keyboard can shorten the visual viewport without changing media queries.
+    root.toggleAttribute('data-short-viewport', vv.height < 360);
     if (typing && !widthChanged && vv.height < last) reduced = true;
     if (vv.height >= full) reduced = false;
     // Normal opening still reveals the card. Keyboard settling waits for a
