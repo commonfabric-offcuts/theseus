@@ -45,6 +45,17 @@ function captureSend(config) {
         trace.reads.push({ id: data.args.operation_id, online: Boolean(trace.online), afterResolve: trace.resolves.length > 0 });
         save();
         if (!trace.online) return busy();
+        if (config.loss === 'request' && trace.resolves.length) {
+          // Core can already have sealed the request while the browser still lacks its receipt.
+          const response = await fetchPage(input, init);
+          const gate = window.item548;
+          if (!gate.receiptGate) {
+            gate.receiptGate = new Promise(resolve => { gate.releaseReceipt = resolve; });
+            gate.heldReceipt = await response.clone().json();
+          }
+          await gate.receiptGate;
+          return response;
+        }
       }
     }
     if (path === '/api/command' && data?.kind === 'submission.resolve' &&
@@ -302,12 +313,31 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
       const receipt = id => view('operation', { operation_id: id });
       let id = first.operation_id;
       if (loss === 'request') {
-        await until(async () => (await receipt(id)).error?.code === 'SEND_NOT_RECEIVED',
-          'the receipt check seals the first send as not received');
+        const held = await until(() => p.evaluate('window.item548.heldReceipt ?? null'),
+          'the browser requests the original receipt after settling the reservation');
+        assert.equal(held.operation_id, id);
+        assert.equal(held.error?.code, 'SEND_NOT_RECEIVED');
+        assert.deepEqual(held, await receipt(id));
+        // Let an optimistic restore paint before checking the still-unanswered send.
+        const waiting = await p.evaluate(`(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const card = document.querySelector(${q(pending)});
+          const box = document.querySelector('#new-message-sheet[open]');
+          return {
+            pending: Boolean(card?.getClientRects().length && card.dataset.sendState === 'prepared'),
+            words: card?.querySelector('.message-preview')?.textContent.trim(),
+            restored: box?.querySelector(${q(field)})?.value ?? '',
+            retry: Boolean(box?.querySelector('#inline-send:enabled')) ||
+              document.querySelector('#inline-save-state')?.textContent.includes('Send again') === true,
+          };
+        })()`);
+        assert.deepEqual(waiting, { pending: true, words, restored: '', retry: false },
+          'the original card stays pending and no retry is offered before the receipt arrives');
         assert.deepEqual((await traceOf(p)).resolves, [id]);
         assert.deepEqual((await view('topic_messages', messages)).items.map(item => item.id).sort(), [...baseline].sort(),
           'no publication before the deliberate retry');
         assert.equal((await traceOf(p)).sends.length, 1);
+        await p.evaluate('(window.item548.releaseReceipt(), true)');
         // Restoration can reopen the sheet itself when focus is on the failed card.
         await until(() => p.evaluate('!document.querySelector(' + q(pending) + ')'), 'the failed card returns its writing');
         await openComposer(p, mobile);
