@@ -123,7 +123,7 @@ try {
         await check('focus', true);
         await tab();
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        const next = name === 'shore' ? 'a.wh-ask:not([tabindex="-1"])' : 'a[href="https://example.test/map"]';
+        const next = name === 'shore' ? 'a.wh-ask:not([tabindex="-1"])' : 'a[href="https://example.test/map"]:visible';
         assert.ok(await card.locator(next).evaluate(el => el === document.activeElement));
         await check('blur', false);
       }
