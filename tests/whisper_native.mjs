@@ -438,7 +438,9 @@ export async function whispersChecks({ check, page, until, control, view, facts,
       await checkRail(p, width, ask, true);
       await drawer(p, width, false);
       // A whisper to the agent that asked, replying to nothing, answers no ask: once its card is drawn the row still waits.
-      const aside = await personWhispers(`whispers-aside-${where}`, `Unrelated: who has the copy (${where})?`);
+      // Without an explicit topic source the fixture replies to the first message.
+      const aside = (await control({ method: 'agent_message', operation_id: `whispers-aside-${where}`, sender: 'person',
+        source: 'topic', body: `Unrelated: who has the copy (${where})?`, addressees: [agent], whisper: true })).result.message_id;
       await until(async () => (await cardShown(p, aside))?.whisper, 'the whisper replying to nothing is drawn');
       const unrelated = await view('source', { source_ref: { kind: 'message', id: aside } });
       assert.deepEqual([unrelated.whisper, unrelated.private_to, unrelated.reply_to ?? null], [true, agent, null]);
