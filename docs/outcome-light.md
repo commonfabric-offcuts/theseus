@@ -123,24 +123,22 @@ names the owner without a time.
 ### Jump to the unanswered question (148)
 
 An ask fact includes `message_id` when the wait comes from a message. A wait
-set on the topic itself has no message id. Waiting on you takes the reader to
-the question wherever it shows: the outline's outcome row and the light's words
-on the outcome's page (the outcome's asks, as `outcome_light` lists them), a
-topic row (that topic's ask, from its `asks`) and the Conversation row on the
-outcome's page (its waits on the reader). A press opens the oldest question
-there at its message, however the server orders the facts, and each press
-after it the next one, round to the oldest again after the newest
-(`web/waiting-questions.mjs`). Only the last question each place opened is
-kept, so one answered since drops out and the next press goes on from there. It
-is kept for the browser tab (sessionStorage) rather than the page, because most
-presses load a page: from the outcome's page a press loads the topic, and Back
-loads the outcome's page again, whose next press opens the next question. The
-outline's outcome row and the light share one place. A tab that cannot keep it
-starts at the oldest each time a page loads, and says nothing of it.
-The outline's control reads `outcome_light` again first; the outcome's page
-uses the facts it last read. The Reader loads the message directly, even
-outside the loaded feed or in a folded dossier, and on the page already open.
-It does not answer it. A wait said on a topic opens the topic. If nothing waits
+set on the topic itself has no message id. On a phone with Roomy spacing,
+press Waiting on you on the outline’s outcome row to open the oldest
+question in that outcome.
+The drawer reads `outcome_light` again on each press. Each press advances
+one question in time order, wrapping to the oldest after the newest.
+Back returns to the previous page without losing your place.
+
+A waiting topic or Conversation card on the outcome page has its own
+cycle through the questions in that topic. If it has unread messages, a
+plain press goes to the oldest unread first. The question link identifies
+the exact message. Opening the question leaves it unanswered.
+
+`web/waiting-questions.mjs` remembers the last question opened for each
+place in the tab’s session storage. If someone answers a question, the next
+press skips it. When storage is unavailable, a new page starts at the oldest
+question. A wait said on a topic opens the topic. If nothing waits
 any more, the outline says so and reads itself again. The facts and the Asked
 line behind the light link to the exact message as well.
 
