@@ -302,7 +302,14 @@ export class OutlineRail {
     this.handles = null; this.filter = null; this.outcomes = new Map(); this.unlisten = null; this.started = false;
     this.pages = null; this.opened = new Opened(); this.failed = false; this.listRead = false; this.run = 0; this.badgeChoice = 0; this.watch = null; this.watched = null;
     let pending = new Set(), full = false, result = true;
-    const reload = reloader(async () => { const dirty = full ? null : pending; full = false; pending = new Set(); result = await this.load(dirty); });
+    const reload = reloader(async () => {
+      const dirty = full ? null : pending, handles = this.handles;
+      full = false; pending = new Set();
+      // Only this pass can share the opening's viewport reads. A queued
+      // full reload (including a return after a gap) needs a new baseline.
+      try { result = await this.load(dirty); }
+      finally { if (handles === this.handles) this.openingStarReads = null; }
+    });
     this.reload = (dirty = null) => {
       // A real star can arrive alongside draft saves or counts. Start its own
       // authorized read now. The normal refresh still owns the change cursor.
@@ -555,6 +562,7 @@ export class OutlineRail {
     const kept = this.retainedSidebar;
     this.retainedSidebar = null;
     const resumed = kept && kept.identity === this.identity && this.sidebarChanges.resume(kept.snapshot);
+    this.openingStarReads = handles.deferOutlineStars && !resumed && !handles.outcomeChanges ? new WeakMap() : null;
     if (resumed) this.readOutcomesKey = kept.snapshot.readOutcomesKey;
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
@@ -601,7 +609,10 @@ export class OutlineRail {
     });
     this.resumeOutline = returns ? () => {
       const refresh = returns.visibility(this.doc.visibilityState === 'visible');
-      if (refresh === 'full') full = true;
+      if (refresh === 'full') {
+        handles.api?.invalidateViews?.();
+        full = true;
+      }
       if (!refresh) return;
       if (handles.outcomeChanges) handles.outcomeChanges.outlineReturn = true;
       else returnRead = changed();
@@ -953,7 +964,10 @@ export class OutlineRail {
       }
     }
     if (this.resumeOutline) this.resumeOutline();
-    else if (this.handles && this.doc.visibilityState === 'visible') this.reload();
+    else if (this.handles && this.doc.visibilityState === 'visible') {
+      this.handles.api?.invalidateViews?.();
+      this.reload();
+    }
   }
   topicChanged() {
     this.folderSelection?.resumeCompleted();

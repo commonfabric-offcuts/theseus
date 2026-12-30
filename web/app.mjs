@@ -12829,8 +12829,9 @@ async function initialize() {
       attention.refresh('visibility');
       shell.outline?.resumeOutline?.();
     });
-    // The outcome opens its scoped attention once it knows where the reader is.
-    if (asked.kind !== 'workspace' && !(asked.kind === 'topic' && asked.message && !asked.land && !asked.act)) attention.refresh();
+    // A topic's OutcomeScope reads both global counts and other outcomes
+    // once the header identifies its workspace. Message links wait for arrival.
+    if (asked.kind !== 'workspace' && asked.kind !== 'topic') attention.refresh();
   }
   if (!healthLight) {
     // The Health link lights on every page while Core says something is red.
@@ -12951,6 +12952,7 @@ async function initialize() {
   const wikiAccess = route.wiki ? await readWikiAddress(route) : null;
   if (retired) return;
   if (wikiAccess === 'closed') {
+    if (asked.kind === 'topic') attention.refresh();
     const host = topicKnowledgeHost = $('topic-knowledge');
     await paintClosedWikiAddress(host);
     if (retired) return;
@@ -13002,7 +13004,6 @@ async function initialize() {
       }
     } catch (error) {
       if (supersededOpening()) return;
-      if (openingMessageLink) attention.refresh();
       // A stale dossier link can still name a readable topic. Let the
       // normal topic access check finish before showing the refusal there.
       if (!anchoredDossier || !bootstrap.steady_dossier_order?.enabled || !refusedDossierRead(error)) throw error;
@@ -19082,6 +19083,9 @@ function begin(starting = start) {
   guide.offer($('instance-label'));
   return thisRun.started = Promise.resolve().then(starting).then(() => true, error => {
     if (shell.skipSupersededTopic(thisRun, shell.begun) || retired || shell.peopleFenced) return false;
+    // An unavailable topic never mounted a scope. Still fill the tab title
+    // and check for deliveries since bootstrap on this surviving page.
+    if (shell.begun?.kind === 'topic' && !outcomeScope) attention?.refresh();
     reportFailedOpening(api?.openingTiming, api, bootstrap, error,
       () => !retired && !shell.peopleFenced && shell.page === thisRun);
     if (thisRun.refusedOpening && thisRun.refusedOpening === error && shell.returnFromRefusedTopic(thisRun, error)) return false;

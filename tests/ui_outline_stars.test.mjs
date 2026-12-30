@@ -223,6 +223,79 @@ test('the two visible star projections share one read and follow a byte-limited 
   ]);
 });
 
+test('2127 a late projection joins only a current batch and keeps its own row refusal', async () => {
+  const handles = { bootstrap: { instance_id: 'instance' }, api: new Api('session') };
+  const pending = Promise.withResolvers(), sent = Promise.withResolvers(), calls = [];
+  const pages = new OutlineStarPages({ handles, async read(_name, { topic_ids }) {
+    calls.push(topic_ids);
+    if (calls.length === 1) { sent.resolve(); await pending.promise; }
+    return { instance_id: 'instance', next_cursor: null, items: topic_ids.map(topic_id =>
+      topic_id === 'u' ? { topic_id, error: { code: 'FORBIDDEN' } } :
+        { topic_id, stars: 'dossiers', memory_stars: 'notes', image_stars: 'pictures-' + calls.length }) };
+  } });
+  const read = (name, id = 't') => pages.first(handles, name, id, () => true);
+  const first = read('stars'), revoked = read('stars', 'u');
+  await sent.promise;
+  const notes = read('memory_stars'), unavailable = read('image_stars', 'u');
+  handles.api.invalidateViews(); // A write or live change after dispatch.
+  const pictures = read('image_stars');
+  pending.resolve();
+  const refusal = { instance_id: 'instance', error: { code: 'FORBIDDEN' } };
+  assert.deepEqual(await Promise.all([first, revoked, notes, unavailable, pictures]),
+    ['dossiers', refusal, 'notes', refusal, 'pictures-2']);
+  assert.deepEqual(calls, [['t', 'u'], ['t']]);
+});
+
+test('2127 joined jobs share a transport failure but a retry gets a new batch', async () => {
+  const handles = { bootstrap: { instance_id: 'instance' } };
+  const sent = Promise.withResolvers(), held = Promise.withResolvers();
+  let calls = 0;
+  const pages = new OutlineStarPages({ handles, async read() {
+    if (++calls === 1) { sent.resolve(); return held.promise; }
+    return { instance_id: 'instance', items: [{ topic_id: 't', stars: 'fresh' }], next_cursor: null };
+  } });
+  const read = () => pages.first(handles, 'stars', 't', () => true);
+  const first = read();
+  await sent.promise;
+  const results = Promise.allSettled([first, read()]);
+  held.reject(Error('Lost contact'));
+  assert.deepEqual((await results).map(row => row.reason?.message), ['Lost contact', 'Lost contact']);
+  assert.equal(await read(), 'fresh');
+  assert.equal(calls, 2);
+});
+
+for (const timing of ['pending', 'settled']) test(`2127 the opening refresh shares a ${timing} viewport read only until a change`, async () => {
+  const { subject, state, calls, queue, page } = fixture();
+  const { outline } = subject;
+  outline.handles.bootstrap.read_formats = { outline_star_pages: ['outline-star-pages-v1'] };
+  outline.handles.api = new Api('session');
+  outline.starPages = new OutlineStarPages(outline);
+  outline.openingStarReads = new WeakMap();
+  subject.states = new Map([['t', state]]);
+  subject.sync = () => [{ dataset: { topicId: 't' } }];
+  state.visible = state.inViewport = true;
+  const sent = Promise.withResolvers(), held = Promise.withResolvers();
+  queue.push(() => { sent.resolve(); return held.promise; },
+    page([{ topic_id: 't', stars: page([star(2, 'new')])() }]));
+  const initial = subject.load(state);
+  await sent.promise;
+  const finish = () => held.resolve(page([{ topic_id: 't', stars: page([star(1, 'old')])() }])());
+  if (timing === 'settled') { finish(); await initial; }
+  const refresh = () => subject.refresh(new Set([state.busy]));
+  const opening = refresh();
+  if (timing === 'settled') {
+    assert.deepEqual(await opening, [true]);
+    assert.equal(calls.length, 1);
+  } else assert.ok(!state.again, 'a pending viewport read covers this first pass');
+  outline.handles.api.invalidateViews();
+  const changed = refresh();
+  if (timing === 'pending') finish();
+  assert.deepEqual(await changed, [true]);
+  assert.deepEqual(await opening, [true]);
+  assert.equal(calls.length, 2);
+  assert.equal(state.stars[0].dossier.id, 'new');
+});
+
 test('scrolling a star page away while it waits for transport quietly defers it', async () => {
   const handles = { bootstrap: { instance_id: 'instance' } };
   let visible = true;

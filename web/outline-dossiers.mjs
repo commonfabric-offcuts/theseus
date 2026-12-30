@@ -57,11 +57,19 @@ export class OutlineStarPages {
   constructor(outline) {
     this.outline = outline;
     this.waiting = new Map();
-    this.running = false;
+    this.running = null;
     this.timer = null;
   }
   first(handles, name, topic, current, { foreground = false } = {}) {
     return new Promise((resolve, reject) => {
+      const batch = this.running;
+      // The server sends all three projections per topic. A later reveal can
+      // still join the dispatched jobs until a write or live change intervenes.
+      if (!foreground && batch?.topics.has(topic) && batch.handles === handles &&
+          batch.version === handles.api?.viewVersion && current() && batch.current()) {
+        batch.jobs.push({ topic, handles, name, current, foreground, resolve, reject });
+        return;
+      }
       const row = this.waiting.get(topic) ?? [];
       row.push({ handles, name, current, foreground, resolve, reject });
       this.waiting.set(topic, row);
@@ -91,7 +99,7 @@ export class OutlineStarPages {
     }
     if (!jobs.length) { this.schedule(); return; }
     const current = () => handles === this.outline.handles && jobs.some(job => job.current());
-    this.running = true;
+    this.running = { handles, topics, jobs, current, version: handles.api?.viewVersion };
     try {
       const instance = handles.bootstrap.instance_id;
       const readClass = supportsAdmission(handles.bootstrap) && !jobs.some(job => job.foreground) ? 'background' : 'foreground';
@@ -120,7 +128,7 @@ export class OutlineStarPages {
         else job.resolve(null);
       }
     } finally {
-      this.running = false;
+      this.running = null;
       this.schedule();
     }
   }
@@ -385,9 +393,15 @@ export class OutlineDossiers {
         state.again = topicIds || state.again === 'scoped' ? 'scoped' : 'page';
         return false;
       }
+      // A viewport read may already have finished by the time the initial
+      // projection gets to this list. Only that pass can use the result.
+      const opening = alreadyReading && !topicIds && this.outline.openingStarReads?.get(state);
+      if (opening && !state.stale && !state.error && opening.current() &&
+          opening.version === this.outline.handles.api?.viewVersion &&
+          (state.busy === opening.reading || !state.busy && state.loaded)) return opening.reading;
       // A sync read begun during this refresh window is already fresh enough.
       // One that predates the window may have missed its change and must queue.
-      return state?.busy && alreadyReading && !alreadyReading.has(state.busy)
+      return state?.busy && !opening && alreadyReading && !alreadyReading.has(state.busy)
         ? state.busy : this.load(state, false, null, { scoped: Boolean(topicIds) });
     }));
   }
@@ -464,6 +478,8 @@ export class OutlineDossiers {
       return state.busy;
     }
     if (more && state.next === null) return true;
+    // A retry, continuation or scoped refresh supersedes any earlier result.
+    this.outline.openingStarReads?.delete(state);
     if (!retry) this.cancelRecovery(state);
     state.stale = false;
     const epoch = this.epoch, firstCursor = more ? state.next : null;
@@ -491,6 +507,8 @@ export class OutlineDossiers {
           if (!current()) return null;
           const batch = !more && cursor === null && !scoped &&
             handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1');
+          if (batch && !retry && !recovering) this.outline.openingStarReads?.set(state,
+            { reading, current, version: handles.api?.viewVersion });
           const raw = batch
             ? await this.outline.starPages.first(handles, name, state.id, () => current() && state.visible && state.inViewport, { foreground })
             : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', current);
@@ -578,6 +596,7 @@ export class OutlineDossiers {
         // example, its group is folded). Settlement still releases its own
         // slot; an old request must never release a newer run's read.
         if (state.busy === reading) {
+          if (!accepted) this.outline.openingStarReads?.delete(state);
           state.busy = null; state.box.setAttribute('aria-busy','false');
           if (retry && this.recoveries.get(state) === retry) this.deferRecovery(state);
           if (more && !accepted && !current() && owned()) {
