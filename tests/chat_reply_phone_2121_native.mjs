@@ -131,12 +131,15 @@ async function scene(facts, look, scheme, long = false) {
     const position = () => target.locator(':scope > .chat-surface').evaluate(el => el.getBoundingClientRect().top);
     let start;
     async function open() {
-      await words.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      await frames();
       if (!(await target.evaluate(el => el.classList.contains('lit')))) await words.tap();
       await frames();
       start = await position();
-      await page.locator('.message-bar:visible [data-act=reply]').tap();
+      const reply = page.locator('.message-bar:visible [data-act=reply]');
+      assert.equal(await reply.evaluate(button => {
+        const { left, top, right, bottom } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+      }), true, 'Reply is reachable where the toolbar opened');
+      await reply.tap();
       await field.waitFor();
       await frames();
       assert.equal(await field.evaluate(el => el === document.activeElement), true);
@@ -158,6 +161,10 @@ async function scene(facts, look, scheme, long = false) {
       }
       assert.deepEqual(await page.evaluate(() => ({ url: location.href, place: history.state.aimPlace })), initial);
     }
+    // Center the message once. After Back, tap Reply at the restored reading
+    // position. Centering just the words again can scroll the toolbar offscreen.
+    await words.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await frames();
     await open();
     const draft = 'I will meet you at the pier.';
     await field.fill(draft);

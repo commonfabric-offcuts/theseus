@@ -1,6 +1,6 @@
 // Chat is a presentation of the existing reply cards. Keep the card node,
 // its controls and editing state, and never measure words to classify a reply.
-import { parseBlocks } from './message-format.mjs';
+import { drawnDisplayRules, parseBlocks, rangeOf, redrawMessageWords, sourcePosition, spaceChatParagraphs } from './message-format.mjs';
 import { cardIn, chatFold } from './fold.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -16,9 +16,25 @@ export function bubbleReply(item) {
       item.question || item.options?.length || !item.body || item.body.length > 1200) return false;
   const cached = parsed.get(item);
   if (cached?.body === item.body) return cached.short;
-  const short = Array.from(item.body).length <= 600 && plain(parseBlocks(item.body));
-  parsed.set(item, { body: item.body, short });
+  const blocks = Array.from(item.body).length <= 600 ? parseBlocks(item.body) : null;
+  const short = blocks !== null && plain(blocks);
+  const quote = short && blocks.length > 1 && blocks[0].kind === 'quote' ? blocks[0].words.text : null;
+  parsed.set(item, { body: item.body, short, quote });
   return short;
+}
+
+// Use the same parsed first block as the bubble. A saved passage can
+// outlive an edit to its parent. Never hide it behind unrelated words.
+export function chatParentQuote(item, parent) {
+  if (!bubbleReply(item)) return null;
+  const { quote } = parsed.get(item), basis = item.reply_basis;
+  if (!quote?.trim()) return null;
+  if (basis) {
+    if (basis.source?.id !== item.reply_to || basis.excerpt !== quote) return null;
+    // The loaded parent can be just a preview of the cited revision.
+    if (parent?.preview && parent.revision && parent.revision === basis.source.revision) return quote;
+  }
+  return (parent?.body ?? item.reply_to_excerpt)?.includes(quote) ? quote : null;
 }
 
 // The owner decides the side. A change of owner or credited writer needs
@@ -88,9 +104,32 @@ function eligible(entry, item, state) {
       cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
 }
 
-function decorate(entry, item, run, nameOf, root) {
+// Own plain Cards have one literal text node. Only this representation
+// needs a redraw on a view switch. Keep a selection across a remote switch.
+function redrawPlain(words) {
+  const selection = words.ownerDocument.getSelection?.();
+  const range = selection?.rangeCount === 1 && !selection.isCollapsed && selection.getRangeAt(0);
+  const inside = range && words.contains(range.startContainer) && words.contains(range.endContainer);
+  const start = inside ? sourcePosition(range.startContainer, range.startOffset) : null;
+  const end = inside ? sourcePosition(range.endContainer, range.endOffset, true) : null;
+  const backward = inside && selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+  redrawMessageWords(words, drawnDisplayRules(words));
+  if (start === null || end === null) return;
+  const mapped = rangeOf(words, start, end);
+  if (!mapped) return;
+  const a = [mapped.startContainer, mapped.startOffset], b = [mapped.endContainer, mapped.endOffset];
+  selection.setBaseAndExtent(...(backward ? b : a), ...(backward ? a : b));
+}
+
+// A pop-out takes the original node out of the stack and uses Cards.
+export function clearChatReply(entry) {
+  decorate(entry, null, null);
+}
+
+function decorate(entry, item, run, nameOf, root, cardSide) {
   const card = cardIn(entry);
-  if (!run && !card.dataset.chatBubble) return;
+  if (!run && !cardSide && !card.dataset.chatBubble && !card.dataset.chatCard) return;
+  const switchView = Boolean(run) !== Boolean(card.dataset.chatBubble);
   // The row and its words stay in place. A grid layer behind the content
   // supplies a tight box for the fill and the toolbar's one geometry read.
   let surface = surfaces.get(card);
@@ -112,8 +151,15 @@ function decorate(entry, item, run, nameOf, root) {
   const hidePrefix = ownWords && ownWords !== item.body;
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
   mark(card, 'chatBubble', run?.side);
+  mark(card, 'chatCard', cardSide);
+  if (switchView) {
+    const words = card.querySelector?.(':scope > .message-preview');
+    if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
+    else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
+  }
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
-  mark(card, 'chatFace', run?.end && run.side !== 'own' ? initials(nameOf(item.author_id) || item.author_id) : null);
+  const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
+  mark(card, 'chatFace', face ? initials(nameOf(item.author_id) || item.author_id) : null);
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 
@@ -123,14 +169,18 @@ export function paintChatReplies(entries, { state, messages, nameOf }, active, r
     const id = entry?.dataset.id;
     const item = id && active && !entry.hidden && !('exchangePlaceholder' in entry.dataset) &&
       (!state.only || state.only(messages.get(id))) && messages.get(id);
-    if (!item) {
-      if (id) decorate(entry, null, null, nameOf);
-      if (active && entry && !entry.hidden && !id) { rows.push(null); items.push(null); }
+    const shown = chatPresentation(item, state);
+    if (shown && eligible(entry, shown, state)) {
+      rows.push(entry);
+      items.push(shown);
       continue;
     }
-    rows.push(entry);
-    const shown = chatPresentation(item, state);
-    items.push(eligible(entry, shown, state) ? shown : null);
+    // Each visible card has its own sender and separates adjacent bubble runs.
+    // Record and Earlier summaries are navigation rows, not reply cards.
+    const reply = item && !state.recordRows.has(id) && !state.earlierRows.has(id);
+    const side = reply ? (item.author_id === state.viewer ? 'own' : 'peer') : null;
+    if (id) decorate(entry, item, null, nameOf, root, side);
+    if (item || (active && entry && !entry.hidden && !id)) { rows.push(null); items.push(null); }
   }
   const runs = chatRuns(items, state.viewer);
   for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], nameOf, root);
