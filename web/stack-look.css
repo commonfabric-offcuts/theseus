@@ -4178,6 +4178,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
        labels and the empty star legible even on Vivid green and cyan. */
     --muted:color-mix(in srgb,var(--stack-meta-ink) 75%,var(--stack-folder-ink));
     --ink:var(--stack-folder-ink);
+    color:var(--muted);
+    /* The deeper hover fill needs the stronger folder ink. */
+    & .card-star:not([aria-disabled=true]):hover { color:var(--ink); }
     display:flex;
     flex-wrap:wrap;
     align-items:baseline;
