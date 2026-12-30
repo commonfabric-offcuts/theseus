@@ -6,6 +6,7 @@ import { entryOf } from '../web/reply-stacks.mjs';
 import { cardIn } from '../web/fold.mjs';
 import { OnboardingPrompt } from '../web/onboarding.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { messageMenuAtPress } from '../web/menu-door.mjs';
 import { OutlineMenus, menuDoor } from '../web/outline-menus.mjs';
 import { RailDimming } from '../web/rail-dimming.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
@@ -24,6 +25,28 @@ import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { shareLinksFrom } from '../web/links.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+test('2109 the highlighted starred menu choice cannot undo a view change after opening', () => {
+  const item = { id: 'root', topic_id: 'here' }, saves = [];
+  let view = 'cards';
+  const env = { topic: { id: item.topic_id }, views: { messages: new Map([[item.id, item]]) },
+    retired: false, topicUnavailable: false,
+    messageMenuItems: () => stackMenuItems({ head: true, view }, (key, value) => saves.push([key, value])).first };
+  const code = app.slice(app.indexOf('function railDossierMenu('), app.indexOf('let railMarks')) +
+    app.slice(app.indexOf('function runDossierMenuChoice('), app.indexOf('function openDossierMenuRoute('));
+  const open = new Function(...Object.keys(env), code +
+    ';return item => railDossierMenu(item, null, (key, label) => runDossierMenuChoice(item.id, key, label, null));')(...Object.values(env));
+  for (const selected of ['cards', 'chat']) {
+    view = selected;
+    const shown = open(item).find(choice => choice.dossierView === selected);
+    assert.equal(shown.checked, true);
+    view = selected === 'cards' ? 'chat' : 'cards';
+    shown.act();
+    assert.deepEqual(saves, [], 'a refresh must not turn the highlighted choice into a write');
+    open(item).find(choice => choice.dossierView === selected).act();
+    assert.deepEqual(saves.splice(0), [['dossier-view', selected]], 'a fresh menu can switch back');
+  }
+});
+
 test('863 an unloaded rail row never presents an unchecked archived count', () => {
   const body = app.match(/function railDossierMenu\(item, anchor, choose, notice\) \{([\s\S]*?)\n\}/)[1];
   const menu = new Function('item', 'topic', 'views', 'document', 'window', 'firstCoverMenuItem', 'sharedMessageMenuItems',
@@ -33,7 +56,7 @@ test('863 an unloaded rail row never presents an unchecked archived count', () =
     (_item, { remote }) => stackMenuItems(remote.stack, remote.choose).first, null, () => {});
   assert.equal(choices.find(choice => choice.key === 'aside').label, 'Bring back dossier');
 });
-const contextCode = app.slice(app.indexOf('function messageContextMenu(event)'), app.indexOf('// The link names the message'));
+const contextCode = app.slice(app.indexOf('function messageContextMenu('), app.indexOf('// The link names the message'));
 function headerFixture() {
   const r = renderer799();
   r.add([{ id: 'm-root', topic_id: 't-one', author_id: 'agent', author_kind: 'agent', seq: 1 }]);
@@ -77,7 +100,7 @@ test('863 actual header doors open once when a phone hold is followed by context
   const f = headerFixture(), handlers = new Map(); let tick;
   f.list.addEventListener = (name, fn) => handlers.set(name, [...handlers.get(name) ?? [], fn]);
   const at = app.indexOf("  const cancelDossierHold = menuDoor($('messages')"), end = app.indexOf("  $('start-from-message').setAttribute", at);
-  const env = { $: () => f.list, window: { addEventListener() {} }, messageContextMenu: f.make(),
+  const env = { $: () => f.list, window: { addEventListener() {} }, messageContextMenu: f.make(), messageMenuAtPress,
     menuDoor: (root, locate, open) => menuDoor(root, locate, open, { clock: { setTimeout(fn) { tick = fn; return 1; }, clearTimeout() {} } }) };
   new Function(...Object.keys(env), app.slice(at, end))(...Object.values(env));
   const target = f.list.querySelector('.stack-head');
@@ -86,6 +109,102 @@ test('863 actual header doors open once when a phone hold is followed by context
   assert.equal(f.menus.length, 1);
   for (const fn of handlers.get('contextmenu')) fn(event);
   assert.equal(f.menus.length, 1, 'the browser contextmenu cannot open a second menu after the hold');
+});
+
+function mouseMenu() {
+  const f = headerFixture(), target = f.list.querySelector('.stack-head'), handlers = new Map();
+  f.list.addEventListener = (type, fn) => handlers.set(type, fn);
+  const doc = f.list.ownerDocument;
+  handlers.set('contextmenu', messageMenuAtPress(f.list, f.make({ window: doc })));
+  let selection;
+  const text = { nodeType: 3, length: 8 };
+  const select = (...ranges) => {
+    selection = { isCollapsed: !ranges.length, rangeCount: ranges.length,
+      getRangeAt: i => ({ intersectsNode: node => node === target || node === text,
+        startContainer: text, endContainer: text, startOffset: 0, endOffset: text.length, getClientRects: () => ranges[i] }),
+      removeAllRanges: () => select() };
+  };
+  select();
+  doc.getSelection = () => selection;
+  const fire = (type, overrides) => {
+    const event = { type, target, pointerType: 'mouse', button: 2, pointerId: 1, clientX: 73, clientY: 91,
+      preventDefault() { this.defaultPrevented = true; }, ...overrides };
+    handlers.get(type)?.(event);
+    return !!event.defaultPrevented;
+  };
+  return { fire, select, menus: f.menus, selection: () => selection, doc };
+}
+
+const inside = { left: 60, right: 90, top: 80, bottom: 98 };
+const elsewhere = { ...inside, left: 100, right: 140 };
+
+test('2001 WebKit selecting a word during the press still opens the menu twice in succession', () => {
+  const f = mouseMenu();
+  for (let i = 0; i < 2; ++i) {
+    f.fire('pointerdown');
+    f.select([inside]);
+    assert.equal(f.fire('contextmenu', { pointerId: undefined }), true);
+    assert.ok(f.selection().isCollapsed, 'the automatic word cannot steal the next right-click');
+  }
+  assert.equal(f.menus.length, 2);
+});
+
+test('2001 preserve a prior selection at the press, including a second range that later collapses', () => {
+  const f = mouseMenu();
+  f.select([elsewhere], [inside]);
+  f.fire('pointerdown');
+  f.select();
+  assert.equal(f.fire('contextmenu'), false);
+  assert.equal(f.menus.length, 0);
+});
+
+test('2001 an unrelated selection or the gap between lines leaves the byline menu available', () => {
+  const f = mouseMenu();
+  f.select([elsewhere, { ...inside, top: 100, bottom: 110 }]);
+  const original = f.selection();
+  f.fire('pointerdown');
+  f.fire('pointerup');
+  assert.equal(f.fire('contextmenu'), true);
+  assert.equal(f.selection(), original);
+  assert.equal(f.fire('contextmenu'), false, 'the snapshot belongs to one press');
+});
+
+test('2001 blank space in a fully selected paragraph is outside the highlighted text', () => {
+  const f = mouseMenu();
+  f.select([inside]);
+  const range = f.selection().getRangeAt(0);
+  range.startContainer = { length: 6 };
+  range.endContainer = { length: 7 };
+  f.selection().getRangeAt = () => range;
+  f.doc.createTreeWalker = () => {
+    const nodes = [range.startContainer, { length: 8 }, range.endContainer];
+    return { nextNode: () => nodes.shift() };
+  };
+  range.startOffset = 3;
+  range.endOffset = 5;
+  range.intersectsNode = () => true;
+  f.doc.createRange = () => ({
+    setStart(node, offset) { assert.equal(offset, node === range.startContainer ? 3 : 0); },
+    setEnd(node, offset) { assert.equal(offset, node === range.endContainer ? 5 : node.length); },
+    getClientRects: () => [elsewhere],
+  });
+  f.fire('pointerdown');
+  assert.equal(f.fire('contextmenu'), true, 'ignore the full-width paragraph box');
+  assert.equal(f.selection().isCollapsed, false);
+  f.fire('pointerdown', { clientX: 117 });
+  assert.equal(f.fire('contextmenu', { clientX: 117 }), false, 'keep the selected middle word');
+});
+
+test('2001 cancelled, keyboard, touch and unrelated mouse events keep the current selection guard', () => {
+  for (const reset of ['pointercancel', 'keydown', 'scroll', 'touch', 'other pointer', 'movement']) {
+    const f = mouseMenu();
+    f.fire('pointerdown');
+    f.select([inside]);
+    f.fire(reset);
+    const next = reset === 'touch' ? { pointerType: 'touch' } : reset === 'other pointer' ? { pointerId: 2 }
+      : reset === 'movement' ? { clientX: 50 } : {};
+    assert.equal(f.fire('contextmenu', next), false, reset);
+  }
 });
 
 test('863 the outcome overflow is available to a readable non-owner; onboarding stays owner-only', () => {

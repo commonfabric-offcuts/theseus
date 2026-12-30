@@ -95,7 +95,7 @@ test('live counts, labels, colour and ordering update in place and do not move t
   strip.counts(items[1], 3, 1);
   assert.equal(b.dataset.dot, 'waiting');
   assert.equal(b.firstChild.dataset.needs, '1');
-  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 needs you');
+  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 Ask waiting on you');
   assert.equal(b.text, 'BS');
   strip.counts(items[2], 0, 0);
   assert.equal(c.getAttribute('aria-label'), items[2].title);
@@ -111,6 +111,28 @@ test('live counts, labels, colour and ordering update in place and do not move t
   outline.paint();
   assert.deepEqual([...strip.strip.children], [c, b, strip.plus]);
   assert.equal(strip.id, 'c');
+});
+
+test('1733 a folded outcome tile shows replies in gray and gives an Ask precedence', () => {
+  const { outline, items, strip } = fixture();
+  const item = items[1], tile = strip.tiles.get(item.id), opened = [];
+  outline.openRailReply = (...args) => { opened.push(args); return true; };
+  strip.counts(item, 2, 0, 2);
+  const reply = tile.querySelector('.rail-reply');
+  assert.equal(reply.textContent, '2');
+  assert.equal(tile.firstChild.dataset.needs, undefined);
+  assert.equal(tile.getAttribute('aria-label'), 'Blue sky · 2 new · 2 replies to you');
+  tile.onclick({ target: reply });
+  assert.deepEqual(opened, [[item, item.title]]);
+  strip.counts(item, 2, 1, 2);
+  assert.equal(tile.firstChild.dataset.needs, '1');
+  assert.equal(tile.querySelector('.rail-reply'), null);
+  assert.equal(tile.getAttribute('aria-label'), 'Blue sky · 2 new · 1 Ask waiting on you · 2 replies to you');
+  strip.counts(item, 0, 2);
+  assert.equal(tile.dataset.tip, 'Blue sky · 2 Asks waiting on you');
+  strip.counts(item, 0, 0);
+  assert.equal(tile.dataset.tip, 'Blue sky');
+  assert.equal(tile.firstChild.dataset.needs, undefined);
 });
 
 test('New outcome follows the initials on desktop and phone and stays outside selection and ordering', () => {
@@ -370,16 +392,16 @@ test('1534 title waits 1500 ms, follows renames and retains spoken counts and th
   assert.equal(strip.tip.hidden, true);
   t.mock.timers.tick(1);
   assert.equal(strip.tip.hidden, false);
-  assert.equal(strip.tip.textContent, 'Blue sky');
+  assert.equal(strip.tip.textContent, 'Blue sky · 1 Ask waiting on you');
   assert.equal(b.dataset.dot, 'waiting');
-  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 needs you');
+  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 Ask waiting on you');
   strip.counts({ ...items[1], title: 'Blue · sky', title_truncated: true }, 4, 1);
-  assert.equal(strip.tip.textContent, 'Blue · sky…');
+  assert.equal(strip.tip.textContent, 'Blue · sky… · 1 Ask waiting on you');
   b.onmouseleave();
   assert.equal(strip.tip.hidden, true);
   b.onfocus();
   assert.equal(strip.tip.hidden, false);
-  assert.equal(strip.tip.textContent, 'Blue · sky…');
+  assert.equal(strip.tip.textContent, 'Blue · sky… · 1 Ask waiting on you');
 });
 
 test('1534 a retired hover never opens after cancellation, removal, navigation or disposal', t => {
@@ -421,7 +443,7 @@ test('1534 an uncaptured press cannot suppress the next keyboard tip', () => {
     b[end]({ preventDefault() {} });
     b.onfocus();
     assert.equal(strip.tip.hidden, false, end);
-    assert.equal(strip.tip.textContent, 'Blue sky');
+    assert.equal(strip.tip.textContent, 'Blue sky · 1 Ask waiting on you');
   }
 });
 

@@ -2,6 +2,7 @@ import { showFeed, showWorkspace, showSheetCards, chooseSheetAction, pageAction,
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { sameNotebookButtons } from './notebook_button_geometry.mjs';
+import { notebookMenuPressChecks } from './notebook_menu_press_native.mjs';
 import { notebookPageTitle1159Checks } from './notebook_page_title_1159_native.mjs';
 
 // A Notebook page in the composer over the feed (item 396, docs/decks.md "Where it opens"), in the real browser
@@ -73,7 +74,7 @@ export const sheetHead = p => p.evaluate(`(()=>{const d=document.querySelector('
     small:touch?controls.filter(q=>q.r-q.x<43.5||q.b-q.y<43.5).map(q=>q.name+' '+Math.round(q.r-q.x)+'×'+Math.round(q.b-q.y)):[],
     cut:words&&words.scrollWidth>words.clientWidth+1?words.textContent:null,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
 
-export async function notebookSheetChecks({ check, page, until, control, view, facts, shot }) {
+export async function notebookSheetChecks({ check, page, until, control, view, facts, shot, observations, engine }) {
   await notebookPageTitle1159Checks({ check, page, until, control, view, facts, shot });
   const SHEET = sheet, PAGE = sheetPage;
   // What the sheet shows: whether it is open as a Notebook page, whether it is on screen (drawn, and a press on its
@@ -643,6 +644,56 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       await p.close();
     }
     assert.deepEqual(seen, clear, `each part of the sheet's head stands clear, on screen and whole, at each width (chips and words wide: ${JSON.stringify(sizes)})`);
+  });
+
+  await check('notebook item 1989 a lost save reply leaves one receipt check in the sheet and the Outcomes row still', async () => {
+    const id = await outcomePage('notebook-receipt-1989', 'Trail notes', 'Bring water.');
+    const p = await page(id, null, true, { url: `${facts.origin}/?topic=t1&page=${id}`, beforeNavigate: async q => {
+      await q.send('Emulation.setDeviceMetricsOverride', {width:1280, height:800, deviceScaleFactor:1, mobile:false});
+      await q.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+        const send = fetch.bind(globalThis);
+        const lost = () => new Response(JSON.stringify({error:{code:'REQUEST_UNCONFIRMED',message:'No confirmation.'}}),
+          {status:503,headers:{'content-type':'application/json'}});
+        globalThis.saveProbe = {writes:0, reads:0, release:false};
+        globalThis.fetch = async (...args) => {
+          let e; try { e=JSON.parse(args[1]?.body); } catch {}
+          if (e?.kind==='memory.revise' && e.target.item_id===${JSON.stringify(id)}) {
+            saveProbe.writes++;
+            saveProbe.operation = e.operation_id;
+            await (await send(...args)).json();
+            return lost();
+          }
+          if (e?.name==='operation' && e.args.operation_id===saveProbe.operation) {
+            saveProbe.reads++;
+            if (!saveProbe.release) return lost();
+          }
+          return send(...args);
+        };` });
+    }});
+    const field = SHEET+' .notebook-text', row = 'document.querySelector("#rail .ol-heading").getBoundingClientRect().top';
+    await until(() => p.evaluate(`document.querySelector('${field}')?.value==='Bring water.' && ${row}>0`), 'the writing and Outcomes are ready');
+    await settle(p);
+    const top = await p.evaluate(row);
+    await p.evaluate(`new MutationObserver(records=>{
+      for(const record of records)for(const node of record.addedNodes)
+        if(node.matches?.('.command-check'))saveProbe.global=true;
+    }).observe(document.body,{subtree:true,childList:true}),true`);
+    await p.point(field); await p.send('Input.insertText', {text:'Map. '});
+    await saved(id,'Map.','Core recorded the revision before its reply was lost');
+    const button = SHEET+' .deck-again';
+    await until(() => p.evaluate(`Boolean(document.querySelector('${button}'))`), 'the writer offers recovery');
+    assert.deepEqual((await sign642(p)).recovery,[['Check again',false]]);
+    assert.equal(await p.evaluate(row),top);
+    await shot(p,'notebook-1989-lost');
+    const reads = await p.evaluate('(saveProbe.release=true,saveProbe.reads)');
+    await p.point(button);
+    await until(async () => (await sign642(p)).mark==='saved', 'the confirmed revision restores the saved dot');
+    await p.point(SHEET+' .notebook-sheet-close'); await closed(p);
+    const probe = await p.evaluate('saveProbe');
+    assert.ok(probe.reads>reads && reads>0); assert.equal(probe.writes,1);
+    assert.ok(!probe.global,'no temporary or retained global check'); assert.equal(await p.evaluate(row),top);
+    assert.equal((await view('memory_current',{item_id:id})).source_ref.revision,2);
+    assert.deepEqual(p.errors,[]); await p.close();
   });
 
   // A refusal is the sign's widest state: its words and Try again and Discard my writing. It takes a line of its own
@@ -1462,5 +1513,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       }
     });
     await p.close();
+  });
+  if (engine === 'webkit') await notebookMenuPressChecks({
+    check, page, until, control, view, facts, shot, observations, listed, card, prepareTile, cardsBody, tap,
   });
 }

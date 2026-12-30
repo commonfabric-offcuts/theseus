@@ -41,7 +41,7 @@ try {
   for(const [look,colorScheme,density] of cells){
     const context=await browser.newContext({viewport:{width:1280,height:1000},colorScheme});
     await context.addInitScript(({instance,actor,look,density})=>{
-      localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w976:true}));
+      sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w976:true}));
       localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');
       localStorage.setItem('theseus-rail-spacing',density);
       if(look)localStorage.setItem('theseus-look',look);

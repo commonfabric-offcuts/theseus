@@ -1,8 +1,8 @@
 // The strip is a view of the existing outline. It never owns a second set of
 // reads or writes to the remembered multi-outcome disclosure choices.
 import { menuDoor } from './menu-door.mjs';
-import { arrange } from './topic-navigation.mjs';
-import { needWords } from './dossier-waits.mjs';
+import { arrange, landsOnReply } from './topic-navigation.mjs';
+import { askTitle } from './dossier-waits.mjs';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const letters = word => Array.from(graphemes.segment(word), part => part.segment);
@@ -335,9 +335,11 @@ export class SoftMonograms {
     return this.order.filter(id => !this.outline.outcomes.get(id)?.item?.provisional);
   }
   // Capture a plain desktop press so a fast drag can cross gaps or leave
-  // the strip. Touch keeps its native scroll and opens the shared menu on hold.
+  // the strip. Leave reply presses uncaptured so their click keeps the badge
+  // as its target. Touch keeps native scroll and opens the shared menu on hold.
   startDrag(button, id, event) {
     if (event.button !== 0 || !event.isPrimary || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return;
+    if (landsOnReply(event.target)) return;
     const group = this.movable();
     if (group.length < 2 || !group.includes(id) || !this.outline.handles) return;
     button.setPointerCapture(event.pointerId);
@@ -448,6 +450,10 @@ export class SoftMonograms {
       // Compatibility clicks after a drag can have zero detail.
       if (this.suppress === button) { clearPress(); return; }
       if (event?.altKey) return;
+      if (!event?.metaKey && !event?.shiftKey && !event?.ctrlKey && landsOnReply(event?.target)) {
+        const item = this.outline.outcomes.get(id)?.item;
+        if (item && this.outline.openRailReply(item, item.title)) return;
+      }
       press(event?.metaKey ? 'toggle' : event?.shiftKey ? 'range' : 'only');
       if (event?.detail) this.hideTip();
     };
@@ -528,22 +534,38 @@ export class SoftMonograms {
     buttons.push(this.plus);
     arrange(this.strip, buttons, doc.activeElement);
   }
-  counts(item, fresh, number) {
+  counts(item, fresh, number, replies = 0) {
     const button = this.tiles.get(item.id);
     if (!button) return;
     const title = item.title + (item.title_truncated ? '…' : '');
-    button.dataset.tip = title;
-    const label = [title, fresh && fresh + ' new',
-      number && needWords(number)].filter(Boolean).join(' · ');
+    const waiting = number && askTitle(number);
+    button.dataset.tip = waiting ? title + ' · ' + waiting : title;
+    const label = [title, fresh && fresh + ' new', waiting,
+      replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`].filter(Boolean).join(' · ');
     if (button.getAttribute('aria-label') !== label) {
       button.setAttribute('aria-label', label);
       if (this.tipped === button) this.showTip(button);
     }
     const closed = !this.open.has(item.id);
-    if (closed && (fresh || number)) button.dataset.dot = number ? 'waiting' : 'new';
+    if (closed && (fresh || number || replies)) button.dataset.dot = number ? 'waiting' : 'new';
     else delete button.dataset.dot;
     if (closed && number) button.firstChild.dataset.needs = String(number);
     else delete button.firstChild.dataset.needs;
+    const showReply = closed && !number && replies;
+    button.firstChild.toggleAttribute('data-reply-count', Boolean(showReply));
+    if (showReply) {
+      if (!button.replyMark) {
+        button.replyMark = this.outline.doc.createElement('small');
+        button.replyMark.className = 'rail-reply';
+        button.replyMark.dataset.lands = 'reply';
+        button.replyMark.setAttribute('aria-hidden', 'true');
+        button.append(button.replyMark);
+      }
+      button.replyMark.textContent = String(replies);
+    } else if (button.replyMark) {
+      button.replyMark.remove();
+      button.replyMark = null;
+    }
   }
   hideTip() {
     clearTimeout(this.timer);
