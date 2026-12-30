@@ -1332,8 +1332,92 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // The build the page's modules came from (aim_next/web_build.py), and the one the server serves: null for none.
   const pageBuild = p => p.evaluate(`(s => { const [, b, build] = s ? new URL(s.src).pathname.split('/') : []; return b === 'b' && build ? build : null; })(document.querySelector('script[type=module][src]'))`);
   const servedBuild = async () => { const r = await fetch(facts.origin + '/api/build'); return r.ok ? (await r.json()).build : null; };
-  // What the page says of a move: the notice where a refused move says why, and the New message sheet's or the Reader's.
-  const moveNotice = p => p.evaluate(`['topic-navigation-status', 'inline-notice', 'reader-notice'].map(id => document.getElementById(id)).filter(n => n && !n.hidden).map(n => n.textContent).join(' | ')`);
+  // A refusal can still use a local notice. ReleaseToasts offers a build
+  // change through the Connection button and one persistent information row.
+  const moveNotice = p => p.evaluate(`(() => {
+    const lines = ['topic-navigation-status', 'inline-notice', 'reader-notice'].map(id => document.getElementById(id))
+      .filter(n => n && !n.hidden).map(n => n.textContent);
+    if (document.querySelector('.connection-dot[aria-label*="Theseus updated"]')) lines.push('Theseus updated');
+    return lines.join(' | ');
+  })()`);
+  const updateDot = 'button.connection-dot[aria-haspopup="dialog"][aria-label="Connection: all good · Theseus updated"]';
+  const panel = '.connection-panel[role="dialog"][aria-label="Connection"]';
+  const info = panel + ' .connection-rows > li[data-kind="info"]';
+  const reloadAction = info + ' > .connection-actions > button.connection-action';
+  const keptHere = (p, what) => until(() => p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => !shell.guards.some(holds => holds()))`), what);
+  const checkEntries = async (p, build) => {
+    const entries = await p.evaluate(`[...document.querySelectorAll('script[type=module][src]')].map(s => s.src)`);
+    assert.deepEqual(entries, ['look.mjs', 'app.mjs'].map(name => facts.origin + '/b/' + build + '/' + name),
+      'both entry scripts use the expected build');
+  };
+  const watchUpdate = async (p, web) => {
+    const old = await pageBuild(p);
+    assert.ok(old, 'the writing page names its build');
+    await checkEntries(p, old);
+    // Establish the unheld state on the original build. Its guard module
+    // must already be loaded when the server stops serving that build.
+    await keptHere(p, 'the page has no unsaved writing before the update');
+    await p.evaluate("sessionStorage.setItem('edit-reloads', '0')");
+    await p.send('Page.addScriptToEvaluateOnNewDocument', { source:
+      "if (window === top) sessionStorage.setItem('edit-reloads', String(Number(sessionStorage.getItem('edit-reloads')) + 1))" });
+    await restartOn(web, p);
+    const next = await servedBuild();
+    assert.ok(next && old !== next, 'the restarted server offers a different build');
+    return async () => {
+      assert.equal(await p.evaluate("sessionStorage.getItem('edit-reloads')"), '1', 'Reload loaded exactly one new document');
+      await checkEntries(p, next);
+      assert.equal(await servedBuild(), next, 'the server still offers that build');
+    };
+  };
+  const updateStayed = async (p, topic, field, words) => {
+    await until(() => p.evaluate(`document.body.dataset.ready === 'true' && location.search === ${JSON.stringify('?topic=' + topic)} &&
+      document.querySelectorAll(${JSON.stringify(updateDot)}).length === 1`), 'the original page stays and Connection reports Theseus updated');
+    assert.equal(await p.evaluate("window.sameDocument === true && sessionStorage.getItem('edit-reloads') === '0'"), true);
+    assert.equal(await valueOf(p, field), words, 'the exact draft is still in its editor');
+    assert.equal(await railOpen(p), false, 'the rail drawer stays folded');
+    assert.equal(await p.evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'the writing fits');
+  };
+  const openUpdate = async (p, device, reader = false) => {
+    // updateStayed checks that the open editor fits the viewport.
+    // Closing the laptop sheet can leave its measuring textarea wider than
+    // the feed. Opening Connection must fit the viewport and add no overflow.
+    const pageWidth = await p.evaluate('document.documentElement.scrollWidth');
+    if (!reader && device === 'phone') {
+      await centre(p, '#rail-open');
+      await press(p, device, '#rail-open');
+      await until(() => railOpen(p), 'the drawer opens for Connection');
+    }
+    const dot = (reader ? '#reader:modal .reader-title-row ' : '#rail .connection-brand ') + updateDot;
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(dot)})?.getClientRects().length)`), 'the live Connection button is drawn');
+    await centre(p, dot);
+    if (device === 'phone') await tap(p, dot, 'center'); else await p.point(dot);
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(reloadAction)})?.getClientRects().length)`), 'Connection offers Reload');
+    const view = await p.evaluate(`(() => {
+      const panel = document.querySelector(${JSON.stringify(panel)}), rows = panel.querySelectorAll('li[data-kind="info"]');
+      const label = rows[0].querySelector('span'), time = rows[0].querySelector('time'), button = document.querySelector(${JSON.stringify(reloadAction)});
+      const boxes = [label, time, button].map(e => e.getBoundingClientRect()), r = boxes[2];
+      return { count: rows.length, actions: rows[0].querySelectorAll('button').length,
+        label: label.textContent, time: Boolean(time.dateTime && time.textContent), action: button.textContent,
+        enabled: button.matches(':enabled:not([aria-disabled=true])'), expanded: document.querySelector(${JSON.stringify(dot)}).getAttribute('aria-expanded'),
+        fits: panel.scrollWidth <= panel.clientWidth && panel.getBoundingClientRect().left >= 0 &&
+          panel.getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= ${pageWidth},
+        visible: boxes.every(b => b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight),
+        inset: boxes.every(b => b.left >= 12 && b.right <= innerWidth - 12 && b.top >= 8),
+        separate: boxes.every((b,i) => boxes.slice(0,i).every(a => a.right <= b.left || a.bottom <= b.top || b.right <= a.left || b.bottom <= a.top)),
+        hit: button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+        width: r.width, height: r.height };
+    })()`);
+    const { width, height, inset, ...state } = view;
+    assert.deepEqual(state, { count: 1, actions: 1, label: 'Theseus updated', time: true, action: 'Reload',
+      enabled: true, expanded: 'true', fits: true, visible: true, separate: true, hit: true });
+    if (device === 'phone') assert.ok(inset && width >= 44 && height >= 44, 'the notice is inset and Reload is a finger-sized target');
+  };
+  const pressReload = async (p, device, topic, field, words) => {
+    assert.equal(await p.evaluate('location.search'), '?topic=' + topic);
+    assert.equal(await p.evaluate("window.sameDocument === true && sessionStorage.getItem('edit-reloads') === '0'"), true);
+    assert.equal(await valueOf(p, field), words);
+    await press(p, device, reloadAction);
+  };
   // The stack of each error the Reader says, and what the page's MessageEditWriting is, read from the page's own modules.
   const watchNotices = p => p.evaluate(`import('/reader.mjs').then(({ Reader }) => { window.noticed = []; const said = Reader.prototype.notice;
     Reader.prototype.notice = function (what) { if (what instanceof Error) window.noticed.push(String(what.stack || what.message)); return said.call(this, what); }; return true; })`);
@@ -1589,8 +1673,9 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         const p = await open(`edit-build-held-${width}`, device, away, there.note, EDIT_FAULTS);
         await sized(p, device, width);
         await holdJournal(p);
-        onNext = !onNext; await restartOn(onNext ? next : null, p);
         await p.evaluate('(window.sameDocument = true)');
+        onNext = !onNext;
+        const verifyReload = await watchUpdate(p, onNext ? next : null);
         const read = await holdBuildRead(p);
         await moveTo(p, device, topic);
         await read.out();
@@ -1600,37 +1685,20 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         await into(p, device, '#inline-writing-body'); await p.send('Input.insertText', { text: words });
         await until(() => p.evaluate('window.journalHeld.length > 0'), `${width}: the device copy is out`);
         await read.release();
-        await until(async () => (await moveNotice(p)).startsWith('Theseus updated.'), `${width}: the page says Theseus updated`);
-        assert.equal(await p.evaluate(`location.search`), '?topic=' + away, `${width}: the page stays where it was`);
-        assert.equal(await p.evaluate('window.sameDocument === true'), true, `${width}: and nothing loaded`);
-        assert.equal(await valueOf(p, '#inline-writing-body'), words, `${width}: the words are in their box`);
-        const reload = await p.evaluate(`[...document.querySelectorAll('.updated-reload')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect();
-          return { text: b.textContent, label: b.getAttribute('aria-label'), width: r.width, height: r.height, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight }; })`);
-        assert.ok(reload.length >= 1, `${width}: Reload shows: ` + JSON.stringify(reload));
-        for (const button of reload) {
-          assert.deepEqual([button.text, button.label, button.inside], ['Reload', 'Reload Theseus', true], `${width}: Reload is named and in the window`);
-          if (device === 'phone') assert.ok(button.width >= 44 && button.height >= 44, `${width}: Reload is a finger's size: ${JSON.stringify(button)}`);
-        }
-        // On a phone the rail is folded and its notices stand above the topic, inset from the screen's top and sides.
-        if (device === 'phone') {
-          const box = await p.evaluate(`(() => { const r = document.getElementById('topic-navigation-status').getBoundingClientRect();
-            return { folded: !document.querySelector('.rail').classList.contains('open'), left: r.left, right: innerWidth - r.right, top: r.top + scrollY }; })()`);
-          assert.ok(box.folded && box.left >= 12 && box.right >= 12 && box.top >= 8, `${width}: the notice sits inset from the screen's top and sides, the rail folded: ` + JSON.stringify(box));
-        }
+        await updateStayed(p, away, '#inline-writing-body', words);
+        await openUpdate(p, device);
         assert.equal(await p.evaluate('document.documentElement.scrollWidth <= innerWidth'), true, `${width}: nothing scrolls sideways`);
         for (const look of ['light', 'dark']) { await scheme(p, look); await shot(p, `edit-build-updated-${width}-${look}`); }
         await scheme(p, '');
         // The words kept on the device, Reload loads the place on the new build, and the words come with it.
         await letJournal(p);
         // The words safe (no guard of the page's holds), as the page says it: then Reload loads with no ask.
-        await until(() => p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => !shell.guards.some(holds => holds()))`), `${width}: the device keeps the words`);
+        await keptHere(p, `${width}: the device keeps the words`);
         await until(() => p.evaluate(`document.querySelector('#inline-save-state').textContent === 'Saved to Theseus'`), `${width}: the page says the words are saved to Theseus`);
-        const where = await p.evaluate(`['topic-navigation-status', 'inline-notice'].find(id => document.querySelector('#' + id + ' .updated-reload')?.getClientRects().length)`);
-        await press(p, device, `#${where} .updated-reload`);
+        await pressReload(p, device, away, '#inline-writing-body', words);
         await replaced(p, `${width}: Reload loads the page`);
         await arrived(p, away, there.note);
-        assert.equal(await p.evaluate('window.sameDocument === true'), false, `${width}: Reload loaded the page`);
-        assert.equal(await pageBuild(p), await servedBuild(), `${width}: on the server's build`);
+        await verifyReload();
         await until(async () => await valueOf(p, '#inline-writing-body') === words, `${width}: with the words, as the page restores them`).catch(async error => {
           const state = await p.evaluate(`({ value: document.querySelector('#inline-writing-body').value, saved: document.querySelector('#inline-save-state').textContent,
             notice: [...document.querySelectorAll('.notice:not([hidden])')].map(n => n.id + ': ' + n.textContent), build: document.querySelector('script[type=module][src]')?.src })`).catch(e => ({ unread: e.message }));
@@ -1647,8 +1715,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     }
   });
 
-  // Theseus updated said where the person writes (app.mjs updatedNotice): in the open Reader, and in the New message
-  // sheet, beside the topic line; reached by a back, whose address is put back (in-place-navigation.mjs, updated).
+  // Back restores the writing page's address. Connection lives in the modal Reader
+  // or the rail. Keep the New message sheet open until its writing is safe.
   await check('reading edit build a back that finds another build while writing in the open Reader or New message sheet is not yet safe stays, puts the address back, and says Theseus updated there with Reload: at 320, 375 and 390 by touch and on a laptop, light and dark', async () => {
     const next = anotherBuild();
     let onNext = false;
@@ -1664,10 +1732,26 @@ export async function editChecks({ check, until, view, control, facts, shot = as
           await moveTo(p, device, topic);
           await arrived(p, topic, ids.mine);
           await holdJournal(p);
-          onNext = !onNext; await restartOn(onNext ? next : null, p);
-          const field = surface === 'reader' ? '#writing-body' : '#inline-writing-body', notice = surface === 'reader' ? '#reader-notice' : '#inline-notice';
-          if (surface === 'reader') await openReader(p, device, ids.theirs, 'An agent says');
-          else { await press(p, device, '#new-message'); await until(() => p.evaluate(`document.querySelector('#new-message-sheet').open`), `${width}: New message opens`); }
+          const field = surface === 'reader' ? '#writing-body' : '#inline-writing-body';
+          if (surface === 'reader') {
+            await openReader(p, device, ids.theirs, 'An agent says');
+            // The source can be visible while its editor is still loading.
+            // Back would cancel that preview before the person could type.
+            await until(() => p.evaluate(`document.querySelector('#reader').open &&
+              !document.querySelector('#reader-composer').inert && !document.querySelector('#writing-body').readOnly`),
+              `${width}: the Reader is ready for writing`);
+          } else {
+            if (device === 'phone') {
+              await centre(p, '#things-open');
+              await press(p, device, '#things-open');
+              await until(() => p.evaluate(`Boolean(document.querySelector('html[data-things-open] #things #new-message')?.getClientRects().length)`), 'the pencil is in Things');
+            }
+            await centre(p, '#new-message');
+            await press(p, device, '#new-message');
+            await until(() => p.evaluate(`document.querySelector('#new-message-sheet').open`), `${width}: New message opens`);
+          }
+          onNext = !onNext;
+          const verifyReload = await watchUpdate(p, onNext ? next : null);
           const read = await holdBuildRead(p);
           await p.evaluate('history.back()');
           await read.out();
@@ -1677,28 +1761,22 @@ export async function editChecks({ check, until, view, control, facts, shot = as
           await into(p, device, field); await p.send('Input.insertText', { text: words });
           await until(() => p.evaluate('window.journalHeld.length > 0'), `${width}: the device copy is out`);
           await read.release();
-          const says = selector => p.evaluate(`(n => n && !n.hidden && n.getClientRects().length > 0 ? n.textContent : '')(document.querySelector(${JSON.stringify(selector)}))`);
-          await until(async () => (await says(notice)).startsWith('Theseus updated.'), `${width}: the ${surface} says Theseus updated`);
-          assert.ok((await p.evaluate(`document.querySelector('#topic-navigation-status').textContent`)).startsWith('Theseus updated.'), `${width}: and so does the topic line`);
-          await until(() => p.evaluate(`location.search === ${JSON.stringify('?topic=' + topic)}`), `${width}: the back is put back: the address names the page that stayed`);
-          assert.equal(await p.evaluate('window.sameDocument === true'), true, `${width}: nothing loaded`);
+          await updateStayed(p, topic, field, words);
           assert.equal(await p.evaluate(surface === 'reader' ? `document.querySelector('#reader').open` : `document.querySelector('#new-message-sheet').open`), true, `${width}: the ${surface} stays open`);
-          assert.equal(await valueOf(p, field), words, `${width}: the words are in their box`);
-          const reload = await p.evaluate(`(b => { if (!b || !b.getClientRects().length) return null; const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-            return { text: b.textContent, label: b.getAttribute('aria-label'), width: r.width, height: r.height, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, hit: b.contains(document.elementFromPoint(x, y)) }; })(document.querySelector(${JSON.stringify(notice + ' .updated-reload')}))`);
-          assert.ok(reload, `${width}: Reload shows in the ${surface}`);
-          assert.deepEqual([reload.text, reload.label, reload.inside, reload.hit], ['Reload', 'Reload Theseus', true, true], `${width}: Reload is named and in the window, uncovered: ${JSON.stringify(reload)}`);
-          if (device === 'phone') assert.ok(reload.width >= 44 && reload.height >= 44, `${width}: Reload is a finger's size: ${JSON.stringify(reload)}`);
-          assert.equal(await p.evaluate('document.documentElement.scrollWidth <= innerWidth'), true, `${width}: nothing scrolls sideways`);
+          // Only after the journal is safe may the sheet be put away to reach Connection.
+          await letJournal(p);
+          await keptHere(p, `${width}: the device keeps the words`);
+          if (surface !== 'reader') {
+            await press(p, device, '#new-message-close');
+            await until(() => p.evaluate(`!document.querySelector('#new-message-sheet').open`), 'the saved sheet returns to the feed');
+          }
+          await openUpdate(p, device, surface === 'reader');
           for (const look of ['light', 'dark']) { await scheme(p, look); await shot(p, `edit-build-back-${surface}-${width}-${look}`); }
           await scheme(p, '');
-          // The words kept, Reload in the ${surface} loads the page that stayed, on the new build.
-          await letJournal(p);
-          await until(() => p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => !shell.guards.some(holds => holds()))`), `${width}: the device keeps the words`);
-          await press(p, device, notice + ' .updated-reload');
+          await pressReload(p, device, topic, field, words);
           await replaced(p, `${width}: Reload loads the page`);
           await arrived(p, topic, ids.mine);
-          assert.equal(await pageBuild(p), await servedBuild(), `${width}: on the server's build`);
+          await verifyReload();
           assert.deepEqual(p.errors, []);
           await p.close();
           void away;
@@ -1714,7 +1792,6 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // (in-place-navigation.mjs, decide): words typed while the read is out keep the page where it is, whether this
   // device has kept them yet or its copy of them is still being written, after a row and after a back with the cursor
   // left in the composer. The page says why, as a refused move does, and the words stay in their box.
-  const keptHere = (p, what) => until(() => p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => !shell.guards.some(holds => holds()))`), what);
   const STAYED = 'Keep this page open until your writing and selected images are safely saved, then choose the topic again.';
   const savedToTheseus = (p, what) => until(() => p.evaluate(`document.querySelector('#inline-save-state').textContent === 'Saved to Theseus'`), what, 15000);
   await check('reading edit build on one build, words typed while a move reads the build keep the page where it is, which says why, with the words in their box, kept on this device or not yet, after a row and after a back with the cursor in the composer: at 320, 375 and 390 by touch and on a laptop, light and dark', async () => {
@@ -1794,8 +1871,9 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         const { topic, away, there } = await twoTopics(name);
         const p = await open(name, device, away, there.note, EDIT_FAULTS);
         await sized(p, device, width);
-        onNext = !onNext; await restartOn(onNext ? next : null, p);
         await p.evaluate('(window.sameDocument = true)');
+        onNext = !onNext;
+        await watchUpdate(p, onNext ? next : null);
         const read = await holdBuildRead(p);
         await moveTo(p, device, topic);
         await read.out();
@@ -1803,7 +1881,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         await into(p, device, '#inline-writing-body'); await p.send('Input.insertText', { text: words });
         await keptHere(p, `${width}: the device has kept the words`);
         await read.release();
-        await until(async () => (await moveNotice(p)).startsWith('Theseus updated.'), `${width}: the page says Theseus updated`).catch(error => explained(p, error));
+        await updateStayed(p, away, '#inline-writing-body', words).catch(error => explained(p, error));
+        await openUpdate(p, device);
         assert.equal(await p.evaluate('location.search'), '?topic=' + away, `${width}: the page stays where it was`);
         assert.equal(await p.evaluate('window.sameDocument === true'), true, `${width}: and nothing loaded`);
         assert.equal(await valueOf(p, '#inline-writing-body'), words, `${width}: the words are in their box`);
@@ -1839,30 +1918,52 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const next = anotherBuild();
     try {
       const { topic, away, there } = await twoTopics('edit-build-device');
-      const p = await open('edit-build-device', 'laptop', away, there.note, EDIT_FAULTS);
+      // API binds fetch at startup. Observe saves in the original document
+      // before that binding, but arm the hold only while writing the test draft.
+      const watchDrafts = `(() => {
+        window.draftsHeld = [];
+        const send = window.fetch;
+        window.fetch = function (input, init) {
+          let body;
+          try { body = JSON.parse(init?.body ?? 'null'); } catch {}
+          if (window.holdDrafts && body?.kind === 'draft.save') {
+            window.draftsHeld.push(body.args);
+            return new Promise(() => {});
+          }
+          return send.call(this, input, init);
+        };
+        return true;
+      })()`;
+      const p = await open('edit-build-device', 'laptop', away, there.note, EDIT_FAULTS + ';' + watchDrafts);
       await holdJournal(p);
-      await restartOn(next, p);
       await p.evaluate('(window.sameDocument = true)');
+      const verifyReload = await watchUpdate(p, next);
       const read = await holdBuildRead(p);
       await moveTo(p, 'laptop', topic);
       await read.out();
       const words = 'Written as Theseus updated, kept on this device only.';
-      await p.evaluate('window.holdJournal = true');
-      await holdDrafts(p);
+      await p.evaluate('window.holdJournal = window.holdDrafts = true');
       await into(p, 'laptop', '#inline-writing-body'); await p.send('Input.insertText', { text: words });
       await until(() => p.evaluate('window.journalHeld.length > 0'), 'the device copy is out');
       await read.release();
-      await until(async () => (await moveNotice(p)).startsWith('Theseus updated.'), 'the page says Theseus updated');
+      await updateStayed(p, away, '#inline-writing-body', words);
+      await openUpdate(p, 'laptop');
       await letJournal(p);
-      await until(() => p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => !shell.guards.some(holds => holds()))`), 'the device keeps the words');
+      await keptHere(p, 'the device keeps the words');
       await until(() => p.evaluate(`document.querySelector('#inline-save-state').textContent.startsWith('Saved on this device')`), 'the page says the words are on this device');
-      // Any Save to Theseus is held unsent (holdDrafts), so the words are on this device only as Reload is pressed.
+      await until(() => p.evaluate(`window.draftsHeld.some(d => d.topic_id === ${JSON.stringify(away)} && d.body === ${JSON.stringify(words)})`),
+        'the exact draft save is held before it reaches Theseus');
       assert.notEqual(await p.evaluate(`document.querySelector('#inline-save-state').textContent`), 'Saved to Theseus', 'and Theseus has not had them');
-      await p.point('#topic-navigation-status .updated-reload');
+      const before = await view('editor_state', { source_ref: { kind: 'topic', id: away }, topic_id: away });
+      assert.equal(before.draft, null, 'Core has no saved draft to restore');
+      await pressReload(p, 'laptop', away, '#inline-writing-body', words);
       await replaced(p, 'Reload loads the page');
       await arrived(p, away, there.note);
-      assert.equal(await pageBuild(p), await servedBuild(), 'on the server\'s build');
-      await recovered(p, words);
+      await verifyReload();
+      // A local autosave reopens in its own box. Interrupted sends and
+      // files have separate recovery controls (docs/rails.md).
+      await until(async () => await valueOf(p, '#inline-writing-body') === words,
+        'the new document restores the exact device-only draft in the original topic');
       assert.deepEqual(p.errors, []);
       await p.close();
     } finally {
