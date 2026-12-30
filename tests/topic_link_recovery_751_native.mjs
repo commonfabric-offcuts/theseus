@@ -195,8 +195,6 @@ try {
     .find(row => row.kind === 'topic_open');
   if (expectation !== 'baseline') {
     assert.ok(Number.isFinite(report.opening.first_card_ms));
-    assert.ok(Number.isFinite(report.opening.cards_shown_ms) && report.opening.cards_shown_ms >= 0 &&
-      report.opening.cards_shown_ms <= report.opening.first_card_ms);
     assert.ok(report.opening.ready_ms < report.discoveryRelease, 'the opening report finishes before discovery');
     if (scenario === 'catalogue') assert.ok((report.opening.waits_ms.recovery_discovery ?? 0) < 300);
     assert.ok(report.opening.reads.some(read => read.view === 'source' && read.trigger === 'link_destination'));

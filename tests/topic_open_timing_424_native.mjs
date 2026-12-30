@@ -52,7 +52,7 @@ const receive = async () => {
 };
 const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 850 } });
 try {
-  const { origin, viewer, topics } = await receive();
+  const { origin, viewer, topics, message } = await receive();
   fixture.stdin.write(JSON.stringify({ operation: 'return_session', person: viewer }) + '\n');
   const { value: cookie } = await receive();
   await context.addCookies([{ url: origin, name: '__Host-theseus-session', value: cookie, secure: true, httpOnly: true,
@@ -229,7 +229,22 @@ try {
     assert.equal(row.hidden_ms, 0);
   }
 
-  // Exercise missing, zero and equal marks through a second real load and its committed report.
+  // A message link draws the feed and then shows the addressed source in the
+  // Reader. Both paths call cardsShown, but only one report should commit.
+  const linkOffset = posted.length;
+  await page.goto(origin + '/?topic=' + other.id + '&message=' + message, { waitUntil: 'commit' });
+  await page.locator('#reader[open] #source-body').filter({ hasText: 'A private fixture message.' }).waitFor();
+  const linked = await waitRecord('cold', linkOffset);
+  assert.equal(linked.topic_id, other.id);
+  const source = linked.reads.find(read => read.view === 'source' && read.trigger === 'linked_reader');
+  assert.ok(source, 'the Reader loaded the linked message');
+  assert.ok(Number.isFinite(linked.first_card_ms) && Number.isFinite(linked.cards_shown_ms));
+  assert.ok(linked.cards_shown_ms >= 0 && linked.cards_shown_ms <= linked.first_card_ms);
+  assert.ok(linked.cards_shown_ms <= source.start_ms, 'showing the Reader preserves the earlier feed timestamp');
+  assert.equal(linked.elapsed_ms, Math.max(linked.ready_ms, linked.first_card_ms));
+  assert.equal(posted.length, linkOffset + 1);
+
+  // Exercise missing, zero and equal marks through a fresh load and its committed report.
   await page.addInitScript(() => {
     const entries = performance.getEntriesByType.bind(performance);
     performance.getEntriesByType = kind => kind === 'navigation' ? [{
@@ -239,7 +254,7 @@ try {
     }] : entries(kind);
   });
   await page.goto(origin + '/?topic=' + busy.id, { waitUntil: 'commit' });
-  const controlled = await waitRecord('cold', offset + 2);
+  const controlled = await waitRecord('cold', linkOffset + 1);
   assert.equal(controlled.document_ms, 1);
   assert.equal(controlled.document_dns_ms, null);
   assert.equal(controlled.document_connect_ms, 0);
@@ -247,11 +262,11 @@ try {
   assert.equal(controlled.document_request_start_ms, 0);
   assert.equal(controlled.document_response_start_ms, 1);
   assert.equal(controlled.document_response_end_ms, 1);
-  assert.equal(posted.length, offset + 3);
+  assert.equal(posted.length, linkOffset + 2);
   const visibility = await page.evaluate(probeOpeningVisibility, moduleUrl);
 
   await writeFile(evidence, JSON.stringify({ engine, cold, warm, controlled, browserClock, switchClock, reads, visibility,
-    overlap, retired, current }, null, 2) + '\n');
+    overlap, retired, current, linked }, null, 2) + '\n');
 } finally {
   await context.close();
   await browser.close();
