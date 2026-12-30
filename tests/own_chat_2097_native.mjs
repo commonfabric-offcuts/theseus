@@ -129,7 +129,8 @@ async function checkDirect({ page, rows, ids, result, phone, press, shot, width 
     result.hover = await bar.boundingBox();
     await shot('hover');
   }
-  await press(words);
+  // A click on desktop would fold the message. Hover already shows More.
+  if (phone) await press(words);
   await bar.waitFor();
   result.bar = await bar.boundingBox();
   result.bubble = await own.locator('.chat-surface').boundingBox();
@@ -162,7 +163,8 @@ async function checkDirect({ page, rows, ids, result, phone, press, shot, width 
   await shot('edit');
   await cancelEdit();
   // Do it again on the same message to catch a stale toolbar or editor.
-  await press(words);
+  if (!phone) await words.hover();
+  else if (!await own.evaluate(card => card.classList.contains('lit'))) await press(words);
   await edit();
   await cancelEdit();
   assert.deepEqual(result.errors, []);
@@ -171,7 +173,9 @@ async function checkDirect({ page, rows, ids, result, phone, press, shot, width 
     assert.ok(Math.abs(hover.x + hover.width - bubble.x - bubble.width) < 1, 'hover bar ends at the right corner');
     assert.ok(hover.y < bubble.y && hover.y + hover.height >= bubble.y, 'hover bar meets the top edge');
   }
-  assert.ok(pressed.y >= bubble.y + bubble.height && pressed.x >= 0 && pressed.x + pressed.width <= width);
+  if (phone) assert.ok(pressed.y >= bubble.y + bubble.height);
+  else assert.deepEqual(pressed, hover);
+  assert.ok(pressed.x >= 0 && pressed.x + pressed.width <= width);
   assert.ok(editor.y >= editBubble.y + editBubble.height && editor.x >= 0 && editor.x + editor.width <= width);
   checkRuns(result.rows);
   checkRuns(result.lit);
