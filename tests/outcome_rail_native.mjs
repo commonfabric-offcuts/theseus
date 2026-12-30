@@ -5555,17 +5555,20 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.ok(id && second.answer.operation_id === second.id && second.answer.result.message_id === id);
       await checkPosts([id]);
       assert.equal((await view('source', { source_ref: { kind: 'message', id } })).reply_to ?? null, parent);
-      await roundTrip(second);
       if (overlap) {
+        // Check both live editors together. Back reopens the topic writer,
+        // while the independent reply belongs to the source opened in Reader.
         await retained(first);
+        await retained(second);
         assert.deepEqual((await trace()).blocked, [first.id, second.id]);
-      }
+      } else await roundTrip(second);
       await resume(second);
       await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(pending(second))}) &&
         document.querySelectorAll('#messages .message-card[data-id="${id}"]').length === 1`), 'the confirmed card replaces the interrupted send once');
       if (overlap) {
         await retained(first);
         assert.deepEqual((await trace()).blocked, [first.id]);
+        await roundTrip(first);
         assert.equal((await receipt(first.id)).status, 'unknown');
         assert.equal((await view('submission', { submission_id: first.submission })).send_receipt, null);
       } else assert.equal((await receipt(first.id)).error.code, 'SEND_NOT_RECEIVED');
