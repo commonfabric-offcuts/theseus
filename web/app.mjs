@@ -16067,9 +16067,9 @@ async function initializeOutcomePage(route) {
     // The list of outcomes is read, not shown, for the line naming other outcomes' questions;
     // "← Outcomes" says its words when that line names fewer outcomes than its light counts.
     const paintOutcomes = (items, error, reread) => {
-      const notice = $('outcomes-status'), retry = $('retry-workspaces');
-      notice.hidden = !error; retry.hidden = !error;
-      if (error) notice.textContent = `${readFailure(error).message} Retry outcomes.`;
+      const outcomesStatus = $('outcomes-status'), retry = $('retry-workspaces');
+      outcomesStatus.hidden = !error; retry.hidden = !error;
+      if (error) outcomesStatus.textContent = `${readFailure(error).message} Retry outcomes.`;
       retry.onclick = () => run(reread);
       scope.alsoNamed(paintAlsoWaiting($('also-waiting'),error ? [] : items,route.id,(id,title)=>openDestination({kind:'workspace',id},title)));
       if (!permitted) $('also-waiting').hidden = true;
