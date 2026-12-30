@@ -172,12 +172,12 @@ test('2123 a cancelled departure cannot give a browser reload a fresh prefetch r
 });
 
 test('2123 visible prefetch tracks all app chunks and preserves one attempt and the restricted-tab guard', async () => {
-  for (const outcome of ['completed', 'failed', 'timed-out', 'missing']) {
+  for (const outcome of ['completed', 'failed', 'timed-out', 'missing', 'legacy']) {
     const hints = [];
     let timeout, requests = 0;
     const win = Object.assign(new EventTarget(), { location: { origin }, navigator: {},
       setTimeout: (fn, ms) => { assert.equal(ms, 15000); timeout = fn; }, clearTimeout() {} });
-    const assets = ['app.mjs', ...chunks];
+    const assets = outcome === 'legacy' ? ['app.mjs', 'startup-app.mjs'] : ['app.mjs', ...chunks];
     if (outcome === 'missing') assets[4] = 'look.mjs';
     const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden',
       head: { append(link) { hints.push(link); } },
@@ -209,7 +209,8 @@ test('2123 visible prefetch tracks all app chunks and preserves one attempt and 
     else hints.at(-1).onload();
     await started;
     await prefetch(build);
-    assert.equal(prefetch.status(build), outcome === 'missing' ? 'failed' : outcome);
+    const expected = { missing: 'failed', legacy: 'completed' };
+    assert.equal(prefetch.status(build), expected[outcome] ?? outcome);
     assert.equal(requests, 1);
   }
 });

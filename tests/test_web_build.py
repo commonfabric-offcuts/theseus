@@ -262,6 +262,9 @@ class WebBuildTests(unittest.TestCase):
             return web_build.load(self.web).startup_modules
 
         self.assertTrue(load(files))
+        stripped = {name: files[name] for name in source}
+        stripped["app.mjs"] = "import './startup-app-hot.mjs';"
+        self.assertFalse(load(stripped))
         self.assertFalse(load({**files, "startup-app-8.mjs": ""}))
         self.assertFalse(load({**files, "startup-app.mjs": ""}))
         del files["startup-app-4.mjs"]

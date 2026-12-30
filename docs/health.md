@@ -805,9 +805,9 @@ that build. It stays null if any of those timings is missing. This excludes
 later imports, assets of other builds and in-place runs.
 
 The optional observation carries a `prefetch` value from the departing tab.
-It can be `completed` when the app entry and all nine chunks loaded,
-`pending` when navigation
-started during warming, `timed-out` at the 15-second limit, `skipped` when
+It can be `completed` when the app entry and all nine chunks loaded (or the
+single chunk on an older build), `pending` when navigation started during
+warming, `timed-out` at the 15-second limit, `skipped` when
 the tab was ineligible, or `failed` when warming stopped short. A missing,
 expired or unmatched observation gives null. The navigation entry ID and
 resource URLs stay in the browser. The complete opening, including these

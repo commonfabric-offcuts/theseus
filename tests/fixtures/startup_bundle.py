@@ -17,5 +17,5 @@ if __name__ == "__main__":
     print(json.dumps({
         "limit": web_build.STARTUP_ARCHIVE_LIMIT,
         "modules": len(build.startup_modules),
-        "served": all(build.asset(prefix + name) for name in web_build.STARTUP_APP_CHUNKS),
+        "served": all(build.asset(prefix + name) for name in web_build.STARTUP_CHUNKS),
     }))
