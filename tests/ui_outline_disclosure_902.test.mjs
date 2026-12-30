@@ -83,7 +83,7 @@ const memory = () => {
 const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, conversation_id: null, ...extra });
 const contexts = new WeakSet();
 
-async function fixture(t, { storage = memory(), tabStorage = storage, navigation = 'reload', home = false, monograms = null, actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
+async function fixture(t, { storage = memory(), tabStorage = storage, navigation = 'reload', home = false, monograms = null, actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null, deferArrival = false } = {}) {
   if (!contexts.has(t)) {
     contexts.add(t);
     const previous = globalThis.document, listeners = new Set(book.listeners), scopes = new Map(book.scopes);
@@ -169,11 +169,50 @@ async function fixture(t, { storage = memory(), tabStorage = storage, navigation
   } else if (monograms?.home) {
     outline.begin(false);
     outline.ready({ ...handles(null), route: { kind: 'root' } });
-  } else if (!openingTiming) await arrive(here);
+  } else if (!openingTiming && !deferArrival) await arrive(here);
   return { outline, doc, storage, reads, moves, rows, arrive, flush,
     outcome: id => outline.outcomes.get(id), click: (node, options) => emit(node, 'click', options),
     key: (node, key, options) => emit(node, 'keydown', { key, ...options }), refuseTopics: () => { refuseTopics = true; } };
 }
+
+test('2047 a queued filter read cannot replace a full sidebar read’s result', async t => {
+  const { outline } = await fixture(t, { deferArrival: true });
+  for (const success of [false, true]) {
+    const first = Promise.withResolvers(), loads = [];
+    outline.load = dirty => {
+      loads.push(dirty);
+      return dirty === null ? first.promise : !success;
+    };
+    const full = outline.reload();
+    const topics = id => Object.assign(new Set(['topics']), { sidebar: true, topicWorkspaces: new Set([id]) });
+    const second = outline.reload(topics('w2'));
+    const third = outline.reload(topics('w3'));
+    assert.deepEqual(loads, [null]);
+    first.resolve(success);
+    const results = await Promise.all([full, second, third]);
+    assert.equal(loads.length, 2);
+    assert.deepEqual([...loads[1].topicWorkspaces], ['w2', 'w3']);
+    assert.deepEqual(results, [success, !success, !success]);
+  }
+});
+
+test('2047 an interrupted sidebar read rejects only its own callers and the queued full read still runs', async t => {
+  const { outline } = await fixture(t, { deferArrival: true });
+  const first = Promise.withResolvers(), loads = [];
+  outline.load = dirty => {
+    loads.push(dirty);
+    return loads.length === 1 ? first.promise : true;
+  };
+  const interrupted = assert.rejects(outline.reload(new Set(['topics'])), /interrupted/);
+  const a = outline.reload(new Set(['counts']));
+  const b = outline.reload();
+  const c = outline.reload(new Set(['topics']));
+  first.reject(Error('interrupted'));
+  await interrupted;
+  assert.deepEqual(await Promise.all([a, b, c]), [true, true, true]);
+  assert.equal(loads.length, 2);
+  assert.equal(loads[1], null);
+});
 
 test('456 the opening star count waits for the first outline topic rows', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -1284,6 +1323,70 @@ test('1626 Waiting follows private totals even when no active outcomes are liste
   outline.setFilter(null);
   assert.equal(outline.empty.hidden,false);
   assert.equal(outline.empty.textContent,'No outcomes are available yet.');
+});
+
+// Supply the two vertical offsets only. The native driver checks real geometry.
+async function linkedTopic(t, options = {}) {
+  const f = await fixture(t, { navigation: 'navigate', deferArrival: true, ...options });
+  const rail = f.outline.host.closest('.rail'), frames = [];
+  f.doc.defaultView.requestAnimationFrame = callback => frames.push(callback);
+  rail.scrollTop = 0;
+  rail.getBoundingClientRect = () => ({ top: 10 });
+  const notices = f.doc.createElement('div');
+  notices.id = 'page-notices';
+  notices.offsetHeight = 30;
+  rail.prepend(notices);
+  await f.arrive('w3', 'topic');
+  f.outcome('w3').row.getBoundingClientRect = () => ({ top: 710 });
+  return { ...f, rail, paint: () => frames.splice(0).forEach(callback => callback()) };
+}
+
+test('2040 reveal only the fresh topic outcome once without moving focus or the source tab', async t => {
+  const device = memory(), a = memory(), b = memory();
+  const parent = await fixture(t, { storage: device, tabStorage: a, navigation: 'navigate' });
+  parent.outline.setAll(true);
+  await parent.flush();
+  const before = [...a.values];
+  const child = await linkedTopic(t, { storage: device, tabStorage: b });
+  const active = child.doc.activeElement;
+  child.paint();
+  assert.deepEqual(child.rows.filter(r => !child.outcome(r.id).topics.hidden).map(r => r.id), ['w3']);
+  assert.equal(child.rail.scrollTop, 670);
+  assert.equal(child.doc.activeElement, active);
+  assert.deepEqual([...a.values], before);
+  child.rail.scrollTop = 123;
+  await child.flush();
+  child.paint();
+  assert.equal(child.rail.scrollTop, 123, 'live reload leaves the rail alone');
+  await child.arrive('w2', 'topic');
+  child.paint();
+  assert.equal(child.rail.scrollTop, 123, 'in-place arrival keeps the rail scroll');
+  assert.equal(child.outcome('w2').topics.hidden, true);
+});
+
+test('2040 the reader, a later run, Home and restored choices take precedence over initial reveal', async t => {
+  for (const type of ['pointerdown', 'wheel', 'keydown', 'move']) {
+    const f = await linkedTopic(t);
+    f.rail.scrollTop = 88;
+    if (type === 'move') await f.arrive('w1', 'topic');
+    else emit(f.rail, type);
+    f.paint();
+    assert.equal(f.rail.scrollTop, 88, type);
+  }
+  const tabStorage = memory();
+  tabStorage.setItem('aim-next.outline-open.["fixture-902","reader"]', JSON.stringify({ every: false, marks: { w2: true } }));
+  for (const options of [{ tabStorage }, { navigation: 'reload' }, { navigation: 'back_forward' }, { phone: true }]) {
+    const f = await linkedTopic(t, options);
+    f.paint();
+    assert.equal(f.rail.scrollTop, 0);
+    if (options.tabStorage) {
+      assert.equal(f.outcome('w2').topics.hidden, false);
+      assert.equal(f.outcome('w3').topics.hidden, true);
+    }
+  }
+  const home = await fixture(t, { navigation: 'navigate', home: true });
+  await home.arrive('w2', 'topic');
+  assert.equal(home.outcome('w2').topics.hidden, true);
 });
 
 test('2055 two tabs retain independent outcomes, folders, topic folds and scroll across two returns', async t => {

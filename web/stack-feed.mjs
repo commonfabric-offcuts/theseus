@@ -5,6 +5,7 @@ import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
 import { dossierReplyMenuItem, stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
+import { paintAwaiting } from './card-reading.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
 import { answerFeedback } from './answer-feedback.mjs';
 import { matchesDone, readDonePosition, restoreDone } from './mark-done.mjs';
@@ -256,7 +257,7 @@ export class StackFeed {
     earlierReplies = null, chatCount = () => 7, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
-    focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
+    focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, editPreview = null, showPendingCard = null,
     openCover = null, coverSlot = null, floatingEntry = null, readerStar = null, dossierCount = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, previewStar, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, chatCount, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
@@ -273,6 +274,7 @@ export class StackFeed {
     this.doneFiling = doneFiling;
     this.archiveFiling = archiveFiling;
     this.pendingEdit = pendingEdit;
+    this.editPreview = editPreview;
     this.showPendingCard = showPendingCard;
     this.focusOpenHeading = focusOpenHeading;
     this.foldArchive = foldArchive;
@@ -340,10 +342,10 @@ export class StackFeed {
       }
       if ((gesture?.whole && !positionOf(gesture.found.stack)?.below) || this.starredDossierSwipe(gesture))
         return this.prepareDossierSwipe(gesture);
-      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option, gesture); };
+      const act = (across, option) => this.feedSwipe(target, gesture, across > 0, option);
       act.drag = this.starredDragAt(target);
       return act;
-    });
+    }, undefined, { unfold: (target, fold) => this.unfoldSwipe(target, fold) });
     // Two fingers across a laptop's trackpad do the same. Not passive: while a
     // swipe over a message goes across, the page keeps it from the browser,
     // which would otherwise go back or forward a page.
@@ -558,12 +560,12 @@ export class StackFeed {
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
       floatingEntry: this.floatingEntry,
       openCover: this.openCover, coverSlot: this.coverSlot,
-      earlierReplies: this.earlierReplies, chatCount: this.chatCount,
+      earlierReplies: this.earlierReplies, chatCount: this.chatCount, paintAwaiting,
       revealChat: paint => this.hold(paint, null, { chatChange: true }),
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
       focusRecordMessage: id => this.focusOn(id),
-      pendingEdit: this.pendingEdit, writingSource: this.writingSource, heldReply: this.heldReply,
+      pendingEdit: this.pendingEdit, editPreview: this.editPreview, writingSource: this.writingSource, heldReply: this.heldReply,
       showPendingCard: this.showPendingCard,
       coverRevisionsChanged: root => this.hold(() => this.arrange(), null, { recordReading: root }),
       ...(this.readNamed && { readEditEcho: async ref =>
@@ -766,6 +768,7 @@ export class StackFeed {
     let tail = author.querySelector(':scope > .message-header-tail');
     if (!tail) {
       const last = author.querySelector(':scope > .message-edited') ??
+        author.querySelector(':scope > .message-edit-revision-space') ??
         author.querySelector(':scope > .message-time') ?? author.querySelector(':scope > .card-carries');
       if (last) {
         tail = this.doc.createElement('span');
@@ -3006,9 +3009,13 @@ export class StackFeed {
     const control = byline && target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
     const chrome = !entry || target.closest('.stack-head,.stack-toggle,.dossier-cover') ||
       byline?.contains(target) && !byline.matches('.fold-line') && !byline.contains(control);
-    return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
+    return { found, item: entry && this.messages().get(entry.dataset.id),
+      bubble: Boolean(cardIn(entry)?.dataset.chatBubble), whole: Boolean(found.section && chrome) };
   }
   starredDossierSwipe(gesture) {
+    // In the full feed a star normally makes the card a dossier handle.
+    // An opted-in Chat swipe must reach the same fold guard as Single Dossier.
+    if (gesture?.bubble && this.doc.documentElement.dataset.foldOnSwipe === 'on') return false;
     return Boolean(this.keepArchivedStarred && !gesture?.whole && gesture?.found.section && gesture.item &&
       positionOf(gesture.found.stack)?.below === false && this.actsOf(gesture.item.id, gesture.item).starred);
   }
@@ -3062,6 +3069,26 @@ export class StackFeed {
       : showDossierUndo(this.doc, words, undo, title, undefined, { whenShown, removed });
     if (!dismiss) removed();
     return dismiss;
+  }
+  feedSwipe(target, gesture, folds, option) {
+    if (this.gone || this.noticePage || this.singleDossierWorkflow?.view.enabled) return;
+    const folding = folds && gesture?.item && !gesture.whole && this.state.folded?.has(gesture.item.id) === false;
+    const acted = this.swipeAct(target, folds, option, gesture);
+    if (acted && folding) return { foldedMessage: gesture.item.id, single: false };
+  }
+  // A short return gets only the original message's unfold action. The
+  // list is shared by Feed, Single Dossier and Notices, even across a redraw.
+  unfoldSwipe(target, fold) {
+    if (this.gone || this.noticePage || Boolean(this.singleDossierWorkflow?.view.enabled) !== fold.single ||
+        target?.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list) ||
+        this.doc.getSelection()?.isCollapsed === false) return null;
+    const gesture = this.gestureTarget(target);
+    if (!gesture || gesture.whole || gesture.item?.id !== fold.foldedMessage ||
+        !this.state.folded.has(fold.foldedMessage)) return null;
+    if (fold.single) return this.singleDossierSwipe(target, false, true);
+    return () => {
+      if (this.state.folded.has(fold.foldedMessage)) this.feedSwipe(target, gesture, false, false);
+    };
   }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).
   swipeAct(target, folds, through = false, started) {
@@ -3157,7 +3184,7 @@ export class StackFeed {
     return this.setAside(stack, below, options);
   }
 
-  singleDossierSwipe(target, desktop = false) {
+  singleDossierSwipe(target, desktop = false, unfold = false) {
     const workflow = this.singleDossierWorkflow;
     const view = workflow.view, root = view.root, section = view.section();
     if (!section?.contains(target) || writing(target) || target.closest('[contenteditable]')) return null;
@@ -3180,13 +3207,18 @@ export class StackFeed {
       if (!gesture.whole) {
         if (!gesture.item) return null;
         const { item } = gesture;
+        const row = this.state.folded?.has(item.id);
+        if (unfold && !row) return null;
         return Object.assign((across, option) => {
-          if (!current() || !section.contains(target) || this.gestureTarget(target)?.item?.id !== item.id) return;
-          if (option) this.foldThrough(gesture.found.stack, item);
-          else this.setFold(item, true, { focus: false });
-        }, { horizontal: true });
+          if (!current() || !section.contains(target) || this.doc.documentElement.dataset.foldOnSwipe !== 'on') return;
+          const folds = !unfold && (desktop ? swipeFolds(across) : across > 0);
+          if (!folds && !(row && this.state.folded.has(item.id))) return;
+          const acted = this.swipeAct(target, folds, option, gesture);
+          if (acted && folds && !row) return { foldedMessage: item.id, single: true };
+        }, { horizontal: true, unfold: row, allowMeta: false });
       }
     }
+    if (unfold) return null;
     return oneDossierSwipe(section, {
       current, desktop, prepareTrash: () => this.prepareSingleDossierTrash(root),
       capture: node => {
@@ -3290,8 +3322,13 @@ export class StackFeed {
     if (this.singleDossierWorkflow?.view.enabled) {
       // In the center the gesture commits at its threshold. Wheel momentum
       // remains consumed by wheelSwipe after the next dossier replaces it.
-      wheelSwipe(this.list, event, target => scrollsSideways(target, this.list) ? null : this.singleDossierSwipe(target, true),
-        across => across < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true });
+      const unfold = event.deltaX > 0;
+      wheelSwipe(this.list, event, target => {
+        if (scrollsSideways(target, this.list)) return null;
+        const act = this.singleDossierSwipe(target, true, unfold);
+        return event.metaKey && act?.allowMeta === false ? null : act;
+      }, across => unfold ? across > 0 : across < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true,
+          unfold: (target, fold) => this.unfoldSwipe(target, fold) });
       return;
     }
     wheelSwipe(this.list, event, target => {
@@ -3306,12 +3343,12 @@ export class StackFeed {
         if (this.gone) return;
         const folds = swipeFolds(across);
         if (folds && dossier) dossier();
-        else this.swipeAct(target, folds, option, gesture);
+        else return this.feedSwipe(target, gesture, folds, option);
       };
       act.allowMeta = Boolean(dossier);
       act.drag = dossier ? dossier.drag : this.starredDragAt(target);
       return act;
-    }, undefined, { allowMeta: true, strictVertical: true });
+    }, undefined, { allowMeta: true, strictVertical: true, unfold: (target, fold) => this.unfoldSwipe(target, fold) });
   }
   // Stack keys on a message or its chevron, never in writing. Left takes the
   // visible outline first; Right opens the stack before it crosses panes.

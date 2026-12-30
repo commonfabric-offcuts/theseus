@@ -44,6 +44,14 @@ class Freeze987(fixture.PipelineCase):
         self.committed(self.command('pipeline.stage_enter', {'stage_id': 'wait', 'left_outcome': 'approved'},
             {'piece_id': piece}, {'piece_revision': self.version(piece)}, actor='owner'))
 
+    def close_judged_window(self):
+        # Keep the judged piece waiting while admitting an ordinary or unfrozen piece.
+        workspace = {'workspace_id': 'w1'}
+        window = self.store.view('owner', 'pipeline_audit_window', workspace)
+        self.assertTrue(window['open'])
+        self.committed(self.command('pipeline.audit_window_set', {'open': False}, workspace,
+            {'audit_window_revision': window['revision']}, actor='owner'))
+
     def combine(self, pieces):
         if not self.sql("SELECT 1 FROM topics WHERE id='release-987'"):
             self.build_topic('release-987')
@@ -96,7 +104,9 @@ class Freeze987(fixture.PipelineCase):
         second = self.piece([2], 'other-987')
         self.committed(self.freeze(first))
         self.committed(self.freeze(second, ['web/synthetic.mjs']))
-        self.wait(first); self.wait(second)
+        self.wait(first)
+        self.close_judged_window()
+        self.wait(second)
         before = self.sql('SELECT count(*) FROM pipeline_facts')
         self.rejected(self.combine([first, second]), 'JUDGED_BUNDLE')
         self.assertEqual(self.sql('SELECT count(*) FROM pipeline_facts'), before)

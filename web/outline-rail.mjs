@@ -68,7 +68,7 @@ import { OutcomeFollowing } from './outcome-following.mjs';
 import { handoverSheet, questionHandover } from './question-handover.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
 import { OutlineReturn } from './outline-return.mjs';
-import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
+import { SidebarChanges, mergeSidebarDirty, sidebarReloader } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
@@ -301,16 +301,14 @@ export class OutlineRail {
     Object.assign(this, { host, open, read, storage, tabStorage, sessionMarker, sessionFenced, doc });
     this.handles = null; this.filter = null; this.outcomes = new Map(); this.unlisten = null; this.started = false;
     this.pages = null; this.opened = new Opened(); this.failed = false; this.listRead = false; this.run = 0; this.badgeChoice = 0; this.watch = null; this.watched = null;
-    let pending = new Set(), full = false, result = true;
-    const reload = reloader(async () => { const dirty = full ? null : pending; full = false; pending = new Set(); result = await this.load(dirty); });
+    const reload = sidebarReloader(dirty => this.load(dirty));
     this.reload = (dirty = null) => {
       // A real star can arrive alongside draft saves or counts. Start its own
       // authorized read now. The normal refresh still owns the change cursor.
       const id = this.handles?.topic?.id;
       if (id && dirty?.has('stars') && (!dirty.starTopics || dirty.starTopics.has(id)))
         this.dossiers.refreshCurrent(id);
-      if (dirty) mergeSidebarDirty(pending, dirty); else full = true;
-      return reload().then(() => result);
+      return reload(dirty);
     };
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
@@ -345,7 +343,7 @@ export class OutlineRail {
     });
     const scrollport = host.closest('.rail');
     if (scrollport) {
-      const ownScroll = () => { this.savedScrollTop = null; };
+      const ownScroll = () => { this.savedScrollTop = null; this.linkedOutcome = null; };
       for (const type of ['pointerdown', 'wheel', 'keydown']) {
         scrollport.addEventListener(type, ownScroll, { capture: true, passive: true });
       }
@@ -423,6 +421,7 @@ export class OutlineRail {
       this.topicRename?.closeIdle();
     }
     this.savedScrollTop = null;
+    this.linkedOutcome = null;
     this.menus.reset();
     this.handover?.close();
     this.handover = null;
@@ -533,8 +532,12 @@ export class OutlineRail {
       if (this.here) this.filter = null;
     } else {
       this.opened.read();
-      if (this.here && (this.phone || (firstLink && this.opened.every === null && !this.opened.marks.size)))
-        this.opened.set(this.here, true);
+      const fresh = firstLink && this.opened.every === null && !this.opened.marks.size;
+      if (this.here && (this.phone || fresh)) this.opened.set(this.here, true);
+      // The drawer and monogram strip already reveal their own selection.
+      // A retained tab's scroll belongs to its reader, even on a direct link.
+      if (fresh && this.here && handles.route.kind === 'topic' && !this.restored && !this.drawerMedia.matches)
+        this.linkedOutcome = this.here;
     }
     this.folderOpened.read();
     this.finishTopicArrival();
@@ -584,9 +587,11 @@ export class OutlineRail {
         if (!current()) return true;
         accepted = false;
         try {
+          const pendingChange = this.sidebarChanges.pendingChange;
           accepted = await this.reload() !== false;
           // The full read covers the last number we heard. The failed window
           // supplies no checkpoint for the next scoped read to accept.
+          if (accepted && current()) this.sidebarChanges.confirmRows(pendingChange);
           if (accepted && returns) returns.read = seq;
           return accepted;
         } finally {
@@ -643,10 +648,11 @@ export class OutlineRail {
         if (refreshed && returnRead) {
           // A reconnect can arrive before the full return read settles.
           // Consult that read before deciding whether the outline still owes work.
-          const returning = returnRead;
+          const returning = returnRead, pendingChange = this.sidebarChanges.pendingChange;
           const reconnected = () => {
-            if (returnRead === returning && current() && this.doc.visibilityState === 'visible' &&
-                (full || returns.sequence() !== returns.read)) changed();
+            if (returnRead !== returning || !current() || this.doc.visibilityState !== 'visible') return;
+            if (full || returns.sequence() !== returns.read) changed();
+            else if (accepted && returns.read != null) this.sidebarChanges.confirmRows(pendingChange);
           };
           returning.then(reconnected, reconnected);
         } else {
@@ -1124,6 +1130,14 @@ export class OutlineRail {
     this.listRead = true;
     this.restored = false;
     this.paint();
+    if (this.linkedOutcome && !this.linkedFrame) {
+      // The provisional row can be first until the ordered list arrives.
+      // A background tab may not get this frame until the reader opens it.
+      this.linkedFrame = this.doc.defaultView.requestAnimationFrame(() => {
+        this.linkedFrame = null;
+        this.revealLinkedOutcome();
+      });
+    }
     // Counts can remove the selected outcome from New. Its replacement
     // needs its own topics even if the change named only the old outcome.
     const newlyOpen = id => this.filter === 'new' && this.single?.open.has(id) && !openBefore?.has(id);
@@ -2694,6 +2708,19 @@ export class OutlineRail {
     this.outcomeNameLine = line;
     this.closeOutcomeLine = close;
   }
+  revealLinkedOutcome() {
+    const id = this.linkedOutcome;
+    this.linkedOutcome = null;
+    if (!id || id !== this.here || this.oneOutcome || this.drawerMedia.matches) return;
+    const outcome = this.outcomes.get(id), rail = this.host.closest('.rail');
+    if (!rail || !outcome || outcome.li.hidden || outcome.topics.hidden || !outcome.row.isConnected) return;
+    // Scroll only the rail. Leave the feed, its keyboard focus and any
+    // message landing untouched, with room below the heading for topics.
+    const box = rail.getBoundingClientRect(), row = outcome.row.getBoundingClientRect();
+    const notices = this.doc.getElementById('page-notices');
+    const top = box.top + (notices?.offsetHeight ?? 0);
+    rail.scrollTop += row.top - top;
+  }
   restoreSnapshotScroll(settled = false) {
     const saved = this.savedScrollTop;
     if (saved == null) return;
@@ -2931,12 +2958,18 @@ export class OutlineRail {
     const line = doc.getElementById('outline-elsewhere');
     if (line) {
       const away = elsewhere(items, this.here), words = elsewhereWords(away);
-      if (line.hidden !== !words) line.hidden = !words;
-      if (words) {
+      if (line.hidden ? !words : line.children[1]?.textContent === words) return;
+      const paint = () => {
+        line.hidden = !words;
+        if (!words) return;
         const lamp = element(doc, 'span', { className: 'outcome-light' }); lamp.dataset.light = 'waiting'; lamp.setAttribute('aria-hidden', 'true'); lamp.hidden = !away.waiting;
         const arrow = element(doc, 'span', { className: 'ol-go', textContent: '›' }); arrow.setAttribute('aria-hidden', 'true');
         line.replaceChildren(lamp, element(doc, 'span', { textContent: words }), arrow);
-      }
+      };
+      // Workspace totals can arrive after the reader has aimed at a card.
+      // This phone row grows above the feed just like Pins and the summary.
+      if (this.handles?.holdFeedPanel && this.phone) this.handles.holdFeedPanel(line, paint);
+      else paint();
     }
   }
 }
