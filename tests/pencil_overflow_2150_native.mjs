@@ -56,9 +56,11 @@ async function check(origin, width) {
       await sheet.waitFor();
       await field.waitFor();
       assert.equal(await field.inputValue(), draft, 'reopening restores the interrupted draft');
-      await field.fill('Line ' + cycle);
+      // The sheet keeps the tallest writing seen while open. Continue the
+      // restored draft so each cycle needs a larger measurement.
+      if (cycle === 1) await field.fill('First');
       const short = await field.evaluate(node => node.clientHeight);
-      draft = 'Line ' + cycle + '\nSecond\nThird\nFourth\nFifth\nSixth\nSeventh\nEighth';
+      draft = cycle === 1 ? 'First\nSecond\nThird' : draft + '\nFourth\nFifth\nSixth\nSeventh\nEighth';
       await field.fill(draft);
       await page.waitForFunction(h => document.querySelector('#inline-writing-body').clientHeight > h, short);
       await sample('open-' + cycle, '#new-message-sheet');
