@@ -322,12 +322,14 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
         const waiting = await p.evaluate(`(async () => {
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const card = document.querySelector(${q(pending)});
-          const box = document.querySelector('#new-message-sheet[open]');
+          // The composer also renders inline when its dialog is closed.
+          const field = document.querySelector('#inline-writing-body');
+          const send = document.querySelector('#inline-send:enabled');
           return {
             pending: Boolean(card?.getClientRects().length && card.dataset.sendState === 'prepared'),
             words: card?.querySelector('.message-preview')?.textContent.trim(),
-            restored: box?.querySelector(${q(field)})?.value ?? '',
-            retry: Boolean(box?.querySelector('#inline-send:enabled')) ||
+            restored: field?.getClientRects().length ? field.value : '',
+            retry: Boolean(send?.getClientRects().length) ||
               document.querySelector('#inline-save-state')?.textContent.includes('Send again') === true,
           };
         })()`);
