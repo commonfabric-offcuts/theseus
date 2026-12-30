@@ -1,6 +1,7 @@
 // Run from the checkout with AIM_CHROME and AIM_PLAYWRIGHT_CORE.
-// Count real style resolutions on existing cards. The number of elements
-// rechecked matters here, independent of the speed of the machine.
+// Track style resolutions in each dossier, including descendants of cards.
+// A sibling selector ending in a bare tag (even on a different surface)
+// can spare the card itself and still visit every button when a section moves.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -10,29 +11,25 @@ import { fixtureControl } from './fixture_control.mjs';
 const [output] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const dossierCount = 40;
 
-async function traceCards(page, act) {
+async function traceDossiers(page, act) {
   const cdp = await page.context().newCDPSession(page);
-  const cards = new Map(), visited = new Set();
+  const owners = new Map(), visited = new Set();
   function index(node, stack) {
     const attrs = node.attributes ?? [];
     for (let i = 0; i < attrs.length; i += 2) if (attrs[i] === 'data-stack') stack = attrs[i + 1];
-    for (let i = 0; i < attrs.length; i += 2) {
-      if (stack && attrs[i] === 'class' && attrs[i + 1].split(/\s+/).includes('message-card')) {
-        cards.set(node.backendNodeId, stack);
-      }
-    }
+    if (stack && node.nodeType === 1) owners.set(node.backendNodeId, stack);
     for (const child of node.children ?? []) index(child, stack);
   }
   try {
     await cdp.send('DOM.enable');
     index((await cdp.send('DOM.getDocument', { depth: -1 })).root);
-    assert.equal(new Set(cards.values()).size, 8);
+    assert.equal(new Set(owners.values()).size, dossierCount);
     cdp.on('Tracing.dataCollected', ({ value }) => {
       for (const event of value) {
         if (event.name !== 'StyleResolver::ResolveStyle') continue;
-        const data = event.args.data;
-        if (!data.pseudoId && cards.has(data.nodeId)) visited.add(cards.get(data.nodeId));
+        visited.add(event.args.data.nodeId);
       }
     });
     await cdp.send('Tracing.start', {
@@ -45,7 +42,9 @@ async function traceCards(page, act) {
       await cdp.send('Tracing.end');
       assert.ok(!(await done).dataLossOccurred, 'captured the complete trace');
     }
-    return [...visited];
+    // Include elements inserted or replaced during the arrival as well.
+    index((await cdp.send('DOM.getDocument', { depth: -1 })).root);
+    return [...new Set([...visited].map(id => owners.get(id)).filter(Boolean))];
   } finally {
     await cdp.detach();
   }
@@ -70,12 +69,12 @@ try {
     const post = (sender, body, extra = {}) => commit({ method: 'agent_message', topic_id: topic,
       whole_topic: true, sender, body, ...extra });
     const roots = [];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < dossierCount; i++) {
       const root = await post('person', 'Visit ' + i);
       const reply = { reply_to: root, reply_without_quote: 'About the entire trip.' };
       await post(agent, 'Start at the station.', { join: i === 0, post_args: reply });
       await post(agent, 'Bring a map.', { post_args: { ...reply, addressees: [actor], intent: 'tell' } });
-      await post(agent, 'Take the early train.', { read: i === 7, post_args: reply });
+      await post(agent, 'Take the early train.', { read: i === dossierCount - 1, post_args: reply });
       await commit({ method: 'stack_act', sender: actor, kind: 'stack.level', message_id: root, args: { level: 'open' } });
       roots.push(root);
     }
@@ -83,10 +82,21 @@ try {
       isMobile: width === 390, hasTouch: width === 390 });
     page.on('pageerror', error => pageErrors.push(error.message));
     await page.goto(origin + '/?topic=' + topic);
+    await page.locator('body[data-ready=true]').waitFor();
     const stacks = page.locator('#messages > .reply-stack[data-stack]');
-    await stacks.nth(7).waitFor({ state: 'attached' });
+    await stacks.first().waitFor({ state: 'attached' });
+    // The first page alone does not reproduce the broad style invalidation.
+    const earlier = page.getByRole('button', { name: 'Show earlier dossiers', exact: true });
+    for (let shown = await stacks.count(); shown < dossierCount; shown = await stacks.count()) {
+      await earlier.click();
+      await stacks.nth(shown).waitFor({ state: 'attached' });
+    }
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.evaluate(() => document.fonts.ready.then(() => true));
     const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await frames();
+    const cards = stacks.locator('.message-card[data-id]');
+    assert.equal(await cards.evaluateAll(nodes => nodes.filter(card => card.getClientRects().length).length), 3 * dossierCount);
     const order = () => stacks.evaluateAll(nodes => nodes.map(node => node.dataset.stack));
     async function arrive(target, first) {
       const id = await post('fixture-outside-agent', 'A new departure time.', {
@@ -97,22 +107,23 @@ try {
     }
     // Replies hold their place while the header is visible. Read farther
     // down so the next reply can reorder the feed above the focused card.
-    await arrive(roots[6], true);
-    const anchor = page.locator('#messages .reply-stack[data-stack="' + roots[2] + '"] .message-card').first();
+    const first = roots.at(-2), target = roots.at(-1);
+    await arrive(first, true);
+    const anchor = page.locator('#messages .reply-stack[data-stack="' + roots[10] + '"] .message-card').first();
     await anchor.evaluate(card => {
       window.scrollTo(0, scrollY + card.getBoundingClientRect().top - 150);
       card.focus({ preventScroll: true });
     });
-    await page.waitForFunction(id => document.querySelector('#messages > .reply-stack[data-stack]')?.dataset.stack === id, roots[6]);
+    await page.waitForFunction(id => document.querySelector('#messages > .reply-stack[data-stack]')?.dataset.stack === id, first);
     await frames();
-    const target = roots[7], before = await order();
+    const before = await order();
     const place = () => anchor.evaluate(card => ({
       focused: document.activeElement === card,
       top: card.getBoundingClientRect().top,
     }));
     const start = await place();
     assert.ok(start.focused && start.top > 0 && start.top < 900);
-    const visited = await traceCards(page, async () => {
+    const visited = await traceDossiers(page, async () => {
       await arrive(target, false);
       await page.waitForFunction(id => document.querySelector('#messages > .reply-stack[data-stack]')?.dataset.stack === id, target);
       await frames();
