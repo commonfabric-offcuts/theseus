@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // One bounded native representative per invocation. Scratch Core/origin/profile
 // only; no page handler is invoked to stand in for a pointer, touch or key.
 import assert from 'node:assert/strict';
@@ -63,7 +64,8 @@ try{
   page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/')){let payload;try{payload=request.postDataJSON();}catch{}report.requests.push({utc:new Date().toISOString(),path:new URL(request.url()).pathname,payload});}});
   // Catch each job immediately: a rejected response body must never bypass
   // finally. First loaded owner bytes remain failure-bearing evidence.
-  page.on('response',response=>{const u=new URL(response.url()),name='web/'+u.pathname.split('/').at(-1);
+  const assetName = await servedNames(origin);
+  page.on('response',response=>{const u=new URL(response.url()),name='web/'+assetName(u.pathname);
     if(sources.has(name)&&!served.has(name)&&!captures.closed){served.add(name);captures.add({name},()=>response.body().then(async bytes=>{assert.deepEqual(bytes,sources.get(name),'served owner '+name);await mkdir(`${evidence}/served/web`,{recursive:true});await writeFile(`${evidence}/served/${name}`,bytes);}));}
     if(u.pathname.startsWith('/api/')&&response.headers()['content-type']?.includes('application/json'))captures.add({path:u.pathname},()=>response.json().then(body=>report.receipts.push({utc:new Date().toISOString(),path:u.pathname,body})));
   });

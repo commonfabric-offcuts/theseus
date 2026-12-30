@@ -1,3 +1,4 @@
+import { servedGraph, assetPath } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -26,6 +27,8 @@ async function check(engine, width, theme, action, failure) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
   try {
     const { origin } = await fixture.control({ method: 'ready' });
+    const original = await servedGraph(origin);
+    let current = original;
     const start = origin + (directTeam ? '/?team=w1&member=agent-a' : '/?topic=t1');
     const url = directTeam ? start : start + '&view=agents';
     const page = await context.newPage();
@@ -33,7 +36,7 @@ async function check(engine, width, theme, action, failure) {
     page.on('pageerror', error => result.errors.push(error.message));
     page.on('response', response => {
       const path = new URL(response.url()).pathname;
-      if (path === '/api/build' || Object.values(views).some(file => path.endsWith('/' + file)))
+      if (path === '/api/build' || Object.values(views).some(file => [original, current].some(graph => path === assetPath(graph, file))))
         result.requests.push({ path, url: response.url(), status: response.status() });
     });
     const press = target => phone ? target.tap() : target.click();
@@ -71,10 +74,14 @@ async function check(engine, width, theme, action, failure) {
       if (action === 'Day') { await day.getByRole('button', { name: '‹ Agents', exact: true }).click(); await card.waitFor(); }
       assert.equal(result.requests.filter(r => r.path === '/api/build').length, 0, 'a healthy import does not ask for the build');
     } else if (['release', 'superseded', 'cancelled', 'accepted', 'replacement-retry'].includes(failure)) {
-      result.release = await fixture.control({ method: 'publish-web-build' });
+      result.release = await fixture.control({ method: 'publish-web-build', change_views: true });
+      current = await servedGraph(origin);
+      assert.equal(original.build, result.release.before);
+      assert.equal(current.build, result.release.after);
+      assert.notEqual(assetPath(original, asset), assetPath(current, asset));
       let refusedReplacement = false;
       if (failure === 'replacement-retry') {
-        await page.route('**/b/' + result.release.after + '/' + views.Agents, route => {
+        await page.route(origin + assetPath(current, views.Agents), route => {
           if (refusedReplacement) return route.continue();
           refusedReplacement = true;
           return route.fulfill({ status: 503, body: 'Fixture temporary failure on the replacement page' });
@@ -85,7 +92,7 @@ async function check(engine, width, theme, action, failure) {
         const delayed = new Promise(resolve => { releaseCreation = resolve; });
         let creationRequested;
         const started = new Promise(resolve => { creationRequested = resolve; });
-        await page.route('**/' + views.New, async route => {
+        await page.route(origin + assetPath(original, views.New), async route => {
           creationRequested();
           await delayed;
           await route.continue();
@@ -94,7 +101,7 @@ async function check(engine, width, theme, action, failure) {
         await started;
       }
       const [failedAsset] = await Promise.all([
-        page.waitForResponse(r => r.url().includes('/b/' + result.release.before + '/') && r.url().endsWith('/' + asset)),
+        page.waitForResponse(r => r.url() === origin + assetPath(original, asset)),
         open(),
       ]);
       assert.equal(failedAsset.status(), 404, 'the actual adapter refuses a prior build asset');
@@ -149,7 +156,7 @@ async function check(engine, width, theme, action, failure) {
           await press(notice.getByRole('button', { name: 'Try again', exact: true }));
         }
         await shown();
-        assert.ok(result.requests.some(r => r.path.includes('/b/' + result.release.after + '/') && r.path.endsWith('/' + asset)));
+        assert.ok(result.requests.some(r => r.path === assetPath(current, asset)));
         if (action === 'Agents') {
           await showShelf();
           await page.getByRole('heading', { name: /^In this topic · \d+$/ }).waitFor();
@@ -169,7 +176,7 @@ async function check(engine, width, theme, action, failure) {
       }
     } else {
       let refused = 0;
-      await page.route('**/' + asset + '*', route => {
+      await page.route(url => url.pathname === assetPath(original, asset), route => {
         refused++;
         return refused === 1 ? route.fulfill({ status: 503, body: 'Fixture temporary module failure' }) : route.continue();
       });

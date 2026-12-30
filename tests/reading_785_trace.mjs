@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Test-only observations of unchanged source. No product handler is invoked.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -77,7 +78,7 @@ export async function installTrace785(p) {
  await p.send('Debugger.enable');
  const bindings=[];
  for(const probe of sourceProbes785(source)) {
-  const answer=await p.send('Debugger.setBreakpointByUrl',{urlRegex:'/app\\.mjs$',lineNumber:probe.lineNumber,condition:probe.condition});
+  const answer=await p.send('Debugger.setBreakpointByUrl',{urlRegex:modulePattern('app.mjs').source,lineNumber:probe.lineNumber,condition:probe.condition});
   bindings.push({event:probe.event,lineNumber:probe.lineNumber,target:probe.target,breakpointId:answer.breakpointId});
  }
  return {appSha256:createHash('sha256').update(source).digest('hex'),bindings,qualification:'Conditional CDP probes and DOM observers may perturb timing; no source replacement or native selection claim.'};

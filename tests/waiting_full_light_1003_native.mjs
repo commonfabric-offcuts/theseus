@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Native saved-view wait exemption and existing waiting filter in isolated Core/Live.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -67,9 +68,9 @@ try{
     let error;
     try{
       await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();
-      const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);assert.equal(createHash('sha256').update(await(await page.request.get(new URL('./rail-dimming.mjs',app).href)).body()).digest('hex'),sourceHash,'exact served dimming owner');
-      await page.waitForFunction(async()=>{const app=[...document.scripts].find(s=>s.src.includes('/app.mjs'));const{panes}=await import(new URL('./panes.mjs',app.src).href);return panes.outline?.handles?.live?.state==='live';});
-      await page.evaluate(async()=>{const app=[...document.scripts].find(s=>s.src.includes('/app.mjs'));const{panes}=await import(new URL('./panes.mjs',app.src).href);await panes.outline.reload();});
+      const asset=await pageAssets(page);assert.equal(createHash('sha256').update(await(await page.request.get(asset('rail-dimming.mjs'))).body()).digest('hex'),sourceHash,'exact served dimming owner');
+      await page.waitForFunction(async()=>{const{panes}=await import('/panes.mjs');return panes.outline?.handles?.live?.state==='live';});
+      await page.evaluate(async()=>{const{panes}=await import('/panes.mjs');await panes.outline.reload();});
       const topic=id=>page.locator(`#outline a[data-topic-id="${id}"]`),pill=page.locator('#outline-only-waiting'),away=()=>page.mouse.move(1000,950);
       const frame=async()=>{await away();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));};
       const saved=()=>page.evaluate(key=>localStorage.getItem(key),`aim-next.rail-dimming.v1:${JSON.stringify([facts.instance_id,facts.actor])}`);

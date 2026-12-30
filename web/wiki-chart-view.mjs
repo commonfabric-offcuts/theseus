@@ -1,3 +1,4 @@
+import { styleUrl } from './page-modules.mjs';
 const styled = new WeakMap();
 const states = new WeakMap();
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -20,7 +21,7 @@ export function beforeViewPaint(doc) {
   if (styled.has(doc)) return styled.get(doc);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
-  link.href = new URL('./wiki-chart-view.css', import.meta.url).href;
+  link.href = styleUrl(doc, './wiki-chart-view.css', import.meta.url);
   const ready = new Promise((resolve, reject) => {
     link.onload = resolve;
     link.onerror = () => {

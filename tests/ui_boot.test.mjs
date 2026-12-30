@@ -22,14 +22,15 @@ class HTMLScriptElement extends Element {
 }
 
 // A page with the boot run in it. answer: what /api/build gives, a function of the request (throw: the read fails).
-function page(answer) {
+function page(answer, marker) {
   const listeners = [], asked = [], status = new Element('div'), reconnecting = new Element('div'), reloads = [];
   const retries = [];
   const window = {
     HTMLScriptElement, URL, AbortController,
     setTimeout: (fn, ms) => ms === 5000 ? null : retries.push(fn), clearTimeout: () => {},
     addEventListener: (type, listener, capture) => listeners.push({ type, listener, capture }),
-    document: { getElementById: id => id === 'app-status' ? status : reconnecting, createElement: tag => new Element(tag) },
+    document: { querySelector: selector => selector === 'meta[name="aim-next-build"]' && marker ? { content: marker } : null,
+      getElementById: id => id === 'app-status' ? status : reconnecting, createElement: tag => new Element(tag) },
     location: { href: 'http://127.0.0.1:9/?topic=t1', reload: () => reloads.push(true) },
     fetch: async (url, init) => { asked.push([url, init]); return answer(); },
   };
@@ -40,6 +41,16 @@ function page(answer) {
 }
 const entry = build => new HTMLScriptElement('module', `http://127.0.0.1:9/b/${build}/app.mjs`);
 const serves = build => () => ({ ok: true, json: async () => ({ build }) });
+
+test('a failed content entry reloads only when the document build changed', async () => {
+  const script = new HTMLScriptElement('module', 'https://example.test/c/app.012345abcdef.mjs');
+  for (const [marker, served, reloads] of [['A', 'B', 1], ['A', 'A', 0], [null, 'B', 0]]) {
+    const p = page(serves(served), marker);
+    await p.fail(script);
+    assert.equal(p.asked.length, marker ? 1 : 0);
+    assert.equal(p.reloads.length, reloads);
+  }
+});
 
 test('the boot listens for errors as they go down to their target, before any module', () => {
   const { listeners } = page(serves('A'));

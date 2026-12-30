@@ -61,7 +61,7 @@ try{
     const page=await context.newPage(),pageErrors=[],reads=[];page.setDefaultTimeout(5000);page.on('pageerror',e=>pageErrors.push(e.message));
     page.on('request',r=>{if(r.url().endsWith('/api/view')){const p=r.postDataJSON();reads.push({name:p?.name,args:p?.args});}});
     await page.goto(`${origin}/?topic=t1`);await page.locator('body[data-ready=true]').waitFor();
-    const settle=async()=>{await page.waitForFunction(async()=>{const app=[...document.scripts].find(s=>s.src.includes('/app.mjs'));const{panes}=await import(new URL('./panes.mjs',app.src).href);return panes.outline?.handles?.live?.state==='live';});await page.evaluate(async()=>{const app=[...document.scripts].find(s=>s.src.includes('/app.mjs'));const{panes}=await import(new URL('./panes.mjs',app.src).href);await panes.outline.reload();});await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));};
+    const settle=async()=>{await page.waitForFunction(async()=>{const{panes}=await import('/panes.mjs');return panes.outline?.handles?.live?.state==='live';});await page.evaluate(async()=>{const{panes}=await import('/panes.mjs');await panes.outline.reload();});await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));};
     await settle();await page.waitForFunction(()=>document.querySelector('#outline-only-waiting .n')?.textContent==='2');
     const pill=page.locator('#outline-only-waiting'),topic=id=>page.locator(`#outline a[data-topic-id="${id}"]`),away=()=>page.mouse.move(1000,950);
     const on=async()=>{if(await pill.getAttribute('aria-pressed')!=='true')await pill.click();await away();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));};

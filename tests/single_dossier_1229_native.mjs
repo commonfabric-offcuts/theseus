@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -102,7 +103,7 @@ try {
       isMobile: narrow, hasTouch: touch, reducedMotion: 'reduce' });
     await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
     // Exercise the shipping code with a minimal stand-in for Part C registering.
-    await context.route('**/b/*/app.mjs', async route => {
+    await context.route(modulePattern('app.mjs'), async route => {
       const response = await route.fetch(), source = await response.text();
       const before = /^( +)if \(singleDossier && typeof registerOneDossierWorkflow === 'function'\)/m;
       assert.match(source, before, 'The native fixture needs the ordinary-topic entry point');

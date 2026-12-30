@@ -1,3 +1,4 @@
+import { assetPath, servedGraph } from './served_modules.mjs';
 // Real HTTP/Core, isolated records and native wide Reader gestures. No live account.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -47,10 +48,13 @@ try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, colorScheme: scheme });
     page = await context.newPage(); page.setDefaultTimeout(12000);
     page.on('pageerror', e => report.errors.push(e.stack || e.message));
+    const graph = await servedGraph(origin);
+    const modules = ['card-replies', 'inline-composer', 'reply-stacks', 'reader', 'app', 'app-session'].map(n => n + '.mjs');
     page.on('response', r => {
       const pathname = new URL(r.url()).pathname;
-      if (!/\/(card-replies|inline-composer|reply-stacks|reader|app|app-session)\.mjs$/.test(pathname)) return;
-      bodyCaptures.push(r.body().then(async b => { const name = pathname.split('/').pop(); report.served[name] = { bytes: b.length, sha256: hash(b) }; await writeFile(`${evidence}/served-${name}`, b); }));
+      const name = modules.find(n => assetPath(graph, n) === pathname);
+      if (!name) return;
+      bodyCaptures.push(r.body().then(async b => { report.served[name] = { bytes: b.length, sha256: hash(b) }; await writeFile(`${evidence}/served-${name}`, b); }));
     });
     await page.goto(origin + '/?topic=t1');
     const card = id => page.locator(`.message-card[data-id="${id}"]`);

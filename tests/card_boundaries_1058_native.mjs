@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Native keyboard/focus/caret and scratch-Core persistence; no live records.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -54,7 +55,7 @@ try {
    const item=`boundaries1058-${engine}-${++serial}`;
    const created=await control({method:surface==='dock'?'agent_page':'outcome_reference',topic_id:'t1',operation_id:item,item_id:item,title:'Boundary keys '+serial,body});assert.equal(created.status,'committed');
    await page.goto(`${origin}/?${surface==='full'?`cards=${item}&view=cards`:`topic=t1&page=${item}`}`);await page.waitForFunction(()=>document.body.dataset.ready==='true');
-   const url=await page.evaluate(()=>new URL('./deck-page.mjs',[...document.scripts].find(s=>s.src.includes('/app.mjs')).src).href);
+   const url=(await pageAssets(page))('deck-page.mjs');
    // This separate byte probe does not exercise a pooled connection's idle
    // lifetime. Keep its own connection explicit; the browser's native app
    // requests retain the server's normal connection policy.

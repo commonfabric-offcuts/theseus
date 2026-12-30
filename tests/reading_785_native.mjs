@@ -1,3 +1,4 @@
+import { selectedBuild } from './served_modules.mjs';
 import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { T785, card785, rect785, capture785, read785, pill785, frames785, held785, solid785, expressions785 as E, staleInit785 } from './reading_785_oracle.mjs';
@@ -64,7 +65,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
  const bind = async (p,receipt=null) => {
   const state=await p.evaluate(E.binding);
   history('served source binding',{state,receipt});
-  if(receipt) assert.ok(state.module.includes('/b/'+receipt.stamp+'/'),'page loads selected immutable Build');
+  if(receipt) assert.ok(await p.evaluate(selectedBuild(receipt.stamp)),'page loads selected immutable Build');
   return state;
  };
  const resizeAbove = async(p,id,height) => {

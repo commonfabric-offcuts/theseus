@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -40,7 +41,7 @@ try {
   const isDestinationRead = request => request.url().endsWith('/api/view') && request.method() === 'POST' &&
     request.postDataJSON().name === 'knowledge_subject_destination';
 
-  const knowledgeModule = '**/topic-knowledge.mjs';
+  const knowledgeModule = modulePattern('topic-knowledge.mjs');
   const knowledgeHeld = new Promise(resolve => { releaseKnowledge = resolve; });
   const holdKnowledge = async route => {
     await knowledgeHeld;

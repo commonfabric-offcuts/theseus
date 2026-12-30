@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Actual app/HTTP/Core replies and native source selection in isolated records.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -27,7 +28,8 @@ try {
     const context=await browser.newContext({viewport:{width,height:900},hasTouch:width<=760,isMobile:width<=760});
     await context.addInitScript(look=>localStorage.setItem('theseus-look',look),look);
     const page=await context.newPage();page.setDefaultTimeout(7000);page.on('pageerror',error=>result.errors.push(error.message));
-    const served={},jobs=[];page.on('response',response=>{const path='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,path))jobs.push(response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');}));});
+    const assetName = await servedNames(origin);
+    const served={},jobs=[];page.on('response',response=>{const path='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,path))jobs.push(response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');}));});
     try {
       const created=await control({method:'agent_topic',operation_id:`1025-${key}`,title:`Reply basis ${key}`,body:'Parent exact words.'}),topicId=created.topic_id;
       const parents=await control({method:'agent_view',actor:facts.actor,name:'topic_messages',args:{topic_id:topicId}}),parent=parents.items[0];

@@ -21,7 +21,7 @@ class CacheHTTPCase(unittest.TestCase):
     get = fixtures.ServedBuildTests.get
 
     def test_only_successful_stamped_assets_are_immutable(self):
-        path = '/b/%s/app.mjs' % self.server.build.stamp
+        path = fixtures.served_path(self.server.build, 'app.mjs')
         status, headers, body = self.get(path)
         self.assertEqual(status, 200)
         self.assertEqual(headers['Cache-Control'], 'public, max-age=31536000, immutable')
@@ -40,7 +40,7 @@ class CacheHTTPCase(unittest.TestCase):
         self.assertFalse(first.will_close)
         socket = conn.sock
         self.assertIsNotNone(socket)
-        conn.request('GET', '/b/%s/app.mjs' % self.server.build.stamp)
+        conn.request('GET', fixtures.served_path(self.server.build, 'app.mjs'))
         second = conn.getresponse(); second.read()
         self.assertFalse(second.will_close)
         self.assertIs(conn.sock, socket)
@@ -52,7 +52,7 @@ class CacheHTTPCase(unittest.TestCase):
     def test_explicit_close_and_http10_do_not_hold_connections(self):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         self.addCleanup(conn.close)
-        conn.request('GET', '/b/%s/app.mjs' % self.server.build.stamp, headers={'Connection': 'close'})
+        conn.request('GET', fixtures.served_path(self.server.build, 'app.mjs'), headers={'Connection': 'close'})
         response = conn.getresponse(); response.read()
         self.assertTrue(response.will_close)
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)

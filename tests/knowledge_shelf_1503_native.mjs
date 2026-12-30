@@ -281,9 +281,8 @@ async function dockNotebook(page, opener, result) {
 // real component in a separate DOM host, without changing the live tab.
 async function boundaries(page) {
   const report = await page.evaluate(async () => {
-    const url = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-    const { KnowledgeShelf } = await import(new URL('knowledge-shelf.mjs', url));
-    const { TopicKnowledge } = await import(new URL('topic-knowledge.mjs', url));
+    const { KnowledgeShelf } = await import('/knowledge-shelf.mjs');
+    const { TopicKnowledge } = await import('/topic-knowledge.mjs');
     const node = (tag = 'div') => document.createElement(tag);
     const host = node();
     document.body.append(host);

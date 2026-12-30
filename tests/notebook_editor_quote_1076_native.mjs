@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // One bounded native representative per invocation. Scratch Core/origin/profile
 // only; no page handler is invoked to stand in for a pointer, touch or key.
 import assert from 'node:assert/strict';
@@ -51,8 +52,9 @@ try{
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   page=await context.newPage();page.setDefaultTimeout(12000);page.on('pageerror',error=>report.pageErrors.push(error.stack??String(error)));
   page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/')){let payload;try{payload=request.postDataJSON();}catch{}report.requests.push({utc:new Date().toISOString(),path:new URL(request.url()).pathname,payload});}});
+  const assetName = await servedNames(origin);
   page.on('response',response=>{
-    const url=new URL(response.url()),name='web/'+url.pathname.split('/').at(-1);
+    const url=new URL(response.url()),name='web/'+assetName(url.pathname);
     if(sources.has(name)&&!served.has(name)&&!captureClosed){served.add(name);capture({name},async()=>{const bytes=await response.body();assert.deepEqual(bytes,sources.get(name),'served owner '+name);await mkdir(`${evidence}/served/web`,{recursive:true});await writeFile(`${evidence}/served/${name}`,bytes);});}
     if(url.pathname.startsWith('/api/')&&response.headers()['content-type']?.includes('application/json'))capture({path:url.pathname},async()=>{
       const bytes=await response.body(),body=JSON.parse(bytes.toString()),digest=sha(bytes);await mkdir(`${evidence}/http-bodies`,{recursive:true});await writeFile(`${evidence}/http-bodies/${digest}`,bytes);

@@ -6,8 +6,8 @@ import { prefetchNewBuild, takePrefetch, watchPrefetchDeparture } from '../web/n
 const build = 'a'.repeat(20), other = 'b'.repeat(20);
 const origin = 'https://example.test', dir = origin + '/b/' + build + '/';
 
-async function record({ entries = {}, confirmed = build, serverBuild = build, kind = 'cold', prefetch = null } = {}) {
-  const head = { querySelectorAll: () => [
+async function record({ entries = {}, graph, confirmed = build, serverBuild = build, kind = 'cold', prefetch = null } = {}) {
+  const head = graph ?? { querySelectorAll: () => [
     { src: dir + 'look.mjs' }, { href: dir + 'startup-look.mjs' }, { href: dir.replace(build, other) + 'app.mjs' },
   ] };
   const perf = {
@@ -18,7 +18,7 @@ async function record({ entries = {}, confirmed = build, serverBuild = build, ki
   const timing = new TopicOpeningTiming(kind, {
     doc: { head }, perf, prefetch, clock: () => 20, Observer: null, later: fn => work.push(fn),
   });
-  timing.modulesRan(dir + 'look.mjs', 19);
+  timing.modulesRan(graph?.entry ?? dir + 'look.mjs', 19);
   timing.burstAnswered();
   const options = { topicId: 'topic', build, confirmedBuild: () => confirmed, serverBuild,
     messageCount: 2, current: () => true, send: row => rows.push(row) };
@@ -188,5 +188,61 @@ test('2123 visible prefetch tracks both chunks and preserves one attempt and the
     await prefetch(build);
     assert.equal(prefetch.status(build), outcome === 'missing' ? 'failed' : outcome);
     assert.equal(requests, 1);
+  }
+});
+
+function contentHead(parts, marker = build) {
+  const imports = { '/': '/b/' + build + '/' };
+  const files = ['app.mjs', ...parts];
+  for (const name of files) {
+    imports['/' + name] = imports['/c/' + name] = '/c/' + name.slice(0, -4) + '.abc123789def.mjs';
+  }
+  const paths = files.map(name => imports['/' + name]);
+  return {
+    entry: origin + paths[0], imports, paths,
+    querySelector(selector) {
+      if (selector === 'meta[name="aim-next-build"]') return { content: marker };
+      if (selector === 'script[type="importmap"]') return { textContent: JSON.stringify({ imports }) };
+    },
+    querySelectorAll: () => paths.map(path => ({ href: origin + path, getAttribute: () => path })),
+  };
+}
+
+const split = ['hot', 0, 1, 2, 3, 4, 5, 6, 7].map(id => 'startup-app-' + id + '.mjs');
+
+test('content timing sums every mapped chunk once and keeps missing measurements unknown', async () => {
+  const graph = contentHead(split);
+  const entries = Object.fromEntries(graph.paths.map((path, index) => [origin + path, [{
+    responseEnd: index + 1, transferSize: index, encodedBodySize: 2,
+  }]]));
+  const { startup } = await record({ graph, entries });
+  assert.deepEqual(startup.app, { transfer_bytes: 0, encoded_bytes: 2, response_end_ms: 1 });
+  assert.deepEqual(startup.startup_app, { transfer_bytes: 45, encoded_bytes: 18, response_end_ms: 10 });
+  assert.equal(startup.dependencies_end_ms, 10);
+  delete entries[origin + graph.paths[3]];
+  const missing = await record({ graph, entries });
+  assert.equal(missing.startup.startup_app.transfer_bytes, null);
+  assert.equal(missing.startup.dependencies_end_ms, null);
+  assert.ok(!('startup' in await record({ graph: contentHead(split, other), entries })));
+});
+
+test('content prefetch requires the advertised build and all its chunks, including the final split chunk', async () => {
+  for (const scenario of ['single', 'split', 'missing', 'foreign', 'alias', 'stale']) {
+    const graph = contentHead(scenario === 'single' ? ['startup-app.mjs'] : split, scenario === 'stale' ? other : build);
+    if (scenario === 'missing') graph.paths.pop();
+    if (scenario === 'foreign') graph.paths.push('/c/random.111111111111.mjs');
+    if (scenario === 'alias') graph.imports['/c/app.mjs'] = '/c/app.222222222222.mjs';
+    const hints = [];
+    const win = Object.assign(new EventTarget(), { location: { origin }, navigator: {}, setTimeout, clearTimeout });
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'visible',
+      head: { append(link) { hints.push(link.href); queueMicrotask(() => link.onload()); } },
+      createElement: name => name === 'template' ? { content: graph } : { setAttribute() {}, remove() {} },
+    });
+    const prefetch = prefetchNewBuild(doc, win, async () =>
+      new Response('<head></head>', { headers: { 'Content-Type': 'text/html' } }));
+    await prefetch(build);
+    const valid = ['single', 'split'].includes(scenario);
+    assert.equal(prefetch.status(build), valid ? 'completed' : 'failed', scenario);
+    assert.deepEqual(hints, valid || scenario === 'missing' ? graph.paths : [], scenario);
   }
 });

@@ -1,3 +1,4 @@
+import { selectedBuild } from './served_modules.mjs';
 // Item 738. Native gestures against an isolated real HTTP/Core fixture.
 // Source controls swap real immutable Builds, never DOM or handler substitutes.
 import assert from 'node:assert/strict';
@@ -235,7 +236,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
           await old.evaluate('window.holdReads=true');
           observations.push({ name: 'item 738 baseline actual read receipts', topic, receipts: await old.evaluate('window.coverReadReceipts') });
           assert.equal(await old.evaluate(`Boolean(document.querySelector(${JSON.stringify(at + ' ' + CONTROL)}))`), false, 'live source has no refresh glyph');
-          assert.equal(await old.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${receipt.stamp}/')`), true);
+          assert.equal(await old.evaluate(selectedBuild(receipt.stamp)), true);
           baselineCapture = await capture(old, topic + '-before');
         } finally { if (old) await old.close(); }
       });
@@ -598,7 +599,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         try {
           p = await open(topic + '-' + phase, 'phone', topic, ids.root, GATE);
           const where = await show(p, 'phone', topic, ids, ['keyboard-target', 'reader-tab-boundary', 'reader-source-entry'].includes(phase) ? 'reader' : 'sheet');
-          assert.equal(await p.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${receipt.stamp}/')`), true);
+          assert.equal(await p.evaluate(selectedBuild(receipt.stamp)), true);
           if (phase === 'reader-source-entry') {
             await assert.rejects(sourceEntryControl(p, where, phase), error => error.code === 'ERR_ASSERTION' && error.actual === false && error.expected === true && error.message.startsWith('native source Shift-Tab enters previous eligible cover control'), 'only the delivered native source-entry assertion kills this mutant; no source expectation or timeout counts');
             observations.push({ name: 'item 738 killed native keyboard mutant', phase });

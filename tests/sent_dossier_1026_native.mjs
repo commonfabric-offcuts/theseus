@@ -1,3 +1,4 @@
+import { loadedAsset } from './served_modules.mjs';
 // Native Send/close/focus and real isolated Core receipts. No destination focus setter.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -42,7 +43,7 @@ try{
   try{
    const created=await control({method:'agent_topic',operation_id:'sent1026-'+key,title:'Sent dossier '+key,body:'Initial isolated dossier.'});row.topic=created.topic_id;
    await page.goto(facts.origin+'/?topic='+row.topic);await page.locator('body[data-ready=true]').waitFor();
-   for(const p of files){const url=await page.evaluate(p=>performance.getEntriesByType('resource').find(x=>new URL(x.name).pathname.endsWith('/'+p))?.name,p);assert.ok(url,'loaded '+p);row.served[p]=sha(await(await page.request.get(url)).body());assert.equal(row.served[p],hashes[p]);}
+   for(const p of files){const url=await loadedAsset(page, p);assert.ok(url,'loaded '+p);row.served[p]=sha(await(await page.request.get(url)).body());assert.equal(row.served[p],hashes[p]);}
    const field=page.locator('#inline-writing-body'),send=page.locator('#inline-send');
    if(surface==='modal'){await press(page.locator('#new-message'));await page.locator('#new-message-sheet[open]').waitFor();}else await press(field);
    await press(page.locator('#inline-kind-message'));

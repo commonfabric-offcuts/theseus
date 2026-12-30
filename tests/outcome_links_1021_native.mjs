@@ -1,3 +1,4 @@
+import { modulePattern, servedNames } from './served_modules.mjs';
 // Native gestures and real isolated Core; viewport emulation is not a physical phone.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -54,7 +55,8 @@ try {
     // Real independent HTTP icon origin. Playwright suppresses /favicon.ico
     // whenever interception is enabled, so no route interception before decode.
     const page=await context.newPage(); activePage=page; page.setDefaultTimeout(6000);let phase='active';result.leavingReadCancellations=[];page.on('pageerror',e=>{const detail={message:e.message,stack:e.stack,phase};const first=e.stack?.split('\n')[0]??'';if(engine==='webkit'&&phase==='leaving'&&first===`Fetch API cannot load ${origin}/api/view due to access control checks.`)result.leavingReadCancellations.push(detail);else result.errors.push(detail);});page.on('request',r=>{if(/favicon|icon-probe/.test(r.url()))result.iconRequests.push({url:r.url(),requested:true});});page.on('console',m=>result.console.push(m.text()));page.on('requestfailed',r=>result.iconRequests.push({url:r.url(),failure:r.failure()}));
-    const served={},jobs=[];page.on('response',response=>{const name='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,name))jobs.push(response.body().then(bytes=>served[name]=digest(bytes)));});
+    const assetName = await servedNames(origin);
+    const served={},jobs=[];page.on('response',response=>{const name='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,name))jobs.push(response.body().then(bytes=>served[name]=digest(bytes)));});
     const openRail=async()=>{if(width<1181&&!(await page.locator('#things-open').getAttribute('aria-expanded')==='true'))await page.locator('#things-open').click();};
     const section=page.locator('#things .things-sec[data-key=previews]'),form=section.locator('.link-form');
     const anchor=url=>section.locator(`a[data-outcome-link][href="${url}"]`);
@@ -73,8 +75,8 @@ try {
         const oldSource=execFileSync('git',['show','5ccd5432284200e823c123c5689383d13f1c8fb7:web/freshness.mjs']),oldPage=await context.newPage();let oldServed=null,leaving=false;
         result.rolloutPageErrors=[];result.rolloutLeaving=[];
         oldPage.on('pageerror',error=>{if(engine==='webkit'&&leaving&&error.stack?.split('\n')[0]===`Fetch API cannot load ${origin}/api/view due to access control checks.`)result.rolloutLeaving.push(error.stack);else result.rolloutPageErrors.push(error.stack);});
-        await oldPage.route('**/freshness.mjs',route=>route.fulfill({status:200,contentType:'text/javascript',body:oldSource}));
-        oldPage.on('response',response=>{if(new URL(response.url()).pathname.endsWith('/freshness.mjs'))jobs.push(response.body().then(bytes=>oldServed=digest(bytes)));});
+        await oldPage.route(modulePattern('freshness.mjs'),route=>route.fulfill({status:200,contentType:'text/javascript',body:oldSource}));
+        oldPage.on('response',response=>{if(modulePattern('freshness.mjs').test(new URL(response.url()).pathname))jobs.push(response.body().then(bytes=>oldServed=digest(bytes)));});
         try{
           await oldPage.goto(`${origin}/?topic=${topic}`);await oldPage.locator('body[data-ready=true]').waitFor();
           await Promise.all(jobs);result.rolloutConsumer={base:'306',sha256:digest(oldSource),served_sha256:oldServed};assert.equal(oldServed,digest(oldSource));

@@ -17,11 +17,10 @@ await mkdir(out, { recursive: true });
 // Let the real edit notification finish its reads while the editor still owns
 // the Reader. Hold its completion in the drain until Save has left edit mode.
 async function overlapSave({ id, revision, move }) {
-  const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-  const { Freshness } = await import(new URL('freshness.mjs', entry));
-  const { Api } = await import(new URL('api.mjs', entry));
-  const { Reader } = await import(new URL('reader.mjs', entry));
-  const { drawnText } = await import(new URL('message-format.mjs', entry));
+  const { Freshness } = await import('/freshness.mjs');
+  const { Api } = await import('/api.mjs');
+  const { Reader } = await import('/reader.mjs');
+  const { drawnText } = await import('/message-format.mjs');
   const stopEdit = Reader.prototype.stopEdit;
   Reader.prototype.stopEdit = function () {
     Reader.prototype.stopEdit = stopEdit;

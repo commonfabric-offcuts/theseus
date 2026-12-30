@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Real Core state, native topic/outcome menu doors, saved choice and Command-click parity.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -46,8 +47,8 @@ try{
   const choose=async label=>{const item=page.getByRole('menuitem',{name:label,exact:true});if(phone)await item.tap();else await item.click();await page.getByRole('menuitem',{name:label,exact:true}).waitFor({state:'hidden'});await saved();};
   try{
    await visit();const initialURL=page.url(),selected=await page.locator('#outline [aria-current=page]').evaluateAll(ns=>ns.map(n=>n.dataset.href));
-   const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);
-   for(const[file,hash]of Object.entries(sourceHashes)){const served=await(await page.request.get(new URL('./'+file,app).href)).body();assert.equal(createHash('sha256').update(served).digest('hex'),hash,'served '+file);}
+   const asset=await pageAssets(page);
+   for(const[file,hash]of Object.entries(sourceHashes)){const served=await(await page.request.get(asset(file))).body();assert.equal(createHash('sha256').update(served).digest('hex'),hash,'served '+file);}
    assert.equal(sourceHashes['outline-menus.mjs'],sourceHash);
    if(process.env.AIM_1033_EXISTING_HOLD_ESCAPE==='1'){
     const row=page.locator('#outline a[data-topic-id=t1033]');await openMenu(row,'Copy Link');
