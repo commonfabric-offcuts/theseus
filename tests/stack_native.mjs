@@ -7829,8 +7829,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       observations.push({name:'item1101 initially revealed head',engine,device,theme,acts:initialActs,shape:await shape()});
       await capture(`item-1101-${device}-${theme}-revealed`);
       await until(async () => (await shape()).whole, '1101 first message shows whole after earlier messages open');
-      const preview = card(ids.root) + ' > .message-preview';
-      await aimAtCorner(p, preview);
+      const showPreview = async () => {
+        const preview = card(ids.root) + ' > .message-preview';
+        await centre(p, preview);
+        await until(() => p.evaluate(`(e => {
+          const r = e?.getBoundingClientRect();
+          return Boolean(r?.width && r.height && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)));
+        })(document.querySelector(${JSON.stringify(preview)}))`), '1101 the revealed first message is visible at its centre');
+      };
+      await showPreview();
       const expected = on => ({ level:'open',head:'true',folded:on,earlier:false,whole:!on,row:on,sideways:false });
       await becomes(shape, expected(false), '1101 drawn head shows its whole message');
       const before = (await actsOf(topic, ids.root))?.fold_revision ?? 0;
@@ -7874,7 +7881,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await until(() => p.evaluate(`performance.timeOrigin!==${origin}&&document.body?.dataset.ready==='true'&&Boolean(document.querySelector(${JSON.stringify(card(ids.root))}))`).catch(() => false), '1101 reload is a new ready document');
       await showHead();
       await becomes(shape, expected(false), '1101 fresh document reads the saved unfold without a temporary head row');
-      await aimAtCorner(p, preview);
+      await showPreview();
       assert.equal((await actsOf(topic, ids.root)).fold_revision, kept.fold_revision, 'reload/open/read adds no personal fold');
       assert.equal(await readerOn(p), null, 'no fold action opens the Reader');
       await capture(`item-1101-${device}-${theme}-reloaded`);
