@@ -1,5 +1,37 @@
 import assert from 'node:assert/strict';
 
+// Desktop starts on a fresh t1 document with no local answer in flight.
+// Count Core's actionable dossiers independently of the rendered rail.
+async function desktopWaits372(view, oid, questions) {
+  const quiet = new Set((await view('unfollowed_outcomes', {})).outcomes);
+  assert.ok(!quiet.has(oid), 'the new outcome is followed');
+  const { count: dm } = await view('for_you', { workspace_id: 'w-people' });
+  assert.ok(Number.isSafeInteger(dm) && dm >= 0, 'private waits exclude shared People badges');
+  const seen = new Set();
+  let cursor = '', followed = 0, uncovered = 0;
+  do {
+    const page = await view('workspaces', { limit: 100, ...(cursor && { cursor }) });
+    for (const item of page.items) {
+      assert.ok(!seen.has(item.id), 'each outcome contributes once');
+      seen.add(item.id);
+      if (quiet.has(item.id)) {
+        assert.ok(Number.isSafeInteger(item.uncovered_waiting) && item.uncovered_waiting >= 0);
+        uncovered += item.uncovered_waiting;
+      } else {
+        const waits = item.wait_counts;
+        assert.ok([waits.questions, waits.to_accept].every(n => Number.isSafeInteger(n) && n >= 0));
+        if (item.id === oid) assert.deepEqual(waits, { questions, to_accept: 0 });
+        followed += waits.questions + waits.to_accept;
+      }
+    }
+    const next = page.next_cursor;
+    assert.ok(next === null || (typeof next === 'string' && next > cursor), 'workspaces cursor advances');
+    cursor = next;
+  } while (cursor !== null);
+  assert.ok(seen.has(oid), 'the synthetic outcome contributes to the desktop total');
+  return { followed, uncovered, dm };
+}
+
 // Synthetic public-command fixtures only. Both reading engines run these same
 // own cases. Physical keyboard/phone feel and asker withdrawal are not claimed.
 export async function waitingQuestions372Checks({ check, page, until, control, view, facts, shot, observations, engine }) {
@@ -15,6 +47,7 @@ export async function waitingQuestions372Checks({ check, page, until, control, v
       await control({ method: 'light_outcome', outcome: oid, title: 'Synthetic item 372', topic: { id: a, title: 'Synthetic A' } });
       await control({ method: 'light_outcome', outcome: oid, exists: true, topic: { id: b, title: 'Synthetic B' } });
       const c = (await view('conversation', { workspace_id: oid })).conversation.topic_id;
+      const baseline = phone ? null : await desktopWaits372(view, oid, 0);
       const records = [];
       for (const [topic, label] of [[a, 'A'], [b, 'B'], [c, 'Conversation first'], [c, 'Conversation second']]) {
         const body = `${oid} synthetic question [${label}]`;
@@ -100,10 +133,10 @@ export async function waitingQuestions372Checks({ check, page, until, control, v
         await ready();
         const disclosure=`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-disclosure`;
         if (!await p.evaluate(`document.querySelector(${JSON.stringify(disclosure)})?.getAttribute('aria-expanded')==='true'`)) await press(disclosure);
-        const places=await view('workspaces',{limit:100});
-        // Existing cover questions contribute separately to the rail total.
-        const expected=places.items.reduce((n,item)=>n+(item.light?.light==='waiting'&&item.light.short?.kind==='asks'?item.light.short.count:0)+(item.cover_waiting??0),0);
-        observations.push({name:'item372 expected desktop total',engine,width,theme,expected,places:places.items.map(({id,light,cover_waiting})=>({id,light,cover_waiting}))});
+        const current = await desktopWaits372(view, oid, 4);
+        assert.deepEqual(current, { ...baseline, followed: baseline.followed + 4 }, 'only four new questions count');
+        const expected = baseline.followed + baseline.uncovered + baseline.dm + 4;
+        observations.push({ name: 'item372 expected desktop total', engine, width, theme, baseline, current, expected });
         await until(()=>p.evaluate(`Number(document.querySelector('#outline-only-waiting .n')?.textContent)===${expected}`),oid+': pill counts all eligible questions');
         await press('#outline-only-waiting');
         assert.equal(await p.evaluate("document.querySelector('#outline-only-waiting').getAttribute('aria-pressed')"),'true');
