@@ -1872,14 +1872,18 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         probe.style.backgroundColor = 'color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))';
         c.append(probe);
         const mixed = getComputedStyle(probe).backgroundColor;
+        probe.style.backgroundColor = 'color-mix(in srgb,var(--agent-card) 0%,var(--read-card))';
+        const plain = getComputedStyle(probe).backgroundColor;
         probe.remove();
-        return { read: c.hasAttribute('data-read'), fill: getComputedStyle(c).backgroundColor, mixed,
+        return { read: c.hasAttribute('data-read'), fill: getComputedStyle(c).backgroundColor, mixed, plain,
           person: c.classList.contains('person-card'), agent: c.classList.contains('agent-card') };
       })()`);
       if (device === 'laptop') await away(p);
       const said = await look(ids.said), old = await look(ids.old), fresh = await look(ids.fresh);
       assert.deepEqual([said.person, old.agent, fresh.agent], [true, true, true], device + ': one person and two agent cards');
       assert.deepEqual([said.read, old.read, fresh.read], [true, true, false], device + ': read, and not read, as the topic opened');
+      assert.notEqual(said.mixed, said.plain, device + ': the person tint is visible over the quiet fill');
+      assert.notEqual(old.mixed, old.plain, device + ': the agent tint is visible over the quiet fill');
       assert.equal(said.fill, said.mixed, device + ': another person’s read card keeps a share of their tint');
       assert.equal(old.fill, old.mixed, device + ': a read agent card mixes its tint with the read fill');
       assert.notEqual(fresh.fill, fresh.mixed, device + ': the unread card keeps its full tint');

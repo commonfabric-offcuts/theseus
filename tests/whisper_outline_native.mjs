@@ -350,7 +350,7 @@ const card = id => `#messages .message-card[data-id="${id}"]`;
 
 // A real on-disk source mutation, read by a fresh page. Every control gets new
 // fixture operation identities. Never count an arbitrary error as a killed mutant.
-async function withMutant(run, old, replacement, restart) {
+async function withMutant(run, old, replacement, restart, expected = /704 frame:/) {
   const original = await readFile(cssFile, 'utf8');
   if (!original.includes('/* Item 704: whisper frames */')) return; // the red-before commit
   assert.equal(original.split(old).length, 2, 'the mutation has exactly one source target');
@@ -360,7 +360,7 @@ async function withMutant(run, old, replacement, restart) {
     assert.equal(await readFile(cssFile, 'utf8'), changed, 'mutation actually applied');
     await restart();
     console.log('item 704 MUTANT applied', digest(original), digest(changed), old);
-    await assert.rejects(() => run('mutant-' + digest(changed).slice(0, 8)), /704 frame:/, 'the native frame assertion kills this mutation');
+    await assert.rejects(() => run('mutant-' + digest(changed).slice(0, 8)), expected, 'the native frame assertion kills this mutation');
     console.log('item 704 MUTANT killed');
   } finally {
     await writeFile(cssFile, original);
@@ -377,7 +377,7 @@ async function withMutant(run, old, replacement, restart) {
 // public cards are deliberately kept and asserted separately.
 const frameExpression = selector => `(()=>{const e=document.querySelector(${q(selector)}),s=getComputedStyle(e),b=e.getBoundingClientRect();
   return {border:['Top','Right','Bottom','Left'].map(k=>[s['border'+k+'Style'],s['border'+k+'Color'],parseFloat(s['border'+k+'Width'])]),
-    outline:s.outlineStyle,ring:parseFloat(s.outlineWidth),shadow:s.boxShadow,box:{x:b.x,right:b.right,width:b.width,height:b.height},viewport:innerWidth,
+    outline:s.outlineStyle,outlineColor:s.outlineColor,ring:parseFloat(s.outlineWidth),shadow:s.boxShadow,box:{x:b.x,right:b.right,width:b.width,height:b.height},viewport:innerWidth,
     text:e.textContent,visible:!!e.getClientRects().length}})()`;
 export function noSolidRim(shadows) {
   if (shadows === 'none') return true;
@@ -398,7 +398,12 @@ function holdsFrame(f, selected, border = true) {
     assert.ok(width > 0 && color !== 'transparent' && !color.endsWith(', 0)'), '704 frame: every edge has visible ink');
   }
   if (border) assert.equal(f.shadow, 'none', '704 frame: no shadow on the whisper card');
-  else assert.ok(noSolidRim(f.shadow), '704 frame: no solid spread ring around the whisper dossier');
+  else {
+    assert.ok(noSolidRim(f.shadow), '704 frame: no solid spread ring around the whisper dossier');
+    assert.equal(f.outline, 'dashed', '704 frame: dashed dossier edge');
+    assert.ok(f.ring > 0 && f.outlineColor !== 'transparent' && !f.outlineColor.endsWith(', 0)'),
+      '704 frame: dossier edge has visible ink');
+  }
   if (selected) {
     assert.equal(f.outline, 'dashed', '704 frame: dotted selection/focus rectangle');
     assert.ok(Math.abs(f.ring - 2) <= RING_TOLERANCE_PX, '704 frame: selection stays visible (0.25px tolerance)');
@@ -477,8 +482,6 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
             if (header) {
               assert.ok(noSolidRim(tabShadow), '704 frame: no nested solid tab rectangle');
               holdsFrame(f, selected, false); holdsFrame(header, selected, false);
-              assert.equal(f.outline, 'dashed', '704 frame: folded dossier keeps whisper edge');
-              assert.equal(header.outline, 'dashed', '704 frame: nested dossier tab keeps whisper edge');
             } else holdsFrame(f, selected);
             assert.equal((await h.lit(p)).includes(id), selected, 'the fixture exercises the named selection state');
             const ordinary = await p.evaluate(frameExpression(card(ids.public)));
@@ -495,14 +498,16 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
     const header = state.includes('header'), selected = state.endsWith('selected');
     const old = header ? selected ? '/*704-header-selection*/outline:2px dashed var(--focus)' : '/*704-header*/outline:1px dashed var(--whisper-line)' : selected
       ? '/*704-selection*/outline:2px dashed var(--focus)' : '/*704-card*/border-style:dashed';
-    await withMutant(phase => run(phase, ['laptop'], ['light']), old, old.replace('dashed', 'solid'), restart);
+    await withMutant(phase => run(phase, ['laptop'], ['light']), old, old.replace('dashed', 'solid'), restart,
+      header ? /704 frame: dashed dossier edge/ : undefined);
     if (state === 'feed-rest') {
       const rim = '/*704-card*/border-style:dashed;border-color:var(--whisper-line);box-shadow:none';
       await withMutant(phase => run(phase, ['laptop'], ['light']), rim, rim.replace('box-shadow:none', 'box-shadow:0 0 0 2px #000'), restart);
     }
     if (state === 'dossier-header-selected') {
       const tab = '/*704-header-selection*/outline:2px dashed var(--focus);outline-offset:0;box-shadow:none;--stack-tab-shadow:none';
-      await withMutant(phase => run(phase, ['laptop'], ['light']), tab, tab.replace('--stack-tab-shadow:none', '--stack-tab-shadow:0 0 0 2px var(--stack-ring)'), restart);
+      await withMutant(phase => run(phase, ['laptop'], ['light']), tab, tab.replace('--stack-tab-shadow:none', '--stack-tab-shadow:0 0 0 2px var(--stack-ring)'), restart,
+        /704 frame: no nested solid tab rectangle/);
     }
   });
 }
