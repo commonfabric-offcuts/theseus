@@ -37,6 +37,7 @@ function rail(){
  // Let the first paint populate its own cache, including labels for the creation buttons.
  row.newTopic=node(); row.newFolder=node();
  controls.paintStandIn=OutlineRail.prototype.paintStandIn;
+ controls.syncStars=OutlineRail.prototype.syncStars;
  controls.followedItems=OutlineRail.prototype.followedItems;
  const ports={validWaitCounts,waitTotal,waitWords,arrangeItems:x=>x,book:{ids:()=>[]},scopeOf:()=>null,shownUnder:()=>true,outcomeColors:{forDisplay:()=>null},count:n=>n??0,waitingIn:()=>0,asksIn,routeHref:()=>'',arrange(){},totals:()=>({fresh:0,waiting:0})};
  const paint=new Function(...Object.keys(ports),outlineCode+';return paint;')(...Object.values(ports));

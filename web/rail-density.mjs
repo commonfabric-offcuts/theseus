@@ -121,16 +121,26 @@ function desktopRail(outline) {
     resizer();
     if (wasCollapsed && !collapse) outline?.railShown();
   };
+  let returnFocus;
   const toggle = event => {
     if (!desktop.matches || rail.hidden || header.hidden || rail.inert || header.closest('[inert]')) return;
     event.preventDefault();
     const at = document.activeElement;
     const moveFocus = event.type === 'click' || at === button || rail.contains(at) || at.matches('.rail-resize');
-    if (!hidden && outline) outline.savedScrollTop ??= rail.scrollTop;
+    if (!hidden) {
+      if (outline) outline.savedScrollTop ??= rail.scrollTop;
+      returnFocus = rail.contains(at) && at !== button ? at : null;
+    }
     hidden = !hidden;
     set(HIDDEN, hidden ? '1' : null);
     paint();
-    if (moveFocus) button.focus({ preventScroll: true });
+    // The brand can be above the visible part of a long rail. Prefer the
+    // original row, and let the browser reveal the button if it went away.
+    if (moveFocus) {
+      if (!hidden && rail.contains(returnFocus)) returnFocus.focus();
+      if (hidden || !returnFocus || document.activeElement !== returnFocus) button.focus();
+    }
+    if (!hidden) returnFocus = null;
   };
   button.onclick = toggle;
   document.addEventListener('keydown', event => {

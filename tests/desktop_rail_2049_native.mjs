@@ -246,6 +246,34 @@ try {
     assert.equal(await page.locator('#main').evaluate(node => node.inert), false);
     report.drawers.push(width);
   }
+  if (!before) {
+    // A long outline can have the brand and its button far above the row
+    // that owns the shortcut. Preserve that row and the reader's place.
+    const workspaces = Array.from({ length: 20 }, (_, i) => ({ id: 'plot-' + i, title: 'Plot ' + i }));
+    (await control({ method: 'navigation_workspaces', workspaces })).forEach(committed);
+    await open(1024);
+    await page.setViewportSize({ width: 1024, height: 480 });
+    await page.locator('#outline .ol-outcome[data-workspace-id="plot-19"]').waitFor();
+    const row = page.locator('#outline .ol-outcome .ol-name').last();
+    await row.focus();
+    const position = () => row.evaluate(node => {
+      const { top, bottom } = node.getBoundingClientRect();
+      const rail = document.getElementById('rail');
+      return { top, bottom, scroll: rail.scrollTop, focused: document.activeElement === node };
+    });
+    const prior = await position();
+    assert.ok(prior.focused && prior.scroll > 80);
+    assert.ok((await button().boundingBox()).y < 0);
+    await shortcut();
+    assert.equal((await layout('long hidden', true)).active, 'desktop-rail-toggle');
+    await shortcut();
+    await layout('long restored', false);
+    const after = await position();
+    report.longRail = { prior, after };
+    assert.deepEqual(after, prior);
+    assert.ok(after.top >= 0 && after.bottom <= 480);
+    await shot('long-restored');
+  }
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack;

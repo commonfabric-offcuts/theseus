@@ -54,10 +54,32 @@ test('older outline snapshots and invalid offsets leave browser scroll alone', (
   }
 });
 
+function railDocument(collapsed = false) {
+  return {
+    documentElement: { hasAttribute: name => collapsed && name === 'data-rail-collapsed' },
+    defaultView: { matchMedia: () => ({ matches: false }) },
+  };
+}
+
+test('2049 a settled but collapsed rail keeps its saved scroll until shown', () => {
+  const rail = { clientHeight: 0, scrollHeight: 0, scrollTop: 0 };
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    host: { closest: () => rail }, doc: railDocument(true), savedScrollTop: 80,
+  });
+  outline.restoreSnapshotScroll(true);
+  assert.equal(rail.scrollTop, 0);
+  assert.equal(outline.savedScrollTop, 80);
+  outline.doc = railDocument();
+  Object.assign(rail, { clientHeight: 720, scrollHeight: 840 });
+  outline.restoreSnapshotScroll();
+  assert.equal(rail.scrollTop, 80);
+  assert.equal(outline.savedScrollTop, null);
+});
+
 test('a partial first rail paint cannot consume its saved scroll position', () => {
   const rail = { clientHeight: 720, scrollHeight: 720, scrollTop: 0 };
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
-    host: { closest: () => rail }, doc: { defaultView: { matchMedia: () => ({ matches: false }) } },
+    host: { closest: () => rail }, doc: railDocument(),
     savedScrollTop: 80,
   });
   outline.restoreSnapshotScroll();
@@ -74,7 +96,7 @@ test('a shorter settled rail lets the browser clamp once and clears the saved of
   const rail = { clientHeight: 720, scrollHeight: 750,
     set scrollTop(saved) { top = Math.min(saved, this.scrollHeight - this.clientHeight); } };
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
-    host: { closest: () => rail }, doc: { defaultView: { matchMedia: () => ({ matches: false }) } },
+    host: { closest: () => rail }, doc: railDocument(),
     savedScrollTop: 80,
   });
   outline.restoreSnapshotScroll(true);
