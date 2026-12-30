@@ -30,6 +30,12 @@ for you, the run stays on your side and shows the agent’s name followed
 by “for you” and the time. On a narrow screen only the writer’s name
 shortens. A different writer starts a new run.
 
+Click a Chat bubble to select and fold that reply. On a phone, tap once
+to select it and again to fold it. Dragging to select words leaves the
+bubble open. Links, quotes and buttons keep their own actions. A starred
+reply stays open until you unstar it and fold it again. To read the full
+message in the Reader, use Space, Enter or ⋯ → Open in Reader.
+
 Folding a Chat reply keeps its place in the writer’s run, its side and
 its colour. The bubble shows the first line of the folded preview, with
 an ellipsis if it runs out of space. A file-only reply shows its file
@@ -1119,9 +1125,9 @@ their acts.
 - **Inside a dossier (item 471).** A message shown whole keeps its agent
   name's badge, as it had before; a folded row's name is plain words. A press on the header
   of a message the dossier shows whole (who wrote it and when) folds it for
-  the reader alone, as x does; a starred message stays open and offers Unstar just below its header. Its
-  words, its bar and Return open the Reader, and a control in the header (the
-  star, the reply arrow) answers its own press. On a phone the first tap
+  the reader alone, as x does. A starred message stays open and offers Unstar.
+  Pressing a Chat bubble also folds it. The star and reply arrow in the
+  header each answer their own press. On a phone the first tap
   lights the message, as on any card, and a tap on the header after it
   folds it. On a message on its own a press on the header opens it, and on
   an agent's name opens its colour picker, as before; inside a dossier the
@@ -1278,10 +1284,11 @@ their acts.
   A message that stops
   heading a stack, joined into another or left with no replies, loses the
   row at once and reads as a card.
-- **Replying.** Use Reply on the message's bar, or Return on the visibly
-  outlined message or dossier, to open the same shared reply bar in its card.
+- **Replying.** Use Reply on the message's bar to open its inline reply.
+  Return on an outlined Chat bubble opens the Reader. On an outlined card
+  or dossier, Return opens the reply bar.
   A compact dossier's outline invokes its title-bar Reply (907: newest loaded message); Return does not rename it.
-  Selected or lit words retain the existing Reader reply with those exact
+  On cards, selected or lit words open a Reader reply with those exact
   words quoted. With nothing outlined, Return opens New message on this page,
   without navigating; rail hover is not selection. A button or link showing
   its focus ring, and writing in a field, retain their own Return.

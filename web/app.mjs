@@ -2228,6 +2228,14 @@ const cardEditWords = target => {
   const designed = target?.closest?.('.inline-code-editable')?.closest('[data-designed-words]');
   return designed?.closest('.message-card') ? designed : null;
 };
+// The painted bubble ignores pointer events. Its padding hits the card,
+// as does the empty gutter on either side. Only the padding folds.
+function bubblePadding(card, event) {
+  if (event.target !== card) return false;
+  const box = card.querySelector(':scope > .chat-surface')?.getBoundingClientRect();
+  return box && event.clientX >= box.left && event.clientX <= box.right &&
+    event.clientY >= box.top && event.clientY <= box.bottom;
+}
 // Extend a double-click only to the card's own padding and waiting line.
 // Sibling tools, folded headers and nested replies have their own actions.
 function editCardPadding(target) {
@@ -2379,9 +2387,9 @@ document.addEventListener('click', event => {
     return;
   }
   const desktop = desktopTextClick(event);
-  // Own Chat bubbles handle both presses on the card, including a mouse
-  // double-click. Keep the desktop Edit shortcut in Cards and the Reader.
-  if (desktop && !reader?.dialog.open && event.target?.closest?.('.message-card[data-chat-bubble="own"]')) return;
+  // Chat handles completed clicks on the bubble itself. Leave the desktop
+  // Edit and delayed reply shortcuts to Cards and the Reader.
+  if (desktop && !reader?.dialog.open && event.target?.closest?.('.message-card[data-chat-bubble]')) return;
   const words = desktop && cardEditWords(event.target);
   if (desktop && editOwnWords(event, words)) return;
   if (words && event.detail > 0) {
@@ -4295,6 +4303,12 @@ const messageCards = {
         if (event?.target?.closest?.('#reader, .card-reply-composer')) return;
         if (event?.target?.closest?.('.message-pop-out')) return;
         if (event?.detail > 0 && sourcePress?.dragged) return;
+        if (card.dataset.chatBubble) {
+          // Space and Return activate the card, including a one-line bubble.
+          if (event?.detail === 0 && event.target === card) return run(() => openMessageReader(item.id, card));
+          if (event?.detail > 0 && (editPointer?.dragged || editPointer?.hadSelection ||
+              window.getSelection()?.isCollapsed === false)) return;
+        }
         // A stack's head row shows or hides its full message, or renames it (reply-stacks.mjs).
         if (headClick($('messages'), messageEntries.get(item.id), event)) return;
         // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
@@ -4312,15 +4326,11 @@ const messageCards = {
         // The excerpt cue explicitly opens the full source. Direct messages own their button.
         if (event?.target?.closest?.('.message-preview-cue')?.parentElement === card && !editClickControl(event.target))
           return run(() => openMessageReader(item.id, card));
-        if (card.dataset.chatBubble === 'own' && event?.detail > 0) {
-          if (event.defaultPrevented || !plainPointerClick(event) || editPointer?.dragged ||
-              editPointer?.hadSelection || !cardEditWords(event.target) || card.hasAttribute('data-card-edit')) return;
+        if (card.dataset.chatBubble && event?.detail > 0) {
+          if (event.defaultPrevented || !plainPointerClick(event) || card.hasAttribute('data-card-edit') ||
+              !(cardEditWords(event.target) || bubblePadding(card, event))) return;
           const entry = messageEntries.get(item.id);
-          if (!entry || cardIn(entry) !== card) return;
-          if (menu.pressOwnBubble(entry)) {
-            window.getSelection()?.removeAllRanges();
-            return run(() => openMessageReader(item.id, card));
-          }
+          if (entry && cardIn(entry) === card && menu.pressBubble(entry)) stackFeed.foldId(item.id);
           return;
         }
         if (mayEdit(feedMessages().get(item.id), editRights())) {
