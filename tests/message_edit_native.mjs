@@ -2003,24 +2003,30 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       status: document.querySelector('#app-status').hidden ? '' : document.querySelector('#app-status').textContent,
       ready: document.body?.dataset.ready ?? null };
   })()`).catch(() => null);
-  // Every module the page asks for under a build is held unsent, as a slow connection holds it: step() sends on those
-  // asked so far and holds the next, let(lose) sends on every one held, or loses it (a dropped connection), and holds no more.
+  // The server emits modulepreload links before the entry scripts. Releasing the
+  // whole first batch can let the entire startup graph through and hold only a
+  // stylesheet. Keep the imports in flight until let(), even if asked for first.
   const holdModules = async p => {
-    const isModule = url => { const u = new URL(url); return u.origin === facts.origin && u.pathname.startsWith('/b/'); };
+    const isModule = url => { const u = new URL(url); return u.origin === facts.origin && /^\/b\/[^/]+\/.+\.m?js$/.test(u.pathname); };
+    const isEntry = url => /^\/b\/[^/]+\/(?:look|app)\.mjs$/.test(new URL(url).pathname);
     if (engine === 'webkit') {
       const routes = []; let holding = true;
       const match = url => isModule(url.href), handler = route => { if (holding) routes.push(route); else route.continue(); };
       await p.pw.route(match, handler);
-      const go = (lose = false) => Promise.allSettled(routes.splice(0).map(route => lose ? route.abort('connectionrefused') : route.continue()));
-      return { asked: () => routes.map(route => new URL(route.request().url()).pathname), step: () => go(),
+      const go = (lose = false, entriesOnly = false) => Promise.allSettled(routes.filter(route => !entriesOnly || isEntry(route.request().url())).map(route => {
+        routes.splice(routes.indexOf(route), 1);
+        return lose ? route.abort('connectionrefused') : route.continue();
+      }));
+      return { asked: () => routes.map(route => new URL(route.request().url()).pathname), step: () => go(false, true),
         let: async (lose = false) => { holding = false; await go(lose); await p.pw.unroute(match, handler); } };
     }
     const mine = () => p.held.filter(h => h.event.responseStatusCode === undefined && isModule(h.event.request.url));
-    const go = (lose = false) => Promise.allSettled(mine().map(h => { p.held.splice(p.held.indexOf(h), 1);
+    const go = (lose = false, entriesOnly = false) => Promise.allSettled(mine().filter(h => !entriesOnly || isEntry(h.event.request.url)).map(h => {
+      p.held.splice(p.held.indexOf(h), 1);
       return p.send(lose ? 'Fetch.failRequest' : 'Fetch.continueRequest', { requestId: h.event.requestId, ...(lose ? { errorReason: 'ConnectionRefused' } : {}) }); }));
     p.intercept((payload, event) => event.responseStatusCode === undefined && isModule(event.request.url));
     await p.send('Fetch.enable', { patterns: [{ urlPattern: facts.origin + '/api/*', requestStage: 'Response' }, { urlPattern: facts.origin + '/b/*', requestStage: 'Request' }] });
-    return { asked: () => mine().map(h => new URL(h.event.request.url).pathname), step: () => go(), let: async (lose = false) => { p.intercept(null); await go(lose); } };
+    return { asked: () => mine().map(h => new URL(h.event.request.url).pathname), step: () => go(false, true), let: async (lose = false) => { p.intercept(null); await go(lose); } };
   };
   // The page loads again with every module held: its index.html comes from the server as it stands, and its entry
   // module is let through, so the entry's own imports are what wait. Gives the build index.html named and the held modules.
@@ -2036,7 +2042,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const [, , build] = held.asked().find(at => /^\/b\/[^/]+\/app\.mjs$/.test(at)).split('/');
     if (entryOnly) return { build, held, reloading };
     await held.step();
-    await until(() => held.asked().length > 0, `${what}: the entry's own imports are asked for, and held`);
+    await until(() => held.asked().some(at => at === `/b/${build}/startup-app.mjs` || at === `/b/${build}/api.mjs`),
+      `${what}: the entry's own imports are asked for, and held`);
     return { build, held, reloading };
   };
   const comesUp = (p, topic, first, what) => until(() => p.evaluate(`location.search === ${JSON.stringify('?topic=' + topic)} && document.body?.dataset.ready === 'true'
