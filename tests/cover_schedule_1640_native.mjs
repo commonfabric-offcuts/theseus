@@ -112,7 +112,10 @@ async function checkPills(actions, shot, record, phone) {
       await document.fonts.ready;
       return [...host.querySelectorAll('.cover-action')].map(row => {
         const chip = row.querySelector('.cover-action-schedule.has-schedule');
-        const pill = chip.getBoundingClientRect(), run = row.querySelector('.cover-action-run').getBoundingClientRect();
+        const button = row.querySelector('.cover-action-run');
+        button.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const pill = chip.getBoundingClientRect(), run = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(run.left + run.width / 2, run.top + run.height / 2);
         const style = getComputedStyle(chip);
         const radius = Math.min(parseFloat(style.borderTopRightRadius), pill.width / 2, pill.height / 2);
         // Check the furthest corner of each word and the clock against the rounded inner border.
@@ -133,8 +136,8 @@ async function checkPills(actions, shot, record, phone) {
           }
         }
         return { label: label.innerText, badWords, clockInside: inside(chip.querySelector('svg').getBoundingClientRect()),
-          gap: run.left - pill.right, runWidth: run.width, rowOverflow: row.scrollWidth - row.clientWidth,
-          labelOverflow: label.scrollWidth - label.clientWidth };
+          gap: run.left - pill.right, runWidth: run.width, runHeight: run.height, runHit: button.contains(hit),
+          rowOverflow: row.scrollWidth - row.clientWidth, labelOverflow: label.scrollWidth - label.clientWidth };
       });
     }, { name, plans });
     record.pills[name] = geometry;
@@ -144,7 +147,8 @@ async function checkPills(actions, shot, record, phone) {
     // Keep comparison frames for every width even when the old stylesheet overflows.
     for (const row of geometry) {
       if (!row.label || !row.clockInside || row.badWords.length || row.gap < 4 ||
-        !row.runWidth || row.rowOverflow > 1 || row.labelOverflow > 1) faults.push([record.key, name, row]);
+        !row.runHit || row.runWidth < (phone ? 60 : 55) || row.runHeight < (phone ? 44 : 32) ||
+        row.rowOverflow > 1 || row.labelOverflow > 1) faults.push([record.key, name, row]);
     }
   }
 }
