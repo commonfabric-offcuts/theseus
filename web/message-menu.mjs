@@ -1027,22 +1027,45 @@ export class MessageMenu {
     const panel = window?.getBoundingClientRect();
     const limit = Math.min(view - 2 * BAR_MARGIN, panel ? panel.width - 2 * WINDOW_BAR_INSET : bubble ? view : box.width);
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
-    // The full parent link is a separate row immediately before the reply.
-    // Its words are generated content, so protect the whole painted button.
+    // The link's words are generated content. Protect its whole button,
+    // including the link on the next reply if we move below this one.
+    const echo = this.lit.previousElementSibling;
+    const hasEcho = echo?.classList.contains('reply-echo');
     const clearEcho = (left, top, floor) => {
-      const echo = this.lit.previousElementSibling;
-      if (!echo?.classList.contains('reply-echo')) return top;
+      if (!hasEcho) return top;
       const rect = echo.getBoundingClientRect();
-      if (!rect.width || rect.right <= left || rect.left >= left + width ||
-          rect.bottom <= top || rect.top >= top + height) return top;
-      if (rect.top - height < floor) {
-        return Math.max(floor, rect.bottom, Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4));
+      const hits = (r, y) => r?.width && r.right > left && r.left < left + width &&
+        r.bottom > y && r.top < y + height;
+      const byline = y => Array.from(card.querySelectorAll(':scope > .message-author > *, :scope > .message-header-fold-glyph'))
+        .some(child => hits(child.getBoundingClientRect(), y));
+      if (!rect.width || !hits(rect, top) && !byline(top)) return top;
+      // A full-width card can have Pop out or reactions up to its edge.
+      // A Chat row spans the feed, but the opposite bubble can leave room.
+      const above = rect.top - height;
+      const prev = echo.previousElementSibling;
+      const busy = prev?.dataset.chatBubble
+        ? Array.from(prev.children).some(child => hits(child.getBoundingClientRect(), above))
+        : hits(prev?.getBoundingClientRect(), above);
+      if (above >= floor && !busy) {
+        // WebKit reports integer pointer coordinates at fractional edges.
+        this.echoPath = { echo, top: Math.floor(rect.top) - 1, bottom: Math.ceil(box.top),
+          left: Math.min(box.left, left), right: Math.max(box.right, left + width) };
+        return above;
       }
-      // WebKit can report integer pointer coordinates between fractional
-      // edges. Include the last pixel before the link in the crossing.
-      this.echoPath = { echo, top: Math.floor(rect.top) - 1, bottom: Math.ceil(box.top),
-        left: Math.min(box.left, left), right: Math.max(box.right, left + width) };
-      return rect.top - height;
+      // In Cards the byline may have a free corner above the first line.
+      const corner = Math.max(floor, box.top);
+      const preview = !bubble && card.querySelector(':scope > .message-preview');
+      if (preview && corner + height <= preview.getBoundingClientRect().top && !byline(corner)) return corner;
+      return Math.max(floor, rect.bottom, box.bottom - 4);
+    };
+    const placeReplyBar = (left, top) => {
+      const style = (bubble ? card : this.lit).style;
+      const space = bubble ? '--chat-bar-space' : '--reply-bar-space';
+      if (top >= box.bottom - 4 && (hasEcho || this.lit.nextElementSibling?.classList.contains('reply-echo'))) {
+        style.setProperty(space, (height + 8) + 'px');
+      } else style?.removeProperty?.(space);
+      this.bar.style.left = left + 'px';
+      this.bar.style.top = top + 'px';
     };
     if (bubble && !panel) {
       const own = bubble === 'own';
@@ -1055,7 +1078,6 @@ export class MessageMenu {
         this.bar.style.top = (box.bottom + 4) + 'px';
         return;
       }
-      card.style.removeProperty('--chat-bar-space');
       // Keep four pixels of overlap in the bubble padding for the pointer.
       // If the pinned header blocks the top edge, meet the bottom edge
       // instead. Clamping inside the bubble would put buttons over words.
@@ -1063,8 +1085,7 @@ export class MessageMenu {
       const above = box.top - height + 4;
       // A tall reply can span the viewport. Keep its tools in reach.
       const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
-      this.bar.style.left = left + 'px';
-      this.bar.style.top = (above >= feedTop + 4 ? clearEcho(left, above, feedTop + 4) : below) + 'px';
+      placeReplyBar(left, above >= feedTop + 4 ? clearEcho(left, above, feedTop + 4) : below);
       return;
     }
     if (panel) {
@@ -1113,9 +1134,7 @@ export class MessageMenu {
     // A wide toolbar can reach the header's center on a phone. Keep that
     // cue clear when the toolbar can still fit above it in the viewport.
     avoid(card.querySelector(':scope > .message-header-fold-glyph'), false);
-    top = clearEcho(left, top, topEdge);
-    this.bar.style.left = `${left}px`;
-    this.bar.style.top = `${top}px`;
+    placeReplyBar(left, clearEcho(left, top, topEdge));
   }
   // Only remeasure when the available width or the painted controls changed.
   fitBar(view, limit = view - 2 * BAR_MARGIN) {

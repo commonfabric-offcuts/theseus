@@ -101,9 +101,10 @@ the usual marks and waits. Follow restores the global counts immediately.
   and Show full message where available. The bar keeps clear of
   the reply arrow beside the card's time (docs/topic-reading.md): where it
   would, it sits above that line, or below it at the window's top. In Cards
-  and Chat, a bar that would cover the reply excerpt sits above the excerpt
-  or at the reply's bottom edge when there is no room above. Moving across
-  the excerpt to the bar keeps the reply lit. ↑ and ↓
+  and Chat the bar can move above a reply excerpt if the previous message
+  leaves room. Otherwise it fits beside the byline in Cards or gets its own
+  space below the reply, clear of the next excerpt. Moving across the excerpt
+  to the bar keeps the reply lit. ↑ and ↓
   move the light; Tab onto a message lights it, and Tab again goes through
   the star in its header (docs/reply-stacks.md), its bar's buttons through ⋯,
   and the reaction row from left to right. Shift-Tab from the bar's first

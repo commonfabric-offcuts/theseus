@@ -143,9 +143,10 @@ for (const view of ['cards', 'chat']) test('2141 protect the parent link in ' + 
   menu.bar.offsetHeight = 48;
   const box = { top: 240, bottom: 420, left: 20, right: 370, width: 350 };
   card.getBoundingClientRect = () => box;
+  card.style.setProperty = (key, value) => { card.style[key] = value; };
+  card.style.removeProperty = key => { delete card.style[key]; };
   if (view === 'chat') {
     card.dataset.chatBubble = 'peer';
-    card.style.removeProperty = () => {};
   }
   const echo = doc.createElement('button');
   const rect = { top: 194, bottom: 238, left: 20, right: 370, width: 350 };
@@ -162,9 +163,18 @@ for (const view of ['cards', 'chat']) test('2141 protect the parent link in ' + 
   echo.className = 'reply-echo';
   assert.equal(top() + menu.bar.offsetHeight, rect.top);
   assert.equal(menu.echoPath.echo, echo);
+  const prev = doc.createElement('div');
+  prev.getBoundingClientRect = () => ({ top: 60, bottom: 188, left: 20, right: 370, width: 350 });
+  echo.previousElementSibling = prev;
+  const space = view === 'chat' ? '--chat-bar-space' : '--reply-bar-space';
+  assert.equal(top(), box.bottom - 4, 'the previous footer occupies the upper slot');
+  assert.equal(card.style[space], '56px', 'reserve room before the following link');
+  assert.equal(menu.echoPath, null);
   Object.assign(rect, { right: 110, width: 90 });
   assert.equal(top(), normal, 'a short link outside the bar stays put');
+  assert.equal(card.style[space], undefined);
   assert.equal(menu.echoPath, null);
+  echo.previousElementSibling = null;
   Object.assign(rect, { top: 80, bottom: 124, right: 370, width: 350 });
   Object.assign(box, { top: 126, bottom: 306 });
   assert.equal(top(), box.bottom - 4, 'no room above the link under the pinned header');

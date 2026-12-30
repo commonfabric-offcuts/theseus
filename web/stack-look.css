@@ -521,6 +521,11 @@
 .reply-stack:not(.only-new *) .stack-replies>[data-stack-filled=true]{margin-top:var(--stack-sheet-gap)}
 .reply-stack:not(.only-new *) .stack-replies>.reply-echo+[data-id],
 .reply-stack:not(.only-new *)>.reply-echo+[data-id]{margin-top:.15rem}
+/* A crowded header can send the bar below the card. Leave the following
+   reply (including its link) clear until the light moves on. */
+#messages :is(.reply-stack,.stack-replies) > .lit[data-id]:not([data-chat-bubble],[data-card-edit]){
+  margin-bottom:var(--reply-bar-space,0)
+}
 /* The overlap covers only this extra material, never the last words or a
    control. A wrapped entry puts that material on its actual visible face. */
 .reply-stack:not(.only-new *) :is(.message-card[data-stack-covered=true],.message-fold[data-stack-covered=true]>.message-card){padding-bottom:calc(1rem + var(--stack-overlap))}

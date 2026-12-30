@@ -1,4 +1,5 @@
 // From each checkout run node PATH_TO_THIS_DRIVER OUT chromium|webkit [--control].
+// Repeat with --plain in a fresh OUT for short names and no reaction chips.
 // Use AIM_PLAYWRIGHT_CORE (index.mjs) and AIM_CHROME (Chrome for Testing).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -9,6 +10,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine] = process.argv.slice(2);
 const base = process.argv.includes('--control');
+const plain = process.argv.includes('--plain');
 const build = pencilBuild(['message-menu.mjs', 'stack-look.css']);
 const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
@@ -19,6 +21,8 @@ let browser;
 
 async function seed({ agent, actor }, topic, view) {
   const peer = 'fixture-other-person';
+  if (!plain) await control({ method: 'actor_name', actor_id: view === 'cards' ? agent : peer,
+    name: 'Field Research and Editorial Coordination Assistant for the Coastal Survey' });
   const [opening] = await control({ method: 'navigation_topics',
     topics: [{ id: topic, title: 'The orchard', participants: [agent, peer] }] });
   const root = opening.result.message_id;
@@ -39,6 +43,11 @@ async function seed({ agent, actor }, topic, view) {
   // Keep both targets in the open Cards run, not among replies between others.
   const short = await post(view === 'cards' ? agent : peer, 'Plant here.', pears);
   const long = await post(actor, 'Let us wait until Friday.', apples);
+  if (!plain) for (const emoji of ['🔥', '🙌', '🌱']) {
+    const reaction = await control({ method: 'agent_react', sender: actor, message_id: short,
+      operation_id: topic + '-chip-' + ++serial, emoji });
+    assert.equal(reaction.status, 'committed', JSON.stringify(reaction));
+  }
   if (view === 'chat') await post(agent, notes);
   const level = await control({ method: 'stack_act', sender: actor, message_id: root,
     operation_id: topic + '-open', kind: 'stack.level', args: { view, level: 'open' } });
@@ -66,6 +75,12 @@ async function scene(facts, width, view) {
     await verifyPencilBuild(page, build);
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.evaluate(() => innerWidth), width);
+    // Give the last reply enough scroll travel to reach the pinned header.
+    await page.evaluate(() => {
+      const spacer = document.createElement('div');
+      spacer.style.height = '1100px';
+      document.body.append(spacer);
+    });
     for (const [size, id] of Object.entries(ids)) {
       const card = page.locator('#messages .reply-stack .message-card[data-id="' + id + '"]');
       const face = view === 'chat' ? card.locator(':scope > .chat-surface') : card;
@@ -88,7 +103,13 @@ async function scene(facts, width, view) {
           const box = rect(tools), link = rect(echo), words = rect(echo.querySelector('.reply-echo-excerpt'));
           const hits = r => r.width && r.height && r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom;
           const byline = Array.from(el.querySelectorAll(':scope > .message-author > *'), rect);
-          return { box, link, words, covered: hits(link), bylineCovered: byline.some(hits),
+          const stack = el.closest('.reply-stack');
+          const neighbors = [...stack.querySelectorAll('.reply-echo, .message-reactions button, .message-preview, .message-author > *')];
+          const collisions = neighbors.filter(node => hits(rect(node))).map(node => node.className);
+          const above = echo.previousElementSibling;
+          const chips = above.querySelectorAll('.emoji-chip').length;
+          const pop = above.querySelector('[data-card-tool=pop]')?.getBoundingClientRect().width || 0;
+          return { box, link, words, chips, pop, collisions, covered: !!hits(link), bylineCovered: byline.some(hits),
             length: echo.querySelector('.reply-echo-excerpt').dataset.words.length };
         });
         assert.ok(measured.words.width > 0 && measured.words.height > 0);
@@ -107,7 +128,7 @@ async function scene(facts, width, view) {
         await page.keyboard.press('ArrowDown');
         assert.ok(await card.evaluate(el => el === document.activeElement));
         await sample('keyboard');
-        const b = await face.boundingBox();
+        const b = await card.locator(':scope > .message-preview').boundingBox();
         await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
         await sample('pointer');
         if (view === 'chat') assert.ok(await page.locator('#messages[data-dossier-pointer]').count());
@@ -117,13 +138,22 @@ async function scene(facts, width, view) {
         await frames();
         const reached = await bar.locator('[data-act=more]:hover').count() === 1 && await card.evaluate(el => el.classList.contains('lit'));
         result.samples.at(-1).reached = reached;
-        if (!base) assert.ok(reached, 'move from the reply across its excerpt to More');
+        if (!base) assert.ok(reached, 'move from the reply to More');
       }
+      await card.evaluate(el => scrollBy(0, el.previousElementSibling.getBoundingClientRect().top - 64));
+      await frames();
+      await sample('pinned');
+      assert.ok(Math.abs(result.samples.at(-1).link.top - 64) < 2);
     }
     assert.deepEqual(result.errors, []);
     if (!base) for (const s of result.samples) {
       assert.equal(s.covered, false, s.size + ' ' + s.input + ' excerpt');
       assert.equal(s.bylineCovered, false, s.size + ' ' + s.input + ' byline');
+      assert.deepEqual(s.collisions, [], s.size + ' ' + s.input + ' other controls and words');
+      if (s.size === 'long') {
+        if (!plain) assert.ok(s.chips >= 2, 'several reactions on the previous reply');
+        if (!phone && view === 'cards') assert.ok(s.pop, 'Pop out is visible on the previous card');
+      }
     }
     result.passed = true;
   } catch (error) {
@@ -143,6 +173,6 @@ try {
   await browser?.close();
   child.stdin.end();
   const teardown = await exit;
-  await writeFile(join(out, engine + '.json'), JSON.stringify({ engine, version: browser?.version(), base, cases, teardown }, null, 2));
+  await writeFile(join(out, engine + '.json'), JSON.stringify({ engine, version: browser?.version(), base, plain, cases, teardown }, null, 2));
   assert.deepEqual(teardown, { code: 0, signal: null }, errors());
 }
