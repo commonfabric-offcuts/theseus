@@ -5,6 +5,7 @@ import sqlite3
 import time
 from unittest.mock import patch
 
+import test_media
 import test_stacks
 from reader_fixture import ReaderCase
 
@@ -12,6 +13,7 @@ from reader_fixture import ReaderCase
 class DesktopJump(ReaderCase):
     post, star = test_stacks.StackCase.post, test_stacks.StackCase.star
     act, name = test_stacks.StackCase.act, test_stacks.StackCase.name
+    begin, publish, ready = test_media.MediaCase.begin, test_media.MediaCase.publish, test_media.MediaCase.ready
 
     def today(self, actor="owner", **args):
         answer = self.store.view(actor, "jump_today", {"time_zone": "America/Los_Angeles", **args})
@@ -90,17 +92,22 @@ class DesktopJump(ReaderCase):
                 self.assertIn("Check @agent-b", row["words"])
                 cursor = {"cursor": page["next_cursor"]}
             self.assertIsNone(cursor["cursor"])
+            self.assertEqual([r["message_id"] for r in self.recent("agent-b") if r["direction"] == "received"],
+                             [unaddressed, direct, addressed])
+            self.assertEqual([r["name_count"] for r in self.recent() if r["direction"] == "sent"], [1, 1, 2])
 
     def test_no_stale_star_or_words_after_losing_access(self):
         root = self.post("Revoked", addressees=["agent-b"], intent="tell")
         self.committed(self.star(root, actor="agent-b"))
         self.assertEqual(self.today("agent-b")["items"][0]["message_id"], root)
+        self.assertIn(root, [m["message_id"] for m in self.recent("agent-b")])
         self.assertEqual(self.store.view("agent-b", "stars", {"jump": True})["items"][0]["message_id"], root)
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
         self.committed(self.command("workspace.member_set", {"actor_id": "agent-b", "present": False},
                                     target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
         for _ in range(2):
             self.assertEqual(self.today("agent-b", search="Revoked")["items"], [])
+            self.assertEqual(self.recent("agent-b"), [])
             self.assertEqual(self.store.view("agent-b", "stars", {"jump": True})["items"], [])
 
     def test_removed_messages_and_malformed_scopes(self):
@@ -170,3 +177,184 @@ class DesktopJump(ReaderCase):
             actual = {row["message_id"]: sorted(a["id"] for a in row["agents"])
                       for row in self.today()["items"] if row["direction"] == "sent"}
             self.assertEqual(actual, expected)
+
+    def recent(self, actor="owner"):
+        answer = self.today(actor, recent=True)
+        self.assertIsNone(answer["next_cursor"])
+        self.assertLessEqual(len(answer["items"]), 6)
+        return answer["items"]
+
+    def test_new_read_after_leaving_topic_keeps_readable_replies_and_excludes_other_whispers(self):
+        self.participation("other-reader", True)
+        parent = self.post("Public original", actor="owner")
+        self.participation("owner", False)  # Still the workspace owner, no longer subscribed.
+        answer = self.post("Readable reply", actor="other-reader", reply_to=parent)
+        self.assertFalse(self.sql("SELECT 1 FROM deliveries WHERE message_id=? AND recipient_id='owner'", (answer,)))
+        hidden = self.post("Only for A", actor="other-reader", reply_to=parent, whisper=True, addressees=["agent-a"])
+        self.assertEqual([row["message_id"] for row in self.recent() if row["direction"] == "received"], [answer])
+        self.assertEqual(self.today()["items"], [])
+        self.assertNotIn(hidden, str(self.recent()))
+        self.assertIn(hidden, [row["message_id"] for row in self.recent("other-reader")])
+        self.participation("other-reader", False)  # No independent grant remains.
+        self.assertEqual(self.recent("other-reader"), [])
+
+    def test_retracted_non_root_parent_drops_only_the_reply_that_needed_it(self):
+        self.participation("other-reader", True)
+        root = self.post("Original", actor="other-reader")
+        parent = self.post("Earlier public reply", actor="owner", reply_to=root)
+        for i in range(3):
+            self.post(f"Newer send {i}", actor="owner")
+        older, newer = [self.post(f"Message {i}", actor="other-reader", addressees=["owner"], intent="tell")
+                        for i in range(2)]
+        indirect = self.post("Reply only", reply_to=parent)
+        direct = self.post("Also addressed", reply_to=parent, addressees=["owner"], intent="tell")
+        rows = self.recent()
+        self.assertNotIn(parent, [row["message_id"] for row in rows])
+        received = [row for row in rows if row["direction"] == "received"]
+        self.assertEqual([m["message_id"] for m in received], [direct, indirect, newer])
+        self.assertEqual([m["message_id"] for m in self.today()["items"]], [direct, indirect])
+        self.committed(self.command("message.retract", target={"message_id": parent}))
+        after = [row for row in self.recent() if row["direction"] == "received"]
+        self.assertEqual([m["message_id"] for m in after], [direct, newer, older])
+        self.assertEqual([m["message_id"] for m in self.today()["items"]], [direct])
+
+    def test_stand_in_delivery_alone_does_not_make_a_direct_exchange(self):
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": True, "stand_in": "agent-b"},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": 0}))
+        addressed = self.post("To owner", actor="agent-a", addressees=["owner"], intent="tell")
+        self.assertTrue(self.sql("SELECT 1 FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (addressed,)))
+        self.assertNotIn(addressed, [row["message_id"] for row in self.recent("agent-b")])
+        self.assertIn(addressed, [row["message_id"] for row in self.recent()])
+
+    def test_recent_person_and_topic_posts_do_not_join_the_agent_counts(self):
+        self.participation("other-reader", True)
+        old = self.post("For everyone", actor="owner")
+        named = self.post("Private plans", actor="owner", addressees=["other-reader"], intent="tell")
+        reply = self.post("Reply without naming anyone", actor="other-reader", reply_to=old)
+        both = self.post("Reply and address", actor="other-reader", reply_to=named,
+                         addressees=["owner"], intent="tell")
+        whisper = self.post("For you", actor="other-reader", addressees=["owner"], whisper=True)
+        self.post("General news", actor="other-reader")
+        self.post("Elsewhere", actor="other-reader", addressees=["agent-a"], whisper=True)
+        self.assertEqual(self.today()["items"], [])
+        rows = self.recent()
+        self.assertEqual([r["message_id"] for r in rows if r["direction"] == "received"], [whisper, both, reply])
+        by_id = {r["message_id"]: r for r in rows}
+        self.assertEqual(by_id[old]["names"], [])
+        self.assertEqual(by_id[named]["names"], ["Other fixture reader"])
+        self.assertEqual(by_id[reply]["names"], ["Other fixture reader"])
+        self.assertNotIn("Elsewhere", str(rows))
+        self.assertNotIn(whisper, str(self.recent("agent-a")))
+        self.participation("other-reader", False)
+        self.assertEqual(self.recent("other-reader"), [])
+
+    def test_recent_crosses_midnight_independently_and_excludes_unavailable_before_limiting(self):
+        outgoing, incoming = [], []
+        for i in range(4):
+            outgoing.append(self.post(f"Out {i}", actor="owner", addressees=["agent-a"], intent="tell"))
+            incoming.append(self.post(f"Back {i}", reply_to=outgoing[-1], addressees=["owner"], intent="tell"))
+        gone = self.post("Gone", actor="owner", addressees=["agent-a"], intent="tell")
+        self.committed(self.command("message.unsend", target={"message_id": gone}))
+        self.committed(self.command("message.edit_open", {"holder": "desk"}, {"message_id": outgoing[-1]}))
+        with patch("aim_next.desktop_jump._now_ms", return_value=int(time.time() * 1000) + 3 * 86400000):
+            self.assertEqual(self.today()["items"], [])
+            rows = self.recent()
+            self.assertEqual([r["message_id"] for r in rows if r["direction"] == "received"], incoming[3:0:-1])
+            self.assertEqual([r["message_id"] for r in rows if r["direction"] == "sent"], outgoing[3:0:-1])
+            agent = self.recent("agent-a")
+            self.assertEqual([r["message_id"] for r in agent if r["direction"] == "received"], outgoing[2::-1])
+            self.assertNotIn(gone, str(agent))
+            self.assertNotIn("Out 3", str(agent))
+        for invalid in [dict(recent=1), dict(recent=True, cursor=[1, 2]), dict(recent=True, search="a")]:
+            answer = self.store.view("owner", "jump_today", {"time_zone": "UTC", **invalid})
+            self.assertEqual(answer["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_recent_refill_rechecks_visibility_below_the_opening_sequence(self):
+        out = [self.post(f"Sent {i}", actor="owner") for i in range(4)]
+        self.participation("other-reader", True)
+        incoming = [self.post(f"In {i}", actor="other-reader", addressees=["owner"], intent="tell") for i in range(4)]
+        ceiling = max(row["seq"] for row in self.recent())
+        self.post("Later direct", addressees=["owner"], intent="tell")
+        self.post("Later reply", reply_to=out[0])
+        self.post("Later post", actor="owner")
+        self.committed(self.command("message.unsend", target={"message_id": out[2]}))
+        self.committed(self.command("message.retract", actor="other-reader", target={"message_id": incoming[2]}))
+        self.committed(self.command("message.edit", {"body": "Changed"}, target={"message_id": out[3]},
+                                    expected={"message_revision": 1}))
+        page = self.today(recent=True, through_seq=ceiling)["items"]
+        self.assertEqual([m["message_id"] for m in page],
+                         [incoming[3], incoming[1], incoming[0], out[3], out[1], out[0]])
+        self.assertEqual(page[3]["words"], "Changed")
+        self.assertEqual(self.today(recent=True, through_seq=0)["items"], [])
+        self.assertEqual(self.recent()[0]["words"], "Later post")
+        for args in ({"through_seq": 1}, *({"recent": True, "through_seq": v} for v in (-1, True, 2**63, "2"))):
+            answer = self.store.view("owner", "jump_today", {"time_zone": "UTC", **args})
+            self.assertEqual(answer["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_recent_own_unaddressed_reply_and_removed_filename(self):
+        root = self.post("Station map", actor="owner")
+        note = self.post("No names in this reply", actor="owner", reply_to=root)
+        self.ready()
+        picture = self.post("", actor="owner", reply_to=root, attachments=[{"id": "media-one"}])
+        for _ in range(2):
+            sent = [r for r in self.recent() if r["direction"] == "sent"]
+            self.assertEqual([r["message_id"] for r in sent], [picture, note, root])
+            self.assertTrue(all(not r["names"] and r["name_count"] == 0 for r in sent))
+            self.assertEqual(sent[0]["filename"], "fixture.txt")
+            self.assertEqual(sent[1]["dossier_id"], root)
+            self.assertEqual(self.today()["items"], [])
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO attachment_removals VALUES ('media-one', 'owner', 1234, 'remove-one')")
+        self.assertIsNone(self.recent()[0]["filename"])
+        self.assertNotIn("fixture.txt", str(self.recent()))
+
+    def test_recent_wordless_file_and_latest_words(self):
+        self.ready()
+        file = self.post("", actor="owner", attachments=[{"id": "media-one"}])
+        first = self.recent()[0]
+        self.assertEqual((first["message_id"], first["filename"]), (file, "fixture.txt"))
+        self.committed(self.command("message.edit", {"body": "Read this"}, target={"message_id": file},
+                                    expected={"message_revision": 1}))
+        row = self.recent()[0]
+        self.assertEqual(row["words"], "Read this")
+        self.assertIsNone(row["filename"])
+
+    def test_recent_seeks_a_sparse_reader_and_checks_replies_to_old_writing(self):
+        from aim_next import store
+        self.participation("other-reader", True)
+        only = self.post("Only note", actor="other-reader")
+        first = self.post("First question", actor="owner")
+        connect = store._read_connect
+
+        def measured(actor):
+            steps = []
+            def counted(*args, **kwargs):
+                db, runtime = connect(*args, **kwargs)
+                db.set_progress_handler(lambda: steps.append(1), 100)
+                return db, runtime
+            start = time.monotonic()
+            with patch.object(store, "_read_connect", counted):
+                result = self.recent(actor)
+            return result, len(steps), time.monotonic() - start
+
+        before = measured("other-reader")
+        now = int(time.time() * 1000)
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO operations(actor_id,id,fingerprint,kind,outcome,recorded_ms) "
+                           "VALUES ('owner',?,'synthetic','message.post','{}',?)",
+                           ((f"jump-load-{i}", now) for i in range(30000)))
+            db.executemany("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id,sent_ms) "
+                           "VALUES (?,'t1','owner','Other work','[]','[]','[\"agent-a\"]',?,?)",
+                           ((f"load-{i}", f"jump-load-{i}", now) for i in range(30000)))
+            db.execute("INSERT INTO message_addressees SELECT topic_id,'agent-a',seq FROM messages WHERE id LIKE 'load-%'")
+        sparse = measured("other-reader")
+        self.assertEqual([r["message_id"] for r in sparse[0]], [only])
+        self.assertEqual(before[0], sparse[0])
+        self.assertGreater(before[1], 0)
+        self.assertLessEqual(sparse[1], before[1] + 30, (before[1:], sparse[1:]))
+        self.assertLess(sparse[1], 500)
+        late = self.post("Returning to the first question", reply_to=first)
+        busy = measured("owner")
+        self.assertIn(late, [r["message_id"] for r in busy[0]])
+        print("Cmd-K recent (100 VM steps, seconds), sparse before/after and prolific reader",
+              before[1:], sparse[1:], busy[1:])

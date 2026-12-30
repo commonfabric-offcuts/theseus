@@ -66,7 +66,7 @@ test('2053 remote word matches, multiple hits and unavailable stars', () => {
   assert.deepEqual(jumpRows(messages, [...stars].reverse(), 'milk').map(r => r.key), ['star:s3','star:s1']);
 });
 
-function openSheet(read) {
+function openSheet(read, recent = async () => ({items:[]})) {
   const document = miniDocument(), create = document.createElement;
   document.body = document.byId('body');
   document.createDocumentFragment = () => create('fragment');
@@ -82,7 +82,9 @@ function openSheet(read) {
   });
   const landed = [], opener = document.byId('opener');
   opener.focus();
-  const owner = installDesktopJump({win, current:() => true, read, open:m => landed.push(m.message_id)});
+  const owner = installDesktopJump({win, current:() => true,
+    read:(name,args,signal) => args.recent ? recent(name,args,signal) : read(name,args,signal),
+    open:m => landed.push(m.message_id)});
   function key(key, mods = {}) {
     let handled = false;
     win.listeners.keydown({target:document.activeElement, key, ...mods,
@@ -112,18 +114,22 @@ test('2053 removal preserves the query, level and selection or chooses next then
   h.key('ArrowDown');
   const selected = () => h.find('[aria-selected="true"]');
   const old = selected();
-  const drop = id => h.owner.actorChanges([{resource_kind:'removal',resource_id:id}]);
-  drop('unrelated');
-  assert.equal(selected(),old);
-  drop('four');
+  const drop = async id => {
+    h.owner.actorChanges([{resource_kind:'removal',resource_id:id}]);
+    assert.equal(h.find('.jump-results').text,'');
+    await painted();
+  };
+  await drop('unrelated');
   assert.match(selected().text,/three/);
-  drop('three');
+  await drop('four');
+  assert.match(selected().text,/three/);
+  await drop('three');
   old.onclick();
   assert.deepEqual(h.landed,[]);
   assert.match(selected().text,/two/);
-  drop('two');
+  await drop('two');
   assert.match(selected().text,/one/);
-  drop('one');
+  await drop('one');
   assert.equal(h.find('.jump-status').textContent,'No matches');
   assert.equal(h.win.document.activeElement,h.input);
   assert.equal(h.input.value,'Annie');
@@ -143,6 +149,7 @@ test('2053 removal preserves the query, level and selection or chooses next then
   end.key('Enter');
   for (let i=0; i<3; ++i) end.key('ArrowDown');
   end.owner.removed('one');
+  await painted();
   assert.match(end.find('[aria-selected="true"]').text,/two/);
 });
 
@@ -289,6 +296,253 @@ test('2053 clearing a failed deep search restores normal results', async () => {
   h.key('Escape');
 });
 
+
+test('Cmd-K caps the two groups independently and keeps older exchanges out of today and search', () => {
+  const history = Array.from({length:8}, (_, i) =>
+    note('r' + i, [ann], i % 2 ? 'sent' : 'received', 'Old exchange ' + i, i));
+  history[0].sent_ms = 999; // Publication order survives a clock correction.
+  const rows = (text, agent) => jumpRows(messages, stars, text, agent, new Set(), history);
+  const all = rows('');
+  assert.deepEqual(all.map(r => r.key), [
+    'recent:r7','recent:r5','recent:r3','recent:r6','recent:r4','recent:r2',
+    'agent:b','agent:a','star:s3','star:s1',
+  ]);
+  assert.deepEqual([all[6].sent,all[6].received,all[7].sent,all[7].received],[1,1,1,1]);
+  assert.deepEqual(rows('Old exchange'),[]);
+  assert.deepEqual(rows('',ann).map(r => r.key),['message:second','message:first']);
+});
+
+test('Cmd-K opens the newest sent item even if Return beats the recent read', async () => {
+  let resolve;
+  const h = openSheet(async name => ({items:name === 'stars' ? stars : messages}),
+    () => new Promise(done => { resolve = done; }));
+  await painted();
+  h.key('Enter');
+  assert.deepEqual(h.landed,[]);
+  resolve({items:[messages[2],messages[0]]});
+  await painted();
+  assert.deepEqual(h.landed,['first']);
+  assert.equal(h.find('dialog'),null);
+});
+
+test('Cmd-K leads with words and filenames, restores groups on clear and shows names on drill', async () => {
+  const file = {...note('file', [], 'sent', '', 5), filename:'market.png', names:['Dana','Kai'], name_count:4};
+  const h = openSheet(async name => ({items:name === 'stars' ? stars : messages}),
+    async () => ({items:[file, {...messages[0],names:[]}, messages[2]]}));
+  await painted();
+  const sections = () => h.find('.jump-results').querySelectorAll('.jump-section').map(el => el.text);
+  const selected = () => h.find('[aria-selected="true"]');
+  assert.deepEqual(sections(),['You sent','Sent to you','Today','Starred']);
+  assert.equal(selected().querySelector('.jump-words').text,'market.png');
+  const byline = () => selected().querySelector('.jump-byline');
+  const parts = () => byline().children.map(part => part.className);
+  assert.ok(selected().classList.contains('jump-sent'));
+  assert.deepEqual(parts(),['jump-peer','jump-dossier','jump-meta']);
+  assert.equal(byline().querySelector('.jump-peer').text,'To Dana, Kai +2,');
+  assert.match(selected().getAttribute('aria-label'),/^You, to Dana, Kai \+2, Planning, .+, market.png$/);
+  assert.equal(h.find('.jump-star').closest('.jump-option').querySelector('.jump-bubble'),null);
+  h.key('ArrowDown');
+  assert.deepEqual(parts(),['jump-dossier','jump-meta']);
+  assert.match(selected().getAttribute('aria-label'),/^You, Planning,/);
+  h.key('ArrowDown');
+  assert.ok(selected().classList.contains('jump-received'));
+  assert.deepEqual(parts(),['jump-peer','jump-meta','jump-dossier']);
+  assert.equal(byline().querySelector('strong').text,'Bet');
+  assert.match(selected().getAttribute('aria-label'),/^From Bet, .+, Planning, Delivery tonight$/);
+  h.type('Annie');
+  assert.deepEqual(sections(),['Today']);
+  h.key('Enter');
+  assert.equal(selected().querySelector('.jump-words').text,'Agreed');
+  assert.equal(byline().querySelector('strong').text,'Annie');
+  assert.equal(selected().querySelector('.jump-bubble').text,'Agreed');
+  h.key('Escape');
+  h.type('');
+  assert.deepEqual(sections(),['You sent','Sent to you','Today','Starred']);
+  h.key('Enter');
+  assert.deepEqual(h.landed,['file']);
+});
+
+test('Cmd-K bubbles include a short paragraph, skipping a quoted lead and keeping Starred on one line', async () => {
+  const words = '> Quoted text\n\n**The market opens.**\nBring a canvas bag.';
+  const h = openSheet(async name => ({items:name === 'stars' ? [{...stars[0],excerpt:words}] : []}),
+    async () => ({items:[{...messages[0],words}]}));
+  await painted();
+  assert.equal(h.find('.jump-words').text,'The market opens. Bring a canvas bag.');
+  assert.equal(h.find('.jump-line').text,'The market opens.');
+  assert.doesNotMatch(h.find('.jump-results').text,/Quoted text/);
+});
+
+test('Cmd-K preserves an open list until reopening, even for a new delivery or whisper', async () => {
+  let recent = messages, reads = 0;
+  const h = openSheet(async name => ({items:name === 'stars' ? stars : messages}),
+    async () => { reads++; return {items:recent}; });
+  await painted();
+  h.key('ArrowDown');
+  const list = h.find('.jump-results'), selected = () => h.find('[aria-selected="true"]');
+  list.scrollTop = 87;
+  const old = selected();
+  assert.equal(old.querySelector('.jump-words').text,'Delivery tonight');
+  recent = [note('new', [], 'sent', 'New item', 4), ...recent];
+  h.owner.actorChanges([{resource_kind:'delivery',version:1},{resource_kind:'whisper'}]);
+  h.owner.actorChanges([{resource_kind:'delivery',version:2}]);
+  await painted();
+  assert.equal(reads,1);
+  assert.equal(selected(),old);
+  assert.equal(list.scrollTop,87);
+  assert.doesNotMatch(list.text,/New item/);
+  h.key('Escape');
+  h.key('k',{metaKey:true});
+  await painted();
+  assert.equal(reads,2);
+  assert.equal(selected().querySelector('.jump-words').text,'New item');
+  h.key('Enter');
+  assert.deepEqual(h.landed,['new']);
+});
+
+test('Cmd-K refills below the opening sequence even after a new arrival', async () => {
+  const inbox = [4,3,2,1].map(i => note('m' + i,[ann],'received','Message ' + i,i));
+  const bounds = [];
+  const h = openSheet(async name => ({items:name === 'stars' ? [] : inbox}),
+    async (name,args) => {
+      bounds.push(args.through_seq);
+      return {items:inbox.filter(m => m.seq <= (args.through_seq ?? Infinity)).slice(0,3)};
+    });
+  await painted();
+  h.key('ArrowDown');
+  const visible = () => h.find('.jump-results').querySelectorAll('.jump-words').map(n => n.text);
+  assert.deepEqual(visible(),['Message 4','Message 3','Message 2']);
+  inbox.unshift(note('m5',[ann],'received','Message 5',5));
+  h.owner.actorChanges([{resource_kind:'delivery',resource_id:'m5',version:1}]);
+  await painted();
+  assert.deepEqual(visible(),['Message 4','Message 3','Message 2']);
+  inbox.splice(inbox.findIndex(m => m.message_id === 'm3'),1);
+  h.owner.removed('m3');
+  await painted();
+  assert.deepEqual(visible(),['Message 4','Message 2','Message 1']);
+  assert.match(h.find('.jump-results').text,/3 received/);
+  h.owner.actorChanges([{resource_kind:'edit'}]);
+  await painted();
+  assert.deepEqual(bounds,[undefined,4,4]);
+  h.key('Enter');
+  assert.deepEqual(h.landed,['m2']);
+});
+
+test('Cmd-K rechecks an absent parent, retains a direct address and fills from fourth place', async () => {
+  const direct = note('direct',[ann],'received','Also addressed',4);
+  const indirect = note('indirect',[ann],'received','Reply only',3);
+  const next = note('next',[],'received','Next',2);
+  const fourth = note('fourth',[],'received','Previously fourth',1);
+  let retracted = false;
+  const h = openSheet(async name => ({items:name === 'stars' ? [] : retracted ? [direct] : [direct,indirect]}),
+    async () => ({items:retracted ? [direct,next,fourth] : [direct,indirect,next]}));
+  await painted();
+  const list = h.find('.jump-results');
+  assert.match(list.text,/2 received/);
+  assert.doesNotMatch(list.text,/Previously fourth/);
+  h.key('ArrowDown');
+  const old = h.find('[aria-selected="true"]');
+  assert.match(old.text,/Reply only/);
+  list.scrollTop = 87;
+  retracted = true;
+  h.owner.actorChanges([{resource_kind:'removal',resource_id:'off-screen-parent'}]);
+  assert.equal(list.text,'');
+  old.onclick();
+  assert.deepEqual(h.landed,[]);
+  await painted();
+  assert.match(list.text,/Also addressed/);
+  assert.match(list.text,/Previously fourth/);
+  assert.match(list.text,/1 received/);
+  assert.doesNotMatch(list.text,/Reply only/);
+  assert.equal(list.scrollTop,87);
+  assert.equal(h.find('[aria-selected="true"]').querySelector('.jump-words').text,'Next');
+  h.key('Enter');
+  assert.deepEqual(h.landed,['next']);
+});
+
+test('Cmd-K clears every source synchronously on grant, edit, file or move changes, rejecting late pages', async () => {
+  for (const resource_kind of ['workspace','participation','file_carriers','dossier_move','edit']) {
+    const file = {...note('file', [], 'sent', '', 5), filename:'removed.png'};
+    const pending = [];
+    let initial = true;
+    const h = openSheet(async name => ({items:initial ? (name === 'stars' ? stars : messages) : []}),
+      (name,args,signal) => initial ? Promise.resolve({items:[file,messages[1]]}) :
+        new Promise(resolve => pending.push({resolve,signal})));
+    await painted();
+    const list = h.find('.jump-results');
+    assert.match(list.text,/removed.png/);
+    assert.match(list.text,/Milk/);
+    assert.match(list.text,/Annie/);
+    const stale = h.find('[aria-selected="true"]');
+    h.key('ArrowDown');
+    list.scrollTop = 53;
+    initial = false;
+    h.owner.actorChanges([{resource_kind}]);
+    assert.equal(list.text,'');
+    stale.onclick();
+    assert.deepEqual(h.landed,[]);
+    // A second event cancels the first replacement. An independent grant
+    // still permits the selected reply, but not the file or its old name.
+    h.owner.actorChanges([{resource_kind}]);
+    assert.equal(pending[0].signal.aborted,true);
+    pending[1].resolve({items:[messages[0],messages[1]]});
+    await painted();
+    pending[0].resolve({items:[file]});
+    await painted();
+    assert.doesNotMatch(list.text,/removed.png|Milk/);
+    assert.match(h.find('[aria-selected="true"]').text,/Agreed/);
+    assert.equal(list.scrollTop,53);
+    assert.equal(h.win.document.activeElement,h.input);
+    h.key('Enter');
+    assert.deepEqual(h.landed,['second']);
+  }
+});
+
+test('Cmd-K ignores a resting pointer over row four, including on redraw, until genuine motion', async () => {
+  const sent = [6,5,4].map(i => note('sent' + i,[],'sent','Own ' + i,i));
+  const move = {isTrusted:true, pointerType:'mouse', pointerId:2, clientX:30, clientY:240, movementX:0, movementY:0};
+  for (const pressReturn of [true,false]) {
+    const h = openSheet(async () => ({items:[]}),async () => ({items:[...sent,messages[2]]}));
+    await painted();
+    const fourth = () => h.find('#jump-option-3');
+    const selected = () => h.find('[aria-selected="true"]');
+    fourth().onpointermove(move);
+    assert.match(selected().text,/Own 6/);
+    if (pressReturn) {
+      h.key('Enter');
+      assert.deepEqual(h.landed,['sent6']);
+      continue;
+    }
+    fourth().onpointermove({...move,isTrusted:false,clientX:31});
+    fourth().onpointermove({...move,pointerType:'touch',clientX:31});
+    assert.match(selected().text,/Own 6/);
+    fourth().onpointermove({...move,clientX:31});
+    assert.equal(selected(),fourth());
+    h.key('ArrowUp');
+    assert.match(selected().text,/Own 4/);
+    h.owner.actorChanges([{resource_kind:'edit'}]);
+    await painted();
+    fourth().onpointermove({...move,clientX:31});
+    assert.match(selected().text,/Own 4/);
+    fourth().onclick();
+    assert.deepEqual(h.landed,['third']);
+  }
+});
+
+test('Cmd-K cancels an early Return if the reader types before the recent page arrives', async () => {
+  let resolve;
+  const h = openSheet(async name => ({items:name === 'stars' ? stars : messages}),
+    () => new Promise(done => { resolve = done; }));
+  h.key('Enter');
+  h.type('Annie');
+  resolve({items:[messages[0]]});
+  await painted();
+  assert.deepEqual(h.landed,[]);
+  assert.equal(h.find('[aria-selected="true"]').querySelector('.jump-main').text,'Annie');
+  h.type('');
+  h.key('Enter');
+  assert.deepEqual(h.landed,['first']);
+});
+
 function linkFixture() {
   const doc = miniDocument(), body = doc.byId('body');
   doc.querySelector = selector => body.querySelector(selector);
@@ -365,8 +619,9 @@ test('2053 the editor releases the jump listener on disposal and before a second
 test('2053 both retirement and pagehide cancel reads, close the sheet and release listeners', async () => {
   for (const direct of [true,false]) {
     const signals = [];
-    const h = openSheet(async (name, args, signal) => { signals.push(signal); return {items:[]}; });
-    assert.equal(signals.length,2);
+    const read = async (name, args, signal) => { signals.push(signal); return {items:[]}; };
+    const h = openSheet(read,read);
+    assert.equal(signals.length,3);
     if (direct) h.owner.dispose();
     else h.win.listeners.pagehide({persisted:false});
     h.owner.dispose();
