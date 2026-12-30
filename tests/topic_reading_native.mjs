@@ -91,6 +91,50 @@ export const readingSeed = control => async (topic, said, before = null) => {
     return ids;
   };
 
+// Injected before the app captures fetch. Startup can read the same message
+// before the tap, and other cards can load on either side of the Reader read.
+export function installNoteFaults(window) {
+  const fetch = window.fetch;
+  window.noteFault = null;
+  window.noteReads = 0;
+  let tapped;
+  window.armNoteFault = (fault, topic, corner) => {
+    window.noteFault = fault;
+    if (fault === 'busy') window.addEventListener('click', event => {
+      const card = event.target.closest(corner)?.parentElement;
+      if (card) tapped = { topic, id: card.dataset.id };
+    }, { capture: true, once: true });
+  };
+  window.fetch = async function(input, init) {
+    let body;
+    try { body = JSON.parse(init?.body); } catch {}
+    const { name, args } = body ?? {};
+    if (window.noteFault === 'busy') {
+      if (tapped && name === 'editor_state' && args?.topic_id === tapped.topic &&
+          args.source_ref?.kind === 'message' && args.source_ref.id === tapped.id &&
+          new Headers(init.headers).get('X-AIM-Read-Class') !== 'background') {
+        tapped = null;
+        window.noteReads++;
+        await new Promise(resolve => { window.releaseNote = resolve; });
+      }
+    } else if (window.noteFault && (name === 'source' || name === 'editor_state')) {
+      window.noteReads++;
+      if (window.noteFault === 'error') return new Response(JSON.stringify({
+        error: { code: 'VIEW_REFUSED', message: 'item 649 note read refused' }
+      }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+      if (window.noteFault === 'unavailable') {
+        if (name === 'source') return new Response(JSON.stringify({ error: { code: 'FORBIDDEN' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } });
+        const response = await fetch.call(this, input, init);
+        const state = await response.json();
+        state.source_available = false;
+        return new Response(JSON.stringify(state), { status: response.status, headers: response.headers });
+      }
+    }
+    return fetch.call(this, input, init);
+  };
+}
+
 // grant(names): Chrome's own grant of permissions (clipboard-read, ...) to the page's
 // origin, as a person's earlier "Allow" leaves it; Safari's engine has none. engine: 'chrome' or 'webkit'.
 // windows: the browser's own windows, as it opens them: list() gives each page's id and address, close(id) closes one.
@@ -560,16 +604,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
 
   // Item 649: the corner opens only this reader's note. Faults below hold or refuse
   // the actual source/editor read; native clicks, taps and keys still start every act.
-  const noteFaults = `(()=>{const fetch_=window.fetch;window.noteFault=null;window.noteReads=0;
-    window.fetch=async function(input,init){let b;try{b=JSON.parse(init?.body)}catch{}
-      const applies=b?.name==='source'||b?.name==='editor_state';
-      if(applies&&window.noteFault){window.noteReads++;
-        if(window.noteFault==='busy'&&b.name==='editor_state')await new Promise(go=>window.releaseNote=go);
-        if(window.noteFault==='error')return new Response(JSON.stringify({error:{code:'VIEW_REFUSED',message:'item 649 note read refused'}}),{status:409,headers:{'Content-Type':'application/json'}});
-        if(window.noteFault==='unavailable'&&b.name==='source')return new Response(JSON.stringify({error:{code:'FORBIDDEN'}}),{status:200,headers:{'Content-Type':'application/json'}});
-        if(window.noteFault==='unavailable'&&b.name==='editor_state'){const r=await fetch_.call(this,input,init),j=await r.json();
-          j.source_available=false;return new Response(JSON.stringify(j),{status:r.status,headers:r.headers})}}
-      return fetch_.call(this,input,init)}})()`;
+  const noteFaults = `(${installNoteFaults})(window)`;
+  const armNoteFault = ({ p, topic, corner }, branch) =>
+    p.evaluate(`window.armNoteFault(${JSON.stringify(branch)}, ${JSON.stringify(topic)}, ${JSON.stringify(corner)})`);
   for (const size of ['phone-320', 'phone-375', 'phone', 'laptop']) for (const theme of ['light', 'dark']) {
     // Named tolerance for all measured bounds in these cases, including the 44px target.
     const layoutTolerancePx = 1;
@@ -686,7 +723,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     });
     for (const branch of ['busy', 'error', 'unavailable']) await check(`reading ${name} ${branch} corner preserves writing and recovers to the same note`, async () => {
       const state = await setupNote(branch), {p} = state;
-      await p.evaluate(`window.noteFault=${JSON.stringify(branch)}`);
+      await armNoteFault(state, branch);
       await pressCorner(state);
       await until(() => p.evaluate('window.noteReads>0'), 'the corner starts its real foreground read');
       if(branch==='busy') {
@@ -890,7 +927,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       });
       for(const branch of ['busy','error','unavailable'])await check(`reading ${name} ${branch} whole target keeps exact writing and recovery`,async()=>{
         const s=await setup(branch),{p}=s;
-        await p.evaluate(`window.noteFault=${JSON.stringify(branch)}`);
+        await armNoteFault(s, branch);
         await pressOwn(s,s.key,true);
         await until(()=>p.evaluate('window.noteReads>0'),'native corner starts foreground read');
         if(branch==='busy'){
