@@ -43,6 +43,16 @@ label without a thumbnail. Notes between agents keep their outline and
 dim initials. Tap or click the folded bubble to open the reply in place.
 The same saved fold appears as an ordinary folded row in Cards.
 
+Closing a Chat dossier leaves its cover and the reader’s new and starred
+messages visible in full. A message that is both new and starred appears
+once. Active editors and navigation targets keep their places. Read messages,
+including your own replies, go behind **N more in this chat · Open**.
+The count includes a hidden opening message if Open restores it. Replies
+still behind Earlier have their own count. Opening the chat takes you to
+the first message still shown as new, even if scrolling down to Open
+has reduced the header count. When there are no hidden messages to show, the
+disclosure disappears. Cards keeps its own closed view.
+
 Your star sits on the corner of its Chat bubble, even in the middle
 of a run. Use the star in the byline to change it. If the byline is
 hidden, choose Unstar from the message’s ⋯ menu. Starred replies stay
@@ -1053,7 +1063,7 @@ their acts.
   the light stay on the reply. Changing the stack's state explicitly or
   returning to the page with the stack off screen releases those holds.
 
-  In the feed without a cover, the latest reply stays at the bottom. A quiet
+  In Cards without a cover, the latest reply stays at the bottom. A quiet
   dossier starts at its header alone and shows the latest reply alongside
   any new or waiting replies. The chevron stays closed. With a cover, the
   closed Record sits below the whole replies and previews the newest entry
@@ -1071,7 +1081,7 @@ their acts.
   Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
 
-  When later replies follow your last reply, a closed dossier in the feed
+  When later replies follow your last reply, a closed Cards dossier in the feed
   keeps your reply on one line, even after you reload. The opening includes
   that reply separately from the two newest replies, so loading earlier
   history still starts at the same cursor. The three latest new replies

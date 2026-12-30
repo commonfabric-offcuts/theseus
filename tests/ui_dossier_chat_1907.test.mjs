@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bubbleReply, chatItem, chatParentQuote, chatPinTarget, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
-import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
+import { CHECK_UNREAD, DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier,
+  rememberUnreadPreviews, resolveUnreadFloor, unreadGap } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
@@ -341,6 +342,132 @@ test('1907 a named older ask does not shrink the contiguous tail or inflate its 
   assert.equal(missingReplies(rows, null, 7, 0), 0);
 });
 
+function chatOpening(roots, count, preview) {
+  const paging = { topicId: 'topic', replies: new Map(roots.map(root => [root, 29])) };
+  const page = { counts: { unread_by_author: { agent: count } },
+    dossiers: roots.map(root_id => ({ root_id, message_cursor: 29 })),
+    items: roots.flatMap(root_id => [1, ...preview, 29, 30].map(seq => ({
+      id: root_id + seq, seq, author_id: 'agent', stack_position: { root_id }, unread: preview.includes(seq),
+    }))) };
+  return { paging, page };
+}
+
+test('2119 a sliced opening keeps its unread boundary with zero through six previews and no Asks', async () => {
+  for (let n = 0; n <= 6; n++) {
+    const { paging, page } = chatOpening(['m'], 7, Array.from({ length: n }, (_, i) => i + 2));
+    const first = { id: 'm2', seq: 2 };
+    const gap = cursor => unreadGap(paging, 'm', cursor);
+    rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 7]]));
+    assert.equal(gap(29), CHECK_UNREAD);
+    assert.ok(await resolveUnreadFloor(paging, 'm', () => true, async () => first, id => page.items.some(i => i.id === id && i.unread)));
+    assert.deepEqual([gap(29), gap(17), gap(5), gap(2)], [12, 12, 3, 0]);
+  }
+});
+
+test('2119 eight roots share one background list read, including a root displaced by a kept dossier', async () => {
+  const roots = [...'abcdefgh'];
+  const { paging, page } = chatOpening(roots, 56, [2]);
+  page.oldest_unread = { id: 'a2', seq: 2 };
+  page.unread_dossier_id = 'a';
+  let counts = 0, reads = 0;
+  rememberUnreadPreviews(paging, page, item => item.unread, async () => {
+    counts++;
+    return new Map(roots.slice(0, 7).map(root => [root, 7]));
+  });
+  assert.equal(counts, 0);
+  await Promise.all(roots.map(root => resolveUnreadFloor(paging, root, () => true, async (topic, id) => {
+    reads++;
+    return { id: id + 2, seq: 2 };
+  })));
+  assert.equal(counts, 1);
+  assert.equal(reads, 7);
+  for (const root of roots) assert.equal(unreadGap(paging, root, 24), 12);
+});
+
+test('2119 no extra reads for a quiet topic or complete preview, no archive walk for a lone loaded mark', async () => {
+  for (const preview of [[], [2], [2, 3, 4, 5, 6, 7]]) {
+    const { paging, page } = chatOpening(['m'], preview.length, preview);
+    rememberUnreadPreviews(paging, page, item => item.unread, assert.fail);
+    assert.equal(unreadGap(paging, 'm', 29), 0);
+  }
+  const { paging, page } = chatOpening(['m'], 7, [2]);
+  rememberUnreadPreviews(paging, page, () => false, async () => new Map([['m', 1]]));
+  await resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm2', seq: 2 }));
+  assert.equal(unreadGap(paging, 'm', 29), 0);
+});
+
+test('2119 a newer opening supersedes a late count and a waiting Ask cannot end recovery early', async () => {
+  const { paging, page } = chatOpening(['m'], 7, [2, 3, 4, 5, 6]);
+  page.items.push({ id: 'm23', seq: 23, unread: false, stack_position: { root_id: 'm' } });
+  paging.waitingAsks = new Map([['m', [['m23', 1]]]]);
+  const prepare = () => rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 7]]));
+  prepare();
+  const pending = resolveUnreadFloor(paging, 'm', () => true, assert.fail);
+  prepare();
+  assert.equal(await pending, false);
+  await resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm2', seq: 2 }));
+  assert.equal(unreadGap(paging, 'm', 17), 12);
+});
+
+test('2119 a receipt during the count read moves the oldest hint to the remaining hidden message', async () => {
+  const { paging, page } = chatOpening(['m'], 2, [2]);
+  page.unread_dossier_id = 'm';
+  page.oldest_unread = { id: 'm2', seq: 2 };
+  rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 1]]));
+  let seen = false;
+  const pending = resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm8', seq: 8 }),
+    id => id === 'm2' && !seen);
+  seen = true;
+  assert.equal(await pending, true);
+  assert.equal(unreadGap(paging, 'm', 17), 9);
+});
+
+test('2119 replacing the count lookup at the same cursor gets a fresh attempt', async () => {
+  let probe = {}, release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const jobs = [];
+  const candidates = () => new Map([['m', { cursor: 29, limit: CHECK_UNREAD, probe }]]);
+  const fill = new DossierFill(() => true, candidates, async (root, cursor, limit, valid) => {
+    jobs.push(probe);
+    if (jobs.length === 1) await waiting;
+    return valid();
+  }, assert.fail);
+  await fill.ready();
+  await tick();
+  probe = {};
+  fill.changed();
+  await tick();
+  release();
+  await tick();
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[1], probe);
+  assert.equal(fill.active.size, 0);
+});
+
+test('2119 six waiting Asks can displace every new preview, including the first new reply', async () => {
+  const asks = [18, 19, 20, 21, 22, 23];
+  const paging = { topicId: 'topic', replies: new Map([['root', 29]]),
+    waitingAsks: new Map([['root', asks.map(n => ['m' + n, 1])]]) };
+  const preview = () => rememberUnreadPreviews(paging, {
+    dossiers: [{ root_id: 'root', message_cursor: 29 }],
+    items: [...asks, 29, 30].map(seq => ({ seq, id: 'm' + seq, stack_position: { root_id: 'root' } })),
+  }, () => false);
+  const gap = cursor => unreadGap(paging, 'root', cursor);
+  preview();
+  assert.equal(gap(29), CHECK_UNREAD);
+  const read = async (topic, root) => {
+    assert.deepEqual([topic, root], ['topic', 'root']);
+    return { id: 'm2', seq: 2 };
+  };
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => false, read), false);
+  assert.equal(gap(29), CHECK_UNREAD);
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => true, read), true);
+  assert.deepEqual([gap(29), gap(17), gap(5), gap(2)], [12, 12, 3, 0]);
+  preview();
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => true, async () => null), true);
+  assert.equal(gap(29), 0);
+});
+
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('1907 newest selection hides older resident pages, preserves arrivals and reveals at most twelve', () => {
@@ -468,6 +595,25 @@ test('1907 eviction reschedules once while genuine failed reads stay manual', as
   await tick();
   assert.deepEqual(runs, ['evicted', 'refused', 'evicted']);
 });
+test('2119 a second eviction releases the count for this window only', async () => {
+  const settled = [];
+  let calls = 0;
+  const jobs = new Map([['r', { cursor: 9, limit: 5 }]]);
+  const queue = new DossierFill(() => true, () => jobs, async () => {
+    assert.equal(queue.pending('r', 9, 5), true);
+    calls++;
+    return EVICTED;
+  }, assert.fail, root => settled.push(root));
+  await queue.ready();
+  await tick();
+  assert.equal(calls, 2);
+  assert.deepEqual(settled, ['r']);
+  assert.equal(queue.pending('r', 9, 5), false);
+  assert.equal(queue.pending('r', 9, 3), true);
+  assert.equal(queue.pending('r', 8, 5), true);
+  assert.equal(queue.pending('r', 9, 0), false);
+});
+
 test('1907 same clock samples in either order, no fill until first card and ready', async t => {
   const key = Symbol.for('theseus.dossierMilestone'), previous = globalThis[key];
   t.after(() => { if (previous) globalThis[key] = previous; else delete globalThis[key]; });
