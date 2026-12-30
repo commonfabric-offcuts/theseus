@@ -142,6 +142,29 @@ dialog#reader[open]:not([data-card-reply]){
   /* On a message card: the same card, inside the message, with its × and its height toggle as quiet square controls. */
   &.card-reply-composer{margin:.6rem 0 0;padding:.4rem .55rem .45rem .45rem;column-gap:.3rem;
     background:color-mix(in srgb,var(--ink) 4%,var(--panel))}
+  /* Only the isolated Chat card. The Reader and the persistent reply box
+     keep their usual field, controls and help text. */
+  [data-chat-reply-focus] > &.card-reply-composer {
+    & > .field-box > textarea {
+      min-height:2.4rem;
+      border-radius:1.2rem;
+      padding:.55rem .9rem;
+      &:not(.noting) { background:color-mix(in srgb,var(--ink) 10%,var(--panel)); }
+    }
+    & .compose-actions > .compose-send { border-radius:1.2rem; }
+    @media (hover:hover) and (pointer:fine) {
+      &::after {
+        content:"Esc or a press outside returns to the dossier";
+        grid-column:1 / -1;
+        grid-row:-1;
+        padding-top:.4rem;
+        text-align:center;
+        color:var(--sheet-quiet);
+        font-size:.75rem;
+        line-height:1.4;
+      }
+    }
+  }
   &.card-reply-composer>.compose-head{padding:0 2rem 0 .3rem;margin-bottom:.15rem}
   &.card-reply-composer>.card-reply-close{top:.4rem;right:.45rem;width:var(--sheet-chip-h);height:var(--sheet-chip-h);min-height:0;padding:0;border-radius:.4rem;font-size:.95rem;line-height:1;color:var(--sheet-quiet)}
   &.card-reply-composer>.card-reply-close:hover{background:var(--soft);color:var(--ink)}

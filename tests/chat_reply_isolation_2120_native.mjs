@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { checkIsolatedStyle, checkReplyFocus } from './chat_reply_style_2166.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
 if (engine === 'chromium') assert.ok(process.env.AIM_CHROME);
-const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['message-menu.mjs', 'stack-look.css']);
+const engines = process.env.AIM_PLAYWRIGHT_CORE.endsWith('.mjs')
+  ? await import(process.env.AIM_PLAYWRIGHT_CORE) : createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['message-menu.mjs', 'stack-look.css', 'reader-dense.css']);
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--live', '--freshness', '--other-person']);
 const { control, exit, errors } = fixtureControl(child);
 const cases = [];
@@ -43,8 +46,9 @@ async function scene(facts, look, scheme, short = false) {
     operation_id: name + '-reaction', emoji: '🚀' });
   await committed({ method: 'stack_act', sender: facts.actor, message_id: root, kind: 'stack.level',
     operation_id: name + '-open', args: { view: 'chat', level: 'open' } });
+  const reduced = short || scheme === 'dark';
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 },
-    colorScheme: scheme, reducedMotion: 'reduce' });
+    colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference' });
   page.setDefaultTimeout(6500);
   page.on('pageerror', error => result.errors.push(error.message));
   const shot = label => page.screenshot({ path: join(out, name + '-' + label + '.png') });
@@ -76,6 +80,7 @@ async function scene(facts, look, scheme, short = false) {
     await dim.waitFor({ state: 'detached' });
     await composer.waitFor({ state: 'hidden' });
     await frames();
+    await checkReplyFocus(target);
     const after = await position();
     result.returns.push({ before, after });
     assert.ok(Math.abs(after.top - before.top) <= 1, JSON.stringify({ before, after }));
@@ -94,6 +99,7 @@ async function scene(facts, look, scheme, short = false) {
     await target.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await frames();
     const before = await open();
+    await checkIsolatedStyle(target, result, { phone: false, reduced });
     await shot('isolated');
     for (let n = 0; n < 12; n++) {
       await page.keyboard.press('Shift+Tab');
