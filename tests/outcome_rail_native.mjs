@@ -2088,6 +2088,29 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
+  // Only the actual card, its folded line or its dossier chevron is a feed
+  // stop. A reaction or another control inside a visible card does not count.
+  const focusedMessage = p => p.evaluate(`(() => {
+    const at = document.activeElement;
+    const stack = at.matches('#messages > .reply-stack[data-stack] > .stack-toggle') && at.parentElement;
+    const entry = stack ? stack.querySelector(':scope > [data-id]') :
+      at.parentElement?.matches('.message-fold') ? at.parentElement : at;
+    if (!entry?.dataset.id || !entry.parentElement.matches(
+      '#messages, #messages > .reply-stack, #messages > .reply-stack > .stack-replies')) return null;
+    if (stack) {
+      if (stack.dataset.stack !== entry.dataset.id) return null;
+    } else {
+      const card = entry.matches('.message-fold') ? entry.querySelector(':scope > .message-card') : entry;
+      if (!card?.matches('.message-card') || at !== (card.hidden ? entry.querySelector(':scope > .fold-line') : card)) return null;
+    }
+    // A compact stack head can have no box of its own. Its row is visible.
+    const stop = at.getBoundingClientRect().height ? at : at.querySelector(':scope > .stack-head');
+    const box = stop?.getBoundingClientRect();
+    if (!box?.width || !box.height) return null;
+    const y = (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2;
+    return stop.contains(document.elementFromPoint(box.left + box.width / 2, y)) ? entry.dataset.id : null;
+  })()`);
+
   // Below 1181px the right rail opens over the dimmed page, as a panel on an
   // iPad or a sheet on a phone: the keys never act on what it covers.
   await check('rail at 900 and 390 the keys never act through the right rail open over the page: ← returns to messages, arrows stay inside from no focus and Return respects the ring', async () => {
@@ -2105,19 +2128,6 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         // It slides in: the keys are pressed once it stands inside the window, its slide over.
         await until(() => p.evaluate("(t=>getComputedStyle(t).transform==='none'&&t.getBoundingClientRect().right<=innerWidth+0.5)(document.getElementById('things'))"), width + ': the right rail has slid into the window');
       };
-      // A dossier chevron is a feed stop of its own. Tie it to its root
-      // message and hit-test the visible stop, including a compact card's row.
-      const feedStop = () => p.evaluate(`(() => {
-        const at = document.activeElement;
-        const stack = at.matches('#messages .reply-stack[data-stack] > .stack-toggle') && at.parentElement;
-        const card = stack ? stack.querySelector(':scope > [data-id]') : at.closest('#messages [data-id]');
-        if (!card?.dataset.id || (stack && stack.dataset.stack !== card.dataset.id)) return false;
-        const stop = stack ? at : card.getBoundingClientRect().height ? card : card.querySelector(':scope > .stack-head');
-        const box = stop?.getBoundingClientRect();
-        if (!box?.width || !box.height) return false;
-        const y = (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2;
-        return stop.contains(document.elementFromPoint(box.left + box.width / 2, y));
-      })()`);
       const covered = () => p.evaluate(`(() => ({
         url: location.href,
         reader: document.getElementById('reader').open,
@@ -2159,7 +2169,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await p.key('ArrowLeft');
       await until(() => p.evaluate(`!document.documentElement.hasAttribute('data-things-open') &&
         document.getElementById('things-backdrop').hidden && !document.getElementById('main').inert`), width + ': ← closes the overlay');
-      assert.equal(await feedStop(), true, width + ': ← focuses an uncovered message or its dossier chevron');
+      assert.ok(await focusedMessage(p), width + ': ← focuses an uncovered message or its dossier chevron');
 
       await opened();
       for (const key of ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter']) {
@@ -2841,7 +2851,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       };
       const leave = async (where, expanded) => {
         await p.key('ArrowLeft');
-        assert.match(await keyedAt(p), /^message:/, '← from ' + where + ' goes straight to the feed');
+        assert.ok(await focusedMessage(p), '← from ' + where + ' goes straight to the feed');
         assert.equal(await opened(), expanded, '← leaves the Pipeline fold state unchanged');
       };
       await fromPage();
@@ -3531,7 +3541,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         const { topic, oldest } = unread[id];
         // The app consumes at=unread and replaces the address with the topic URL.
         await landed(k, '?topic=' + topic);
-        await until(async () => (await keyedAt(k)) === 'message:' + oldest, action + ' focuses the oldest unread message');
+        await until(async () => (await focusedMessage(k)) === oldest, action + ' focuses the oldest unread message');
       } else {
         await landed(k, '?workspace=' + id);
         assert.equal(await k.evaluate("document.getElementById('outcome-page').checkVisibility() && document.getElementById('topic-title').textContent"),
