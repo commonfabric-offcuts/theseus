@@ -16,7 +16,7 @@ import socket
 import sys
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -278,7 +278,7 @@ class SharedReads:
         self.lock = threading.Lock()
         self.waiting = {}
 
-    def read(self, key, run, disconnected, arrived=None, observation=None):
+    def read(self, key, run, disconnected, arrived=None, observation=None, reset_pending=None):
         """run(begun, disconnected) reads, calling begun(granted_at) once its lane is granted.
 
         arrived orders requests on the admission clock; None joins any read."""
@@ -292,6 +292,14 @@ class SharedReads:
                 # window; later requests join this one instead.
                 shared = self.waiting[key] = SharedRead(request, disconnected, arrived)
         while shared.runner is not request:
+            # Admission stops checking at the first connected caller. A
+            # traced joiner can observe its own reset while waiting without
+            # consuming a socket error or voting to cancel the shared read.
+            if observation is not None and reset_pending is not None:
+                while not shared.began and observation.withdrawn is None:
+                    if shared.done.wait(0.05):
+                        break
+                    observation.observe_disconnect(reset_pending)
             shared.done.wait()
             if shared.began:
                 # A joiner never acquires a ticket. The runner released its
@@ -309,6 +317,10 @@ class SharedReads:
             with self.lock:
                 shared.began = True
                 shared.granted_at = granted_at
+                if observation is not None and shared.joined:
+                    # Even an idle slot may have several callers waiting
+                    # for one grant. Measure each from its own arrival.
+                    observation.immediate = False
                 if self.waiting.get(key) is shared:
                     del self.waiting[key]
         try:
@@ -793,6 +805,28 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _read_reset_pending(self):
+        # Unlike SO_ERROR or recv, this trace-only check must leave the
+        # socket error pending for admission. Darwin reports POLLHUP for
+        # both a reset and a harmless half-close. Only the former has an
+        # error in the read filter's EOF event.
+        try:
+            sock = self.connection
+            if sock.fileno() < 0:
+                return True
+            poll = select.poll()
+            poll.register(sock, select.POLLIN)
+            for _, flags in poll.poll(0):
+                if flags & select.POLLERR:
+                    return True
+                if flags & select.POLLHUP and hasattr(select, "kqueue"):
+                    watch = select.kevent(sock, filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD)
+                    with closing(select.kqueue()) as events:
+                        return any(e.flags & select.KQ_EV_EOF and e.fflags for e in events.control([watch], 1, 0))
+        except (OSError, ValueError):
+            pass  # A failed probe is not evidence of withdrawal.
+        return False
+
     def _read_store(self, view, kind, read_class, *, capabilities, key=None, arrived=None, slot=None):
         admission = self.server.read_admission
         factory = self.server.store_factory
@@ -818,7 +852,8 @@ class Handler(BaseHTTPRequestHandler):
         with observation.observe() if observation is not None else nullcontext():
             if key is None:
                 return run(None, disconnected)
-            return self.server.shared_reads.read(key, run, disconnected, arrived, observation)
+            return self.server.shared_reads.read(key, run, disconnected, arrived, observation,
+                                                 self._read_reset_pending)
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=None,
                     disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False,

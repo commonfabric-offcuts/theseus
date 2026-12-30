@@ -939,11 +939,16 @@ view names, `bootstrap`, or `other`. An idle slot has a null holder.
 - `write_lock_wait_ms` measures this request's own `BEGIN IMMEDIATE` call,
   including a failed acquisition. It is zero for a read without a write attempt.
 
-Each caller of a shared read counts from its own arrival until grant or
-expiry. A caller that only joins the shared read has no exposure write
-of its own. The overlap excludes time before that caller arrived, after
-its deadline or observed withdrawal, and time spent waiting on a later
-holder. These entries carry kinds and durations only. They are written
+A lone request granted immediately on an idle slot records zero queue
+time. Each caller of a shared read counts from its own arrival until
+grant or expiry. While waiting, a traced joiner checks for a socket
+reset every 50 ms without consuming the error used by admission.
+A half-close alone still lets the caller receive a response. A caller
+that only joins the shared read has no exposure write of its own.
+
+The overlap excludes time before that caller arrived, after its deadline
+or observed withdrawal, and time spent waiting on a later holder.
+These entries carry kinds and durations only. They are written
 outside the admission lock and after the request's own slot is released
 or refused. A holder that started outside the trace window may be
 unobserved.

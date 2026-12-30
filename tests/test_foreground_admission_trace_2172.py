@@ -5,7 +5,10 @@ from contextlib import closing, contextmanager
 import http.client
 import json
 import os
+import select
+import socket
 import sqlite3
+import struct
 import threading
 import time
 from unittest.mock import patch
@@ -392,3 +395,81 @@ class ForegroundTrace(reader_fixture.ReaderCase):
                     lane.release(lane.acquire("foreground", 10, arrived=caller.arrived, observation=caller))
                 expected = self.row("actors", "source", 625, 500) if granting else self.row("actors")
                 self.assertEqual(rows, [expected])
+
+    def test_shared_callers_count_to_the_same_grant_even_when_the_slot_is_idle(self):
+        arrived, resume = threading.Event(), threading.Event()
+        acquire = self.admission.acquire
+
+        def delayed(*args, **kwargs):
+            arrived.set()
+            self.assertTrue(resume.wait(3))
+            return acquire(*args, **kwargs)
+
+        rows = []
+        with patch.object(self.admission, "acquire", delayed), \
+                patch.object(request_trace, "_append", lambda _, row: rows.append(row)), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            self.now = 0.125
+            runner = pool.submit(self.request, "actors")
+            try:
+                self.assertTrue(arrived.wait(3))
+                self.now = 0.1875
+                joined = pool.submit(self.request, "actors")
+                self.joined()
+                self.now = 0.25
+            finally:
+                resume.set()
+            self.assertEqual(runner.result(), joined.result())
+        self.assertCountEqual([r for r in rows if r["operation"] == "foreground_admission"],
+                              [self.row("actors", queued=125), self.row("actors", queued=62.5)])
+
+    def test_joiner_reset_stops_its_clock_while_the_runner_stays_connected(self):
+        self.assertTrue(hasattr(request_trace, "ForegroundRead"))
+        seen = threading.Event()
+        check = request_trace.ForegroundRead.observe_disconnect
+
+        def observe(caller, disconnected):
+            gone = check(caller, disconnected)
+            if gone:
+                seen.set()
+            return gone
+
+        with self.contention() as (pool, writer, rows), \
+                patch.object(request_trace.ForegroundRead, "observe_disconnect", observe):
+            self.now = 0.125
+            runner = pool.submit(self.request, "actors")
+            self.queued(1)
+            self.now = 0.25
+            with closing(http.client.HTTPConnection(*self.http.server_address, timeout=3)) as client:
+                client.request("POST", "/api/view", json.dumps({"name": "actors", "args": {}}),
+                               {"Authorization": "Bearer test", "Origin": self.http.origin,
+                                "Content-Type": "application/json", "X-AIM-Read-Class": "foreground"})
+                self.joined()
+                self.now = 0.5
+                client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            self.assertTrue(seen.wait(2), "a connected runner obscured the joiner's reset")
+            self.queued(1)
+            self.now = 1
+            writer.rollback()
+            runner.result(timeout=3)
+            eventually(lambda: len(rows) == 3)
+        self.assertCountEqual(rows, [self.row("source", own=1000), self.row("actors", "source", 875, 875),
+                                     self.row("actors", "source", 250, 250)])
+
+    def test_joiner_probe_preserves_socket_error_and_ignores_half_close(self):
+        self.assertTrue(hasattr(server.Handler, "_read_reset_pending"))
+        handler = object.__new__(server.Handler)
+        for reset in (False, True):
+            with self.subTest(reset=reset), closing(socket.socket()) as listener:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                with closing(socket.create_connection(listener.getsockname())) as client, \
+                        closing(listener.accept()[0]) as handler.connection:
+                    if reset:
+                        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                        client.close()
+                    else:
+                        client.shutdown(socket.SHUT_WR)
+                    self.assertTrue(select.select([handler.connection], [], [], 2)[0])
+                    self.assertEqual(handler._read_reset_pending(), reset)
+                    self.assertEqual(handler._read_disconnected(), reset)
