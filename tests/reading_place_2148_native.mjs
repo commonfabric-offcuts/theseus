@@ -118,7 +118,12 @@ async function exercise({ origin, actor, agent, instance_id, token }) {
     if (departure && engine === 'webkit' && leaving.includes(error.message)) departure.interrupted.push(error.message);
     else report.errors.push(error.message);
   });
-  page.on('response', res => { if (res.status() >= 400) report.errors.push('HTTP ' + res.status()); });
+  page.on('response', res => {
+    if (res.status() < 400) return;
+    report.errors.push({ status: res.status(), path: new URL(res.url()).pathname,
+      name: res.url() === endpoint ? res.request().postDataJSON()?.name : null,
+      phase: report.departures.at(-1)?.name ?? 'open' });
+  });
   page.on('requestfailed', req => {
     if (req.url() !== endpoint) return;
     const reason = req.failure()?.errorText;
@@ -319,18 +324,20 @@ async function exercise({ origin, actor, agent, instance_id, token }) {
     kind: 'dossier_order.set', target: {}, args: { enabled: true },
     expected: { order_revision: 0, authority: { authority_id, authority_epoch } } });
   assert.equal(order.status, 'committed');
+  await page.locator('#messages[data-single-dossier-view]').waitFor({ state: 'attached' });
+  await page.waitForLoadState('networkidle');
   const key = JSON.stringify(['theseus.topicPlace', instance_id, actor, home.id]);
-  await page.evaluate(({ key, long }) => {
-    sessionStorage.setItem(key, JSON.stringify({ single: true, root: long, atTop: true }));
-  }, { key, long });
-  await page.addInitScript(({ key, root }) => {
-    if (sessionStorage.getItem('other-visit'))
-      sessionStorage.setItem(key, JSON.stringify({ single: true, root, atTop: true }));
-  }, { key, root });
+  // Apply the previous visit at document start. The retiring page may
+  // still update its own per-topic preference during pagehide.
+  await page.addInitScript(({ key, root, long }) => {
+    const selected = sessionStorage.getItem('other-visit') ? root : long;
+    sessionStorage.setItem(key, JSON.stringify({ single: true, root: selected, atTop: true }));
+  }, { key, root, long });
   await reload('enable-one');
   await ready(home);
   await card(late).waitFor();
   await settle();
+  await page.waitForLoadState('networkidle');
   const single = await center(late);
   const saved = await page.evaluate(() => history.state.aimReading);
   assert.equal(saved.single, true);
