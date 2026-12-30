@@ -1,7 +1,7 @@
 // Local submission presentation. No item here enters the canonical message map.
 import { bigEmoji, bubbleRows, paintBubbleTime } from './direct-messages.mjs';
 import { cardClass } from './author-colors.mjs';
-import { rememberPendingReply, refreshPendingChat, releasePendingReply } from './dossier-chat.mjs';
+import { pendingReplyStart, rememberPendingReply, refreshPendingChat, releasePendingReply } from './dossier-chat.mjs';
 import { paintAuthor } from './marks.mjs';
 import { paintReplyLine } from './replies.mjs';
 import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
@@ -139,7 +139,7 @@ function dropDirectLine(card) {
 
 export function clearPendingSends(host) {
   if (!host) return;
-  for (const card of cardsOf(host).values()) { dropDirectLine(card); dropCardImages(card); card.remove(); }
+  for (const card of cardsOf(host).values()) { dropDirectLine(card); releasePendingReply(card); dropCardImages(card); card.remove(); }
   cardsOf(host).clear();
 }
 
@@ -261,7 +261,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       groups.get(container).push(card);
     }
   }
-  for (const [id, card] of cards) if (!kept.has(id)) { dropDirectLine(card); dropCardImages(card); card.remove(); cards.delete(id); }
+  for (const [id, card] of cards) if (!kept.has(id)) { dropDirectLine(card); releasePendingReply(card); dropCardImages(card); card.remove(); cards.delete(id); }
   // One reverse cursor per dossier/root group avoids detaching A then B on
   // every unchanged repaint. The root cursor remains before the composer.
   const order = new Map([...cards.values()].map((card, index) => [card, index]));
@@ -276,7 +276,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
         before = line;
       }
       if (card.parentElement !== container || card.nextElementSibling !== before) container.insertBefore(card, before);
-      before = card;
+      before = pendingReplyStart(card);
       if (direct) {
         // Use the same time break and consecutive-sender spacing as the
         // transcript. The preceding bubble can itself still be pending.

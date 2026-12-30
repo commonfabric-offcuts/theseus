@@ -174,12 +174,63 @@ test('2155 pending Chat words and their one surface survive receipt and adoption
   assert.equal(state.isConnected, false);
   assert.equal(card.querySelector('.message-author').dataset.pendingTime, undefined);
   card.dataset.id = sent.id;
-  content.paintCardWords(card, sent, content.cardWordOptions(sent, { revision: 1 }));
+  content.paintCardWords(card, sent, content.cardWordOptions(sent, { revision: 1, copyFences: 'feed' }));
   chatView.paintChatReplies([card], { messages: new Map([[sent.id, sent]]),
     state: { viewer: 'person', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() } }, true, 'root');
   assert.deepEqual(card.querySelectorAll('.chat-surface'), [surface]);
   assert.equal(card.querySelector('a'), link);
   assert.equal(f.doc.activeElement, link);
+});
+
+for (const minutes of [1, 60, 61]) test(`2155 pending and saved Chat runs agree after ${minutes} minutes`, t => {
+  const f = fixture(t), { replies, draw } = pendingDossier(f);
+  const now = f.item.attemptedMs = Date.now();
+  const earlier = { id: 'earlier', author_id: 'person', sent_ms: now - minutes * 60000, body: 'Earlier' };
+  const previous = f.doc.createElement('div'), hidden = f.doc.createElement('div');
+  previous.dataset.id = earlier.id;
+  hidden.hidden = true;
+  replies.append(previous, hidden);
+  const context = { messages: new Map([[earlier.id, earlier]]),
+    state: { viewer: 'person', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() } };
+  chatView.paintChatReplies([previous, hidden], context, true, 'root', replies, earlier.sent_ms);
+  draw();
+  const card = f.card(), run = card.dataset.chatRun;
+  const divider = replies.querySelector('.chat-time-break');
+  assert.equal(run, minutes < 60 ? 'last' : 'only');
+  assert.equal(Boolean(divider), minutes >= 60);
+  if (divider) assert.equal(divider.nextElementSibling, card);
+  const sent = { ...confirm(f), sent_ms: now, reply_to: 'root' };
+  draw();
+  assert.equal(replies.querySelector('.chat-time-break'), divider);
+  pending.adoptPendingSend(f.host, [f.editor], sent, { topicId: 't' });
+  assert.equal(replies.querySelector('.chat-time-break'), null);
+  card.dataset.id = sent.id;
+  context.messages.set(sent.id, sent);
+  const rows = [previous, hidden];
+  if (chatView.chatBreak(earlier.sent_ms, sent.sent_ms)) rows.push(chatView.chatDivider(now, f.doc));
+  chatView.paintChatReplies([...rows, card], context, true, 'root', replies, now);
+  assert.equal(card.dataset.chatRun, run);
+});
+
+test('2155 local time dividers leave with cleared or detached sends', t => {
+  const f = fixture(t), { replies, draw } = pendingDossier(f);
+  f.item.attemptedMs = Date.now() - 3660000;
+  const second = { ...f.item, id: 'second', sendOperationId: 'send-B', attemptedMs: Date.now() };
+  f.editor.submissions.push(second);
+  draw();
+  const divider = replies.querySelector('.chat-time-break');
+  assert.ok(divider);
+  draw();
+  assert.deepEqual(replies.querySelectorAll('.chat-time-break'), [divider]);
+  assert.deepEqual(replies.querySelectorAll('[data-pending-send]').map(c => c.dataset.chatRun), ['only', 'only']);
+  second.detached = true;
+  draw();
+  assert.equal(divider.isConnected, false);
+  second.detached = false;
+  draw();
+  assert.ok(replies.querySelector('.chat-time-break'));
+  pending.clearPendingSends(f.host);
+  assert.equal(replies.childElementCount, 0);
 });
 
 test('2155 a retained refusal follows the resolved list, including switches without a send repaint', t => {
@@ -196,12 +247,17 @@ test('2155 a retained refusal follows the resolved list, including switches with
     assert.equal(card.querySelector('.pending-send-reason').textContent, 'Choose a smaller file.');
   };
   check(true);
+  const ghost = f.doc.createElement('div');
+  ghost.className = 'fold-ghost';
+  ghost.inert = true;
+  replies.append(ghost);
   section.dataset.view = 'cards';
   chatView.refreshPendingChat(replies);
   check(false);
   section.dataset.view = 'chat';
   chatView.refreshPendingChat(replies);
   check(true);
+  ghost.remove();
   const record = f.doc.createElement('button');
   record.className = 'stack-record-toggle';
   record.setAttribute('aria-expanded', 'true');
