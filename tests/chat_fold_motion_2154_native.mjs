@@ -43,12 +43,12 @@ async function seed({ actor, agent }, topic, view, wrapped = false) {
   assert.equal(r.status, 'committed', JSON.stringify(r.error));
   const ids = [first, own, other, last];
   // Cards collapses older read replies into summaries even in an open stack.
-  // Keep both sampled neighbors on the page for the entire control fold.
+  // Mark the incoming replies so both folds have a visible following card.
   if (view === 'cards') await control({ method: 'mark', operation_id: crypto.randomUUID(), message_ids: ids, marked: true });
   return ids;
 }
 
-function record({ ids, index }) {
+function record({ ids, index, chat }) {
   const card = n => document.querySelector('#messages .message-card[data-id="' + ids[n] + '"]');
   const list = card(index).closest('.stack-replies');
   const describe = node => {
@@ -66,7 +66,9 @@ function record({ ids, index }) {
     const dy = matrix === 'none' ? 0 : new DOMMatrixReadOnly(matrix).m42;
     const rect = row.getBoundingClientRect(), neighbor = next.getBoundingClientRect();
     samples.push({ phase, time: performance.now(), folded: row.dataset.folded === 'true',
-      opacity: Number(getComputedStyle(row).opacity), row: describe(row), above: card(index - 1).getBoundingClientRect().top,
+      opacity: Number(getComputedStyle(row).opacity), row: describe(row),
+      // Only Chat checks the preceding bubble. Cards may put it under Earlier replies.
+      above: chat ? card(index - 1).getBoundingClientRect().top : null,
       top: rect.top, below: neighbor.top, gap: neighbor.top - dy - rect.bottom,
       ghost: ghost && { ...describe(ghost), opacity: Number(getComputedStyle(ghost).opacity),
         clipped: getComputedStyle(ghost).clipPath, inList: ghost === list.lastElementChild && ghost.offsetParent === list,
@@ -154,8 +156,8 @@ async function scene(facts, width, look, colorScheme, view = 'chat', reduced = f
       const fold = page.locator('.message-bar:visible [data-act=fold]');
       if (press) { await words.hover(); await fold.hover(); }
       else if (!phone) await page.mouse.move(x, y);
-      if (!reduced && chat && index === 1) await shot('before');
-      await page.evaluate(record, { ids, index });
+      if (!reduced && index === 1) await shot('before');
+      await page.evaluate(record, { ids, index, chat });
       const saved = page.waitForResponse(response => {
         if (!response.url().endsWith('/api/command')) return false;
         const cmd = response.request().postDataJSON();
@@ -170,14 +172,14 @@ async function scene(facts, width, look, colorScheme, view = 'chat', reduced = f
             type === 'touchEnd' && engine === 'chromium' ? [] : [{ id: 1, x: x + dx, y }] });
         }
       } else await page.mouse.wheel(-100, 0);
-      if (!reduced && chat && index === 1) await shot('closing');
+      if (!reduced && index === 1) await shot('closing');
       assert.equal((await (await saved).json()).status, 'committed');
       await card.locator('.message-folded').waitFor();
       await page.locator('.fold-ghost').waitFor({ state: 'detached' });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       const samples = await page.evaluate(() => window.finishFold());
       report.folds.push({ side, samples });
-      if (!reduced && chat && index === 1) await shot('after');
+      if (!reduced && index === 1) await shot('after');
       try { verify(samples, chat, reduced, side); }
       catch (e) { report.errors.push(side + ' ' + e.stack); }
     }
