@@ -138,15 +138,15 @@ try {
   const url = facts.origin + '/?topic=here2123';
   await stored(page, () => page.goto(url), 'cold');
   if (!base) {
-    // No prefetch in this trial. Open a new document using the same HTTP cache.
+    // Reload the original tab without prefetch. A separate tab can have
+    // a separate memory cache, even within the same WebKit context.
     const before = await page.evaluate(pageGraph);
     await control({ method: 'server_stop' });
     const next = await control({ method: 'server_start', web: alternate });
     assert.equal(next.origin, facts.origin);
     facts.token = next.token;
-    const trial = await context.newPage();
-    await stored(trial, () => trial.goto(url), 'one changed module');
-    const after = await trial.evaluate(pageGraph);
+    await stored(page, () => page.reload(), 'one changed module');
+    const after = await page.evaluate(pageGraph);
     assert.notEqual(before.build, after.build);
     const { startup, raw } = notes.openings.at(-1);
     assert.ok(startup.app.transfer_bytes > 0);
@@ -155,10 +155,10 @@ try {
       assert.equal(assetPath(before, name) !== assetPath(after, name), name === 'app.mjs', name);
       if (name !== 'app.mjs') assert.equal(resource.transfer_bytes, 0, name);
     }
-    await trial.close();
-    await page.bringToFront();
     await control({ method: 'server_stop' });
     facts.token = (await control({ method: 'server_start' })).token;
+    await stored(page, () => page.reload(), 'restored build');
+    assert.equal((await page.evaluate(pageGraph)).build, before.build);
   }
   await changeBuild(page, true);
   await stored(page, () => page.reload(), 'repeat');
