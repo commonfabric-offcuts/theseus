@@ -132,6 +132,12 @@ export class TeamInlineSetup {
       this.notice.textContent = '';
   }
 
+  showSaveResult(words) {
+    // Keep the refused frame even if a save succeeds immediately. Errors still take priority.
+    if (this.warningPaint && this.notice.textContent === SAVE_WARNING) this.warningPaint.result = words;
+    else this.notice.textContent = words;
+  }
+
   prepareToLeave() {
     if (!this.current()) return true;
     if (this.writing || this.editor?.saving) {
@@ -139,13 +145,13 @@ export class TeamInlineSetup {
       this.notice.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
       // A receipt may arrive before the refused press paints. Never hold up a retry.
       const win = this.doc.defaultView;
-      const afterPaint = () => {
-        if (this.warningPaint !== afterPaint) return;
+      const pending = this.warningPaint = {};
+      win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+        if (this.warningPaint !== pending) return;
         this.warningPaint = null;
-        this.clearSaveWarning();
-      };
-      this.warningPaint = afterPaint;
-      win.requestAnimationFrame(() => win.requestAnimationFrame(afterPaint));
+        if (pending.result && this.notice.textContent === SAVE_WARNING) this.notice.textContent = pending.result;
+        else this.clearSaveWarning();
+      }));
       return false;
     }
     if (this.holdsRetirement()) {
@@ -284,7 +290,7 @@ export class TeamInlineSetup {
         const result = await this.seatWrite(select, runtime, 'workspace.hosted_seat_runtime_set', { [field]: selected });
         if (result) {
           runtime[field] = result.seat[field];
-          this.notice.textContent = 'Saved. Applies from the next fresh turn.';
+          this.showSaveResult('Saved. Applies from the next fresh turn.');
         }
         select.value = runtime[field] ?? '';
       };
@@ -301,7 +307,7 @@ export class TeamInlineSetup {
         if (!result) return;
         for (const control of selectors.querySelectorAll('select')) control.disabled = true;
         controls.remove();
-        this.notice.textContent = 'The seat is ending.';
+        this.showSaveResult('The seat is ending.');
         this.done.focus({ preventScroll: true });
         void this.page.reload();
       }, 'agent-setup-danger');
@@ -487,7 +493,7 @@ export class TeamInlineSetup {
       if (!setup || this.settingsRead !== request) return;
       this.facts = setup;
       this.paintSettings(setup);
-      if (words) this.notice.textContent = words;
+      if (words) this.showSaveResult(words);
     } catch (error) {
       if (this.current() && this.settingsRead === request) this.notice.textContent = error.message;
     }
@@ -509,7 +515,7 @@ export class TeamInlineSetup {
   async sendAttempt(control, key, attempt) {
     if (!this.current() || this.writing || this.editor?.saving || !this.page.send || !this.facts) return null;
     this.writing = this.done.disabled = control.disabled = this.retry.disabled = true;
-    this.notice.textContent = '';
+    this.showSaveResult('');
     try {
       const receipt = await this.page.send(attempt.kind, attempt.target, attempt.args, attempt.expected, attempt.operation);
       if (receipt?.operation_id !== attempt.operation || receipt.kind !== attempt.kind || receipt.instance_id !== this.facts.instance_id)
