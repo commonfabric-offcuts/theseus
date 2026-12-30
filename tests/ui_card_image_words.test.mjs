@@ -114,9 +114,12 @@ test('the Knowledge preview classifies a clipped line by the complete attachment
   const begins = line => 'a'.repeat(4096 - line.length - 1) + '\n' + line;
   const image = pinPagePreview(owner, { body: begins('![chart.png](attachment:m-') + '1)\n' }).preview;
   assert.deepEqual(named(image, 'md-image').map(node => node.textContent), ['🖼 chart.png']);
-  const literal = pinPagePreview(owner, { body: begins('![chart.png](attachment:m-1)') + ' is part of a sentence.\n' }).preview;
-  assert.equal(named(literal, 'md-image').length, 0);
-  assert.ok(literal.textContent.includes('chart.png'));
+  for (const separator of [' ', '\r ']) {
+    const body = begins('![chart.png](attachment:m-1)') + separator + 'is part of a sentence.\n';
+    const literal = pinPagePreview(owner, { body }).preview;
+    assert.equal(named(literal, 'md-image').length, 0);
+    assert.ok(literal.textContent.includes('chart.png'));
+  }
 });
 
 test('what changed in a page names an image a card gained or lost after its glyph, never by its markup', () => {

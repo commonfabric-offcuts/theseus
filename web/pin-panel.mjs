@@ -34,7 +34,7 @@ export function pinPagePreview(owner, page, edited) {
   const last = text.lastIndexOf('\n') + 1;
   // The final line may be cut inside an attachment address. Classify the
   // full line, and let the formatter keep image syntax in quotes and fences literal.
-  const cutLine = prefix.length === 4096 && body.length > prefix.length && !/[\r\n]/.test(body[prefix.length]);
+  const cutLine = prefix.length === 4096 && body.length > prefix.length;
   const nextLine = cutLine ? body.indexOf('\n', prefix.length) : -1;
   const clipped = cutLine ? lineImage(body.slice(prefix.lastIndexOf('\n') + 1, nextLine < 0 ? undefined : nextLine)) : null;
   formatWords(preview, text, { images: {
