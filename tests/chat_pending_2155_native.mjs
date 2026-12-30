@@ -157,7 +157,7 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
   const retry = prior === 'retry', own = prior === 'recent' || prior === 'hour';
   const phone = width === 390, peer = 'fixture-other-person';
   const name = [engine, look, scheme, width, prior].join('-');
-  const report = { name, attempts: [], errors: [], sends: 0 };
+  const report = { name, attempts: [], errors: [], commands: [], sends: 0 };
   reports.push(report);
   const [opening] = await control({ method: 'navigation_topics', topics: [{
     id: name, title: 'Watch notes', participants: [facts.agent, peer],
@@ -181,12 +181,15 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
   const field = box.locator('textarea[id$="-writing-body"]:visible');
   const send = box.locator('button.compose-send:visible');
   const words = width === 390 ? 'Yes.' : 'The gate is open. I will lock it tonight.';
+  // Action timing adds ?__aim_timing=… to the same command and view paths.
+  const endpoint = path => url => url.origin === facts.origin && url.pathname === path;
+  const isCommand = endpoint('/api/command');
   let gate, release;
   try {
     if (prior === 'hour') {
       // Age only the one displayed predecessor, on every read of the fixture.
       const sent = Date.now() - 61 * 60000;
-      await page.route('**/api/view', async route => {
+      await page.route(endpoint('/api/view'), async route => {
         const response = await route.fetch();
         const json = JSON.parse(await response.text(), (_, value) => {
           if (value?.id === reply.result.message_id && Number.isSafeInteger(value.sent_ms)) {
@@ -198,15 +201,18 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
         await route.fulfill({ response, json });
       });
     }
-    await page.route('**/api/command', async route => {
+    await page.route(isCommand, async route => {
       const command = route.request().postDataJSON();
+      report.commands.push(command.kind);
       if (command.kind === 'message.send') report.sends++;
       if (command.kind !== 'submission.prepare') return route.continue();
       if (await gate) return route.fulfill({ json: { instance_id: command.instance_id, operation_id: command.operation_id,
         kind: command.kind, recorded: true, status: 'rejected', error: { code: 'INVALID_ARGUMENT', message: 'Check the address.' } } });
       return route.continue();
     });
-    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    await page.addInitScript(({ origin, look }) => {
+      if (location.origin === origin) localStorage.setItem('theseus-look', look);
+    }, { origin: facts.origin, look });
     await page.goto(facts.origin + '/?topic=' + name + (composer ? '&message=' + root + '&land=dossier' : ''));
     await page.locator('body[data-ready=true]').waitFor();
     await verifyPencilBuild(page, build);
@@ -231,7 +237,7 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
       else await field.fill(words);
       gate = new Promise(resolve => { release = resolve; });
       await send.evaluate(observeSend, words);
-      const request = page.waitForRequest(r => r.url().endsWith('/api/command') && r.postDataJSON()?.kind === 'submission.prepare');
+      const request = page.waitForRequest(r => isCommand(new URL(r.url())) && r.postDataJSON()?.kind === 'submission.prepare');
       if (phone) await send.tap();
       else await send.click();
       await request;
