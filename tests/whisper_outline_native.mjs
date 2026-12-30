@@ -488,9 +488,11 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
             const folder = document.querySelector(${q(root)}), tab = folder.querySelector('.stack-head-card > .stack-head');
             folder.scrollIntoView({block:'center', behavior:'instant'});
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-            const box = tab.getBoundingClientRect();
+            const box = tab.getBoundingClientRect(), x = box.left + box.width / 2;
+            // A fixed phone bar can cover the top stroke while leaving the title visible.
             return box.top >= 2 && folder.getBoundingClientRect().bottom <= innerHeight - 2 &&
-              tab.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+              tab.contains(document.elementFromPoint(x, box.top + 1)) &&
+              tab.contains(document.elementFromPoint(x, box.top + box.height / 2));
           })()`), '704 the complete folder and its unobstructed tab are in view');
           const f = await p.evaluate(frameExpression(selector));
           const header = state.includes('header') ? await p.evaluate(frameExpression(card(id) + ' > .stack-head')) : null;
