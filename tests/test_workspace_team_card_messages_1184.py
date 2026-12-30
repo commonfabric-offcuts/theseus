@@ -215,6 +215,13 @@ class TeamCardMessagesCase(ReaderCase):
             return page, len(ticks)
 
         scopes = ({}, {"topic_id": "t1"})
+        # With only a few members SQLite can prefer a table scan to two indexed lookups.
+        self.sql(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100) "
+            "INSERT INTO actors(id,kind,name) SELECT 'bystander-'||i,'agent','Bystander '||i FROM n")
+        self.sql(
+            "INSERT INTO workspace_members(workspace_id,actor_id) "
+            "SELECT 'w1',id FROM actors WHERE id LIKE 'bystander-%'")
         self.sql("ANALYZE")
         with closing(connect(self.path)[0]) as db:
             for scope in scopes:
@@ -242,6 +249,8 @@ class TeamCardMessagesCase(ReaderCase):
                     bad = [(sql, step) for sql, steps in plans.items() for step in steps
                            if step.startswith("SCAN ")
                            and not (sql == prefetch[0] and step.startswith("SCAN wanted VIRTUAL TABLE INDEX "))
+                           and not ("json_each(a.value, '$.waiting') wait" in sql
+                                    and step.startswith("SCAN wait EXISTS VIRTUAL TABLE INDEX "))
                            and not any(
                                step.startswith("SCAN " + alias) for alias in
                                ("requested", "found", "t VIRTUAL", "wait VIRTUAL", "newest", "(subquery-", "json_each",
