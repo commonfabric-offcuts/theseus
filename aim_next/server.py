@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import hmac
 import html
@@ -15,17 +16,20 @@ import socket
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
+from .store import Store
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
-from . import invite
+from . import invite, read_connections, request_trace, topic_open_timing
 from .live import LiveFeed, person_snapshot
+from .live_attention import LiveAttention
 from .media import INLINE_TYPES, PDF_TYPE
 from .passkey_helper import HealthProbe
 from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
@@ -37,6 +41,7 @@ from . import web_build
 from .delegation import OPERATOR_WRITER
 
 
+JSON_GZIP_MIN_BYTES = 1024
 MEDIA_CHUNK = 65536
 MEDIA_HEADER_BYTES = 8192
 MEDIA_RATE = 256 * 1024
@@ -357,6 +362,15 @@ class BusyAnswers:
             return sum(self.seconds.values()), refresh_after_ms(now, self.seconds)
 
 
+def _warm_index(build):
+    try:
+        # Build.index serializes the first render with any racing document request.
+        _ = build.index
+    except Exception as error:
+        # A failed render leaves the cache empty for the next request to retry.
+        _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
+
+
 class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
@@ -364,6 +378,7 @@ class AIMHTTPServer(ThreadingHTTPServer):
     outside_listener = None
     passkey_health = None
     owns_passkey_health = False
+    owns_read_pool = False
     daemon_threads = False
     block_on_close = True
     allow_reuse_address = True
@@ -371,10 +386,22 @@ class AIMHTTPServer(ThreadingHTTPServer):
     last_refusal_buckets = None
     next_refusal_sample = 0
     serving_started_ms = None
+    owns_index = False
 
-    def serve_forever(self, poll_interval=0.5):
+    def start_index_warmup(self):
+        if not self.owns_index:
+            return
+        try:
+            threading.Thread(target=_warm_index, args=(self.build,), name="index-warmup", daemon=True).start()
+        except RuntimeError as error:
+            _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
+
+    def serve_forever(self, poll_interval=0.5, *, warm_index=False):
+        # API-only servers need no page. The launcher opts in after readiness.
         self.serving_started_ms = int(time.time() * 1000)
         try:
+            if warm_index:
+                self.start_index_warmup()
             return super().serve_forever(poll_interval)
         finally:
             self.serving_started_ms = None
@@ -408,7 +435,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
         # Thread-local ownership lets every exit release only what it owns.
         self.connection_owner.held = True
         try:
-            super().process_request_thread(request, client_address)
+            with self.read_pool.serving():
+                super().process_request_thread(request, client_address)
         finally:
             self.release_connection_slot()
             del self.connection_owner.held
@@ -440,6 +468,22 @@ class AIMHTTPServer(ThreadingHTTPServer):
         if self.owns_passkey_health:
             self.passkey_health.stop()
         super().server_close()
+        if self.owns_read_pool:
+            self.read_pool.close()
+
+
+class ProfileStores:
+    """Production factory. Injected store factories keep their own view dispatch."""
+
+    def __init__(self, profile):
+        self.profile = profile
+
+    def __call__(self):
+        return self.profile.store()
+
+    def capabilities(self, actor, person):
+        session = (person.cookie, person.person_id) if person is not None else None
+        return Store.read_capabilities(self.profile, actor, session=session)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -538,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
         timing = getattr(self, "_action_timing", {})
         if timing and not static:
             self.send_header("Server-Timing", ", ".join("%s;dur=%.3f" % (name, max(0, min(duration, 3600000))) for name, duration in timing.items()))
+            if status == 200 and getattr(self, "_opening_cache", None):
+                self.send_header("X-AIM-Opening-Cache", self._opening_cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -554,7 +600,17 @@ class Handler(BaseHTTPRequestHandler):
                           separators=(",", ":")).encode("utf-8")
         if isinstance(value, dict) and isinstance(value.get("error"), dict) and value["error"].get("code") == "DATABASE_BUSY":
             self.server.busy_answers.count(add=True)
-        self._send(status, body, "application/json; charset=utf-8")
+        # Core has already bounded the decoded view. Negotiate only the wire
+        # representation, separately for each client of a shared read.
+        variant = self.response_cookie is None and len(body) >= JSON_GZIP_MIN_BYTES
+        encoded = False
+        headers = getattr(self, "headers", None)  # Parser errors can precede headers.
+        if variant and headers is not None and web_build.accepts_gzip(headers.get_all("Accept-Encoding", [])):
+            packed = gzip.compress(body, compresslevel=1, mtime=0)
+            if len(packed) < len(body):
+                body = packed
+                encoded = True
+        self._send(status, body, "application/json; charset=utf-8", gzip_variant=variant, encoded=encoded)
 
     def _error(self, status: int, code: str, message: str):
         self._json_response(status, {"recorded": False, "error": {
@@ -698,7 +754,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None, slot_wait=None, read_class=None):
+                    disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
@@ -730,7 +786,10 @@ class Handler(BaseHTTPRequestHandler):
         begun()
         store = None
         try:
-            store = self.server.store_factory()
+            factory = self.server.store_factory
+            if capabilities and isinstance(factory, ProfileStores):
+                return self._session_answer(factory.capabilities(self.request_actor, self.person_request))
+            store = factory()
             if command:
                 from .query_links import link_origins
                 with link_origins(self.server.link_origins):
@@ -752,8 +811,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _run(self, action):
         self._action_timing = {}
+        self._opening_cache = None
         try:
-            with serving_clock(self.server.serving_started_ms):
+            # Scope the label before dispatch, including any fast path for capabilities.
+            # Each handler keeps its own context. Only the one running a shared read
+            # opens the traced connection, so the label never enters the sharing key.
+            cause = nullcontext()
+            if urlsplit(self.path).path in ("/api/view", "/api/bootstrap"):
+                cause = request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", []))
+            with serving_clock(self.server.serving_started_ms), cause:
                 action()
         except RequestError as error:
             if self.binary_headers_started:
@@ -801,19 +867,31 @@ class Handler(BaseHTTPRequestHandler):
             operator_fields = COMMAND_FIELDS | {"for_actor", "for_workspace"}
             if set(value) != COMMAND_FIELDS and (set(value) != operator_fields or self.request_actor != OPERATOR_WRITER):
                 raise RequestError(400, "INVALID_ENVELOPE", "Use the shared command envelope without an actor override.")
-            # A read-through report is background work with a lane of its own,
-            # so it never takes a command slot that a send or a save needs.
-            lane = self.server.read_through_slots if value["kind"] == "topic.read_through" else None
+            # Read-through and diagnostic uploads each have their own command lane.
+            lane = slot_wait = None
+            if value["kind"] == "topic.read_through":
+                lane = self.server.read_through_slots
+            elif value["kind"] == "performance.record":
+                lane = self.server.timing_upload_slots
+                slot_wait = 2.0
             # An invitation writes the agent's sign-in file once Core has recorded it (invite.py).
             act = ((lambda store: invite.invite(store, self.request_actor, value, self.server.sign_in_folder))
                    if value["kind"] == invite.KIND else (lambda store: store.command(self.request_actor, value)))
+            # Older tabs persist the entire response as a receipt. Only the
+            # editor that separates the transient page can request one.
+            if (value["kind"] == "message.send" and "for_actor" not in value
+                    and self.headers.get_all("X-AIM-Send-Placement") == ["1"]):
+                act = lambda store: store.command(self.request_actor, value, place_sent=True)
+            if (value["kind"] == "draft.save" and "for_actor" not in value
+                    and self.headers.get_all("X-AIM-Draft-Echo") == ["1"]):
+                act = lambda store: store.command(self.request_actor, value, draft_echo=True)
             if value["kind"] in ("stack.aside", "message.choose"):
                 feed = getattr(self.server, "live_feed", None)
                 if feed is not None and feed.ended is None and feed.health_due is not None:
                     act = lambda store: store.command(self.request_actor, value, defer_wiki_notice=True)
             if isinstance(value["kind"], str) and value["kind"] in PEOPLE_COMMANDS:
                 act = lambda store: self._people_admin_store(store).command(self.request_actor, value)
-            result = self._store_call(act, command=True, lane=lane)
+            result = self._store_call(act, command=True, lane=lane, slot_wait=slot_wait)
         else:
             if set(value) != {"name", "args"} or not isinstance(value["name"], str) or not isinstance(value["args"], dict):
                 raise RequestError(400, "INVALID_VIEW", "A view name and argument object are required.")
@@ -828,6 +906,12 @@ class Handler(BaseHTTPRequestHandler):
             admission = self.server.read_admission
             arrived = None if admission is None else admission.clock()
             def view(store):
+                if value["name"] == "topic_opening":
+                    with topic_open_timing.observe_caches() as passes:
+                        answer = store.view(self.request_actor, value["name"], value["args"])
+                    if 1 <= len(passes) <= 2 and isinstance(answer, dict) and "error" not in answer:
+                        self._opening_cache = " ".join(f"{p.front}/{p.exchange}" for p in passes)
+                    return answer
                 if value["name"] == "health":
                     return store.view(self.request_actor, "health", value["args"], probe_passkey_helper=False)
                 if value["name"] in PEOPLE_VIEWS:
@@ -835,7 +919,7 @@ class Handler(BaseHTTPRequestHandler):
                 return store.view(self.request_actor, value["name"], value["args"])
 
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                view,
+                view, capabilities=value["name"] == "capabilities" and not value["args"],
                 begun=begun, disconnected=disconnected, arrived=arrived, read_class=read_class),
                 self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
@@ -1038,7 +1122,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/bootstrap":
             self._authorize()
-            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}))
+            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}),
+                                            capabilities=True)
             error = capabilities.get("error")
             if isinstance(error, dict) and error.get("code") in (
                     "AUTHORITY_BUSY", "AUTHORITY_CHANGED", "INVALID_BINDING"):
@@ -1065,8 +1150,12 @@ class Handler(BaseHTTPRequestHandler):
                 result["outline_version"] = capabilities["outline_version"]
             if "prose" in capabilities:
                 result["prose"] = capabilities["prose"]
+            if "dossier_settings" in capabilities:
+                result["dossier_settings"] = capabilities["dossier_settings"]
             if "steady_dossier_order" in capabilities:
                 result["steady_dossier_order"] = capabilities["steady_dossier_order"]
+            if "dossier_rail_view" in capabilities:
+                result["dossier_rail_view"] = capabilities["dossier_rail_view"]
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:
                 result["people_admin"] = True
             if capabilities.get("operator_delegation") is True:
@@ -1120,13 +1209,13 @@ class Handler(BaseHTTPRequestHandler):
         query = urlsplit(self.path).query
         page = name.lstrip("/") in ("", "index.html")
         placeholder = b"__AIM_SESSION_TOKEN__"
-        body = None
-        if page and self.headers.get("X-AIM-Session-Check") in ("active", "passive"):
+        session_check = (page and self.headers.get("X-AIM-Session-Check") in ("active", "passive")
+                         and placeholder in self.server.build.files.get("index.html", b""))
+        if session_check:
             # Open pages need the session, not the cold page's module preloads.
             # Both listeners choose the bearer before calling this method.
-            if placeholder in self.server.build.files.get("index.html", b""):
-                body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
-        if body is None:
+            body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
+        else:
             body = self.server.build.asset(name, query)
         if body is None:
             raise RequestError(404, "NOT_FOUND", "No such public asset.")
@@ -1134,11 +1223,15 @@ class Handler(BaseHTTPRequestHandler):
             if page_bearer is None:
                 raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
             body = body.replace(placeholder, html.escape(page_bearer, quote=True).encode())
-            return self._send(200, body, 'text/html; charset=utf-8')
+            # Only the template is shared. Never cache a listener's or person's bearer.
+            encoded = not session_check and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
+            if encoded:
+                body = gzip.compress(body, compresslevel=5, mtime=0)
+            return self._send(200, body, 'text/html; charset=utf-8', gzip_variant=not session_check, encoded=encoded)
         packed = self.server.build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
         self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
-                   static=True, immutable=name.startswith(web_build.PREFIX + self.server.build.stamp + '/'),
+                   static=True, immutable=self.server.build.immutable(name),
                    gzip_variant=packed is not None, encoded=encoded)
 
     def _live_handshake(self):
@@ -1196,6 +1289,7 @@ class Handler(BaseHTTPRequestHandler):
         if stream is None:
             raise RequestError(503, "SERVER_BUSY", "Every live stream slot is taken.")
         person_store = None
+        reader = LiveAttention(self.person_request.person_id) if self.person_request is not None else None
         try:
             self.close_connection = True
             self.binary_headers_started = True
@@ -1206,7 +1300,7 @@ class Handler(BaseHTTPRequestHandler):
             sent, pending, ping, received = None, b"", None, b""
             expires = self.person_request.expires_ms if self.person_request is not None else None
             while True:
-                seq, light, outcomes, browser_versions, ended = feed.commit_snapshot()
+                seq, light, outcomes, browser_versions, attention, ended = feed.commit_snapshot()
                 wait = None
                 retrying = False
                 if self.person_request is not None:
@@ -1217,7 +1311,8 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         if person_store is None:
                             person_store = self.server.store_factory()
-                        seq, light, outcomes, browser_versions, expires = person_snapshot(person_store, self.person_request)
+                        seq, light, outcomes, browser_versions, attention, expires = person_snapshot(
+                            person_store, self.person_request, reader)
                     except (Refusal, OSError):
                         return
                     except StoreError as error:
@@ -1233,8 +1328,12 @@ class Handler(BaseHTTPRequestHandler):
                         pending, ping = _ws_frame(ping, 10), None
                     elif not pending and seq != sent:
                         message = {"seq": seq, "outcomes": outcomes}
+                        if attention is not None:
+                            message['attention'] = attention
                         if light is not None:
-                            message['health'] = light
+                            # Explicit null distinguishes a complete observation
+                            # with no notice from an older feed missing the field.
+                            message['health'] = {"release": None, **light}
                         if browser_versions is not None:
                             message['browser_versions'] = browser_versions
                         pending, sent = _ws_frame(json.dumps(message, separators=(",", ":")).encode("ascii")), seq
@@ -1397,6 +1496,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     if max_reads < 1 or max_json_bytes < 1:
         raise ValueError("Positive request bounds are required")
     server = AIMHTTPServer((host, port), Handler)
+    server.read_pool = read_connections.Pool()
+    server.owns_read_pool = True
     server.started_ms = int(time.time() * 1000)
     server.busy_answers = BusyAnswers()
     server.store_factory = store_factory
@@ -1406,6 +1507,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.operator_name = next(iter((operator_name or '').split()), '')
     # The page's files, read once: the server serves this build until it stops (aim_next/web_build.py).
     server.build = web_build.load(web_root)
+    # The people listener shares this build. The outside-agent listener has no page.
+    server.owns_index = "index.html" in server.build.files
     script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
     server.csp = ("default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; "
                   "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" % script_src)
@@ -1419,6 +1522,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.shared_reads = SharedReads()
     server.command_slots = threading.BoundedSemaphore(2)
     server.read_through_slots = threading.BoundedSemaphore(1)
+    server.timing_upload_slots = threading.BoundedSemaphore(1)
     server.upload_slots = threading.BoundedSemaphore(2)
     server.media_read_slots = threading.BoundedSemaphore(2)
     server.connection_slots = threading.BoundedSemaphore(64)
@@ -1552,6 +1656,9 @@ class PeopleHandler(Handler):
             return self._public_file(path, page_bearer=bearer(self.server.people_bearer_key, person.session_id))
         if path == '/setup':
             return self._auth_page('passkey-setup')
+        # Unknown content URLs are public asset misses, even without a session.
+        if path.startswith(web_build.CONTENT_PREFIX):
+            return self._public_file(path)
         name = self.server.build.asset_name(path, urlsplit(self.path).query)
         if name is not None and Path(name).suffix in web_build.PUBLIC:
             return self._public_file(path)
@@ -1596,10 +1703,15 @@ def create_people_listener(local, people_port, origin):
     people.people_bearer_key = secrets.token_bytes(32)
     people.ceremony_limits = CeremonyLimits()
     people.ceremony_slot = threading.BoundedSemaphore(1)
-    people.session_read_slots = threading.BoundedSemaphore(4)
+    session_slots = 4
+    people.session_read_slots = threading.BoundedSemaphore(session_slots)
+    # Sign-in checks can overlap both foreground and background views.
+    # Retain their peak together without changing either admission limit.
+    local.read_pool.idle_limit = session_slots + 2
     people.shared_reads = SharedReads()
-    for name in ("started_ms", "busy_answers", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
-                 "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots", "upload_slots",
+    for name in ("started_ms", "busy_answers", "read_pool", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
+                 "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots",
+                 "timing_upload_slots", "upload_slots",
                  "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):
         setattr(people, name, getattr(local, name))
     people.sign_in_folder = local.sign_in_folder

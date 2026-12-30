@@ -62,5 +62,15 @@ int main(void) {
             NSData *data = [NSArchiver archivedDataWithRootObject:s];
             puts([data base64EncodedStringWithOptions:0].UTF8String);
         }
+        for (NSString *text in @[@"Look 🐶\uFFFC here\uFFFC", @"\uFFFC\uFFFC", @"report.\uFFFCpdf"]) {
+            NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:text
+                attributes:@{@"__kIMMessagePartAttributeName": @0}];
+            [s addAttribute:@"__kIMFileTransferGUIDAttributeName" value:@"private-transfer-id"
+                      range:[text rangeOfString:@"\uFFFC"]];
+            for (id string in @[s, [s copy]]) {
+                NSData *data = [NSArchiver archivedDataWithRootObject:string];
+                puts([data base64EncodedStringWithOptions:0].UTF8String);
+            }
+        }
     }
 }

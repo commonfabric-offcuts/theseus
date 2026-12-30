@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import io
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
 from aim_next import initialize
+from aim_next.live import LiveFeed
 from aim_next.profile import write_profile, ProfileError
 from aim_next.serve import main, serve_pair, server_for_profile
+from aim_next.server import create_server
 from test_http_tailnet import free_port
 
 
@@ -28,7 +33,25 @@ class InstanceLauncherTests(unittest.TestCase):
                                   authority_path=self.root / "authority.json")["binding"]
         write_profile(self.profile_path, self.db, "launcher-test", "test-human", binding=self.binding)
 
+        # A refused route closes the server before the caller ever gets it.
+        self.feeds = []
+        capture = patch("aim_next.serve.create_server", self._remember_feed)
+        capture.start()
+        self.addCleanup(capture.stop)
+
+    def _remember_feed(self, *args, **kwargs):
+        server = create_server(*args, **kwargs)
+        if server.live_feed is not None:
+            self.feeds.append(server.live_feed)
+        return server
+
     def tearDown(self):
+        # stop() deliberately detaches an in-flight read. That read can still
+        # create WAL sidecars, so join it before walking the temporary tree.
+        for feed in self.feeds:
+            self.assertTrue(feed.stopped)
+            feed.thread.join(5)
+            self.assertFalse(feed.thread.is_alive(), "live read outlived the launcher fixture")
         self.tmp.cleanup()
 
     def test_launch_binds_profile_and_backend_request_limit(self):
@@ -64,12 +87,37 @@ class InstanceLauncherTests(unittest.TestCase):
             server.server_close()
 
     def test_unverified_tailnet_route_refuses_without_opening_people(self):
-        with patch('aim_next.serve.verify_tailnet_route', side_effect=ValueError('fixture route refused')), \
-                patch('aim_next.serve.create_people_listener') as open_people:
-            with self.assertRaisesRegex(ValueError, 'route refused'):
-                server_for_profile(self.profile_path, 0, self.web, people_port=free_port(),
-                                   tailnet_origin='https://fixture.ts.net')
-        open_people.assert_not_called()
+        entered, release, timed_out = threading.Event(), threading.Event(), threading.Event()
+        original_read_seq = LiveFeed._read_seq
+
+        def held_read(feed):
+            if feed.db_path == self.db:
+                entered.set()
+                if not release.wait(10):
+                    timed_out.set()
+            return original_read_seq(feed)
+
+        def refuse(*args):
+            if self.feeds:  # The launcher also works without a native watch.
+                self.assertTrue(entered.wait(5), "the feed never began its first read")
+            raise ValueError("fixture route refused")
+
+        try:
+            with patch.object(LiveFeed, "_read_seq", held_read), \
+                    patch("aim_next.serve.verify_tailnet_route", refuse), \
+                    patch("aim_next.serve.create_people_listener") as open_people:
+                with self.assertRaisesRegex(ValueError, "route refused"):
+                    server_for_profile(self.profile_path, 0, self.web, people_port=free_port(),
+                                       tailnet_origin="https://fixture.ts.net")
+                open_people.assert_not_called()
+                if sys.platform == "darwin":
+                    self.assertEqual(len(self.feeds), 1, "the native launcher must exercise the feed")
+                for feed in self.feeds:
+                    self.assertTrue(feed.detached)
+                    self.assertTrue(feed.thread.is_alive())
+        finally:
+            release.set()
+        self.assertFalse(timed_out.is_set(), "route refusal waited for the live read")
 
     def test_tailnet_origin_without_people_port_is_refused_before_startup(self):
         origin = 'https://fixture.example.ts.net:5192'
@@ -77,6 +125,48 @@ class InstanceLauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'tailnet origin requires a separate people port'):
                 server_for_profile(self.profile_path, 0, self.web, tailnet_origin=origin)
         load.assert_not_called()
+
+    def test_standalone_cli_warms_the_index_after_ready(self):
+        server = server_for_profile(self.profile_path, 0, self.web)
+        output = io.StringIO()
+        announcements = []
+
+        def warm():
+            announcements.append(json.loads(output.getvalue())["status"])
+
+        with patch("aim_next.serve.server_for_profile", return_value=server), \
+                patch("aim_next.serve.signal.signal"), patch("sys.stdout", output), \
+                patch.object(server, "start_index_warmup", side_effect=warm), \
+                patch("aim_next.server.ThreadingHTTPServer.serve_forever", side_effect=KeyboardInterrupt):
+            self.assertEqual(main(["--profile", str(self.profile_path), "--port", "0"]), 0)
+        self.assertEqual(announcements, ["ready"])
+
+    def test_listener_checks_and_ready_announcement_precede_index_warmup(self):
+        with patch('aim_next.serve.verify_tailnet_route'):
+            server = server_for_profile(self.profile_path, 0, self.web, people_port=free_port(),
+                                        tailnet_origin='https://fixture.ts.net')
+        events = []
+        ready = threading.Event()
+        started = threading.Event()
+
+        def announce():
+            events.append('ready')
+            ready.set()
+
+        def warm(build):
+            events.append(('warm', build))
+            started.set()
+
+        with server, patch('aim_next.server._warm_index', side_effect=warm), ThreadPoolExecutor(1) as pool:
+            serving = pool.submit(serve_pair, server, announce)
+            try:
+                self.assertTrue(ready.wait(5))
+                self.assertTrue(started.wait(5))
+            finally:
+                server.shutdown()
+            with self.assertRaisesRegex(ValueError, 'A listener stopped serving'):
+                serving.result(timeout=5)
+        self.assertEqual(events, ['ready', ('warm', server.build)])
 
     def test_failed_live_fence_check_prevents_ready(self):
         with patch('aim_next.serve.verify_tailnet_route'):

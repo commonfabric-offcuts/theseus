@@ -467,20 +467,37 @@ class RecoveryCase(unittest.TestCase):
 
 
 class IdleHomeCase(unittest.TestCase):
-    def test_workspace_recovery_does_not_interrupt_another_running_seat(self):
+    def test_workspace_recovery_holds_the_home_while_another_seat_may_be_running(self):
         from types import SimpleNamespace
         from unittest import mock
         from aim_next.codex_host import Host
         host = Host.__new__(Host)
-        thread = SimpleNamespace(actor='one', config=SimpleNamespace(permission_mode='workspace', destination={}), home='same')
-        other = SimpleNamespace(home='same', active_turn='other-turn', attaching=False)
+        thread = SimpleNamespace(actor='one', config=SimpleNamespace(permission_mode='workspace', destination={}),
+                                 home='same', status='idle', active_turn=None, uncertain=False, pending_starts=set())
+        other = SimpleNamespace(home='same', attaching=False, status='idle')
         work = SimpleNamespace(thread=thread, abandoned=False)
         host.threads, host.current = {'one':thread, 'other':other}, work
         host.core, host._settle, host.log = mock.Mock(), mock.Mock(), SimpleNamespace(write=mock.Mock())
-        self.assertTrue(callable(getattr(Host, '_recover_thread', None)), 'The host must own the recovery effect')
-        Host._recover_thread(host, work, {'id':'scratch-intent', 'phase':'prepared'})
-        host.core.assert_not_called()
-        self.assertEqual(host._settle.call_args.args[-1], 'recovery_home_busy')
+        host._end_child = mock.Mock()
+        for phase in ('prepared', 'committed'):
+            for active_turn, uncertain, pending in [('other-turn', False, set()),
+                                                    (None, True, {'theseus:expired'}),
+                                                    (None, False, {'theseus:pending'}),
+                                                    (None, True, set())]:
+                with self.subTest(phase=phase, active_turn=active_turn, uncertain=uncertain, pending=pending):
+                    other.active_turn, other.uncertain, other.pending_starts = active_turn, uncertain, pending
+                    host._settle.reset_mock()
+                    host._recover_thread(work, {'id':'scratch-intent', 'phase':phase})
+                    host.core.assert_not_called()
+                    host._end_child.assert_not_called()
+                    host._settle.assert_called_once_with(work, 'unavailable', None, 'recovery_home_busy')
+        other.id, other.uncertain = 'other', False
+        host.core.return_value = {'turns': [{'thread_id': 'other', 'turn_id': 'awaiting-history'}]}
+        host._settle.reset_mock()
+        host._recover_thread(work, {'id':'scratch-intent', 'phase':'prepared'})
+        host.core.assert_called_once_with('open_hosted_turns', ['other'])
+        host._settle.assert_called_once_with(work, 'unavailable', None, 'recovery_home_busy')
+        host._end_child.assert_not_called()
 
 
 class RecoveryHostCase(host_fixture.HostCase):

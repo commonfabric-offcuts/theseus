@@ -96,7 +96,7 @@ class Reading785BuildCase(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "No readable source"):
                 namespace["agent_message"](request)
             self.assertEqual(len(commands), before, "wrong-source refusal precedes any mutation")
-            receipt = namespace["agent_message"](dict(request, source="topic"))
+            receipt = namespace["agent_message"](dict(request, source="topic", divergence_reason="Independent outside arrival"))
             self.assertEqual(receipt["status"], "committed")
             sender_id, envelope, answer = commands[-1]
             self.assertEqual(core.command(sender_id, envelope), answer, "same send operation is exactly once")
@@ -150,7 +150,7 @@ if __name__ == "__main__":
                 try:
                     control(module_at(path), Path(folder) / "builds")
                 except AssertionError as error:
-                    expected = "copied public mutant changes Build stamp" if phase == "mutant-write" else "exact candidate Build and CSP restored"
+                    expected = "copied public mutant has the intended bytes" if phase == "mutant-write" else "exact candidate Build and CSP restored"
                     assert str(error) == expected, (phase, str(error))
                     print({"caught": phase, "error": str(error)}, flush=True)
                 else:

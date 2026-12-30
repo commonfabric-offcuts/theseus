@@ -6,36 +6,66 @@ export function replyPill(card) {
   return slot?.firstElementChild ?? null;
 }
 
+function paintEditBesideReply(pill, visible) {
+  const slot = pill.parentElement;
+  const edit = slot.querySelector(':scope > [data-card-tool="edit"]');
+  if (Boolean(edit) === visible) return;
+  slot.toggleAttribute('data-reply-pair', visible);
+  const doc = pill.ownerDocument;
+  if (!visible) {
+    if (doc.activeElement === edit) {
+      const target = pill.getClientRects().length ? pill : slot.closest('.message-card');
+      target?.focus({ preventScroll: true });
+    }
+    edit.remove();
+    return;
+  }
+  const button = doc.createElement('button'), label = doc.createElement('span');
+  button.type = 'button';
+  button.className = 'message-card-reply';
+  button.setAttribute('data-reply-pill', '');
+  button.setAttribute('data-edit-pill', '');
+  button.dataset.cardTool = 'edit';
+  button.setAttribute('aria-label', 'Edit');
+  label.className = 'message-reply-label';
+  label.textContent = 'Edit';
+  button.append(glyph('pencil', doc, 14), label);
+  slot.append(button);
+}
+
 export function paintReplyPill(card, edit) {
   const pill = replyPill(card);
   if (!pill) return;
   const draft = card.hasAttribute('data-reply-draft');
   const label = pill.querySelector('.message-reply-label');
   const pencil = pill.hasAttribute('data-edit-pill');
+  // An editable final message keeps Reply and gets a separate Edit button.
+  const replaceWithEdit = edit === true;
   // A draft repaint does not decide edit rights. Keep the action under a
   // stationary pointer until it leaves, even if the next paint changes it.
   if (edit !== undefined) {
     pill.onpointerleave = null;
     // A touch browser can keep :hover long after the finger lifted.
-    if (edit !== pencil && label.textContent && (pill.matches(':active') ||
+    if (replaceWithEdit !== pencil && label.textContent && (pill.matches(':active') ||
         pill.matches(':hover') && pill.ownerDocument.defaultView.matchMedia('(hover: hover)').matches)) {
       pill.onpointerleave = () => paintReplyPill(card, edit);
       return;
     }
   }
-  if (edit !== undefined && edit !== pencil) {
-    pill.toggleAttribute('data-edit-pill', edit);
+  if (edit !== undefined && replaceWithEdit !== pencil) {
+    pill.toggleAttribute('data-edit-pill', replaceWithEdit);
     const key = pill.querySelector('kbd');
-    key.hidden = edit;
-    pill.replaceChildren(glyph(edit ? 'pencil' : 'reply', pill.ownerDocument, 14), label, key);
-    if (edit) {
+    key.hidden = replaceWithEdit;
+    pill.replaceChildren(glyph(replaceWithEdit ? 'pencil' : 'reply', pill.ownerDocument, 14), label, key);
+    if (replaceWithEdit) {
       pill.removeAttribute('aria-keyshortcuts');
       pill.removeAttribute('aria-expanded');
       pill.setAttribute('aria-label', 'Edit');
       label.textContent = 'Edit';
     } else pill.setAttribute('aria-keyshortcuts', 'R');
   }
-  if (edit ?? pencil) return;
+  if (edit !== undefined) paintEditBesideReply(pill, edit === 'beside');
+  if (edit === undefined ? pencil : replaceWithEdit) return;
   const words = draft ? 'Draft' : 'Reply';
   const accessible = (draft ? 'Draft reply to ' : 'Reply to ') + pill.dataset.author;
   const expanded = String(card.hasAttribute('data-card-reply'));

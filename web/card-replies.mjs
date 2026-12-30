@@ -1,3 +1,4 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { timingCall } from './action-timing.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { revealCardReply } from './compose-bar.mjs';
@@ -75,7 +76,9 @@ export class CardReplies {
     const focused = ui.root.contains(ui.root.ownerDocument.activeElement) ? ui.root.ownerDocument.activeElement : null;
     const selection = typeof focused?.selectionStart === 'number'
       ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
-    host.insertBefore(ui.root, host === card ? card.querySelector(':scope > .note-corner') : null);
+    // The saved reply can arrive after the reader has aimed at the note.
+    // Grow below the message and its corner, keeping that tap on the note.
+    host.append(ui.root);
     if (focused) {
       focused.focus({ preventScroll: true });
       if (selection) focused.setSelectionRange(...selection);
@@ -117,7 +120,10 @@ export class CardReplies {
       let load = this.loads.get(id);
       if (!load) {
         load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
-          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load || !canOpen()) {
+          // A restored draft or a window can reach this path without the feed button.
+          // The cover's own question field still uses a private composer for handoff.
+          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load || !canOpen() ||
+              (!coverOnly && isDismissOnlyMessage(p.source, this.registry.bootstrap?.actor))) {
             if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
             return null;
           }
@@ -133,9 +139,16 @@ export class CardReplies {
                 return this.callbacks.captureDossierSend?.(current.card, field);
               return null;
             },
-            pending: (p, editor, item) => {
+            pending: (p, editor, item, pencilCurrent) => {
               const current = this.rows.get(id);
-              if (current?.keepOpen || this.callbacks.pending?.(p, editor, item) !== true) return false;
+              // The centered editor stays mounted. Only its open Pencil
+              // may hand focus back to a pending card on keyboard send.
+              if (current?.keepOpen) {
+                const pencil = current.ui.replyPencil;
+                return current.p === p && pencilCurrent?.() && pencil?.hostedReplyField === current.ui.field &&
+                  this.callbacks.pending?.(p, editor, item) === true;
+              }
+              if (this.callbacks.pending?.(p, editor, item) !== true) return false;
               if (current?.p === p && !holdsWriting(editor.draft)) this.holdSend(() => this.hide(id, current, { focus: false }));
               return true;
             }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });

@@ -1,19 +1,21 @@
 from __future__ import annotations
 
+from contextlib import closing
 import unittest
 import io
 import json
-import sqlite3
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
 from unittest import mock
+from aim_next import journal
+import sqlite3  # Let aim_next select the guarded binding first.
 import test_store as fixtures
 from aim_next.colors import AGENT_COLORS
 from aim_next.migrations import MigrationError, OUTCOME_COLOR_SCHEMA, STEPS, migrate
-from aim_next.store import Store, StoreOpenError
-from tests.historical_fixture import untimed_operation_fixture
+from aim_next.store import Store
+from tests.historical_fixture import assert_archived_open_refused, journal_mode, untimed_operation_fixture
 
 
 class OutcomeColorsCase(fixtures.StoreCase):
@@ -159,15 +161,17 @@ print(json.dumps({'binding':b,'schema':SCHEMA_VERSION}))
         facts = json.loads(result); self.assertEqual(facts['schema'], before_color)
         path, binding = root / 'old.sqlite3', facts['binding']
         def records():
-            with sqlite3.connect(str(path)) as db:
+            with closing(sqlite3.connect(path)) as db:
                 tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('metadata','outcome_color_choices')")]
                 return {name: db.execute('SELECT * FROM "' + name + '" ORDER BY rowid').fetchall() for name in tables}
         before, unchanged = records(), path.read_bytes()
-        with self.assertRaises(StoreOpenError) as caught: Store(path, 'old957', expected_binding=binding)
-        self.assertEqual(caught.exception.code, 'SCHEMA_MISMATCH'); self.assertEqual(path.read_bytes(), unchanged)
+        assert_archived_open_refused(self, path, 'old957', binding, path.read_bytes)
+        self.assertEqual(path.read_bytes(), unchanged)
         self.assertEqual(migrate(path, 'old957', binding, after_color)['schema_version'], after_color)
+        self.assertEqual(journal_mode(path), 'delete')
         self.assertEqual(records(), before)
         migrate(path, 'old957', binding)
+        self.assertEqual(journal_mode(path), journal.preferred())
         store = Store(path, 'old957', expected_binding=binding)
         projection = store.view('owner', 'workspace', {'workspace_id':'old'})['workspace']
         self.assertEqual((projection['color'], projection['color_revision']), (None, 0))

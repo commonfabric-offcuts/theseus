@@ -106,13 +106,13 @@ export function scheduleDraft({ schedule, risky }) {
     aim: plan.aim === 'ready' ? 'ready' : 'start', days: plan.days?.slice() ?? [1, 2, 3, 4, 5],
     date: once.date, original: plan.once_at, onceZone: once.zone,
     savedOnceTime: plan.kind === 'once' ? once.at : undefined, hours: plan.every_hours ?? 4, gap: plan.min_gap_hours ?? 2,
-    tell: plan.tell_when_done ?? true, confirm: !!(risky || plan.confirm_first) };
+    tell: plan.tell_when_done ?? true, confirm: plan.confirm_first ?? !!risky };
 }
 
-export function scheduleArgs(state, risky) {
+export function scheduleArgs(state) {
   const kind = state.preset;
   const args = { kind, tz: state.timezone, aim: state.aim === 'ready' ? 'ready' : 'starts',
-    tell_when_done: state.tell, confirm_first: !!(risky || state.confirm) };
+    tell_when_done: state.tell, confirm_first: state.confirm };
   if (kind === 'every_hours') args.every_hours = state.hours;
   else if (kind === 'after_activity') {
     args.min_gap_hours = state.gap;
@@ -169,15 +169,26 @@ function showPicker(doc, anchor, action, current, submit) {
   const form = node('form'), fields = node('fieldset');
   const error = node('div', 'cover-schedule-error');
   error.setAttribute('role', 'status');
-  const check = (name, key, locked = false) => {
+  const note = node('div', 'cover-schedule-note');
+  note.setAttribute('role', 'status');
+  function updateNote() {
+    note.textContent = state.confirm
+      ? (plan?.confirmation_reset ? 'Asking again: the action changed' : '')
+      : (action.risky ? 'Runs without asking · ' + action.risky : '');
+  }
+  const check = (name, key) => {
     const label = node('label', 'cover-schedule-check');
-    const input = Object.assign(node('input'), { type: 'checkbox', checked: state[key], disabled: locked });
-    input.onchange = () => { state[key] = input.checked; };
+    const input = Object.assign(node('input'), { type: 'checkbox', checked: state[key] });
+    input.onchange = () => {
+      state[key] = input.checked;
+      if (key === 'confirm') updateNote();
+    };
     label.append(input, name);
     return label;
   };
   const options = node('div', 'cover-schedule-options');
-  options.append(check("Tell me when it's done", 'tell'), check('Ask me before it runs', 'confirm', !!action.risky));
+  options.append(check("Tell me when it's done", 'tell'), check('Ask me before it runs', 'confirm'), note);
+  updateNote();
   fields.append(scheduleFields(doc, state), options);
   const actions = node('div', 'cover-schedule-buttons');
   const save = node('button', 'cover-schedule-save', plan ? 'Save' : 'Schedule');
@@ -232,7 +243,7 @@ function showPicker(doc, anchor, action, current, submit) {
   }
   form.onsubmit = event => {
     event.preventDefault();
-    try { send(pending ? undefined : scheduleArgs(state, action.risky)); }
+    try { send(pending ? undefined : scheduleArgs(state)); }
     catch (fault) { error.textContent = fault.message; }
   };
 
@@ -288,11 +299,11 @@ export function scheduleControl(doc) {
   chip.setAttribute('aria-haspopup', 'dialog');
   chip.setAttribute('aria-expanded', 'false');
   let key, close;
-  return function update(action, ctx, services, revision, canWrite, controls, run) {
-    const writable = () => canWrite() && services?.schedule && !ctx.privateRoot &&
-      services.canSchedule() && ctx.current?.() !== false;
-    const next = writable() && JSON.stringify([ctx.viewer, ctx.rootId, ctx.topicId, revision, action.id,
-      action.text, action.risky, pickerPlan(action.schedule), action.waiting_on, action.ask_id, action.confirmation_slot_ms]);
+  return function update(action, ctx, services, revision, canWrite, controls, run, disabled) {
+    const allowed = () => services?.schedule && !ctx.privateRoot && services.canSchedule();
+    const visible = (disabled || canWrite()) && (ctx.current?.() !== false || (disabled && controls.contains(chip)));
+    const next = visible && allowed() && JSON.stringify([disabled, ctx.viewer, ctx.rootId, ctx.topicId,
+      revision, action.id, action.text, action.risky, action.owner, pickerPlan(action.schedule), action.waiting_on, action.ask_id, action.confirmation_slot_ms]);
     if (key !== next) {
       close?.();
       key = next;
@@ -317,9 +328,11 @@ export function scheduleControl(doc) {
     }
     if (!key) return;
     if (!controls.contains(chip)) controls.insertBefore(chip, run);
+    chip.disabled = disabled;
+    if (disabled) { chip.onclick = null; return; }
     chip.onclick = event => {
       event.stopPropagation();
-      const current = () => key === next && chip.isConnected && writable();
+      const current = () => key === next && chip.isConnected && !chip.disabled && canWrite() && allowed() && ctx.current?.() !== false;
       if (!current() || chip.getAttribute('aria-expanded') === 'true') return;
       close = showPicker(doc, chip, action, current, {
         request: value => services.schedule(ctx.rootId, action.id, revision, value),

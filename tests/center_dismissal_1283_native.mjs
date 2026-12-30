@@ -154,9 +154,10 @@ try {
         } else await stack.hover();
         await press(trigger);
         row.phase = 'choose menu item';
-        const name = trash ? 'Move to Trash' : action === 'done' ? 'Mark done' : 'Archive';
-        await press(page.getByRole('menu', { name: 'This dossier', exact: true })
-          .getByRole('menuitem', { name, exact: true }));
+        const menu = page.getByRole('menu', { name: 'This dossier', exact: true });
+        await press(trash || action === 'done'
+          ? menu.getByRole('menuitem', { name: trash ? 'Move to Trash' : 'Mark done', exact: true })
+          : menu.locator('[data-menu-key=aside]'));
       };
       await page.route('**/api/command', intercept);
       const toggle = stack.locator(':scope > .stack-toggle');

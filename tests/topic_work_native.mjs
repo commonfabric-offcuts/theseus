@@ -1,3 +1,4 @@
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
 // Work observed in the real browser against the real server: a topic someone
@@ -15,7 +16,7 @@ export async function workChecks({ check, page, until, control, view, shot }) {
 
   await check('work a topic someone just posted in carries the dot and names who worked and when', async () => {
     const geometryTolerance = 2, ringSizeTarget = 8; // CSS pixels; a 16px ring or overhang still fails.
-    await control({ method: 'agent_message', operation_id: 'work-agent-posts', body: 'Picked this up.', topic_id: 't1', addressees: [] });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'work-agent-posts', body: 'Picked this up.', topic_id: 't1', addressees: [] });
     const p = await page('work-row', null, true);
     // In the Compact rail (956, K) a topic carries no ring: its spoken words still say who worked and when,
     // and the ring stays in the row for Roomy and the phone, where it is drawn.
@@ -75,7 +76,7 @@ export async function workChecks({ check, page, until, control, view, shot }) {
     const p = await page('work-writer-says', null, true);
     await until(async () => (await chips(p)).length > 0, 'participants drawn');
     assert.equal((await chips(p)).some(words => words.includes(agent)), false, 'not a participant before writing');
-    const posted = await control({ method: 'agent_message', operation_id: 'work-writer-says', sender: agent, member: true, body: 'I will take this one.' });
+    const posted = await seedMessage(control, { method: 'agent_message', operation_id: 'work-writer-says', sender: agent, member: true, body: 'I will take this one.' });
     assert.equal('joined' in posted.result, false, 'a post says nothing of joining');
     await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${posted.result.message_id}"]'))`), 'the message lands');
     const said = await control({ method: 'agent_state', operation_id: 'work-writer-says-review', sender: agent, args: { state: 'review', note: 'Ready to read' } });
@@ -112,7 +113,7 @@ export async function workChecks({ check, page, until, control, view, shot }) {
     await shot(first, 'work-own-no-dot');
     assert.deepEqual(first.errors, []);
     // The agent joins and posts; then the reader posts again, last.
-    await control({ method: 'agent_message', operation_id: 'work-own-agent', body: 'On it.', topic_id: 'work-own', join: true, addressees: [] });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'work-own-agent', body: 'On it.', topic_id: 'work-own', join: true, addressees: [] });
     await control({ method: 'agent_message', operation_id: 'work-own-person', body: 'Thanks.', topic_id: 'work-own', sender: 'person', addressees: [] });
     const later = await page('work-own-later', null, true);
     const lit = await until(async () => { const r = await read(later, own); return r?.dot && r; }, 'the agent\'s post lights the row');

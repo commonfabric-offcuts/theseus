@@ -110,6 +110,8 @@ function mailWatcherPhrase(watcher, now) {
 
 // What is wrong, as sentences, most urgent first; [] when nothing is.
 // behind: the answer is from before the live feed last came back, and the read after it has not answered.
+const externalDeliveryOverdue = agent => agent.external_delivery_overdue === true && Number.isInteger(agent.waiting_since_ms);
+
 export function healthProblems(answer, { now, feed, behind = false } = {}) {
   const problems = [];
   const alert = answer.host_attention;
@@ -176,6 +178,11 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   for (const agent of agents.filter(agent => agent.not_answering && !agent.failing)) {
     const item = agent.not_answering;
     problems.push(`${actorName(agent)} has not answered its last ${count(item.count)} wakes${Number.isInteger(item.since_ms) ? `, since ${at(item.since_ms, now)}` : ''}; ${plural(agent.waiting, 'message waits', 'messages wait')} for it.`);
+  }
+  for (const agent of agents) {
+    if (externalDeliveryOverdue(agent)) {
+      problems.push(`${actorName(agent)} hasn't picked up its messages since ${at(agent.waiting_since_ms, now)}, so its watcher may have stopped.`);
+    }
   }
   const machine = answer.machine;
   if (overloaded(machine)) {
@@ -267,8 +274,10 @@ function agentLines(agent, now, sending) {
   } else {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
-  return { summary: `${actorName(agent)} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
-    agent: agent.actor_id, roles: agent.roles, execution: agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
+  const overdue = externalDeliveryOverdue(agent);
+  return { summary: `${actorName(agent)} — ${state} · ${waiting}${overdue ? ' · not picking up messages' : ''}${replaced ? ' · context replaced' : ''}`, details,
+    agent: agent.actor_id, roles: agent.roles, execution: agent.execution,
+    bad: Boolean(agent.failing || agent.not_answering || overdue) };
 }
 
 // Settings can find the standard rows before the first Health read. Conditional
@@ -278,6 +287,23 @@ export const healthTitles = Object.freeze({
   'passkey-helper': 'Passkey helper', machine: 'This Mac', disk: 'Disk',
   power: 'Power', release: 'Latest release', speed: 'Speed', 'action-timing': 'Your tab actions',
 });
+
+function slowestCall(phases) {
+  const dispatched = new Map();
+  let slowest = null;
+  for (const phase of phases ?? []) {
+    if (!phase.request || phase.clock !== 'browser' || !Number.isFinite(phase.at_ms)) continue;
+    if (phase.name === 'fetch_dispatch' && phase.call) {
+      dispatched.set(phase.request, phase);
+    } else if (phase.name === 'response_headers') {
+      const start = dispatched.get(phase.request);
+      if (!start || phase.call && start.call !== phase.call) continue;
+      const elapsed = phase.duration_ms ?? phase.at_ms - start.at_ms;
+      if (elapsed >= 0 && (slowest === null || elapsed > slowest.elapsed)) slowest = { name: start.call, elapsed };
+    }
+  }
+  return slowest;
+}
 
 // The page's lines, from one health answer: [{group, key, label, summary, details, bad}].
 export function healthLines(answer, { now, feed } = {}) {
@@ -436,12 +462,65 @@ export function healthLines(answer, { now, feed } = {}) {
   }
   const timing = answer.tab_performance;
   const ms = value => Number.isFinite(value) ? `${Math.round(value)} ms` : 'unavailable';
+  const outcome = row => {
+    if (row.outcome === 'failed' && row.failure === 'unknown') return 'unconfirmed';
+    const failure = row.failure === 'unknown' ? 'unconfirmed' : row.failure;
+    return failure ? `${row.outcome} (${failure})` : row.outcome;
+  };
+  const timingLine = row => {
+    if (row.kind === 'edit_open' || row.kind === 'edit_save') {
+      const phase = name => row.phases.find(p => p.name === name && p.clock === 'browser');
+      const opening = row.kind === 'edit_open';
+      const end = opening ? phase('edit_focused') : phase('edit_card_dom') ?? phase('edit_reader_dom');
+      const shown = !opening && phase('edit_shown');
+      const confirmed = phase('edit_confirmed'), read = phase('edit_read');
+      const gap = read && confirmed && read.at_ms >= confirmed.at_ms ? read.at_ms - confirmed.at_ms : null;
+      const drawn = read && end && read.duration_ms != null ? end.at_ms - read.at_ms - read.duration_ms : null;
+      const label = opening ? 'Edit to focus' : end?.name === 'edit_reader_dom' ? 'Save to Reader' : 'Done to card';
+      const completion = ms(row.outcome === 'complete' ? end?.at_ms : null);
+      const confirmation = confirmed ? 'confirmed at ' + ms(confirmed.at_ms) : 'confirmation unavailable';
+      const details = shown
+        ? ['Done to words ' + ms(shown.at_ms), confirmation, end && row.outcome === 'complete'
+          ? (end.name === 'edit_reader_dom' ? 'Reader' : 'card') + ' updated at ' + completion : 'redraw time unavailable']
+        : [label + ' ' + completion];
+      details.push(outcome(row), 'loaded build ' + row.build);
+      if (!opening) {
+        if (phase('edit_draft_wait')) details.push('draft wait ' + ms(phase('edit_draft_wait').duration_ms));
+        if (!shown) details.push(confirmation);
+        const closed = phase('edit_closed');
+        details.push(closed ? 'editor closed at ' + ms(closed.at_ms) : 'editor close unavailable',
+          'until read ' + ms(gap), 'read ' + ms(read?.duration_ms), 'redraw ' + ms(drawn >= 0 ? drawn : null));
+      }
+      const prior = phase('edit_prior_draft');
+      if (prior) {
+        const duration = name => ms(row.phases.find(p => p.name === name && p.request === prior.request)?.duration_ms);
+        details.push('draft already in flight, admission ' + duration('server_admission') + ', store ' +
+          duration('server_store') + ', to headers ' + duration('response_headers'));
+      }
+      for (const request of row.phases.filter(p => p.name === 'fetch_dispatch' && p.call && p.request)) {
+        const match = name => row.phases.find(p => p.request === request.request && p.name === name);
+        const headers = match('response_headers'), decoded = match('response_decoded');
+        details.push(request.call + ' dispatched at ' + ms(request.at_ms) +
+          ', admission ' + ms(match('server_admission')?.duration_ms) + ', store ' + ms(match('server_store')?.duration_ms) +
+          ', headers at ' + ms(headers?.at_ms) + ', decoded at ' + ms(decoded?.at_ms));
+      }
+      if (row.dropped_phases) details.push(row.dropped_phases + ' phases omitted');
+      return details.join(' · ');
+    }
+    const call = slowestCall(row.phases);
+    const callDetail = call ? ` · slowest call ${call.name} ${ms(call.elapsed)}` : '';
+    return `${row.kind}: ${ms(row.elapsed_ms)} · ${outcome(row)}${callDetail} · loaded build ${row.build} · ${row.burden.loaded_messages} loaded messages, ${row.burden.rendered_cards} cards; recorder ${ms(row.overhead_ms)}; ${row.dropped_phases} phases omitted.`;
+  };
+  const latestSends = timing?.latest_sends ?? [];
+  const latestEdits = timing?.latest_edits ?? [];
   const details = timing ? [
     `Recorded window: ${timing.window_start_ms === null ? 'no observations' : datedTime(timing.window_start_ms)} to ${datedTime(timing.window_end_ms)}. Cap ${timing.record_limit}; retained for ${timing.retention_ms / 60000} minutes after receipt.`,
     `${timing.counts.complete} complete, ${timing.counts.failed} failed, ${timing.counts.incomplete} incomplete and ${timing.counts.running} still running.`,
     `${timing.cap_dropped} cap drops; ${timing.expired} expired; at least ${timing.local_lost} local drops and ${timing.report_failures} report failures observed. A tab lost before upload is unknown.`,
-    ...timing.slowest.map(row => `${row.kind}: ${ms(row.elapsed_ms)} · ${row.outcome} · loaded build ${row.build} · ${row.burden.loaded_messages} loaded messages, ${row.burden.rendered_cards} cards; recorder ${ms(row.overhead_ms)}; ${row.dropped_phases} phases omitted.`),
-    ...timing.unfinished.map(row => `Unfinished ${row.kind}: ${row.outcome}${row.failure ? ' (' + row.failure + ')' : ''}; last observed ${ms(row.elapsed_ms)}.`),
+    ...timing.slowest.map(timingLine),
+    ...(latestSends.length ? ['Latest completed send per loaded build:', ...latestSends.map(timingLine)] : []),
+    ...(latestEdits.length ? ['Latest completed edits per loaded build', ...latestEdits.map(timingLine)] : []),
+    ...timing.unfinished.map(row => `Unfinished ${row.kind}: ${outcome(row)}; last observed ${ms(row.elapsed_ms)}.`),
     'Browser and server durations use separate clocks. Frame callbacks do not prove pixels; long tasks and idle gaps do not measure renderer CPU.'
   ] : ['No timing observations are available.'];
   lines.push({ group: 'Theseus', key: 'action-timing', label: healthTitles['action-timing'], summary: timing ? `${timing.retained} recorded observations` : 'Unavailable', details, bad: false });

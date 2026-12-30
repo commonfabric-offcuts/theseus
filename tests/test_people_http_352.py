@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 from http.client import HTTPResponse
 from http.cookies import SimpleCookie
@@ -68,6 +69,11 @@ class PeopleHTTPCase(unittest.TestCase):
                   self.binding['authority_epoch'], now, now, now + 800_000))
         return ident + '.' + passkey_setup.encoded(secret)
 
+    def test_people_and_local_listeners_share_the_timing_upload_lane(self):
+        self.assertIs(self.people.timing_upload_slots, self.local.timing_upload_slots)
+        self.assertIsNot(self.people.timing_upload_slots, self.local.command_slots)
+        self.assertIsNot(self.people.timing_upload_slots, self.local.read_through_slots)
+
     def test_root_never_interpolates_a_bearer_without_a_live_unique_cookie(self):
         alice = self.seed_session('alice', 10)
         bob = self.seed_session('bob', 20)
@@ -89,6 +95,13 @@ class PeopleHTTPCase(unittest.TestCase):
             self.assertIn(page, raw)
             self.assertNotIn(token.encode(), raw)
         self.assertNotEqual(first, second)
+        for token, expected in ((alice, first), (bob, second), (alice, first)):
+            status, headers, packed = self.call(target, cookie=token, extra=[('Accept-Encoding', 'gzip')])
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get('Content-Encoding'), 'gzip')
+            self.assertEqual(headers['Cache-Control'], 'no-store')
+            self.assertEqual(headers['Vary'], 'Accept-Encoding')
+            self.assertEqual(gzip.decompress(packed), expected)
         self.assertEqual(self.call('/app.mjs')[0], 200)
         self.assertEqual(self.call('/setup')[0], 200)
 

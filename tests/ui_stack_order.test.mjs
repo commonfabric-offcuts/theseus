@@ -313,9 +313,9 @@ test('a fold shows the newest reply and every kept one in its place, with a line
   // Open, a dossier of eight shows its newest seven and one row for the first (item 476); no fold line.
   assert.deepEqual(words(rowsOf(stack, { level: 'open', kept })), ['1 earlier message', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
   assert.deepEqual(words(rowsOf(stack, { level: 'head', kept })), ['7 replies'], 'every reply folded: one line counts them all');
-  // Stars do not override an explicit closed state.
+  // A closed header still shows the star, with both surrounding runs hidden.
   const starred = stacksOf(items.map(item => item.seq === 3 ? { ...item, acts: { starred: true } } : item))[0];
-  assert.deepEqual(words(rowsOf(starred, { level: 'head' })), ['7 replies']);
+  assert.deepEqual(words(rowsOf(starred, { level: 'head' })), ['1 earlier reply', 'm3', '5 more replies']);
   assert.deepEqual([5, 6, 8].map(seq => shown(stack, items[seq - 1], { kept })), [true, false, true], 'kept, folded, the newest');
   // Open with nothing the fold would take: no Fold line.
   const short = stacksOf([message(1), message(2, { reply_to: 'm1' })])[0];
@@ -330,7 +330,8 @@ test('latest and unread keeps the reader\'s starred replies whole, in order, unt
   assert.deepEqual(words(rowsOf(stack, { kept })), ['m2', 'm3', '1 more reply', 'm5'], 'kept unread, older starred and latest replies remain in chronological places');
   assert.equal(rowFolded(items[2]), false, 'a saved fold never hides a starred reply\'s words');
   assert.deepEqual(rowsOf(stack, { level: 'open' }).filter(row => row.kind === 'reply').map(row => row.item.id), ['m2','m3','m4','m5'], 'all messages stays unchanged, without duplicate stars');
-  assert.equal(shown(stack, items[2], { level: 'head' }), false, 'the quiet agent header-only state remains explicit');
+  assert.deepEqual(items.slice(1).map(item => shown(stack, item, { level: 'head' })), [false, true, false, true],
+    'a quiet header shows just the starred replies');
   const unstarred = stacksOf(items.map(item => item.seq === 3 ? { ...item, acts: { ...item.acts, starred: false, star_revision: 2 } } : item))[0];
   assert.deepEqual(words(rowsOf(unstarred, { kept })), ['m2', '2 more replies', 'm5'], 'unstarred older read replies hide again');
 });

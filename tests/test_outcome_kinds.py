@@ -9,6 +9,7 @@ import unittest
 
 from aim_next.outcome_kind import REACHED_EXEMPT
 from aim_next.validation import COMMANDS
+from test_posting_fixtures import choices
 import test_targets
 
 
@@ -105,7 +106,8 @@ class ReachedCase(KindCase):
         self.assertEqual(self.sql("SELECT unmet FROM outcome_reached"), [("[]",)])
 
     def test_reached_closes_every_topic_clears_every_wait_and_folds_the_outcome_away(self):
-        self.post("Is the deck ready to send?", addressees=["owner"], intent="ask")
+        self.post("Is the deck ready to send?", addressees=["owner"], intent="ask",
+                  ask_wait=choices("Is the deck ready to send?"))
         self.assertEqual([row[0] for row in self.waiting_on()], ["owner"])
         result = self.committed(self.reach(unmet_confirmed=True))
         self.assertEqual(result["topics_closed"], 1)

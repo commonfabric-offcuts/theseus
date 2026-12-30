@@ -200,7 +200,7 @@ async function exercise(page, origin, control, run) {
   await page.keyboard.press(shortcut);
   if (phone) assert.equal(await heading.isVisible(), false);
   else assert.equal(await heading.innerText(), 'Reading');
-  assert.equal(await page.evaluate(() => localStorage.getItem('theseus-settings-section')), 'Reading');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('theseus-settings-section')), 'Reading');
   await control({ method: 'health', action: 'through' });
   await page.waitForFunction(() => !document.querySelector('#settings-open.red, #health-link.red'));
   await choose('Appearance');
@@ -237,7 +237,8 @@ async function exercise(page, origin, control, run) {
   const selected = await panel.evaluate(p => Object.fromEntries([...p.querySelectorAll('.pref-row [aria-pressed=true]')].map(b =>
     [b.parentElement.dataset.switch ?? b.closest('.pref-row').dataset.pref, b.dataset.value ?? b.dataset.dimSet])));
   assert.deepEqual(selected, { look: 'paper', bench: '', highlight: '2', agentColors: 'vivid', agentPills: '', agentCards: '',
-    type: 'editorial', paragraphs: 'on', pointerLight: '', lightColour: '', density: 'regular', oneOutcome: '', prose: 'brief', dim: '0', foldOnSwipe: '' });
+    type: 'editorial', paragraphs: 'on', newDossiers: 'cards', chatReplies: '7',
+    pointerLight: '', lightColour: '', density: 'regular', oneOutcome: '', dossierRailView: 'automatic', prose: 'brief', dim: '0', foldOnSwipe: '' });
   await press(panel.getByRole('button', { name: 'Undo', exact: true }));
   assert.equal(await page.evaluate(() => localStorage.getItem('theseus-one-outcome')), 'on');
   if (checkResults) assert.equal(await panel.locator('.settings-results').innerText(), 'No settings match');

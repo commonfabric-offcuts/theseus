@@ -104,7 +104,10 @@ test('forced sign-out clears a pending form and ignores the late one-time link',
   const [confirm, cancel] = node.querySelectorAll('button');
   const pending = page.commit({ action: { kind: 'people.register' }, target: {}, input, confirm, cancel,
     error: node.querySelector('.people-error') });
-  assert.ok(page.keepOpen(false));
+  assert.equal(page.keepOpen(false), false);
+  assert.equal(page.keepOpen(true), false);
+  assert.ok(!cancel.disabled);
+  assert.equal(confirm.disabled, true);
   signedOut = true;
   page.leave();
   assert.equal(page.list.childElementCount, 0);

@@ -59,7 +59,13 @@ try {
       }
     };
     const check = async (name, shown) => {
-      const titles = await page.locator(titlesInSurfaces).evaluateAll(nodes => nodes.map(node => ({
+      const titles = await page.locator(titlesInSurfaces).evaluateAll(nodes => nodes.filter(node => {
+        // Waiting Ask pills intentionally explain the count on hover (2052).
+        if (!node.matches('#outline .rail-need, #outline .ol-conversation-waiting') || node.hidden) return true;
+        const text = node.textContent;
+        return !(text === 'Ask' && node.title === '1 Ask waiting on you' ||
+          /^(?:[2-9]|[1-9]\d+) Asks$/.test(text) && node.title === text + ' waiting on you');
+      }).map(node => ({
         node: node.localName, classes: node.getAttribute('class'), title: node.getAttribute('title'),
       })));
       const snapshot = (await Promise.all(shown.map(rail => rail.ariaSnapshot()))).join('\n');

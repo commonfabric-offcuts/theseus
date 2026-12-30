@@ -9,7 +9,7 @@ import sys
 from threading import Thread
 
 from aim_next.profile import load_profile, ProfileError
-from aim_next.server import create_people_listener, create_server, tailnet_authority
+from aim_next.server import ProfileStores, create_people_listener, create_server, tailnet_authority
 from aim_next.store import StoreError
 from aim_next.outside_http import DEFAULT_AGENTS_PORT, create_outside_listener
 from aim_next.tailnet_route import verify_tailnet_route
@@ -33,7 +33,7 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
     capabilities = profile.store().view(profile.actor_id, "capabilities", {})
     if capabilities.get("error") or capabilities.get("instance_id") != profile.instance_id:
         raise ProfileError("The instance/actor binding could not be confirmed")
-    local = create_server(profile.store, profile.instance_id, profile.actor_id, web_root,
+    local = create_server(ProfileStores(profile), profile.instance_id, profile.actor_id, web_root,
                           port=port, max_json_bytes=capabilities["limits"]["http_envelope_bytes"],
                           operator_name=capabilities.get('actor_name'),
                           live=(profile.db_path, (profile.authority_path,)),
@@ -85,12 +85,14 @@ def serve_pair(local, announce):
         for server in (local, people, local.outside_listener):
             if server is None:
                 continue
-            worker = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
+            worker = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.2, 'warm_index': False}, daemon=True)
             worker.start()
             running.append((server, worker))
         if people is not None:
             check_listener_fences(local, people)
         announce()
+        # Keep CPU-heavy module parsing out of the listener checks that gate readiness.
+        local.start_index_warmup()
         while all(worker.is_alive() for _, worker in running):
             running[0][1].join(0.2)
         raise ValueError('A listener stopped serving')
@@ -136,7 +138,7 @@ def main(argv=None):
     try:
         if server.people_listener is None and server.outside_listener is None:
             announce()
-            server.serve_forever(poll_interval=0.2)
+            server.serve_forever(poll_interval=0.2, warm_index=True)
         else:
             serve_pair(server, announce)
     except KeyboardInterrupt:
