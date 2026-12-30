@@ -91,6 +91,50 @@ export const readingSeed = control => async (topic, said, before = null) => {
     return ids;
   };
 
+// Injected before the app captures fetch. Startup can read the same message
+// before the tap, and other cards can load on either side of the Reader read.
+export function installNoteFaults(window) {
+  const fetch = window.fetch;
+  window.noteFault = null;
+  window.noteReads = 0;
+  let tapped;
+  window.armNoteFault = (fault, topic, corner) => {
+    window.noteFault = fault;
+    if (fault === 'busy') window.addEventListener('click', event => {
+      const card = event.target.closest(corner)?.parentElement;
+      if (card) tapped = { topic, id: card.dataset.id };
+    }, { capture: true, once: true });
+  };
+  window.fetch = async function(input, init) {
+    let body;
+    try { body = JSON.parse(init?.body); } catch {}
+    const { name, args } = body ?? {};
+    if (window.noteFault === 'busy') {
+      if (tapped && name === 'editor_state' && args?.topic_id === tapped.topic &&
+          args.source_ref?.kind === 'message' && args.source_ref.id === tapped.id &&
+          new Headers(init.headers).get('X-AIM-Read-Class') !== 'background') {
+        tapped = null;
+        window.noteReads++;
+        await new Promise(resolve => { window.releaseNote = resolve; });
+      }
+    } else if (window.noteFault && (name === 'source' || name === 'editor_state')) {
+      window.noteReads++;
+      if (window.noteFault === 'error') return new Response(JSON.stringify({
+        error: { code: 'VIEW_REFUSED', message: 'item 649 note read refused' }
+      }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+      if (window.noteFault === 'unavailable') {
+        if (name === 'source') return new Response(JSON.stringify({ error: { code: 'FORBIDDEN' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } });
+        const response = await fetch.call(this, input, init);
+        const state = await response.json();
+        state.source_available = false;
+        return new Response(JSON.stringify(state), { status: response.status, headers: response.headers });
+      }
+    }
+    return fetch.call(this, input, init);
+  };
+}
+
 // grant(names): Chrome's own grant of permissions (clipboard-read, ...) to the page's
 // origin, as a person's earlier "Allow" leaves it; Safari's engine has none. engine: 'chrome' or 'webkit'.
 // windows: the browser's own windows, as it opens them: list() gives each page's id and address, close(id) closes one.
@@ -560,16 +604,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
 
   // Item 649: the corner opens only this reader's note. Faults below hold or refuse
   // the actual source/editor read; native clicks, taps and keys still start every act.
-  const noteFaults = `(()=>{const fetch_=window.fetch;window.noteFault=null;window.noteReads=0;
-    window.fetch=async function(input,init){let b;try{b=JSON.parse(init?.body)}catch{}
-      const applies=b?.name==='source'||b?.name==='editor_state';
-      if(applies&&window.noteFault){window.noteReads++;
-        if(window.noteFault==='busy'&&b.name==='editor_state')await new Promise(go=>window.releaseNote=go);
-        if(window.noteFault==='error')return new Response(JSON.stringify({error:{code:'VIEW_REFUSED',message:'item 649 note read refused'}}),{status:409,headers:{'Content-Type':'application/json'}});
-        if(window.noteFault==='unavailable'&&b.name==='source')return new Response(JSON.stringify({error:{code:'FORBIDDEN'}}),{status:200,headers:{'Content-Type':'application/json'}});
-        if(window.noteFault==='unavailable'&&b.name==='editor_state'){const r=await fetch_.call(this,input,init),j=await r.json();
-          j.source_available=false;return new Response(JSON.stringify(j),{status:r.status,headers:r.headers})}}
-      return fetch_.call(this,input,init)}})()`;
+  const noteFaults = `(${installNoteFaults})(window)`;
+  const armNoteFault = ({ p, topic, corner }, branch) =>
+    p.evaluate(`window.armNoteFault(${JSON.stringify(branch)}, ${JSON.stringify(topic)}, ${JSON.stringify(corner)})`);
   for (const size of ['phone-320', 'phone-375', 'phone', 'laptop']) for (const theme of ['light', 'dark']) {
     // Named tolerance for all measured bounds in these cases, including the 44px target.
     const layoutTolerancePx = 1;
@@ -686,7 +723,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     });
     for (const branch of ['busy', 'error', 'unavailable']) await check(`reading ${name} ${branch} corner preserves writing and recovers to the same note`, async () => {
       const state = await setupNote(branch), {p} = state;
-      await p.evaluate(`window.noteFault=${JSON.stringify(branch)}`);
+      await armNoteFault(state, branch);
       await pressCorner(state);
       await until(() => p.evaluate('window.noteReads>0'), 'the corner starts its real foreground read');
       if(branch==='busy') {
@@ -731,14 +768,15 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     const layoutTolerancePx = 1;
     for (const shape of ['B1-root', 'B2-covered']) {
       const name = `item 649 ${size} ${theme} ${shape}`;
+      const replyReason = 'Responding to the entire message.';
       const setup = async branch => {
         const topic = `note-649-${size}-${theme}-${shape}-${branch}`;
         // A reply to the immediately previous card keeps the two faces adjacent.
         const lastReplySource = shape === 'B2-covered' ? 'covered' : 'root';
         const ids = await seed(topic, [
           ['root', {sender:'aim-core', join:true, addressees:[facts.actor], body:'Root words belong to this first card.'}],
-          ['covered', {sender:'aim-core', reply_to:'root', addressees:[facts.actor], body:'Earlier reply words stay readable and selectable.'}],
-          ['last', {sender:'aim-core', reply_to:lastReplySource, addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
+          ['covered', {sender:'aim-core', reply_to:'root', reply_without_quote:replyReason, addressees:[facts.actor], body:'Earlier reply words stay readable and selectable.'}],
+          ['last', {sender:'aim-core', reply_to:lastReplySource, reply_without_quote:replyReason, addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
           ['absent', {sender:'aim-core', addressees:[facts.actor], body:'No note was saved on this separate card.'}]
         ]);
         const notes = {root:'Root private words — exactly.\nTwo  spaces.', covered:'Earlier reply private words — distinct.\nKeep  this.', last:'Last reply private words — different.\nOnly  here.'};
@@ -805,7 +843,10 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       };
       const shown = async (s, key=s.key, unavailable=false) => {
         await until(()=>s.p.evaluate(`document.querySelector('#reader').open&&document.querySelector('#writing-label').textContent==='Private note'&&document.querySelector('#writing-body').value===${JSON.stringify(s.notes[key])}`),'exact distinct private note opens');
-        assert.equal(await readerOn(s.p),unavailable?'':key==='root'?'Root words belong to this first card.':key==='covered'?'Earlier reply words stay readable and selectable.':'Last reply has its own different private writing.');
+        // Reader renders the reason and reply as adjacent blocks in source-body.
+        const source = key === 'root' ? 'Root words belong to this first card.' :
+          replyReason + (key === 'covered' ? 'Earlier reply words stay readable and selectable.' : 'Last reply has its own different private writing.');
+        assert.equal(await readerOn(s.p), unavailable ? '' : source);
         assert.equal(await s.p.evaluate("document.querySelector('#destination-label').hidden"),true);
         assert.equal(await s.p.evaluate("window.sent.includes('message.send')"),false,'opening private writing sends no message');
       };
@@ -890,7 +931,12 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       });
       for(const branch of ['busy','error','unavailable'])await check(`reading ${name} ${branch} whole target keeps exact writing and recovery`,async()=>{
         const s=await setup(branch),{p}=s;
-        await p.evaluate(`window.noteFault=${JSON.stringify(branch)}`);
+        // Restoring the saved draft above the target can move it between
+        // touchstart and click. Finish restoring before measuring or arming.
+        const fields = Object.keys(s.drafts).map(key => [card(s.ids[key])+' > .card-reply-composer textarea', s.drafts[key]]);
+        await until(() => p.evaluate(`${JSON.stringify(fields)}.every(([selector, draft]) =>
+          document.querySelector(selector)?.value === draft)`), 'all three saved replies are restored before the corner press');
+        await armNoteFault(s, branch);
         await pressOwn(s,s.key,true);
         await until(()=>p.evaluate('window.noteReads>0'),'native corner starts foreground read');
         if(branch==='busy'){
