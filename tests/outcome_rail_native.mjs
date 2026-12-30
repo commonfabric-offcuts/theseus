@@ -4858,6 +4858,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       }
       await q.evaluate(`(b=>{document.getElementById('arrow-more').remove();b.scrollTop=${was}})(document.getElementById('source-body'))`);
       const readerFirst = async () => { await q.evaluate("document.getElementById('reader-parent').focus()"); return q.evaluate("document.activeElement?.dataset?.arrowNode ?? 'none'"); };
+      const ranges = await q.evaluate(`[...document.querySelectorAll('#reader > .composer-edge')].map(e =>
+        [Number(e.getAttribute('aria-valuemin')), Number(e.getAttribute('aria-valuemax'))])`);
+      assert.equal(ranges.length, 2, size + ': both Reader grips are present');
+      for (const [min, max] of ranges) {
+        if (size === '390') assert.deepEqual([min, max], [280, 390], 'phone Reader can narrow and return to full width');
+        else assert.ok(min === 760 && max > min && max <= ARROW_SIZES[size].width - 48, 'laptop Reader has room to resize');
+      }
       const { missing, lost, dead } = await arrowClosure(q, '#reader', readerFirst);
       assert.deepEqual(missing, [], size + ': the arrows reach every control in the Reader');
       assert.deepEqual(lost, [], size + ': and none loses the focus to the page');
