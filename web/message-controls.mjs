@@ -1,6 +1,7 @@
 // One source-order list and focus rule for controls in a message (Tab and arrows).
 import { feedControl, feedFence, feedCopyBounds, positionFeedCopy } from './feed-fence-copy.mjs';
 import { revealSelection } from './reveal.mjs';
+import { expandChatWords } from './chat-disclosure.mjs';
 
 // External Copy buttons take the place of their fences among a card's links.
 export function inlineStops(card) {
@@ -21,7 +22,9 @@ export function inlineStops(card) {
 export function focusStop(target) {
   const anchor = feedFence(target);
   if (anchor) {
-    const card = anchor.closest('.message-card').getBoundingClientRect();
+    const owner = anchor.closest('.message-card');
+    expandChatWords(owner);
+    const card = owner.getBoundingClientRect();
     const win = anchor.ownerDocument.defaultView;
     const bounds = feedCopyBounds(anchor, target);
     // The Copy button occupies the top lane. 'nearest' may leave that lane

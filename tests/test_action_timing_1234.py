@@ -259,6 +259,79 @@ class ActionTimingCase(fixtures.StoreCase):
             self.assertEqual((result.get("error") or {}).get("code"), "INVALID_ARGUMENT", result)
         self.assertEqual(self.store.view("owner", "topic_open_timings", {})["items"], [])
 
+    def test_startup_resources_preserve_unknown_zero_and_older_cold_openings(self):
+        self.create_topic()
+        build = "1234567890abcdef1234"
+        app = dict(transfer_bytes=0, encoded_bytes=201, response_end_ms=4)
+        chunk = dict(transfer_bytes=None, encoded_bytes=None, response_end_ms=None)
+        rows = [opening(1)]
+        for i, status in enumerate((None, "completed", "timed-out", "skipped", "failed", "pending"), 2):
+            startup = dict(build=build, prefetch=status, app=app, startup_app=chunk, dependencies_end_ms=None)
+            rows.append(opening(i, build=build, startup=startup))
+        self.record(rows)
+        saved = self.store.view("owner", "topic_open_timings", {})["items"]
+        self.assertNotIn("startup", saved[-1])
+        self.assertEqual([item["startup"] for item in saved[:-1]], [item["startup"] for item in rows[:0:-1]])
+
+    def test_invalid_startup_refuses_actions_and_openings_together(self):
+        self.create_topic()
+        build = "1234567890abcdef1234"
+        chunk = dict(transfer_bytes=330, encoded_bytes=30, response_end_ms=4)
+        startup = dict(build=build, prefetch=None, app=chunk, startup_app=chunk, dependencies_end_ms=5)
+        row = opening(3, build=build, startup=startup)
+        bad = [dict(row, opening="switch", document_ms=None), dict(row, build="b" * 20),
+               dict(row, build="unversioned", startup=dict(startup, build="unversioned"))]
+        for value in (None, [], {}, dict(startup, url="/"), dict(startup, app=None),
+                      dict(startup, prefetch="unknown"), dict(startup, prefetch=True),
+                      dict(startup, dependencies_end_ms=21), dict(startup, dependencies_end_ms=3),
+                      dict(startup, dependencies_end_ms=False), dict(startup, dependencies_end_ms=10 ** 400)):
+            bad.append(dict(row, startup=value))
+        for name in ("app", "startup_app"):
+            for invalid in (dict(chunk, path="/"), {}, dict(chunk, transfer_bytes=False),
+                            dict(chunk, transfer_bytes=-1), dict(chunk, encoded_bytes=1.5),
+                            dict(chunk, encoded_bytes=2 ** 53), dict(chunk, response_end_ms=21),
+                            dict(chunk, response_end_ms=10 ** 400), dict(chunk, response_end_ms=-1),
+                            dict(chunk, response_end_ms="1")):
+                bad.append(dict(row, startup=dict(startup, **{name: invalid})))
+        self.record([opening(1)])
+        before = self.store.view("owner", "topic_open_timings", {})["items"]
+        for invalid in bad:
+            with self.subTest(invalid=invalid):
+                result = self.command("performance.record", {"records": [reading(), opening(2), invalid]})
+                self.assertEqual((result.get("error") or {}).get("code"), "INVALID_ARGUMENT", result)
+        self.assertEqual(self.store.view("owner", "topic_open_timings", {})["items"], before)
+        self.assertEqual(self.performance()["retained"], 0)
+
+    def test_startup_counts_toward_the_same_48_kib_opening_limit(self):
+        from aim_next.contract import _json, Refusal
+
+        build = "1234567890abcdef1234"
+        part = dict(transfer_bytes=0, encoded_bytes=100, response_end_ms=2)
+        startup = dict(build=build, prefetch="completed", app=part, startup_app=part, dependencies_end_ms=2)
+        # Fill a valid row with long numbers, then adjust optional fields
+        # and the observation ID to reach the exact encoded byte limit.
+        mark = 1.2345678901234567e-123
+        transport = opening_transport(tries=10000000, admission_samples=10000000, store_samples=10000000,
+                                      busy={code: 1000000 for code in topic_open_timing.BUSY_CODES},
+                                      busy_waits=10000000, refused=1000000, failed=1000000,
+                                      aim_admission_ms=mark, aim_store_ms=mark, busy_wait_ms=mark, display_retry_ms=mark)
+        reads = [dict(view="topic_opening", start_ms=mark, end_ms=mark, trigger="link_destination",
+                      transport=transport.copy()) for _ in range(96)]
+        row = opening(1, build=build, startup=startup, reads=reads)
+        limit = 48 * 1024
+        for read in reads:
+            if len(_json(row).encode("utf-8")) <= limit:
+                break
+            del read["transport"]["display_retry_ms"]
+        row["id"] += "x" * (limit - len(_json(row).encode("utf-8")))
+        self.assertEqual(len(_json(row).encode("utf-8")), limit)
+        self.assertIs(topic_open_timing.validate(row), row)
+        row["id"] += "x"
+        with self.assertRaises(Refusal):
+            topic_open_timing.validate(row)
+        del row["startup"]
+        self.assertIs(topic_open_timing.validate(row), row)
+
     def test_topic_open_is_private_capped_and_readable_by_the_workspace_owner_designee(self):
         self.create_topic()
         def version():

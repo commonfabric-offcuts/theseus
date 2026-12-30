@@ -83,7 +83,7 @@ function fixture(placement = 'visible', stands = 'Initial cover words') {
   const Observer=class{observe(){}disconnect(){}takeRecords(){return[]}};
   const context=vm.createContext({window:win,document:doc,queueMicrotask,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},
     windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,captureInteraction,interactionTarget,menu:null,messageWindows:null,
-    inline:null,stackFeed:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,
+    inline:null,stackFeed:null,isolatedChatReply:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,
     entries,drawn,firstCoverReading,feedMessages:()=>messages,typingField:()=>false,views:{messages},bootstrap:{actor:'reader'},messageEntries:cards,topic:{id:'isolated-1276'},stackState,
     cardIn:n=>n,opened:n=>n,reveal(){},button:()=>doc.createElement('button'),$:id=>({main,messages:list,'new-message-sheet':home})[id],
     ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++frame,f);return frame;},cancelAnimationFrame:id=>frames.delete(id),

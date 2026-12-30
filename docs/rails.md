@@ -975,6 +975,14 @@ move to another build is a load.
   builds. A verified tab outline snapshot
   keeps the desktop rail's scroll offset with its rows, so the restored rail
   can draw at the same position before it reads again.
+- The launcher prepares the index in the background from the startup
+  snapshot after listener checks and the readiness announcement. Servers
+  started directly with `serve_forever()` prepare it on the first page
+  request unless the caller opts in with `warm_index=True`. A page
+  request during preparation waits for that same document. Short session
+  checks can proceed. The local and people listeners insert the current session
+  token before applying gzip for clients that accept it. The response varies
+  by `Accept-Encoding`, stays `no-store` and keeps the same script hashes.
 - The startup archive groups the page's static imports into a shared module
   and keeps each original module URL available with the same exports. The
   server checks the source hash and module names against `web/` and limits
@@ -1050,6 +1058,14 @@ move to another build is a load.
   The visible page can fetch that build's immutable startup assets at low
   priority while the notice is open. Reload continues to use the ordinary
   browser navigation if the background fetch is unavailable or incomplete.
+  Reload and a cross-build topic click both snapshot the two startup
+  chunks' prefetch status before leaving. On actual departure the tab
+  stores the target build, status, time and departing Navigation API
+  entry ID in session storage. The next document removes this record on
+  read. It uses it only within a minute of navigation start, for the
+  matching build and previous entry. A restored page clears any leftover
+  record on departure and cannot hand off the same build twice. A copied
+  tab, unavailable storage or missing history gives an unknown result. See [opening observations](health.md#topic-opening-observations).
   Reload goes through the browser's own ask while the guard holds, and the
   box reopens with its latest unsaved text on this device, or with the
   saved writing if there is no local edit. An active tab keeps ownership
