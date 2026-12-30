@@ -1352,8 +1352,9 @@ export class MessageWindows {
       index.thread = index.first ? index.coverReplies : index.coverReplies.filter(item => {
         if (this.coverTearouts.get(item.id) === index.id) return this.windows.get(item.id)?.tornFromCover === index.id;
         if (item.seq > index.openedThrough || index.priorUnread.has(item.id)) return true;
-        if (!this.unread(item)) return false;
-        // An earlier page can supply unread replies after the cover opens.
+        if (!this.unread(item) && !index.record.keepsAddressed(item)) return false;
+        // Remember the same cards across reads and folds, including those
+        // admitted from earlier pages. Only unread cards get the New label.
         index.priorUnread.add(item.id);
         rememberedUnread = true;
         return true;

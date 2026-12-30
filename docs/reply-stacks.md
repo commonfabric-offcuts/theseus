@@ -476,9 +476,16 @@ The feed checks the author, addressees and personal folds on each draw.
 In Cards it keeps these messages out of folded runs and shows them even
 under a settled exchange. Chat also shows your own replies before its
 recent window without displacing other bubbles. The rule applies to paged
-topic and conversation feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
-centering a dossier or using a separate dossier window turns the rule off.
+topic and conversation feeds that supply `headerUnread`. Closing the dossier,
+viewing Only new or centering a dossier turns the feed rule off.
 Dossiers beside the centered one also use their ordinary selection.
+
+In a separate dossier window, incoming messages addressed to you stay
+outside the Record until you fold them. This includes read replies when
+you open or restore the window, earlier pages and later arrivals. A cover
+window includes those replies alongside its unread and new messages.
+Keeping a read reply visible does not mark it new. Withdrawn, removed
+and withheld messages follow the usual window rules.
 
 An arrival still files read cards in the same order. In an open dossier the
 Record counts only the messages it hides. Opening it puts whole addressed
