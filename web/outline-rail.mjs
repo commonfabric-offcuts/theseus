@@ -1189,10 +1189,15 @@ export class OutlineRail {
     }
     // Share a sync read begun during this pass, but follow any older read
     // (including More/visible-row sync) which may predate the changed window.
-    const pictures = wants('stars') || !dirty?.sidebar && wants('topics') ? this.imageStars.refresh(starReads, dirty?.pictureTopics) : [];
-    const stars = [...(wants('stars') || !dirty?.sidebar && wants('topics') ? await this.dossiers.refresh(starReads, dirty?.starTopics) : []),
-      ...(wants('pages') || !dirty?.sidebar && wants('topics') ? await this.notebookStars.refresh(starReads, dirty?.pageTopics) : [])];
-    stars.push(...await pictures);
+    const needsStars = wants('stars') || !dirty?.sidebar && wants('topics');
+    const pictures = needsStars ? this.imageStars.refresh(starReads, dirty?.pictureTopics) : [];
+    const dossiers = needsStars ? this.dossiers.refresh(starReads, dirty?.starTopics) : [];
+    // A change during opening can require another batch. Queue the visible
+    // Notebook rows with it, keeping the usual order for individual reads.
+    if (!this.openingStarReads || !handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1'))
+      await dossiers;
+    const pages = wants('pages') || !dirty?.sidebar && wants('topics') ? this.notebookStars.refresh(starReads, dirty?.pageTopics) : [];
+    const stars = (await Promise.all([dossiers, pages, pictures])).flat();
     if (mine()) this.restoreSnapshotScroll(true);
     return !preferenceError && firstRead !== false && settled.every(read => read !== false) && stars.every(Boolean);
   }

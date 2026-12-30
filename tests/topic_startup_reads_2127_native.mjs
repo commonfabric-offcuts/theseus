@@ -117,6 +117,8 @@ try {
     if (run.opening === 'changed') {
       assert.ok(run.reads.some(row => row.name === 'stars' && row.args.topic_id === other) ||
         batches.filter(row => row.args.topic_ids.includes(other)).length > 1, 'the change reached a fresh read');
+      if (flag !== '--before') assert.ok(batches.filter(row => row.args.topic_ids.includes(other)).length <= 2,
+        'one live change can require one replacement batch');
       continue;
     }
     if (flag === '--before') continue;
