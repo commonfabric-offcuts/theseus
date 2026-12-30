@@ -179,6 +179,9 @@ for (const view of ['cards', 'chat']) test('2141 protect the parent link in ' + 
   Object.assign(box, { top: 126, bottom: 306 });
   assert.equal(top(), box.bottom - 4, 'no room above the link under the pinned header');
   assert.equal(menu.echoPath, null);
+  box.bottom = 1200;
+  assert.equal(top(), 792, 'More stays in reach when the reply runs past the viewport');
+  assert.equal(card.style[space], undefined, 'no extra space beyond a tall reply');
 });
 
 test('2107 Chat reuses the thumb action and Fold, without leaking either button to touch or Cards', () => {

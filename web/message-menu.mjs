@@ -1031,6 +1031,8 @@ export class MessageMenu {
     // including the link on the next reply if we move below this one.
     const echo = this.lit.previousElementSibling;
     const hasEcho = echo?.classList.contains('reply-echo');
+    // A tall reply can span the viewport. Its lower edge may be offscreen.
+    const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
     const clearEcho = (left, top, floor) => {
       if (!hasEcho) return top;
       const rect = echo.getBoundingClientRect();
@@ -1056,7 +1058,7 @@ export class MessageMenu {
       const corner = Math.max(floor, box.top);
       const preview = !bubble && card.querySelector(':scope > .message-preview');
       if (preview && corner + height <= preview.getBoundingClientRect().top && !byline(corner)) return corner;
-      return Math.max(floor, rect.bottom, box.bottom - 4);
+      return Math.max(floor, rect.bottom, below);
     };
     const placeReplyBar = (left, top) => {
       const style = (bubble ? card : this.lit).style;
@@ -1083,8 +1085,6 @@ export class MessageMenu {
       // instead. Clamping inside the bubble would put buttons over words.
       const left = Math.max(BAR_MARGIN, Math.min(box.right - width, view - width - BAR_MARGIN));
       const above = box.top - height + 4;
-      // A tall reply can span the viewport. Keep its tools in reach.
-      const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
       placeReplyBar(left, above >= feedTop + 4 ? clearEcho(left, above, feedTop + 4) : below);
       return;
     }
