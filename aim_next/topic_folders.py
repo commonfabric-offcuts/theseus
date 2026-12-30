@@ -118,7 +118,7 @@ class TopicFolders:
         for item in items:
             item.update(placements[item["id"]])
 
-    def _folder_counts(self, db, workspace_id, rail):
+    def _folder_counts(self, db, workspace_id, rail, ask_topics):
         # Membership was checked for the whole requested page. Match the
         # outline's tree row limit before looking up any placements.
         limit = LIMITS["folder_tree_rows"]
@@ -144,6 +144,19 @@ class TopicFolders:
         for topic, folders in reached.items():
             for folder in folders:
                 folder_topics.setdefault(folder, []).append(topic)
+        # Reuse the very same placements and reader waits. Include unfiled
+        # Asks too, so a retained topic row can't spend another topic's Ask.
+        if any(topic in rail.waits for topic in reached):
+            remaining = limit
+            for topic in topics:
+                if topic not in rail.waits:
+                    continue
+                folders = reached.get(topic, ())
+                remaining -= 1 + len(folders)
+                if remaining < 0:
+                    ask_topics.clear()  # Never send a partial breakdown.
+                    break
+                ask_topics[topic] = {"asks": sum(rail.waits[topic].values()), "folders": sorted(folders)}
         return {folder: rail.outline_totals(topics) for folder, topics in folder_topics.items()}
 
     def _folder_ancestors(self, db, workspace_id, folder_id):

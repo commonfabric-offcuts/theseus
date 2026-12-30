@@ -1354,9 +1354,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         room -= len(',"folder_counts":{}')
         if include_folders and room >= 0:
             folder_counts = {}
+            details = {}
             answer["folder_counts"] = folder_counts
             for workspace in ids:
-                rollup = self._folder_counts(db, workspace, rail)
+                asks = {}
+                rollup = self._folder_counts(db, workspace, rail, asks)
                 if rollup is None:
                     continue
                 # Count this key's UTF-8 bytes and the comma after a previous key.
@@ -1367,6 +1369,18 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     break
                 folder_counts[workspace] = rollup
                 room -= encoded_size
+                if asks:
+                    details[workspace] = asks
+            # Optional detail comes last, after every ordinary folder map.
+            room -= len(',"folder_ask_topics":{}')
+            included = {}
+            for workspace, asks in details.items():
+                size = len(_json({workspace: asks}).encode("utf-8")) - 2 + bool(included)
+                if size <= room:
+                    included[workspace] = asks
+                    room -= size
+            if included:
+                answer["folder_ask_topics"] = included
         return answer
 
     def _command_person_prose_set(self, db, actor, envelope):
