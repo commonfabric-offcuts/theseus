@@ -153,8 +153,10 @@ inside its card …" (320, 375 and 390 wide and a laptop, light and dark).
 ## Read cards (31)
 
 A card the person has read sits back on a quieter fill (`--read-card`, light
-and dark). Other people's cards and agent cards mix the author's tint
-toward that fill. The name keeps the full tint. The person's own black cards do not change. A card keeps how it read
+and dark). Agent cards and cards by people who have a chosen color mix
+the author's tint toward that fill. The name keeps the full tint. A person
+without a chosen color gets the plain read fill. The reader's own black
+cards do not change. A card keeps how it read
 when the topic opened, so cards do not change under the person's eyes while
 they scroll; it reads as read at once when they open it in the Reader, reply
 to it or thumb it up (here or on another page or device: a 👍 reads its

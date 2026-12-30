@@ -460,10 +460,11 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           await h.centre(p, target);
           const headerFocus = () => p.evaluate(`document.activeElement.matches(${q(root + ' > .stack-toggle:focus-visible')})`);
           if (selected && state.includes('header')) {
-            // A closed dossier's keyboard stop is its chevron, not its hidden source card.
-            await p.key('Tab');
-            await p.evaluate(`document.querySelector(${q(root + ' > .stack-toggle')}).focus({preventScroll:true})`);
-            await until(headerFocus, '704 the whisper chevron has keyboard focus');
+            // Down from the compact head reaches the chevron and clears the message light.
+            await p.evaluate(`document.querySelector(${q(card(id))}).focus({preventScroll:true})`);
+            await p.key('ArrowDown');
+            await until(headerFocus, '704 Down reaches the whisper chevron');
+            assert.deepEqual(await h.lit(p), [], '704 keyboard focus on the chevron leaves no card lit');
           } else if (selected) {
             if (state.includes('folded')) {
               await p.key('ArrowDown');

@@ -1871,7 +1871,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const chosen = await choose('-tint', 'rose', prior?.color_revision ?? 0);
       let p;
       try {
-        p = await open('reading-look-' + device, device, topic, ids.fresh);
+        const coordination = JSON.stringify(['theseus-coordination', facts.instance_id, facts.actor]);
+        p = await open('reading-look-' + device, device, topic, ids.fresh,
+          `sessionStorage.setItem(${JSON.stringify(coordination)}, 'true')`);
         // Use this card's own palette. A stack supplies its own --read-card.
         const look = id => p.evaluate(`(() => {
           const c = document.querySelector(${JSON.stringify(card(id))});
@@ -1900,10 +1902,12 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         const talk = () => p.evaluate(`(() => {
           const row = document.querySelector(${JSON.stringify(line)}), fold = row.parentElement;
           const message = fold.querySelector('.message-card');
-          return { talk: fold.dataset.talk, woken: 'woken' in fold, expanded: row.getAttribute('aria-expanded'),
+          return { talk: fold.dataset.talk, woken: 'woken' in fold.dataset, expanded: row.getAttribute('aria-expanded'),
             opacity: getComputedStyle(row).opacity, visible: Boolean(message.getClientRects().length),
             strength: Number(getComputedStyle(message).getPropertyValue('--talk-frame-opacity')) };
         })()`);
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(line)})?.getClientRects().length)`),
+          device + ': the agent coordination line is visible');
         await centre(p, line);
         if (device === 'laptop') await away(p);
         await becomes(talk, { talk: 'agents', woken: false, expanded: 'false', opacity: '1', visible: false, strength: .62 },
@@ -2181,8 +2185,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           dot: s.dataset.save === 'saved' && a.width > 0 && a.height > 0 && visible(sign) && visible(dot) &&
             !['none', 'normal'].includes(dot.content) && parseFloat(dot.width) > 0 && parseFloat(dot.height) > 0 &&
             !['transparent', 'rgba(0, 0, 0, 0)'].includes(dot.backgroundColor),
-          // An inline flex box can clip the text inside its anonymous flex item.
-          quiet: sign.overflowX === 'hidden' && a.width <= parseFloat(sign.fontSize) * 1.4,
+          // Desktop wraps the words onto a clipped line. The Reader clips them horizontally.
+          quiet: ['clip', 'hidden'].includes(sign.overflowX) && a.width <= parseFloat(sign.fontSize) * 1.4,
           geometry: [sign.overflowX, a.width, sign.fontSize, s.scrollWidth, s.clientWidth],
           time: t.textContent, ms, expected: day(at) === day(now) ? hours : 'Yesterday ' + hours,
           line: b.width > 0 && b.height > 0 && b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 1,

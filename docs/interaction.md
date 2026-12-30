@@ -419,8 +419,10 @@ the usual marks and waits. Follow restores the global counts immediately.
   moves within its paragraph; a paragraph that is wholly the cursor's moves
   past the next one. A phone's keyboard has no such key. A card being written
   on the cards page has them too (docs/decks.md). (`web/line-move.mjs`)
-- **The saving sign** says when the writing was last saved: "Saved to Theseus ·
-  4:40 AM", or the time it was kept on this device (docs/times.md).
+- **The save dot** keeps the time of the last save. In the topic composer
+  and Reader, hover over the dot to see “Saved to Theseus” and the time.
+  Touch keeps the compact dot. A device-only save still says where the
+  writing is kept (docs/times.md).
 
 ## Keys across the panes
 
