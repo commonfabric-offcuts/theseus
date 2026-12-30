@@ -4055,7 +4055,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   --chat-content:fit-content(max(0px,var(--chat-max) - 1.6rem));
   grid-template-columns:var(--chat-gutter) .8rem var(--chat-content) .8rem minmax(0,1fr);
   grid-template-rows:auto [context] auto [bubble] var(--chat-padding-y,.5rem) [words] auto [reactions] auto var(--chat-padding-y,.5rem)
-    [tools] var(--chat-tools,0px) [waiting] auto [editor] auto [composer] auto;
+    [tools] var(--chat-tools,0px) [feedback] auto [waiting] auto [editor] auto [composer] auto;
   width:100%;
   min-width:0;
   max-width:none;
@@ -4294,6 +4294,15 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   & > .message-reactions :is(.reaction-first,.message-card-tools,.message-card-reply,.message-reply-slot,.emoji-add) {
     display:none;
   }
+  /* The fold refusal belongs below the bubble, outside the face column. */
+  & > .starred-fold-feedback {
+    grid-column:1 / -1;
+    grid-row:feedback;
+    contain:inline-size;
+    --ink:var(--stack-folder-ink);
+    color:var(--ink);
+  }
+  &[data-chat-bubble=own] > .starred-fold-feedback { justify-content:end; }
   /* Leave the bubble's intrinsic width alone, even for a one-word reply. */
   & > .reply-wait {
     grid-column:1 / -1;
