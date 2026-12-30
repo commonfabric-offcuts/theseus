@@ -64,12 +64,26 @@ export function install({ candidate, actor, instance_id }) {
   }
 
   let run;
-  function begin({ name, id, target, trigger, follow = false, returning = false }) {
+  function begin({ name, id, target, trigger, follow = false, returning = false, waiting = false }) {
     const heading = trigger === 'rail';
     const before = target ?? (heading ? null : line(id, false));
     run = { name, id, heading, follow, returning, target: before, trigger, start: now(), frames: [], inputs: [],
-      startY: scrollY, active: !trigger, correctionMs: 0, corrections: 0 };
+      startY: scrollY, waiting, active: !trigger, correctionMs: 0, corrections: 0 };
     return before;
+  }
+  function saveIntent(ids) {
+    for (const id of ids) {
+      const top = line(id, false);
+      if (top == null || top < 90 || top > innerHeight - 40) continue;
+      run.intent = { id, top, y: scrollY, index: run.frames.length };
+      // Release an intentionally delayed restoration only after the reader
+      // has chosen a new line. Cancellation must still prevent a correction.
+      if (run.waiting) {
+        run.releaseMs = now() - run.start;
+        run.waiting = false;
+      }
+      return id;
+    }
   }
   function input(event) {
     if (!run || !event.isTrusted) return;
@@ -105,7 +119,7 @@ export function install({ candidate, actor, instance_id }) {
     requestAnimationFrame(frame);
     if (!run?.active || !document.body) return;
     const { id, heading } = run;
-    if (run.returning && !run.setup && card(id)) run.setup = measure();
+    if (run.returning && !run.waiting && run.cancelMs == null && !run.setup && card(id)) run.setup = measure();
     const raw = line(id, heading, !heading && !run.follow && run.cancelMs == null);
     const inView = raw !== null && raw >= 0 && raw < innerHeight;
     if (inView && run.firstMs == null) {
@@ -115,7 +129,7 @@ export function install({ candidate, actor, instance_id }) {
     let top = raw;
     // Correct only residual motion after the app has done its own positioning.
     // Never chase the tail, another gesture, or a missing/hidden message.
-    if (candidate && run.cancelMs == null && !run.follow && run.target != null &&
+    if (candidate && !run.waiting && run.cancelMs == null && !run.follow && run.target != null &&
         raw !== null && Math.abs(raw - run.target) > 1) {
       const start = now();
       scrollBy({ top: Math.round(raw - run.target), behavior: 'instant' });
@@ -126,13 +140,14 @@ export function install({ candidate, actor, instance_id }) {
     const active = document.activeElement, field = one('#messages .card-reply-composer textarea[id$="-writing-body"]');
     const selected = getSelection();
     run.frames.push({ ms: now() - run.start, raw, top, y: scrollY, height: document.scrollingElement.scrollHeight,
+      intentTop: run.intent && line(run.intent.id, false, true),
       focus: active?.closest('.message-card')?.dataset.id ?? active?.id ?? null, tag: active?.tagName,
       ring: active?.matches(':focus-visible'), outline: active && getComputedStyle(active).outlineStyle,
       selected: selected?.toString(), draft: field?.value, writing: !!field && field === active,
       selection: field && [field.selectionStart, field.selectionEnd, field.selectionDirection] });
   }
   requestAnimationFrame(frame);
-  window.probe = { ready, line, measure, begin, finish() { const result = run; run = null; return result; } };
+  window.probe = { ready, line, measure, begin, saveIntent, finish() { const result = run; run = null; return result; } };
   const saved = sessionStorage.getItem('experiment-return');
   if (saved) {
     sessionStorage.removeItem('experiment-return');

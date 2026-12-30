@@ -29,3 +29,29 @@ test('exclude travel before first landing and after a new gesture, never count m
   assert.equal(summarize({ returning: true, target: 100, frames: [sample(5, null)] }).withinPixel, false);
   assert.equal(summarize({ follow: true, frames: [settled] }).withinPixel, null);
 });
+
+test('a return must stay put after first landing, even if the final frame recovers', () => {
+  for (const mode of [{ returning: true }, { trigger: 'close' }]) {
+    const run = { ...mode, target: 100 };
+    const travel = [sample(1, null), sample(5, 135), sample(10, 101)];
+    assert.equal(summarize({ ...run, frames: [...travel, settled] }).withinPixel, true);
+    for (const top of [145, null]) {
+      const result = summarize({ ...run, frames: [...travel, sample(20, top), settled] });
+      assert.equal(result.landedMs, 10);
+      assert.equal(result.withinPixel, false);
+    }
+  }
+});
+
+test('a delayed restore cannot undo a new reading position before or after the arrival', () => {
+  const run = { returning: true, startY: 500, cancelMs: 1, intent: { index: 2, top: 100, y: 675 },
+    frames: [{ y: 500 }, { y: 675 }, { y: 675, intentTop: 100 }, { y: 710, intentTop: 100 }] };
+  const kept = change => summarize({ ...run, ...change }).intent.kept;
+  assert.equal(kept({}), true);
+  assert.equal(kept({ intent: { ...run.intent, y: 500 } }), false);
+  for (const intentTop of [275, null]) {
+    const restore = { y: 500, intentTop };
+    assert.equal(kept({ frames: [...run.frames, restore] }), false);
+    assert.equal(kept({ frames: [...run.frames, restore, run.frames.at(-1)] }), false);
+  }
+});

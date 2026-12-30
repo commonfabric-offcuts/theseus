@@ -166,24 +166,23 @@ async function exercise({ origin, actor, instance_id }) {
     await page.screenshot({ path: out + '-' + method + '.png' });
   }
 
-  // A real wheel or PageDown cancels the original hold. Measure the new
-  // offset separately so intentional travel never counts as a restored line.
-  await center(middle);
-  await begin({ name: 'reader-scroll', id: middle });
-  if (phone) await page.keyboard.press('PageDown');
-  else {
-    await page.mouse.move(600, 400);
-    await page.mouse.wheel(0, 175);
+  async function interrupt(args, root) {
+    await begin({ ...args, id: middle });
+    if (phone) await page.keyboard.press('PageDown');
+    else {
+      await page.mouse.move(600, 400);
+      await page.mouse.wheel(0, 175);
+    }
+    await settle();
+    const marker = await page.evaluate(ids => probe.saveIntent(ids), ordered.map(d => d.marker));
+    assert.ok(marker, 'no marker after deliberate scroll');
+    const intent = await finish(await arrive(root));
+    assert.ok(intent.cancelMs != null && intent.summary.intent.moved, 'missing deliberate scroll');
+    if (args.waiting) assert.ok(intent.releaseMs >= intent.cancelMs);
+    return marker;
   }
-  await settle();
-  const intent = await finish(await arrive(ordered[4].root));
-  assert.ok(intent.cancelMs != null, 'missing native interruption');
-  assert.ok(intent.frames.some(f => Math.abs(f.y - intent.startY) > 10), 'scroll did not move the viewport');
-  const nextMarker = await page.evaluate(ids => ids.find(id => {
-    const y = probe.line(id, false);
-    return y > 90 && y < innerHeight - 40;
-  }), ordered.map(d => d.marker));
-  assert.ok(nextMarker, 'no marker after deliberate scroll');
+  await center(middle);
+  const nextMarker = await interrupt({ name: 'reader-scroll' }, ordered[4].root);
   await stationary('new-reading-line', ordered[5].root, nextMarker);
 
   // Keep a selected suffix through a live arrival, then close with the
@@ -213,6 +212,9 @@ async function exercise({ origin, actor, instance_id }) {
   await press(composer.getByRole('button', { name: 'Close reply, keeping the writing' }));
   await field.waitFor({ state: 'hidden' });
   await finish();
+  // Simulate an outstanding second positioning pass for this Chat return.
+  // Keep the actual saved offset while a native scroll supersedes it.
+  await interrupt({ name: 'interrupted-return', target, returning: true, waiting: true }, ordered[8].root);
 
   // At the end the product owns any follow-latest movement.
   await page.mouse.move(1, 1);
