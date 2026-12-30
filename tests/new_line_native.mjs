@@ -15,6 +15,7 @@
 // what earlier checks read does not matter. Run by
 // reader_persistence_native.mjs with --colors; screenshots are kept as
 // new-line-*.png for review.
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
 const luminance = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => v / 255)
@@ -61,7 +62,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       topic = (await view('conversation', { workspace_id: id })).conversation.topic_id;
     } else await control({ method: 'navigation_topics', topics: [{ id, title: 'New line ' + id }] });
     const ids = [];
-    for (let n = 0; n < count; n++) ids.push((await control({ method: 'agent_message', operation_id: `${id}-${n}`, topic_id: topic, join: route === 'topic' && n === 0,
+    for (let n = 0; n < count; n++) ids.push((await seedMessage(control, { method: 'agent_message', operation_id: `${id}-${n}`, topic_id: topic, join: route === 'topic' && n === 0,
       body: `Agent message ${n} in ${id}.` })).result.message_id);
     return { topic, ids, url: route === 'conversation' ? '/?conversation=' + id : '/?topic=' + id };
   };
@@ -313,7 +314,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
     await p.point(card(ids[1]));
     await until(() => p.evaluate("document.querySelector('#reader').open"), label + ': the Reader is open on the newest message');
     await until(async () => { const now = await line(p); return now.read && now.opacity === '0'; }, label + ': opened, the line fades');
-    const arrived = (await control({ method: 'agent_message', operation_id: id + '-arrives', topic_id: topic, body: `Agent message arrives in ${id}.` })).result.message_id;
+    const arrived = (await seedMessage(control, { method: 'agent_message', operation_id: id + '-arrives', topic_id: topic, body: `Agent message arrives in ${id}.` })).result.message_id;
     const back = await until(async () => { const now = await line(p); return !now.read && now.opacity === '1' && now.after === arrived && now; }, label + ': the line comes back under the message that arrived');
     assert.deepEqual([back.count, back.inert], [1, false], label + ': one line, showing');
     await until(() => p.evaluate("!document.querySelector('#next-message').disabled"), label + ': the Reader can step to the newer message');
@@ -441,7 +442,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       await control({ method: 'light_outcome', outcome: id, title: 'New line ' + id, topic: { id: topic, title: 'New line ' + topic } });
       await control({ method: 'pipeline', kind: 'pipeline.configure', operation_id: id + '-pipeline', workspace_id: id, target: { workspace_id: id }, args: { enabled: true } });
       const ids = [];
-      for (let n = 0; n < 8; n++) ids.push((await control({ method: 'agent_message', operation_id: `${id}-${n}`, topic_id: topic, body: `Agent message ${n} in ${id}.` })).result.message_id);
+      for (let n = 0; n < 8; n++) ids.push((await seedMessage(control, { method: 'agent_message', operation_id: `${id}-${n}`, topic_id: topic, body: `Agent message ${n} in ${id}.` })).result.message_id);
       const p = await lateFill({ label: `${engine} the outcome rail at a phone's width`, id, url: '/?topic=' + topic, size: SIZES.phone, hold: 'pipeline_row',
         drawn: "!document.querySelector('#pipeline-navigation').hidden", newest: ids.at(-1), above: false });
       assert.deepEqual(p.errors, []);
@@ -455,7 +456,7 @@ export async function newLineCheck({ check, page, until, view, control, shot, ob
   const topicWith = async (id, count) => {
     await control({ method: 'navigation_topics', topics: [{ id, title: 'New line ' + id }] });
     const ids = [];
-    for (let n = 0; n < count; n++) ids.push((await control({ method: 'agent_message', operation_id: `${id}-${n}`, topic_id: id, join: n === 0,
+    for (let n = 0; n < count; n++) ids.push((await seedMessage(control, { method: 'agent_message', operation_id: `${id}-${n}`, topic_id: id, join: n === 0,
       body: `Agent message ${n} in ${id}.` })).result.message_id);
     return ids;
   };
@@ -638,7 +639,7 @@ export async function newLineCheck({ check, page, until, view, control, shot, ob
       // Further down, the newest card out of view above: what arrives is not on screen.
       await p.evaluate(`document.querySelector('#messages [data-id="${ids[12]}"]').scrollIntoView({block:'start'})`);
       const held = await reading(p);
-      const arrival = (await control({ method: 'agent_message', operation_id: topic + '-arrival', topic_id: topic, body: 'Arriving while the person reads further down.' })).result.message_id;
+      const arrival = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-arrival', topic_id: topic, body: 'Arriving while the person reads further down.' })).result.message_id;
       await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${arrival}"]'))`), theme + ': arrival drawn');
       await settle(p, topic, theme + ': the line just below the arrival');
       assert.equal((await drawn(p)).after, arrival, theme + ': under the message that arrived');
@@ -690,7 +691,7 @@ export async function newLineCheck({ check, page, until, view, control, shot, ob
       await until(() => p.evaluate("!document.querySelector('#reader').open"), theme + ': the Reader closed on the arrival');
       // Faded, the line is gone for the person: a message that now arrives
       // brings it just below that message, not back where it was.
-      const top = (await control({ method: 'agent_message', operation_id: topic + '-top', topic_id: topic, body: 'Arriving while the person is at the top.' })).result.message_id;
+      const top = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-top', topic_id: topic, body: 'Arriving while the person is at the top.' })).result.message_id;
       await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${top}"]'))`), theme + ': arrival at the top drawn');
       const shown = await p.evaluate(`(()=>{const r=document.querySelector('#messages [data-id="${top}"]').getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:innerHeight,first:document.querySelector('#messages .message-card').dataset.id}})()`);
       assert.equal(shown.first, top, theme + ': the arrival is the newest card');
@@ -792,7 +793,7 @@ export async function newLineCheck({ check, page, until, view, control, shot, ob
     await until(async () => (await drawn(p)).kind === 'older', 'the line waits at the bottom');
     assert.deepEqual([await olderControl(p), (await drawn(p)).faded], ['#messages .new-line-older', false], 'it is what loads older messages, and More is hidden');
     // The person reads the whole topic elsewhere, as an agent writes again.
-    await control({ method: 'agent_message', operation_id: topic + '-read-elsewhere', topic_id: topic, body: 'Read everywhere since.', read: true });
+    await seedMessage(control, { method: 'agent_message', operation_id: topic + '-read-elsewhere', topic_id: topic, body: 'Read everywhere since.', read: true });
     await until(async () => await unread(topic) === null, 'nothing is unread');
     const marker = await until(async () => { const line = await drawn(p); return line.faded && line.inert && line; }, 'the line fades, inert');
     assert.deepEqual([marker.kind, marker.count], ['older', 1], 'where it was, at the bottom');

@@ -2,12 +2,15 @@
 // authority to answer, move or mark anything beyond the normal page actions.
 import { answerFeedback, instantAnswer, watchAnswerFeedback } from './answer-feedback.mjs';
 import { snoozeChip, wakeWords } from './ask-snooze.mjs';
-import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
+import { snoozeOwner, choiceControls, isDismissOnlyChat, noResponseChip } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { askPreview, fillAskOpening } from './ask-preview.mjs';
+import { replyWords } from './reply-basis.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
-import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
+import { inlineWords, splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
+import { paintComingUp, readComingUp } from './wheelhouse-coming-up.mjs';
 import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -15,7 +18,7 @@ import { questionOf } from './question-state.mjs';
 import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
-import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { followPlainLink, routeHref, topicTarget } from './topic-navigation.mjs';
 import { dossierMap, dossierTiles, movingList, recentWork, topicTiles } from './wheelhouse-map.mjs';
 import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
@@ -245,15 +248,30 @@ function firstSummaryWords(data, lightScope) {
   return 'The first summary comes after new activity.';
 }
 
-export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false) {
-  const words = ask.withheld ? 'Question unavailable' : prompt || ask.excerpt || 'Question';
+export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false, preview = null, expanded = false) {
+  const words = ask.withheld ? 'Question unavailable' : preview?.caption || prompt || ask.excerpt || 'Question';
   // A bare address at the preview boundary still has no reliable end.
   // A choice or original cover prompt is complete, even at 280+ characters.
-  const partial = !prompt || [...words].length >= 280;
+  const partial = !expanded && (!prompt || [...words].length >= 280);
   const question = doc.createElement('div');
   question.className = 'wh-question';
-  const formatted = forYouWords(doc, words, { partial, partialFences: !prompt });
-  question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
+  const formatted = forYouWords(doc, words, { partial, partialFences: !expanded && !prompt });
+  if (preview && !ask.withheld) {
+    const opening = doc.createElement('span');
+    opening.className = preview.opening || !prompt ? 'ask-opening' : 'ask-prompt';
+    if (expanded) opening.classList.add('ask-expanded');
+    question.append(opening);
+    if (preview.opening) {
+      fillAskOpening(doc, opening, preview, forYouWords(doc, preview.opening));
+      const caption = doc.createElement('span');
+      caption.className = 'ask-prompt';
+      caption.append(...formatted);
+      question.append(caption);
+      caption.hidden = preview.repeated;
+    } else {
+      opening.append(...formatted);
+    }
+  } else question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
   wireCodeWords(question, { doc });
   // Refresh replaces the card. Two links can share a label or destination.
   for (const [index, link] of question.querySelectorAll('a').entries())
@@ -263,23 +281,21 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false)
 
 // Keep authored links and copy controls out of the dossier link, even
 // inside emphasis. The question has a single tab stop across text runs.
-function linkQuestion(question, makeLink) {
-  const label = question.textContent;
-  let count = 0;
+function linkQuestion(question, label, makeLink) {
+  const links = [];
   const wrap = parent => {
     let anchor;
     for (const child of [...parent.childNodes]) {
-      if (child.matches?.('a, button, code, .md-fence, .linked-code-controls')) {
+      if (child.hidden || child.matches?.('a, button, code, .md-fence, .linked-code-controls')) {
         anchor = null;
-      } else if (child.querySelector?.('a, button, code, .md-fence')) {
+      } else if (child.matches?.('.ask-prompt') || child.querySelector?.('a, button, code, .md-fence')) {
         anchor = null;
         wrap(child);
       } else {
         if (!anchor) {
           if (!child.textContent.trim()) continue;
-          anchor = makeLink(count++);
-          if (count === 1) anchor.setAttribute('aria-label', label);
-          else anchor.tabIndex = -1;
+          anchor = makeLink(links.length);
+          links.push(anchor);
           child.before(anchor);
         }
         anchor.append(child);
@@ -287,11 +303,17 @@ function linkQuestion(question, makeLink) {
     }
   };
   wrap(question);
-  if (!count) {
-    const link = makeLink(0);
-    link.textContent = 'Open dossier';
-    question.append(' ', link);
+  // A plain opening can sit inside the dossier link. With authored
+  // links or code, only the runs outside the clamp are safe Tab stops.
+  const opening = question.querySelector('.ask-opening');
+  let stop = links.find(link => !opening?.contains(link));
+  for (const link of links) link.tabIndex = link === stop ? 0 : -1;
+  if (!stop) {
+    stop = makeLink(links.length);
+    stop.textContent = ' Open dossier';
+    question.append(stop);
   }
+  stop.setAttribute('aria-label', label);
 }
 
 function cardFor(doc, data, context) {
@@ -307,10 +329,18 @@ function cardFor(doc, data, context) {
   const card = node('article', 'wheelhouse');
   card.setAttribute('aria-label', rich ? 'Wheelhouse' : workspaceId ? 'Outcome summary' : 'Topic summary');
   const openCount = node('span', 'wh-open-count');
+  const coming = () => {
+    if (!context.upcoming) return;
+    const section = node('section', 'wh-moving wh-upcoming');
+    section.hidden = true;
+    card.append(section);
+    context.upcoming(section, node);
+  };
   let active;
   if (!rich) {
     card.classList.add('wh-topic');
     topicHeader(doc, node, card, data, context);
+    if (workspaceId) coming();
   } else {
     const top = node('div', 'wh-top');
     if (!readOnly) {
@@ -321,6 +351,7 @@ function cardFor(doc, data, context) {
     if (top.children.length) card.append(top);
     if (!pulse) {
       card.append(node('div', 'wh-empty', firstSummaryWords(data)));
+      coming();
       if (!asks?.length) return { card };
     } else {
       active = workspaceId ? participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
@@ -341,6 +372,7 @@ function cardFor(doc, data, context) {
         card.append(heading);
       }
       card.append(activityChart(doc, activityPlot(activity, asks, deployments, looked), active.length));
+      coming();
     }
   }
   const face = id => {
@@ -352,17 +384,15 @@ function cardFor(doc, data, context) {
   // A caught-up opening can paint before the complete list. Supply
   // titles and counts together when that list arrives.
   const labels = [];
-  const link = (id, label, style, destination) => {
+  const link = (id, label, style, destination, title) => {
     const a = node('a', style, label);
     const route = destination ?? (workspaceId ? topicTarget(id) : topicTarget(topicId, id));
     a.href = routeHref(route);
-    a.onclick = event => {
-      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      event.preventDefault();
+    a.onclick = event => followPlainLink(event, () => {
       if (!current()) return;
-      if (workspaceId) context.openDestination(route, a.textContent);
+      if (workspaceId || route.land === 'ask') context.openDestination(route, title ?? a.textContent);
       else open(id);
-    };
+    });
     return a;
   };
   const waits = node('div', 'wh-waits'), visibleAsks = [];
@@ -372,9 +402,8 @@ function cardFor(doc, data, context) {
     if (item && (!question?.waiting_on?.includes(viewer) || question.state !== 'waiting' ||
       question.snoozed?.some(timer => timer.actor_id === viewer))) continue;
     const root = item?.stack_position?.root_id ?? ask.root_id;
-    const destination = workspaceId ? topicTarget(ask.topic_id, ask.message_id) : null;
+    const destination = item ? { ...topicTarget(item.topic_id, item.id), land: 'ask' } : null;
     const outcomeWait = workspaceId && rich;
-    const cover = outcomeWait && item ? { ...destination, land: 'cover' } : null;
     const own = row => row.ask_id === item.id && row.actor_id === viewer;
     const choice = question?.choice_rows?.find(row => own(row) && row.revision === item.revision);
     const wait = item?.stack_position?.cover?.waiting?.find(own);
@@ -382,19 +411,59 @@ function cardFor(doc, data, context) {
     const prompt = choice?.text || (original && wait.text);
     const entry = node('div', 'wh-wait');
     entry.dataset.ask = ask.message_id;
-    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId);
-    const plainWords = description.textContent;
+    const projected = item?.preview && item.reply_words_preview;
+    const body = item?.body && replyWords(item.body, item.reply_basis, item.author_kind === 'agent' && !!item.reply_to);
+    const content = (body ?? '') + (projected?.tail ?? '');
+    // More and Less rerender public previews. Keep the owner's loaded
+    // chat title in place when the disclosure opens, closes or refreshes.
+    const preview = !choice?.group_chat && content &&
+      askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
+    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId, preview);
+    // Tab can reach a link past line three. Show its whole excerpt until
+    // focus leaves, letting a press on the next link finish before refolding.
+    if (preview?.repeated) {
+      description.addEventListener('focusin', event => {
+        if (!context.pressHold?.down && event.target.matches(':focus-visible'))
+          event.target.closest('.ask-excerpt')?.classList.add('wh-revealed');
+      });
+      description.addEventListener('focusout', event => {
+        const excerpt = event.target.closest('.ask-excerpt.wh-revealed');
+        if (!excerpt) return;
+        // A tap can blur the old link during the compatibility mouse
+        // events after pointerup. Let its click land before the next paint.
+        requestAnimationFrame(async () => {
+          await context.pressHold?.over();
+          if (excerpt.matches(':focus-within')) return;
+          excerpt.classList.remove('wh-revealed');
+          // Chromium can restore the old scroll offset when the first
+          // Tab went straight to a link below the clamp.
+          excerpt.scrollTop = 0;
+        });
+      });
+    }
+    const plainWords = description.querySelector('.ask-prompt')?.textContent ?? description.textContent;
+    // The space beside the question follows its link. Leave authored links,
+    // text selection, the disclosure and all answer controls to their owners.
+    if (destination) entry.onclick = event => {
+      if (!current() || !entry.isConnected || !entry.contains(event.target) ||
+          event.target.closest('a, button, code, .md-fence, .linked-code-controls, .wh-actions, .wh-expanded') ||
+          doc.getSelection?.()?.isCollapsed === false) return;
+      return followPlainLink(event, () => context.openDestination(destination, plainWords));
+    };
+    // In the deeper view the title shares the question with a byline.
+    const chatHeading = choice?.group_chat && (rich || workspaceId) ? node('span', 'wh-chat-heading', plainWords) : null;
+    if (chatHeading) description.replaceChildren(chatHeading);
     const detail = node('div', 'wh-detail');
     detail.append(nameOf(ask.by));
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
     if (workspaceId || rich) {
       detail.prepend('asked by ');
+      if (destination) linkQuestion(description, plainWords, index => {
+        const title = link(root, '', 'wh-ask', destination, plainWords);
+        title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
+        return title;
+      });
       if (outcomeWait) {
-        if (cover) linkQuestion(description, index => {
-          const title = link(root, '', 'wh-ask', cover);
-          title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
-          return title;
-        });
         const from = data.topicMap.titles.get(ask.topic_id);
         const named = from && from !== plainWords;
         const topic = link(ask.topic_id, named ? from : 'Topic', 'wh-topic-link');
@@ -408,9 +477,16 @@ function cardFor(doc, data, context) {
     if (question?.snooze?.woke_ms) detail.append(node('span', 'wh-wake', wakeWords(question.snooze)));
     const actions = node('div', 'wh-actions');
     const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
+    if (choice?.group_chat) {
+      // Let the link take its accessible name from the loaded title.
+      if (chatHeading) description.querySelector('.wh-ask')?.removeAttribute('aria-label');
+      // An open disclosure can reuse the previous heading on refresh.
+      controls.chatCard = { get heading() { return chatHeading ?? entry.querySelector('.wh-question') ?? description; } };
+    }
     let answers;
-    const canReply = !readOnly && item && !question.archived && !ask.checking;
-    if (canReply) {
+    const canAnswer = !readOnly && item && !question.archived && !ask.checking;
+    const canReply = canAnswer && !isDismissOnlyChat(choice);
+    if (canAnswer) {
       if (choice?.can_choose) {
         // The answered row leaves this list. Complete any Wiki navigation
         // from the confirmed receipt even if the Record is off page.
@@ -428,12 +504,13 @@ function cardFor(doc, data, context) {
     }
     if (answers) answers.setAttribute('aria-label', plainWords);
     if (workspaceId || rich) {
-      if (root && (!outcomeWait || cover)) actions.append(answers ?? link(root, 'Open', 'wh-open', cover ?? destination));
+      if (root && destination) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
       if (rich) entry.append(face(ask.by));
       entry.append(description, actions);
     } else {
       if (answers) actions.append(answers);
-      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context });
+      const renderPreview = preview && (full => waitingQuestion(doc, ask, prompt, item.revision, true, full || preview, !!full));
+      topicQuestion({ node, entry, detail, description, actions, item, root, link, destination, prompt, canReply, context, renderPreview });
     }
     if (owner && canReply && !actions.querySelector('.ask-snooze')) {
       const chip = snoozeChip(doc, ask.message_id, owner, controls.current);
@@ -489,6 +566,7 @@ function cardFor(doc, data, context) {
     const updateMap = list => { if (list) paint(list); };
     updateMap(rows);
     card.append(section);
+    coming();
     return { card, updateMap };
   }
   if (!pulse) return { card };
@@ -512,7 +590,8 @@ function cardFor(doc, data, context) {
       if (step.source === 'wait') {
         row.classList.add('wh-step-wait');
         const who = step.waits_on === viewer ? 'you' : nameOf(step.waits_on);
-        text.append(node('span', '', `waits on ${who}: ${step.next}`));
+        // The entire Course row already links to the dossier.
+        text.append(node('span', '', `waits on ${who}: ${inlineWords(step.next)}`));
       } else text.append(step.next);
       row.append(text);
       card.append(row);
@@ -564,6 +643,26 @@ function cardFor(doc, data, context) {
   return { card, updateMap };
 }
 
+function focusByKey(root, key) {
+  const match = [...root.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key);
+  const overflow = key.startsWith('moving:') ? root.querySelector('.wh-show-all') : null;
+  (match ?? overflow)?.focus({ preventScroll: true });
+}
+
+// Replacing the card can leave focus on the document until the schedule
+// arrives. A new focus or pointer choice, even followed by blur, wins.
+function waitForComingFocus(doc, key) {
+  const displaced = doc.activeElement;
+  const controller = new AbortController();
+  for (const type of ['focusin', 'pointerdown']) doc.addEventListener?.(type, () => controller.abort(),
+    { capture: true, signal: controller.signal });
+  return () => {
+    const unchanged = !controller.signal.aborted && doc.activeElement === displaced;
+    controller.abort();
+    return unchanged ? key : null;
+  };
+}
+
 // Keep the last look for this viewer and topic, constant through refreshes
 // of one visit. A background read on a hidden tab is not a look.
 export class TopicWheelhouse {
@@ -580,6 +679,7 @@ export class TopicWheelhouse {
 
   clear() {
     clearTimeout(this.visit?.rowTimer);
+    this.visit?.takeComingFocus?.();
     this.menu?.close();
     this.menu = null;
     this.visit = null;
@@ -587,6 +687,10 @@ export class TopicWheelhouse {
     this.card?.remove();
     this.card = null;
     this.updateMap = null;
+  }
+
+  savedDepth() {
+    try { return localStorage.getItem(this.key + '-depth'); } catch { return null; }
   }
 
   showFeed(host) {
@@ -661,10 +765,8 @@ export class TopicWheelhouse {
     let rich = Boolean(this.options.workspaceId);
     const canChangeDepth = feed || !this.options.workspaceId;
     if (canChangeDepth) {
-      try {
-        const depth = localStorage.getItem(this.key + '-depth');
-        if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
-      } catch {}
+      const depth = this.savedDepth();
+      if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
     }
     this.visit = { host, looked, feed, rich, canChangeDepth, opening, showAll: false, disclosures: new Map(), fallback: [...host.childNodes] };
     this.refresh();
@@ -792,6 +894,15 @@ export class TopicWheelhouse {
     };
     const options = { ...this.options, current, feed };
     const reading = rich ? readWheelhouse({ ...options, beforeFirst: !options.workspaceId }) : readTopicSummary(options);
+    // A slow or unavailable schedule must not delay the summary or its questions.
+    let upcoming, mounted;
+    // Fail closed if this Core does not confirm a scoped result.
+    const schedule = options.openComingUp && readComingUp(options).catch(() => null);
+    visit.schedule = schedule;
+    schedule?.then(result => {
+      upcoming = result;
+      mounted?.();
+    });
     reading.then(async data => {
       // Answering a topic question does not require a writer's first headline.
       if (rich && !options.workspaceId && data?.pulse === null) data = await summaryQuestions(data, options);
@@ -830,7 +941,22 @@ export class TopicWheelhouse {
           visit.rich = !rich;
           this.refresh();
         },
-        mapOpener: this.card?.querySelector('button.wh-more'),
+        upcoming: options.openComingUp && ((section, node) => {
+          const draw = () => {
+            if (upcoming) paintComingUp(section, upcoming, node, context);
+            else section.remove();
+          };
+          if (upcoming !== undefined) draw();
+          else mounted = () => {
+            if (!current() || visit.schedule !== schedule || card !== this.card || !section.isConnected) return;
+            if (feed) this.options.hold(draw);
+            else draw();
+            const restore = visit.takeComingFocus?.();
+            visit.takeComingFocus = null;
+            if (restore && upcoming) focusByKey(section, restore);
+          };
+        }),
+        mapOpener: this.card?.querySelector('button.wh-more:not(.wh-upcoming-more)'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
@@ -838,7 +964,10 @@ export class TopicWheelhouse {
       const active = doc.activeElement;
       const switching = visit.switching;
       const keepDepth = switching && (active === switching || !active || active === doc.body);
-      const key = keepDepth ? 'depth' : active?.dataset.whFocus;
+      // A second refresh can supersede a still-loading schedule.
+      const deferred = visit.takeComingFocus?.();
+      visit.takeComingFocus = null;
+      const key = keepDepth ? 'depth' : deferred ?? (this.card?.contains(active) ? active.dataset.whFocus : null);
       // A detached More panel can abandon an in-flight explanation read.
       // Reopening after a depth change must start with a usable disclosure.
       if (switching) visit.disclosures.clear();
@@ -846,8 +975,7 @@ export class TopicWheelhouse {
         if (!data.messages?.has(id) || !visit.askIds.has(id)) visit.disclosures.delete(id);
       }
       this.menu?.close();
-      const { card, updateMap } = cardFor(doc, data, context);
-      this.menu = context.menu;
+      let card, updateMap;
       this.observer?.disconnect();
       visit.failedOpening = false;
       const paint = () => {
@@ -859,6 +987,10 @@ export class TopicWheelhouse {
         // Revealing the caught-up questions above the rich card changes
         // its offset. Hold the depth control if the reader is still on it.
         const anchor = view && !feed && keepDepth && switching.getBoundingClientRect();
+        // Building the new summary moves the existing More button out of
+        // the old one. Measure the feed before even that first layout change.
+        ({ card, updateMap } = cardFor(doc, data, context));
+        this.menu = context.menu;
         place(card);
         if (view && view.scrollY !== top) view.scrollTo({ top, behavior: 'instant' });
         if (anchor) {
@@ -878,9 +1010,10 @@ export class TopicWheelhouse {
       // An expanded panel moves intact. Restore its actual link or thumbnail.
       if (active && card.contains(active)) active.focus({ preventScroll: true });
       else if (key) {
-        const match = [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key);
-        const overflow = key.startsWith('moving:') ? card.querySelector('.wh-show-all') : null;
-        (match ?? overflow)?.focus({ preventScroll: true });
+        if (mounted && (deferred || active?.closest?.('.wh-upcoming')) &&
+            (doc.activeElement === active || doc.activeElement === doc.body || !doc.activeElement)) {
+          visit.takeComingFocus = waitForComingFocus(doc, key);
+        } else focusByKey(card, key);
       }
       // A local answer can update counts and the Dock before the command
       // receipt reaches its button. Let the shared saved mark finish first.
@@ -909,6 +1042,8 @@ export class TopicWheelhouse {
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       const doc = host.ownerDocument;
+      visit.takeComingFocus?.();
+      visit.takeComingFocus = null;
       if (visit.switching) {
         // Keep the confirmed card, including its current answers and schedule.
         // Its button still requests the opposite of the displayed depth.

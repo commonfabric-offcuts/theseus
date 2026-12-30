@@ -40,12 +40,14 @@ class Item655FixtureCase(unittest.TestCase):
             line = next(line for line in Path('tests/stack_native.mjs').read_text().splitlines()
                         if "body: 'Older joined branch.'" in line)
             topic('655-corrected')
-            old = post('655-corrected', '655-corrected-old', body='Older joined branch.',
+            old = post('655-corrected', '655-corrected-old', body='Older joined branch.', divergence_reason='Older separate branch.',
                        **({'join': True} if re.search(r'\bjoin:\s*true\b', line) else {}))
             self.assertNotIn('failure', old, 'native seed must explicitly admit this fixture sender')
             old_id = old['answer']['result']['message_id']
-            reply = post('655-corrected', '655-corrected-reply', body='Reply outside the root page.', reply_to=old_id)
-            root = post('655-corrected', '655-corrected-root', body='Loaded root with older members.')
+            reply = post('655-corrected', '655-corrected-reply', body='Reply outside the root page.', reply_to=old_id,
+                         reply_without_quote='This concerns the whole older branch.')
+            root = post('655-corrected', '655-corrected-root', body='Loaded root with older members.',
+                        divergence_reason='New root for the joined branch.')
             reply_id, root_id = reply['answer']['result']['message_id'], root['answer']['result']['message_id']
             joined = call('stack_act', sender='aim-core', kind='stack.join', message_id=old_id,
                           operation_id='655-corrected-join', args={'into': root_id})

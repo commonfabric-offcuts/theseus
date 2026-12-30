@@ -317,6 +317,25 @@ note was the message's, not said. Topic reads, list items and a committed
 said, and for a reader outside a person's whisper that reopened the topic
 ([whispers.md](whispers.md)).
 
+## `workspace_opening`
+
+On a cold outcome page, `{workspace_id}` requests one authorized snapshot.
+Core reads both `changes` baselines before projecting any rows. It returns
+`instance_id`, `workspace_id`, `workspace_changes` and `actor_changes` (ordinary
+baseline responses at the same position for the workspace and authenticated
+actor), `header` (the complete `workspace` response), and `topics` (the first
+`workspace_topics` page with `build: false`, `scope: "root"`, `order_scope:
+"level"` and `limit: 20`). A workspace refusal applies to the whole response.
+If the result exceeds `summary_utf8_bytes`, Core returns `VIEW_TOO_LARGE`.
+
+The page checks both scopes and the workspace before publishing cards. The
+outline shares the two checkpoints for matching scopes. Dim uses the actor
+checkpoint for a new binding. Other lists
+covered by either checkpoint start after the reply. Later commits use the
+ordinary change windows, including any commit received during the request.
+Only the first matching card read may consume this page. Older servers and
+oversize openings use the separate baseline and list reads.
+
 ## `workspace_topics`
 
 - `args`: `{workspace_id, cursor, limit, archived, done, build, scope, folder_id, order_scope, selected_topic_id}`. `archived`
@@ -486,8 +505,8 @@ page. Below them a "Done (N)" line and an "Archived (N)" line, closed at first,
 each open to list theirs (with their own More); a line whose list holds no
 topic is not shown. N is the server's count from the latest list read. A closed
 line's list is not read; an open one is read again with the rest after each
-commit. Whether each line is open is kept for the person on this browser
-(`localStorage`, per instance and person); without storage each starts closed.
+commit. The tab remembers open lines in `sessionStorage` for this instance
+and person. Without storage each starts closed.
 In the outline beside a topic or a Conversation, an outcome's Build topics are
 not among its open topics, since the right rail shows them; Done, one is in
 the Done line as any topic is (docs/rails.md).

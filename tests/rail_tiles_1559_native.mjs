@@ -32,7 +32,7 @@ async function checkStartup(origin) {
     page.setDefaultTimeout(6000);
     await page.route('**/app.mjs', route => route.fulfill({ contentType: 'text/javascript', body: `
       import { railPrefs } from './rail-prefs.mjs';
-      localStorage.setItem('theseus-settings-section', 'Health');
+      sessionStorage.setItem('theseus-settings-section', 'Health');
       window.settings = railPrefs(document);
     ` }));
     await page.goto(origin);
@@ -326,7 +326,7 @@ async function check({ origin, topic, session, shortTree }, width, look) {
       await dialog.waitFor({ state: 'hidden' });
     }
     if (!phone) {
-      assert.equal(await page.evaluate(() => localStorage.getItem('theseus-settings-section')), 'Keyboard shortcuts');
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('theseus-settings-section')), 'Keyboard shortcuts');
       await page.keyboard.press(await settings.getAttribute('aria-keyshortcuts'));
       await verifyLists();
       await close();

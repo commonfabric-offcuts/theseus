@@ -69,8 +69,9 @@ async function holdMove(page, outcome, folder) {
     },
     async finish() {
       release();
-      // A lookup from the retired page may need explicit confirmation.
-      const retry = page.locator('.folder-move-retry').getByRole('button', { name: 'Try again' });
+      // The locked row offers a receipt check if the retired page could not confirm the move.
+      const feedback = outcome.locator('.ol-folder-change-feedback');
+      const retry = feedback.locator('button').filter({ hasText: /^Check folder change$/ });
       const manual = await Promise.race([
         retry.waitFor().then(() => true),
         locked.waitFor({ state: 'detached' }).then(() => false),
@@ -83,6 +84,7 @@ async function holdMove(page, outcome, folder) {
       await outcome.locator('[data-move-pending]').waitFor({ state: 'detached' });
       assert.deepEqual(trace, manual ? ['write', 'receipt', 'receipt', 'write'] : ['write', 'receipt', 'write']);
       assert.equal(await page.locator('#topic-title').innerText(), 'Steady creation 2');
+      assert.equal(await feedback.count(), 0);
       assert.equal(await page.locator('.folder-move-retry').count(), 0);
     },
   };

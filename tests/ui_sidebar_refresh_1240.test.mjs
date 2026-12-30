@@ -46,6 +46,110 @@ function railFixture() {
     holdNextLoad(){let finish;heldLoad=new Promise(resolve=>{finish=resolve;});return finish;}};
 }
 
+test('2047 a star cannot trust the sidebar until it accepts the latest live change', async () => {
+  const f = railFixture();
+  await flush();
+  const sidebar = f.subject.sidebarChanges;
+  f.emit({ kind: 'commit', seq: 1, contentChanged: false });
+  assert.ok(!sidebar.pendingChange, 'unrelated writing does not invalidate the rail');
+  const finish = f.holdNextLoad();
+  f.set([{ scope: 'actor', ...key('acts', 't', 2) }], 2);
+  f.emit({ kind: 'commit', seq: 2 });
+  assert.ok(sidebar.pendingChange, 'invalidated synchronously before reading changes');
+  await flush();
+  assert.ok(sidebar.pendingChange, 'reading the changes alone does not refresh the row');
+  f.set([{ scope: 'actor', ...key('mark', 't', 3) }], 3);
+  f.emit({ kind: 'commit', seq: 3, contentChanged: false, readingChanged: true });
+  const second = f.holdNextLoad();
+  finish(true);
+  await flush();
+  assert.ok(sidebar.pendingChange, 'the first refresh cannot clear a later reading change');
+  second(true);
+  await flush();
+  assert.ok(!sidebar.pendingChange);
+});
+
+test('2047 a successful full refresh confirms stars after a deferred read without advancing its cursor', async () => {
+  for (const outcome of ['failed', 'superseded', 'confirmed']) {
+    const f = railFixture();
+    await flush();
+    const sidebar = f.subject.sidebarChanges, before = sidebar.snapshot().cursors;
+    f.loads.length = 0;
+    f.failNextRead(Object.assign(Error('Background reading is deferred'), { code: 'CLEANUP_DEFERRED' }));
+    const finish = f.holdNextLoad();
+    f.set([{ scope: 'actor', ...key('acts', 't', 1) }]);
+    f.emit({ kind: 'commit', seq: 1 });
+    await flush();
+    assert.deepEqual(f.loads, [undefined], 'the fallback reads the whole sidebar');
+    assert.ok(sidebar.pendingChange);
+    let next;
+    if (outcome === 'superseded') {
+      next = f.holdNextLoad();
+      f.set([{ scope: 'actor', ...key('mark', 't', 2) }], 2);
+      f.emit({ kind: 'commit', seq: 2, contentChanged: false, readingChanged: true });
+    }
+    finish(outcome !== 'failed');
+    await flush();
+    assert.deepEqual(sidebar.snapshot().cursors, before, 'only scoped changes publish a checkpoint');
+    assert.equal(Boolean(sidebar.pendingChange), outcome !== 'confirmed', outcome);
+    if (next) {
+      next(true);
+      await flush();
+      assert.ok(!sidebar.pendingChange);
+    }
+  }
+});
+
+test('2047 leaving New cannot confirm a failed star refresh or advance its change window', async () => {
+  for (const deferred of [true, false]) {
+    const f = railFixture();
+    await flush();
+    const rail = f.subject, sidebar = rail.sidebarChanges, before = sidebar.snapshot().cursors;
+    rail.reload = owner.sidebarReloader(rail.reload);
+    rail.filter = 'new';
+    rail.following = { ids: new Set(['w2']) };
+    f.loads.length = 0;
+    if (deferred) f.failNextRead(Object.assign(Error('Background reading is deferred'), { code: 'CLEANUP_DEFERRED' }));
+    const finish = f.holdNextLoad();
+    f.set([{ scope: 'actor', ...key('acts') }]);
+    f.emit({ kind: 'commit', seq: 1 });
+    await flush();
+    assert.equal(f.loads.length, 1);
+    if (deferred) assert.equal(f.loads[0], null);
+    else assert.ok(f.loads[0].has('stars'));
+    rail.setFilter(null);
+    finish(false);
+    await flush();
+    assert.equal(f.loads.length, 2);
+    assert.deepEqual([...f.loads[1]], ['topics']);
+    assert.deepEqual([...f.loads[1].topicWorkspaces], ['w2']);
+    assert.ok(sidebar.pendingChange, 'the filter read did not cover the star');
+    assert.deepEqual(sidebar.snapshot().cursors, before);
+  }
+});
+
+test('2047 retained stars wait for the new sidebar to accept its own change window', async () => {
+  const open = () => new owner.SidebarChanges({ bootstrap, current: () => true, context,
+    read: async (name, args) => page(args.scope, args.cursor) });
+  const retiring = open();
+  (await retiring.next()).accept();
+  const quiet = retiring.snapshot();
+  retiring.observe({ kind: 'commit', seq: 1 });
+  const late = await retiring.next();
+  // A change may also arrive in the gap after a quiet snapshot, when
+  // neither run is listening. Neither snapshot proves the row current.
+  for (const saved of [retiring.snapshot(), quiet]) {
+    const next = open();
+    assert.ok(next.resume(saved));
+    assert.ok(next.pendingChange);
+    const refresh = await next.next();
+    late.accept();
+    assert.ok(next.pendingChange, 'only the new owner can confirm the row');
+    refresh.accept();
+    assert.ok(!next.pendingChange);
+  }
+});
+
 for (const fallbackSucceeded of [true, false]) {
   test(`reconnecting before an outage refresh settles ${fallbackSucceeded ? 'accepts success' : 'retries failure'}`, async () => {
     const f = railFixture();
@@ -63,6 +167,7 @@ for (const fallbackSucceeded of [true, false]) {
     finish(fallbackSucceeded);
     await flush();
     assert.deepEqual(f.loads, fallbackSucceeded ? [undefined] : [undefined, null]);
+    assert.ok(!f.subject.sidebarChanges.pendingChange, 'the completed refresh covers the same reconnect sequence');
   });
 }
 
@@ -104,6 +209,7 @@ test('a feed lost while hidden triggers one full sidebar reread on return', asyn
   f.emit({ kind:'state', state:'live', seq:0 });
   await flush();
   assert.deepEqual(f.loads, [null]);
+  assert.ok(!f.subject.sidebarChanges.pendingChange, 'the full read covered the reconnect');
 });
 
 for (const fallbackSucceeded of [true, false]) {
@@ -122,6 +228,7 @@ for (const fallbackSucceeded of [true, false]) {
     f.emit({ kind: 'state', state: 'live', seq: 0 });
     await flush();
     assert.deepEqual(f.loads, fallbackSucceeded ? [undefined] : [undefined, null]);
+    assert.ok(!f.subject.sidebarChanges.pendingChange, 'reconnecting at the refreshed sequence keeps rows current');
     f.set([{ ...key('memory', 'n'), scope: 'workspace' }]);
     f.emit({ kind: 'commit', seq: 1 });
     await flush();
@@ -151,6 +258,27 @@ test('topic Live private writing commits do not reload any sidebar projection; r
   assert.equal(f.loads.length,0,'private send protocol work must not reread topics/stars/pages/counts');
   assert.deepEqual(f.calls.map(c=>[c.name,c.args.scope.kind,c.lane]),[['changes','actor','background'],['changes','workspace','background']]);
   f.emit({kind:'state',state:'live'});await flush();assert.equal(f.loads.length,1);assert.equal(f.loads[0],null);
+});
+
+test('1826 private dossier saves advance the sidebar checkpoint without masking a simultaneous star', async () => {
+  const f = railFixture();
+  await flush();
+  f.loads.length = 0;
+  f.calls.length = 0;
+  const actor = (kind, seq, id = 't') => ({ ...key(kind, id, seq), scope: 'actor' });
+  f.set([actor('draft', 1, 'd'), actor('dossier_draft', 2)], 2);
+  f.emit({ kind: 'commit', seq: 2 });
+  await flush();
+  assert.deepEqual(f.loads, []);
+  f.set([actor('dossier_draft', 3), actor('acts', 4)], 4);
+  f.emit({ kind: 'commit', seq: 4 });
+  await flush();
+  assert.deepEqual(f.calls.filter(c => c.args.scope.kind === 'actor').map(c => c.args.cursor.after_seq), [0, 2]);
+  assert.equal(f.loads.length, 1);
+  const [dirty] = f.loads;
+  assert.deepEqual([...dirty].sort(), ['counts', 'stars', 'topics']);
+  assert.deepEqual([...dirty.starTopics], ['t']);
+  assert.deepEqual([...dirty.topicWorkspaces], ['w']);
 });
 
 test('an actual topic change selects its workspace and only already-starred dossier projections',async()=>{

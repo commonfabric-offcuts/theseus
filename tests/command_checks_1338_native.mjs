@@ -172,6 +172,14 @@ try {
       gate.resolve();
       if (manual || name === 'folder-unknown') {
         await notice.filter({ hasText: 'Check again to see whether it saved' }).waitFor();
+        if (name === 'manual' && process.argv.includes('--wait-minute')) {
+          const start = Date.now();
+          await new Promise(resolve => setTimeout(resolve, 61000));
+          result.waitedMs = Date.now() - start;
+          assert.ok(result.waitedMs > 60000 && await check.isVisible());
+          assert.equal(result.reads, 2);
+          await capture('after-minute');
+        }
         assert.equal(result.writes.length, 1);
         if (name === 'notices') assert.ok(await page.locator('.notices-page-heading')
           .getByRole('button', { name: 'Put away', exact: true }).isDisabled());

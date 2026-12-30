@@ -1,4 +1,5 @@
 import { feedFence } from './feed-fence-copy.mjs';
+import { expandChatWords } from './chat-disclosure.mjs';
 // A message cut off on the topic page reads on in place (docs/interaction.md).
 //
 // A card shows at most the first 1,024 bytes of a message (item.preview). When
@@ -190,6 +191,7 @@ export class CardScroll {
         this.ends.set(card, end);
       } else {
         this.endObserver?.unobserve(card);
+        if (end.probe) this.endObserver.unobserve(end.probe);
         clearEndRead(card, end);
         if (!item) delete card.dataset.dossierEnd;
       }
@@ -200,11 +202,11 @@ export class CardScroll {
       if (card.dataset.dossierEnd !== 'true') card.dataset.dossierEnd = 'true';
       if (!item.preview || card.dataset.whole === 'shown') continue;
       card.dataset.endRead = 'pending';
-      this.observeDossierEnd(card);
+      this.observeDossierEnd(card, true);
     }
   }
 
-  observeDossierEnd(card) {
+  observeDossierEnd(card, opening = false) {
     const view = card.ownerDocument.defaultView;
     if (!this.online && view?.addEventListener) {
       this.online = () => {
@@ -219,22 +221,37 @@ export class CardScroll {
     const Observer = view?.IntersectionObserver;
     if (!Observer) { queueMicrotask(() => this.readDossierEnd(card)); return; }
     this.endObserver ??= new Observer(entries => {
+      const boxes = new Map(entries.map(entry => [entry.target, entry]));
       for (const entry of entries) {
         const end = this.ends.get(entry.target);
         if (!end) continue;
+        const preview = boxes.get(end.probe);
+        if (end.probe) {
+          this.endObserver.unobserve(end.probe);
+          end.probe = null;
+        }
         end.visible = entry.isIntersecting;
-        if (end.visible) this.readDossierEnd(entry.target);
+        if (end.visible) this.readDossierEnd(entry.target, preview?.time === entry.time ? preview : null);
       }
     });
     this.endObserver.unobserve(card);
     this.endObserver.observe(card);
+    // Collect the excerpt's own height in the same native intersection
+    // sample as the card. The card alone still controls read admission.
+    if (opening && !card.dataset.designed) {
+      const preview = card.querySelector(':scope > .message-preview');
+      if (preview) {
+        this.ends.get(card).probe = preview;
+        this.endObserver.observe(preview);
+      }
+    }
   }
 
-  readDossierEnd(card) {
+  readDossierEnd(card, sample) {
     const end = this.ends.get(card);
     if (!end || end.refused || !card.isConnected || this.loading.has(card)) return;
     if (end.retry && (end.retry.attempts >= END_DELAYS.length || Date.now() < end.retry.nextAt)) return;
-    void this.expand(card, end.item, undefined, { automatic: true });
+    void this.expand(card, end.item, undefined, { automatic: true, sample });
   }
 
   endStatus(card, end, failed) {
@@ -299,6 +316,7 @@ export class CardScroll {
   // A menu choice belongs to this card for this page's life. Feed repaints
   // reuse its node; nothing is saved to Core or browser storage.
   clipped(card, item) {
+    if (card?.dataset.chatCap) return card.dataset.chatCap === 'closed';
     const preview = card?.querySelector(':scope > .message-preview');
     if (card?.dataset.dossierEnd === 'true') {
       return Boolean(item?.preview && preview?.getBoundingClientRect().height && card.dataset.whole !== 'shown');
@@ -308,6 +326,11 @@ export class CardScroll {
   }
   async showFull(card, item, current = () => true) {
     if (!card || !item) return false;
+    if (card.dataset.chatCap && !item.preview) {
+      if (!card.isConnected || !current()) return false;
+      expandChatWords(card);
+      return true;
+    }
     // An end card can read whole without losing the cap it needs as a middle card.
     if (item.preview && this.ends.has(card) && card.dataset.whole !== 'shown') {
       await this.loading.get(card);
@@ -394,11 +417,14 @@ export class CardScroll {
     }
   }
 
-  async expandCard(card, item, current, { readClass = 'background', height: feedHeight, automatic = false } = {}) {
+  async expandCard(card, item, current, { readClass = 'background', height: feedHeight, automatic = false, sample } = {}) {
     const preview = card.querySelector(':scope > .message-preview');
     const shown = () => card.dataset.designed && !Object.hasOwn(card.dataset, 'designedPlain')
       ? card.querySelector(':scope > .designed-card') ?? preview : preview;
-    if (!preview || !shown()?.getBoundingClientRect().height) return false;
+    if (!preview) return false;
+    const measured = automatic && sample?.target === shown() && sample.boundingClientRect?.height &&
+      !preview.closest?.('[hidden]');
+    if (!measured && !shown()?.getBoundingClientRect().height) return false;
     const epoch = this.epochs.get(item.id);
     const readingEnd = this.ends.get(card);
     if (readingEnd && !readingEnd.refused) {

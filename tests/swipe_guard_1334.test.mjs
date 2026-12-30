@@ -163,6 +163,29 @@ test('1334 reply gaps and fold slots are never dossier handles, while real cards
     element('stack-earlier', replies)]) assert.equal(feed.gestureTarget(target), null);
 });
 
+test('2117 an opted-in starred Chat bubble reaches the fold refusal instead of closing its dossier', () => {
+  const { feed, body } = stack();
+  const actions = [];
+  const dataset = { foldOnSwipe: 'on' };
+  Object.assign(feed, {
+    doc: { documentElement: { dataset } }, keepArchivedStarred: true,
+    actsOf: () => ({ starred: true }),
+    refuseFold: (reason, item) => actions.push([reason, item.id]),
+  });
+  feed.state.stacks[0].head.stack_position = { root_id: 'root', below: false };
+  const handlesDossier = () => feed.starredDossierSwipe(feed.gestureTarget(body));
+  assert.equal(handlesDossier(), true, 'ordinary starred Cards keep their gesture');
+  for (const side of ['own', 'peer', 'outline']) {
+    body.parentElement.dataset.chatBubble = side;
+    dataset.foldOnSwipe = '';
+    assert.equal(handlesDossier(), true, 'Off keeps dossier movement');
+    dataset.foldOnSwipe = 'on';
+    assert.equal(handlesDossier(), false);
+    feed.swipeAct(body, true, false, feed.gestureTarget(body));
+    assert.deepEqual(actions.splice(0), [['Starred messages stay in view; unstar it to fold.', 'reply']]);
+  }
+});
+
 test('1334 a message element moved into the header or detached during a pull cannot move the dossier', () => {
   const { element, section, feed, body } = stack();
   const started = feed.gestureTarget(body);

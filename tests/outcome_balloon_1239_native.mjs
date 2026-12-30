@@ -56,7 +56,8 @@ try {
       const row = wide.locator('.ol-row');
       const name = row.locator('.ol-name');
       const balloon = row.locator('.ol-conversation-control');
-      const badge = balloon.locator('.ol-conversation-waiting');
+      const badge = name.locator('.rail-need');
+      const expandedBadge = balloon.locator('.ol-conversation-waiting');
       const open = locator => phone ? locator.tap() : locator.click();
       const topicUrl = facts.origin + '/?topic=t1';
 
@@ -68,9 +69,9 @@ try {
       assert.equal(await wide.getAttribute('data-open'), null);
       assert.equal(await balloon.getAttribute('title'), null);
       const shortRow = outcome('short').locator('.ol-row');
-      const shortUnread = shortRow.locator('.unread-count');
+      const shortUnread = shortRow.locator('.ol-outcome-unread .rail-pip[data-lands=unread]');
       await shortUnread.waitFor();
-      assert.equal(await shortUnread.textContent(), '12');
+      assert.match(await shortRow.locator('.ol-outcome-unread .sr-only').textContent(), /^, 12 unread\b/);
       const shortTitle = shortRow.locator('.ol-title');
       assert.equal(await shortTitle.textContent(), 'Theseus Design');
       summary.shortTitleFits = await shortTitle.evaluate(title => title.scrollWidth <= title.clientWidth);
@@ -79,30 +80,34 @@ try {
       if (phone) {
         assert.equal(await creation.filter({ visible: true }).count(), 0);
       } else {
-        const [badgeBox, rowBox] = await Promise.all([shortUnread.boundingBox(), shortRow.boundingBox()]);
-        assert.ok(Math.abs(rowBox.x + rowBox.width - badgeBox.x - badgeBox.width) <= 8, 'unread count lines up at the right edge');
+        const [pip, rail] = await Promise.all([shortUnread.boundingBox(), page.locator('#rail').boundingBox()]);
+        assert.ok(Math.abs(pip.x - rail.x) <= 8 && pip.width === 4 && pip.height === 8, 'unread dot lines up at the left edge');
       }
       assert.equal(await wide.locator('.ol-topic-foot .ol-conversation-control').count(), 0);
 
-      await balloon.and(page.locator('[aria-label$=", 2 waiting on you"]')).waitFor();
-      assert.equal(await badge.textContent(), '2');
-      assert.equal(await balloon.getAttribute('aria-label'), `${facts.title}, its page, 2 waiting on you`);
+      await balloon.and(page.locator('[aria-label$=", 2 Asks waiting on you"]')).waitFor();
+      await badge.waitFor();
+      assert.equal(await expandedBadge.isVisible(), false);
+      assert.equal(await badge.getAttribute('title'), '2 Asks waiting on you');
+      assert.equal(await badge.textContent(), '2 Asks');
+      assert.equal(await balloon.getAttribute('aria-label'), `${facts.title}, its page, 2 Asks waiting on you`);
       assert.equal(facts.title.length, 300);
       summary.geometry = await row.evaluate(balloonGeometry);
       assert.ok(summary.geometry.afterName && summary.geometry.sameRow && summary.geometry.inside && summary.geometry.truncated,
         JSON.stringify(summary.geometry));
       if (phone) assert.ok(summary.geometry.height >= 44 && summary.geometry.width >= 44, JSON.stringify(summary.geometry));
-      const unread = name.locator('.unread-count');
+      const unread = name.locator('.rail-pip[data-lands=unread]');
       await unread.waitFor();
       if (wideUnread) {
-        assert.ok(Number(await unread.textContent()) >= 100);
-        const [unreadBox, penBox] = await Promise.all([unread.boundingBox(), wide.locator('.ol-new-topic').boundingBox()]);
-        summary.unreadPencilGap = unreadBox.x - penBox.x - penBox.width;
-        assert.ok(summary.unreadPencilGap >= 0, `the wider unread count clears the create control by ${summary.unreadPencilGap}px`);
+        const words = await name.locator('.ol-outcome-unread .sr-only').textContent();
+        assert.ok(Number(/^, (\d+) unread\b/.exec(words)?.[1]) >= 100, words);
+        const [badgeBox, penBox] = await Promise.all([badge.boundingBox(), wide.locator('.ol-new-topic').boundingBox()]);
+        summary.unreadPencilGap = penBox.x - (badgeBox.x + badgeBox.width);
+        assert.ok(summary.unreadPencilGap >= 0, `the outlined count clears the create control by ${summary.unreadPencilGap}px`);
       }
       assert.equal(await unread.evaluate(node => {
         const box = node.getBoundingClientRect();
-        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('.unread-count') === node;
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('.rail-pip') === node;
       }), true);
       await page.locator('#rail').screenshot({ path: join(output, `${key}-waiting.png`) });
 
@@ -126,13 +131,18 @@ try {
         if (phone) await page.locator('#rail-open[aria-expanded=false]').waitFor();
         await showRail(page, phone);
       };
-      // An unread badge still jumps to a topic. A name press even from
+      // An unread dot still jumps to a topic. A name press even from
       // that outcome's own ordinary topic must take us to its page.
       await open(unread);
       await navigated('wide-topic');
       await open(name.locator('.ol-title'));
       await navigated(facts.conversation);
       await toggleState(true);
+      await wide.locator('a[data-topic-id="wide-topic"] .rail-need').waitFor();
+      await expandedBadge.waitFor();
+      assert.equal(await expandedBadge.textContent(), 'Ask');
+      assert.equal(await expandedBadge.getAttribute('title'), '1 Ask waiting on you');
+      assert.equal(await badge.count(), 0);
       summary.openedFromChild = true;
 
       // Go between outcomes in the same document. Repeated full reloads can
@@ -182,7 +192,8 @@ try {
       await toggleState(false);
       assert.equal(page.url(), beforeChevron);
       await badge.waitFor();
-      assert.equal(await badge.textContent(), '2');
+      assert.equal(await expandedBadge.isVisible(), false);
+      assert.equal(await badge.textContent(), '2 Asks');
 
       const write = key === '1440-black-dark';
       if (write) {

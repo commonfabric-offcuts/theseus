@@ -102,6 +102,20 @@ class PicturePagePinsCase(ReaderCase):
             self.committed(self.picture(self.root))
         self.assertEqual([p["attachment_id"] for p in self.pins()], ["photo"])
 
+    def test_edit_session_signal_targets_only_the_saved_carrier_even_while_held(self):
+        self.committed(self.file_pin(self.root, "photo"))
+        other = self.post("Notes")
+        scope = {"kind": "actor", "id": "owner"}
+        for action in ("open", "close"):
+            cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+            for mid in (other, self.root):
+                self.committed(self.command("message.edit_" + action, {"holder": "writer"}, {"message_id": mid}))
+            summary = self.store.view("owner", "topic_pins", {"topic_id": "t1"})
+            self.assertTrue(summary["has_attachment_pins"])
+            self.assertEqual(len(summary["pins"]), int(action == "close"))
+            page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "pin_topic": "t1"})
+            self.assertEqual([i["pin_hit"] for i in page["items"] if i["resource_kind"] == "edit_session"], [False, True])
+
     def test_file_pin_kind_is_part_of_identity_and_requires_saved_attachment_id(self):
         self.committed(self.picture(self.root))
         self.committed(self.file_pin(self.root, "photo"))
@@ -234,6 +248,47 @@ class PicturePagePinsCase(ReaderCase):
         self.assertEqual([p["id"] for p in self.pins()], ["p", self.root])
         self.assertEqual(before, self.public_state())
 
+    def test_page_pin_projects_card_words_before_the_160_character_cut(self):
+        ids = ["c-%032x" % i for i in range(8)]
+        marker = "<!-- theseus-card: " + json.dumps({"id": ids[0], "aliases": ids[1:], "color": None}) + " -->"
+        self.assertGreater(len(marker), 160)
+        invalid = marker.replace("null", '"invalid"')
+        cases = [
+            ("~~~\rNotes\n" + marker + "\nPier", "~~~\rNotes\nPier"),
+            ("~~~\u2028Notes\n" + marker + "\nPier", "~~~\u2028Notes\nPier"),
+            ("~~~\u2029Notes\n" + marker + "\nPier", "~~~\u2029Notes\nPier"),
+            ("Pier\n\n" + marker + "\r", "Pier"),
+            ("~~~\r\n" + marker + "\r\n~~~", "~~~\r\n" + marker[:155]),
+            ("\ufeff" + marker + "\ufeff\n\nPier", "Pier"),
+            ("\x85" + marker, ("\x85" + marker)[:160]),
+            (marker + "\x85", marker[:160]),
+            ("x" * 155 + "\n" + " " * 8 + marker + "\nDock", "x" * 155 + "\nDock"),
+            ("\t\u00a0" * 500 + marker + "\n\nPier", "Pier"),
+            (" " * 170 + invalid, " " * 160),
+            (marker + "\n\n" + "Z" * 16000, "Z" * 160),
+            (marker + "\n\nAt the pier", "At the pier"),
+            ("Meet here\n\n" + marker, "Meet here"),
+            (marker, ""),
+            (marker + "\r\n\r\n" + "🌊" * 200, "🌊" * 160),
+            ("x" * 158 + "\n" + marker + "\nZ", "x" * 158 + "\nZ"),
+            ("x" * 159 + "\r\n\r\n" + marker, "x" * 159),
+            (marker + "\n\n" + marker + "\n\nHere", "\n\nHere"),
+            ("~~~\n" + marker + "\n~~~", "~~~\n" + marker[:156]),
+            (invalid, invalid[:160]),
+            ("<!-- theseus-card: {} -->", "<!-- theseus-card: {} -->"),
+        ]
+        for i, (body, _) in enumerate(cases):
+            item = "page-" + str(i)
+            self.committed(self.memory(item=item, title="Plan", body=body))
+            self.committed(self.page(item))
+        pins = {p["id"]: p for p in self.pins()}
+        for i, (_, expected) in enumerate(cases):
+            with self.subTest(case=i):
+                pin = pins["page-" + str(i)]
+                self.assertEqual(pin["title"], "Plan")
+                self.assertEqual(pin["excerpt"], expected)
+                self.assertNotIn("body", pin)
+
     def test_page_tile_uses_bounded_current_words_and_their_edit_time(self):
         self.committed(self.memory(item="note", body="Yesterday"))
         self.committed(self.page("note"))
@@ -251,6 +306,26 @@ class PicturePagePinsCase(ReaderCase):
         updated, = self.pins()
         self.assertEqual(updated["title"], "z" * 512)
         self.assertTrue(updated["title_cut"])
+
+    def test_private_pin_cursor_tracks_only_saved_outcome_pages_including_restore(self):
+        self.committed(self.set_pin(self.root))
+        self.committed(self.memory(item="shared", scope=OUTCOME))
+        self.committed(self.page("shared"))
+        scope = {"kind": "actor", "id": "owner"}
+        cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+        self.committed(self.memory(item="different", scope=OUTCOME))
+        self.committed(self.command("memory.delete", {"deleted": True}, {"item_id": "shared"}, {"item_revision": 1}))
+        self.assertEqual([p["id"] for p in self.pins()], [self.root])
+        self.committed(self.command("memory.delete", {"deleted": False}, {"item_id": "shared"}, {"item_revision": 2}))
+        plain = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor})
+        self.assertNotIn("pin_workspace", str(plain))
+        signals = []
+        while cursor:
+            page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "limit": 1, "pin_topic": "t1"})
+            signals.extend(i["resource_id"] for i in page["items"] if i["resource_kind"] == "pin_workspace")
+            self.assertNotIn("shared", str(page))
+            cursor = page["continuation"]
+        self.assertEqual(signals, ["t1", "t1"])
 
     def test_page_delete_restore_and_unpin_after_loss(self):
         self.committed(self.memory(item="page"))

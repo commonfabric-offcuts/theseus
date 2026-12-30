@@ -6,8 +6,11 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from aim_next import journal
 from aim_next import Store, StoreError, initialize
+from aim_next.store import StoreOpenError
 
 
 class StoreCase(unittest.TestCase):
@@ -52,13 +55,28 @@ class StoreCase(unittest.TestCase):
         with sqlite3.connect(str(self.path)) as db:
             return db.execute(statement, params).fetchall()
 
+    def test_passkey_read_busy_open_is_retryable(self):
+        for message in ("database is locked", "database is busy"):
+            error = sqlite3.OperationalError(message)
+            with self.subTest(message=message), patch("aim_next.store._connect", side_effect=error):
+                with self.assertRaises(StoreOpenError) as caught:
+                    self.store._passkey_read(lambda db: self.fail("read after a failed open"))
+                self.assertEqual(caught.exception.code, "DATABASE_BUSY")
+                self.assertTrue(caught.exception.retryable)
+                self.assertIs(caught.exception.__cause__, error)
+
+    def test_passkey_read_closes_the_connection_after_success(self):
+        db = self.store._passkey_read(lambda connection: connection)
+        with self.assertRaisesRegex(sqlite3.ProgrammingError, "closed"):
+            db.execute("SELECT 1")
+
     def test_runtime_and_capabilities_are_actual_and_authoritative(self):
         facts = self.store.view("owner", "capabilities", {})
         self.assertEqual(facts["instance_id"], "test-instance")
         self.assertEqual(facts["limits"]["body_utf8_bytes"], 1048576)
         self.assertEqual(facts["limits"]["recipients"], 32)
         self.assertEqual(facts["limits"]["page_max"], 100)
-        self.assertEqual(facts["runtime"]["journal_mode"], "delete")
+        self.assertEqual(facts["runtime"]["journal_mode"], journal.preferred())
         self.assertEqual(facts["runtime"]["synchronous"], 3)
         self.assertEqual(facts["runtime"]["fullfsync"], 1)
         self.assertEqual(facts["runtime"]["foreign_keys"], 1)

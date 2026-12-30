@@ -5,6 +5,7 @@
 // pages; each hears every run of the page and reads through it.
 import { shell as host, listen } from './in-place-navigation.mjs';
 import { OutlineRail } from './outline-rail.mjs';
+import { outlineSnapshotKey, savedOutlineKey } from './outline-snapshot.mjs';
 import { ThingsRail } from './things-rail.mjs';
 import { panes, feedKey, inMessages, messagesSideways, onStackControls } from './panes.mjs';
 import { arrowReach, onNothing } from './arrow-reach.mjs';
@@ -14,11 +15,92 @@ import { openMessageMenu } from './message-menu.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker } from './people-session-change.mjs';
 
 const storage = win => { try { return win.localStorage; } catch { return null; } };
-const tabStorage = win => { try { return win.sessionStorage; } catch { return null; } };
+// An opener can give a new tab a copy of its sessionStorage. Leave drafts,
+// recovery and other session data alone. Never clear the parent window.
+export function clearCopiedRailNavigation(win) {
+  try {
+    const tab = win.sessionStorage;
+    for (const key of Object.keys(tab)) {
+      if (/^aim-next\.(outline-open|folder-open|topic-fold|topic-lists|things)\./.test(key) ||
+          key === 'aim-next.outline-snapshot.v1' || key.startsWith('theseus-shelf-') || key === 'theseus-settings-section')
+        tab.removeItem(key);
+    }
+  } catch { /* A blocked store must not prevent opening the destination. */ }
+}
+
+export function railTabStorage(win) {
+  try {
+    if (win.opener && win.history.length === 1 &&
+        win.performance.getEntriesByType('navigation')[0]?.type === 'navigate') clearCopiedRailNavigation(win);
+    return win.sessionStorage;
+  } catch { return null; }
+}
+
+// Keep the first upgrade on this device and any other already open tabs.
+// Each tab records its decision, even when a fresh link skips the old folds:
+// reloading that link later must not turn it into a pre-upgrade tab.
+export async function importRailFolds(win, bootstrap) {
+  const { instance_id: instance, actor } = bootstrap;
+  const scope = JSON.stringify([instance, actor]);
+  const marker = 'aim-next.rail-folds-imported.' + scope;
+  try {
+    const device = win.localStorage, tab = win.sessionStorage;
+    if (!device || !tab || device === tab || tab.getItem(marker)) return;
+    const transfer = () => {
+      if (tab.getItem(marker)) return;
+      const upgraded = device.getItem(marker);
+      if (upgraded) {
+        const navigation = win.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+        if (navigation !== 'reload' && navigation !== 'back_forward') {
+          // On a topic press across builds, leave() saves the old tab's
+          // outline and assigns a URL. That is a navigation, not a reload.
+          const saved = savedOutlineKey(tab);
+          if (!saved || saved !== outlineSnapshotKey(bootstrap, readPeopleSessionMarker(win))) {
+            tab.setItem(marker, '1');
+            return;
+          }
+        }
+      }
+      const lists = 'aim-next.topic-lists.' + instance + '.' + actor;
+      const keys = new Set(['aim-next.outline-open.' + scope, 'aim-next.folder-open.' + scope,
+        'aim-next.things.' + instance + '.' + actor, lists,
+        'theseus-shelf-topics-done', 'theseus-shelf-archive', 'theseus-shelf-trash']);
+      // Ordinary lists remember More topics. Initials remember Show fewer.
+      // Both exceptions can belong to the very same workspace.
+      const prefixes = ['aim-next.topic-fold.' + scope + ':',
+        'aim-next.topic-fold.monograms.' + scope + ':', lists + '.'];
+      for (let i = 0; i < device.length; i++) {
+        const key = device.key(i);
+        if (prefixes.some(prefix => key?.startsWith(prefix))) keys.add(key);
+      }
+      const added = [];
+      try {
+        for (const key of keys) {
+          if (tab.getItem(key) !== null) continue;
+          const value = device.getItem(key);
+          if (value === null) continue;
+          tab.setItem(key, value);
+          added.push(key);
+        }
+        tab.setItem(marker, '1');
+        added.push(marker);
+        if (!upgraded) device.setItem(marker, '1');
+      } catch {
+        // A full or unavailable store must not leave a half-imported outline.
+        for (const key of added) tab.removeItem(key);
+      }
+    };
+    const locks = win.navigator?.locks;
+    // Only simultaneous first arrivals need to elect a device importer.
+    if (!device.getItem(marker) && locks?.request) await locks.request(marker, transfer);
+    else transfer();
+  } catch { /* Storage or locks denied. Continue with this tab's own state. */ }
+}
 
 export const shell = host;
 
 shell.extend((doc, win) => {
+  const tab = railTabStorage(win);
   const left = doc.getElementById('rail');
   if (left) {
     const hotkeys = new RailHotkeys({ root:left, doc, storage:storage(win), listen, open:(target,title)=>shell.open(target,title) });
@@ -42,8 +124,10 @@ shell.extend((doc, win) => {
   }
   const outline = doc.getElementById('outline'), things = doc.getElementById('things');
   if (outline) {
-    const rail = new OutlineRail({ host: outline, listen, open: (target, title, restore) => shell.open(target, title, restore), read: (name, args, readClass, current, openingTrigger) => shell.view(name, args, readClass, current, openingTrigger), storage: storage(win),
-      tabStorage: tabStorage(win), sessionMarker: () => readPeopleSessionMarker(win), sessionFenced: () => shell.peopleFenced });
+    const rail = new OutlineRail({ host: outline, listen, open: (target, title, restore) => shell.open(target, title, restore),
+      read: (name, args, readClass, current, openingTrigger, openingRetry) =>
+        shell.view(name, args, readClass, current, openingTrigger, openingRetry), storage: storage(win),
+      tabStorage: tab, sessionMarker: () => readPeopleSessionMarker(win), sessionFenced: () => shell.peopleFenced });
     shell.follow(rail);
     listen(doc, 'visibilitychange', () => {
       if (doc.visibilityState === 'hidden') rail.saveSnapshot();
@@ -56,7 +140,7 @@ shell.extend((doc, win) => {
     shell.drawerFocus = pointer => rail.drawerOpened(pointer);
   }
   if (things) {
-    const rail = new ThingsRail({ host: things, backdrop: doc.getElementById('things-backdrop'), storage: storage(win) });
+    const rail = new ThingsRail({ host: things, backdrop: doc.getElementById('things-backdrop'), storage: tab });
     shell.follow(rail);
     listen(doc, 'visibilitychange', () => rail.shown());
     panes.things = rail;

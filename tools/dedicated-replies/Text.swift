@@ -204,8 +204,7 @@ enum PlainRun {
 
     private static func completeRuns(_ attributes: ArraySlice<UInt8>, mutable: Bool, length: Int) -> Bool {
         let start: [UInt8] = [0x86, 0x84, 2, 0x69, 0x49]
-        guard attributes.starts(with: start),
-              Data(attributes).range(of: Data("__kIMFileTransferGUIDAttributeName".utf8)) == nil else { return false }
+        guard attributes.starts(with: start) else { return false }
         var fields = Fields(attributes.dropFirst(start.count), mutable: mutable)
         var remaining = length
         var dictionaries = 0
@@ -254,6 +253,7 @@ struct Event: Codable {
     let v: Int
     let guid: String
     let alias: String
+    let from: String?
     let generation: Int64
     let sent_ms: Int64
     let text: String
@@ -262,7 +262,8 @@ struct Event: Codable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let bytes = try encoder.encode(self)
-        try require(bytes.count <= recordLimit && v == 1 && validGUID(guid) && validAlias(alias)
+        let validSource = from.map { v == 2 && validAlias($0) && $0 != alias } ?? (v == 1)
+        try require(bytes.count <= recordLimit && validSource && validGUID(guid) && validAlias(alias)
                     && generation > 0 && sent_ms > 0 && allowedText(text), .invalidRecord)
         return bytes
     }

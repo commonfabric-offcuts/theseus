@@ -31,7 +31,7 @@ try{
  for(const[width,look,colorScheme]of cells)for(const[kind,selector,w,t]of [['topic','#outline a[data-topic-id=t1041]','w1','t1041'],['outcome','#outline a.ol-name[data-workspace-id=w1041]','w1041',null]])for(const gesture of ['command','option','inverse']){
   await save(empty());const key=`${engine}-${look}-${colorScheme}-${kind}-${gesture}`,observations=[],pageErrors=[],leavingReadCancellations=[],requests=[],newPages=[],downloads=[];let error,leaving=false;
   const context=await browser.newContext({viewport:{width,height:1000},colorScheme});
-  await context.addInitScript(({look,instance,actor})=>{localStorage.setItem('theseus-look',look);localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w1041:true}));},{look,instance:facts.instance_id,actor:facts.actor});
+  await context.addInitScript(({look,instance,actor})=>{localStorage.setItem('theseus-look',look);sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w1041:true}));},{look,instance:facts.instance_id,actor:facts.actor});
   const page=await context.newPage();page.setDefaultTimeout(6000);
   page.on('pageerror',e=>{const detail={message:e.message,stack:e.stack,phase:leaving?'leaving':'active'};if(engine==='webkit'&&leaving&&/^Fetch API cannot load \S+ due to access control checks\.$/.test(e.stack?.split('\n')[0]??''))leavingReadCancellations.push(detail);else pageErrors.push(detail);});
   page.on('request',r=>{if(r.url().endsWith('/api/command')){const envelope=r.postDataJSON();if(envelope.kind==='rail.dimming_set')requests.push(envelope);}});

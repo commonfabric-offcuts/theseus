@@ -115,7 +115,7 @@
   overflow-wrap: anywhere;
 }
 .new-wiki-status:empty { display: none; }
-.new-wiki-form > .new-wiki-status { flex: none; padding: 0 1.25rem; color: var(--knowledge-ink); }
+.new-wiki-form > .new-wiki-status { flex: none; padding: 0 1.25rem; }
 .new-wiki-form > .new-wiki-status:empty { display: block; }
 .new-wiki-form > .new-wiki-status:not(:empty) { padding-block-start: .6rem; }
 .new-wiki-hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

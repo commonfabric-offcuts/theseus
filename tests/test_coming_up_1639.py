@@ -519,33 +519,58 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(self.upcoming("other-reader")["total"], 0)
 
     def test_dossier_with_a_wake_time_keeps_its_snoozed_ask(self):
-        ask = questions.QuestionResolution932.ask(self)
-        self.snooze(ask, NOW + HOUR)
-        # The persisted timed-aside shape is independent of the command
-        # that sets the wake time. It must not act as a manual archive.
-        with closing(storage._connect(self.path)[0]) as db, db:
-            db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) "
-                       "SELECT 'aside',id,topic_id,seq,'owner','owner',json_object('through',seq,'until_ms',?),?,1 "
-                       "FROM messages WHERE id=?", (NOW + HOUR, NOW, ask))
-        self.assertEqual([i["target"]["message_id"] for i in self.upcoming()["items"]], [ask])
-        self.assertEqual([i["next_ms"] for i in self.rail()], [NOW + HOUR])
+        # Keep both the placement check and command effects on the fixture day.
+        with patch("time.time", return_value=(NOW + HOUR) / 1000):
+            due, confirmation = self.pending_once()
+            cover_revision = self.store.view("owner", "dossier_cover", self.target)["cover_revision"]
+            wake = due + 15 * MINUTE
+            ask = questions.QuestionResolution932.ask(self, body="Time to leave?")
+            research = self.wiki("learns", "07:30", "Currents")
+            wiki = self.wiki(at="08:00")
+            self.snooze(ask, wake, now=due)
+            self.assertEqual(self.sql(
+                "SELECT json_extract(value,'$.until_ms') FROM message_acts "
+                "WHERE kind='aside' AND message_id=? AND owner='owner' ORDER BY revision DESC LIMIT 1",
+                (ask,)), [(wake,)])
+
+            for scope in ("reader", "w1", "t1"):
+                with self.subTest(view="coming_up", scope=scope):
+                    page = self.upcoming(now=due, scope=scope)
+                    self.assertEqual(page["total"], 4)
+                    self.assertEqual([(item["kind"], item["target"]) for item in page["items"]], [
+                        ("action", dict(root_id=self.root, action_id="check", cover_revision=cover_revision)),
+                        ("snooze", dict(message_id=ask, until_ms=wake, snooze_kind="ask")),
+                        ("research", dict(wiki_id=research)),
+                        ("wiki", dict(wiki_id=wiki)),
+                    ])
+            with self.subTest(view="rail"):
+                self.assertEqual(self.rail(now=due), [
+                    dict(kind="action", what=CHECK["text"], next_ms=due, waiting=True, ask_id=confirmation),
+                    dict(kind="snooze", snooze_kind="ask", what="agent-a: Time to leave?", next_ms=wake, waiting=False),
+                    dict(kind="research", what="Currents", next_ms=due + 30 * MINUTE, waiting=False),
+                ])
 
     def test_hidden_wait_sources_do_not_leave_a_clock(self):
-        ask = questions.QuestionResolution932.ask(self)
-        self.snooze(ask, NOW + HOUR)
-        self.assertEqual(self.upcoming()["total"], 1)
-        with patch("aim_next.message_edit.withheld", side_effect=lambda mid: mid == ask):
+        with patch("time.time", return_value=NOW / 1000):
+            ask = questions.QuestionResolution932.ask(self)
+            self.snooze(ask, NOW + HOUR)
+            with self.subTest(state="visible before hiding"):
+                self.assertEqual(self.upcoming()["total"], 1)
+            with patch("aim_next.message_edit.withheld", side_effect=lambda mid: mid == ask):
+                self.assertEqual(self.upcoming()["total"], 0)
+                self.assertEqual(self.rail(), [])
+            through = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+            revision = self.sql("SELECT max(revision) FROM message_acts WHERE message_id=? "
+                                "AND kind='aside' AND owner='owner'", (ask,))[0][0]
+            self.committed(self.command("stack.aside", {"through": through},
+                                        {"message_id": ask}, {"aside_revision": revision}))
             self.assertEqual(self.upcoming()["total"], 0)
             self.assertEqual(self.rail(), [])
-        through = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
-        self.committed(self.command("stack.aside", {"through": through}, {"message_id": ask}, {"aside_revision": 0}))
-        self.assertEqual(self.upcoming()["total"], 0)
-        self.assertEqual(self.rail(), [])
-        self.post("Please take a look", actor="agent-a", reply_to=ask, intent="tell", addressees=["owner"])
-        self.assertEqual(self.upcoming()["total"], 1)
-        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": ask}, {"trash_revision": 0}))
-        self.assertEqual(self.upcoming()["total"], 0)
-        self.assertEqual(self.rail(), [])
+            self.post("Please take a look", actor="agent-a", reply_to=ask, intent="tell", addressees=["owner"])
+            self.assertEqual(self.upcoming()["total"], 1)
+            self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": ask}, {"trash_revision": 0}))
+            self.assertEqual(self.upcoming()["total"], 0)
+            self.assertEqual(self.rail(), [])
 
     def test_snoozed_deliveries_and_reader_placements_are_batched(self):
         def measure():
