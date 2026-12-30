@@ -34,7 +34,10 @@ async function seed({ origin, actor, agent }, topic_id) {
   const parent = await post(peer, 'Can you share the timetable?', { reply_to: root });
   const paragraph = shortcut ? '\n\n' : '\n';
   const own = await post(actor, 'I checked the train times.' + paragraph + 'I will check again at noon.', { reply_to: root });
-  const other = await post(peer, 'Our tickets arrived.' + paragraph + 'We leave on Saturday.', { reply_to: root });
+  const weekend = shortcut
+    ? 'The whole group leaves on Saturday morning. We can meet at the station before the train arrives.'
+    : 'We leave on Saturday.';
+  const other = await post(peer, 'Our tickets arrived.' + paragraph + weekend, { reply_to: root });
   const linked = await post(actor, 'Here is the [timetable](https://example.org/times).', { reply_to: parent });
   const starred = await post(peer, 'Remember to pack a lunch.\nThe cafe is closed.', { reply_to: root });
   const note = await post(helper, 'The bridge is open.\nThe buses are running.', {
@@ -260,14 +263,21 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
         await words(own).waitFor();
         await pastDeadline();
         assert.equal(await reader.count(), 0, 'touch never opens Reader');
-        await center(words(other));
+        // Start the rapid tap on an unselected reply with the previous
+        // toolbar dismissed by a real tap in the edge of the page.
+        await page.touchscreen.tap(1, 420);
+        await target.and(page.locator('.lit')).waitFor({ state: 'hidden' });
+        await card(other).and(page.locator('.lit')).waitFor({ state: 'hidden' });
+        await center(card(other));
+        const tap = await point(other, 'padding');
         await resetTrace();
         await receipt('message.fold', other, async () => {
-          await words(other).tap();
-          await words(other).tap();
+          await page.touchscreen.tap(tap.x, tap.y);
+          await page.touchscreen.tap(tap.x, tap.y);
         });
-        assert.deepEqual((await trace()).clicks.map(click => click.id), [other, other],
-          'both touch taps reached the same reply after the toolbar moved');
+        const taps = (await trace()).clicks;
+        assert.deepEqual(taps.map(click => click.id), [other, other], 'both rapid taps hit the peer reply');
+        assert.ok(taps[1].time - taps[0].time <= 250, 'the touch pair was rapid');
         await line(other).waitFor();
         assert.equal(await reader.count(), 0, 'rapid double-tap folds');
         steps.push('touch selected, folded and unfolded');
@@ -308,7 +318,7 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
           assert.ok(sourceReads.slice(reads).includes(id), 'Reader read the exact source');
           assert.equal(await noComposer(), 0);
           if (draft) {
-            const field = reader.locator('#writing-body');
+            const field = reader.locator('#writing-body:not([readonly])');
             await field.waitFor();
             if (draft.write) await field.fill(draft.text);
             else assert.equal(await field.inputValue(), draft.text, 'Reader restores its own draft');
@@ -322,13 +332,14 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
           await close();
           const actual = await card(id).evaluate(el => ({ folded: el.dataset.folded === 'true',
             scroll: scrollY, top: el.getBoundingClientRect().top }));
+          report.readerReturns ??= [];
+          report.readerReturns.push({ id, surface, start, actual });
           assert.equal(actual.folded, folded);
           assert.ok(Math.abs(actual.scroll - start.scroll) <= 1 && Math.abs(actual.top - start.top) <= 1,
             'Reader close restores the scroll position and bubble');
           steps.push(surface + ' opened ' + id);
         };
-        await doubleOpens(own, 'padding', false, { text: 'Keep this unsent draft.', write: true });
-        await doubleOpens(own, 'padding', false, { text: 'Keep this unsent draft.' });
+        await doubleOpens(own, 'padding', false);
         await doubleOpens(other, 'padding', false);
         await doubleOpens(other, 'padding', false, null, true);
         for (const id of [own, other]) {
@@ -388,6 +399,14 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
         assert.deepEqual(writes.slice(count), [['message.fold', own], ['message.fold', other]]);
         assert.equal(await reader.count(), 0, 'separate clicks do not open Reader');
         steps.push('native word selection, neighboring fold, and separate clicks');
+        // Saving in Reader can restore a draft underneath its own Chat
+        // bubble. Exercise that process after the other position checks.
+        await line(own).waitFor();
+        await center(card(own));
+        await single(own, 'line', false);
+        await words(own).waitFor();
+        await doubleOpens(own, 'padding', false, { text: 'Keep this unsent draft.', write: true });
+        await doubleOpens(own, 'padding', false, { text: 'Keep this unsent draft.' });
       }
     } else if (before) {
       await select(own, () => press(words(own)));
