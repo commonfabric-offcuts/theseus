@@ -255,10 +255,12 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       await p.point('#reader-close');
       await until(()=>p.evaluate('!document.querySelector("#reader").open'),'Reader closed');
       // A Notebook page is read in the Reader at a revision (as it stands it opens in the composer, docs/decks.md).
-      const notebookItem=await p.evaluate(`document.querySelector('#memory-items .memory-card').dataset.id`);
-      const notebookRevision=(await view('memory_current',{item_id:notebookItem})).source_ref.revision;
-      await p.send('Page.navigate',{url:`${facts.origin}/?topic=t1&page=${encodeURIComponent(notebookItem)}&revision=${notebookRevision}`});
-      await until(()=>p.evaluate(`document.body.dataset.ready==='true'&&document.querySelector('#reader').open&&document.querySelector('#reader-origin').textContent.includes('Notebook')`),'Notebook source open');
+      const notebook = await view('memory_current', { item_id: 'fixture-notebook' });
+      assert.equal(notebook.source_ref.id, 'fixture-notebook', 'the seeded Notebook page');
+      await p.send('Page.navigate', { url: `${facts.origin}/?topic=t1&page=${encodeURIComponent(notebook.source_ref.id)}&revision=${notebook.source_ref.revision}` });
+      await until(() => p.evaluate(`document.body.dataset.ready === 'true' && document.querySelector('#reader').open &&
+        document.querySelector('#reader-title').textContent === 'Image Notebook' &&
+        document.querySelector('#source-body').textContent.includes('Notebook passage to quote.')`), 'the seeded Notebook revision is open');
       expect((await style('.reading-pane')).background===neutral[theme],theme+': a Notebook page is read on the neutral page');
       assert.match(await p.evaluate(`document.querySelector('#reader-origin').textContent`),/Notebook · revision/,'Notebook provenance intact');
       await p.point('#reader-close');
