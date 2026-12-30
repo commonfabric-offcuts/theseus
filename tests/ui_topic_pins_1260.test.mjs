@@ -652,12 +652,50 @@ test('2159 a summary arriving after an Earlier replies click retains the request
   const paging = row.more.onclick();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(typeof finish, 'function');
+  assert.equal(row.pages, 1, 'the extra page is still in flight');
   await pins.refresh();
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(row.pages, 2, 'the replacement supplied both pages');
   finish();
   await paging;
   assert.equal(row.pages, 2);
   assert.ok(row.panel.querySelector('[data-pin-message="early"]'));
+});
+
+test('2159 an edit while an earlier source is pending preserves the requested range without counting it twice', async t => {
+  const cursors = [];
+  let finish, revision = 1;
+  const { pins } = renderedPins(t, [source('root')], args => {
+    cursors.push(args.cursor);
+    return args.cursor
+      ? { items: [pinMessage('early', 2, { preview: true, revision })], next_cursor: 2 }
+      : { items: [pinMessage('recent', 3)], next_cursor: 3 };
+  });
+  const read = pins.read;
+  pins.read = (name, args, options) => {
+    if (name !== 'source') return read(name, args, options);
+    if (revision === 1) return new Promise(resolve => { finish = resolve; });
+    return fullSource(args.id, 'New ending', revision);
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  const paging = row.more.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finish, 'function');
+  assert.equal(row.pages, 1);
+  assert.equal(row.items.has('early'), false);
+  revision++;
+  pins.changed({ resource_kind: 'edit', resource_id: 'early', pin_hit: false });
+  finish(fullSource('early', 'Old ending'));
+  await paging;
+  assert.equal(row.pages, 1);
+  await pins.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cursors, [undefined, 3, undefined, 3]);
+  assert.equal(row.pages, 2);
+  assert.match(row.panel.text, /New ending/);
+  assert.doesNotMatch(row.panel.text, /Old ending/);
 });
 
 test('2159 a short reply counts as seen only in the settled layout, including after a refused read', async t => {

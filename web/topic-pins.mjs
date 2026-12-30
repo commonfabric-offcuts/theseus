@@ -707,6 +707,7 @@ export class TopicPins {
     this.replaceCards(row);
     row.seen.clear();
     row.pages = 0;
+    row.requestedPages = null;
     row.button.setAttribute('aria-expanded', 'false');
     row.panel.hidden = true;
     row.panel.replaceChildren();
@@ -948,7 +949,8 @@ export class TopicPins {
   reloadPanel(row, readClass) {
     row.refreshPanel = false;
     const opened = row.open;
-    void this.load(row, null, () => this.current() && row.open === opened && row.host.isConnected, row.pages, readClass);
+    const pages = row.requestedPages ?? row.pages;
+    void this.load(row, null, () => this.current() && row.open === opened && row.host.isConnected, pages, readClass);
   }
 
   async load(row, cursor, still, pageCount = 1, readClass = 'foreground', retry = true) {
@@ -963,10 +965,10 @@ export class TopicPins {
       if (pin.kind === 'picture') return this.paintPicture(row, current);
       if (pin.kind === 'wiki_page' || pin.kind === 'page') return await this.loadPage(row, current, readClass);
       const items = row.loadingItems = cursor === null ? new Map() : new Map(row.items);
-      // A summary refresh may supersede this request before the page
-      // arrives. Keep the range the reader asked to see in that case.
+      // A replacement read must inherit a pending Earlier replies click.
+      // Keep the displayed count with its cards until the whole read wins.
       const retained = cursor === null ? 0 : row.pages;
-      row.pages = retained + pageCount;
+      row.requestedPages = retained + pageCount;
       // A message pin still targets just that message if it becomes a dossier root.
       const singleId = pin.kind === 'message' ? pin.id : pin.kind === 'cover' ? pin.root_id : null;
       let loaded = 0, next = cursor;
@@ -982,7 +984,7 @@ export class TopicPins {
         next = singleId ? null : page.next_cursor;
         loaded++;
       } while (next !== null && loaded < pageCount);
-      row.pages = retained + loaded;
+      const pages = retained + loaded;
       // Keep the last complete layout until every card has its height. A
       // temporary gap above a short reply must not mark that reply read.
       if (pin.kind !== 'cover') {
@@ -990,8 +992,9 @@ export class TopicPins {
         if (!current()) return;
         // An edit can finish before its change key arrives. Recheck the
         // whole open range once, without counting the last cursor twice.
-        if (advanced && retry) return this.load(row, null, still, row.pages, readClass, false);
+        if (advanced && retry) return this.load(row, null, still, pages, readClass, false);
       }
+      row.pages = pages;
       row.items = items;
       if (this.menuState?.row === row && !this.menuState.current()) this.closeMenu(row);
       this.hold(() => this.paintPanel(row, next, still));
@@ -1000,7 +1003,10 @@ export class TopicPins {
       if (current()) this.hold(() => this.panelBody(row,
         this.node('p', 'muted', error.message || 'This pin could not be opened.')));
     } finally {
-      if (row.read === request) row.loadingItems = null;
+      if (row.read === request) {
+        row.loadingItems = null;
+        row.requestedPages = null;
+      }
     }
   }
 
