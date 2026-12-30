@@ -7,7 +7,7 @@ import net from 'node:net';
 import {fixtureControl} from './fixture_control.mjs';
 const api=await import(process.env.AIM_PLAYWRIGHT_CORE),engine=process.env.AIM_ENGINE??'chromium',out=process.argv[2],width=+(process.env.AIM_WIDTH??1280),look=process.env.AIM_LOOK??'bookends',baseline=process.argv.includes('--baseline');
 await mkdir(out,{recursive:true});const producerBody=await readFile(new URL(import.meta.url));await writeFile(out+'/producer.mjs',producerBody);
-const sha=b=>createHash('sha256').update(b).digest('hex'),producer=sha(producerBody),files=['app.mjs','app-session.mjs','editor.mjs','journal.mjs','upload-state.mjs','writing-helpers.mjs','inline-composer.mjs','compose-bar.mjs','pane-keys.mjs','session.mjs','reader.mjs','review-differences.mjs','writing-comparison.mjs','uploads.mjs','aim.css','index.html'];
+const sha=b=>createHash('sha256').update(b).digest('hex'),producer=sha(producerBody),files=['api.mjs','app.mjs','app-session.mjs','editor.mjs','journal.mjs','upload-state.mjs','writing-helpers.mjs','inline-composer.mjs','compose-bar.mjs','pane-keys.mjs','session.mjs','reader.mjs','review-differences.mjs','writing-comparison.mjs','uploads.mjs','aim.css','index.html'];
 const hashes=Object.fromEntries(await Promise.all(files.map(async p=>[p,sha(await readFile('web/'+p))])));
 // The seed document imports raw files. The app requests the selected graph,
 // where an owner's entire implementation may live in a startup chunk.
@@ -24,13 +24,15 @@ def observe(name, path):
     body = build.asset(path)
     assets[path] = [name, sha256(body).hexdigest()]
     return body
+for name in build.files:
+    if name.endswith((".js", ".mjs")):
+        observe(name, "/" + name)
 for name in sys.argv[1:]:
     if name == "index.html":
         path = "/"
     elif name.endswith(".css"):
         path = imports["/"] + name
     else:
-        observe(name, "/" + name)
         path = imports["/" + name]
     body = observe(name, path)
     facade = re.fullmatch(rb"export \{[^{}]+\} from '\./(startup-[\w-]+\.mjs)';\s*", body)
@@ -79,7 +81,7 @@ try{
         /(<meta name="aim-next-session" content=")[^"]+(">)/, '$1__AIM_SESSION_TOKEN__$2')) : body;
       const digest = sha(canonical);
       assert.equal(digest, expected, pathname);
-      const file = module + '.response-' + id;
+      const file = module.replaceAll('/', '_') + '.response-' + id;
       await writeFile(out + '/served/' + file, body);
       row.executed.push({ module, url: response.url(), sha256: sha(body), canonical_sha256: digest, file });
     })().catch(error => row.responseErrors.push({ url: response.url(), error: String(error) })));
@@ -116,6 +118,7 @@ try{
  await Promise.all(responses);assert.deepEqual(row.responseErrors,[]);
  row.owners = owners;
  const loaded = new Set(row.executed.map(r => new URL(r.url).pathname));
+ for (const path of ['/api.mjs', '/editor.mjs', '/journal.mjs']) assert.ok(loaded.has(path), 'seed must load ' + path);
  for (const name of files) assert.ok(loaded.has(owners[name]), name + ' must load via ' + owners[name]);
  row.failedExpectations=[];if(!row.before.sendEnabled)row.failedExpectations.push('alternate saved image copy disables current Send');if(row.before.linkText!=='Check recovery')row.failedExpectations.push('saved difference still uses Review versions');assert.deepEqual(row.pageErrors,[]);
 }catch(e){failure=e.stack;}
