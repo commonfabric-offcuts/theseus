@@ -1,4 +1,5 @@
 // From the checkout under test, run with OUT chromium|webkit [--quick].
+// Use --older to isolate the A, B, reply-to-A regression on the held build.
 // Add --composer for the combined check with the kept reply box (2156).
 // Hold preparation before the server can publish. Sample actual paints,
 // including the first local reply and the transition to its saved identity.
@@ -34,7 +35,7 @@ async function centerDossier({ origin, token, instance_id }) {
   assert.equal(answer.status, 'committed');
 }
 
-function observeSend(button, text) {
+function observeSend(button, { text, sourceId }) {
   const frames = [];
   // Confirmation can light the saved card. Resolve both own colors once
   // using this engine's serialization of the 4% Chat highlight.
@@ -59,8 +60,11 @@ function observeSend(button, text) {
       const previous = [...list.querySelectorAll(':scope > [data-id][data-chat-bubble]')].filter(el => el !== card).at(-1);
       const neighbor = previous?.querySelector(':scope > .chat-surface');
       const previousAuthor = previous?.querySelector(':scope > .message-author');
-      const arrow = previousAuthor?.querySelector('.replied-mark')?.getBoundingClientRect();
-      const tail = previousAuthor?.querySelector('.message-header-tail')?.getBoundingClientRect();
+      const source = document.querySelector('#messages .message-card[data-id="' + sourceId + '"]');
+      const credit = source?.querySelector(':scope > .message-author');
+      const arrow = credit?.querySelector('.replied-mark')?.getBoundingClientRect();
+      const tail = credit?.querySelector('.message-header-tail')?.getBoundingClientRect();
+      const echo = card.previousElementSibling?.matches('.reply-echo') ? card.previousElementSibling : null;
       // Measure the refused draft and the touch toolbar independently.
       // A feedback or waiting row between them must still fail the test.
       const editor = previous?.querySelector(':scope > .card-reply-composer');
@@ -82,9 +86,12 @@ function observeSend(button, text) {
         dividers: list.querySelectorAll(':scope > .chat-time-break').length,
         draft, tools, viewportTop: box?.top, listTop: box?.top - list.getBoundingClientRect().top,
         previousCredit: previousAuthor?.getBoundingClientRect().height,
+        sourceFolded: source?.dataset.folded === 'true', sourceHeight: source?.getBoundingClientRect().height,
         arrow: arrow && { width: arrow.width, height: arrow.height, gap: arrow.left - tail?.right,
-          room: previous.getBoundingClientRect().right - arrow.right },
+          room: source.getBoundingClientRect().right - arrow.right },
         gap: box?.top - previous?.getBoundingClientRect().bottom,
+        echo: echo && { side: echo.dataset.chatSide, parent: echo.dataset.chatParent, text: echo.querySelector('.reply-echo-excerpt')?.dataset.words,
+          width: echo.getBoundingClientRect().width, height: echo.getBoundingClientRect().height },
         lit, baseFill: style?.getPropertyValue('--message-card-surface').trim(),
         expectedFill: lit ? highlighted : resting, statusShown: details.includes(status),
         status: status?.textContent, below: details.every(node => node.getBoundingClientRect().top >= box?.bottom - 0.5),
@@ -107,6 +114,13 @@ function checkTrace(frames, refused, prior, phone) {
   const positions = [];
   for (const frame of frames) {
     assert.ok(frame.count === 1 && frame.side === 'own' && frame.surfaces === 1 && frame.same, JSON.stringify(frame));
+    if (prior === 'older' || prior === 'older-pointer') {
+      assert.ok(frame.echo && frame.echo.width > 0 && frame.echo.height > 0, JSON.stringify(frame));
+      assert.deepEqual([frame.echo.side, frame.echo.parent], ['own', 'peer']);
+      assert.match(frame.echo.text, /^Can you check/);
+      assert.equal(frame.echo.text, last.echo.text);
+      assert.ok(frame.echo.width > frame.width, 'the long excerpt stays outside the short bubble');
+    } else assert.equal(frame.echo, null);
     assert.ok(frame.below && frame.width > 0 && frame.height > 0 && Math.abs(frame.edge) <= 1, JSON.stringify(frame));
     assert.ok(frame.baseFill && frame.fill && frame.fill !== 'rgba(0, 0, 0, 0)' && frame.radius !== '0px');
     assert.equal(frame.fill, frame.expectedFill, JSON.stringify(frame));
@@ -126,8 +140,14 @@ function checkTrace(frames, refused, prior, phone) {
     }
     if (reopened) assert.ok(frame.draft > 0 && Math.abs(frame.draft - last.draft) <= 1, 'restored editor moved');
     const restoredSpace = reopened ? frame.draft + frame.tools - frames[0].tools : 0;
+    // After receipt an older source A can fold above B. Only that measured
+    // height change can alter the list offset. The screen position of “Yes”
+    // and its gap from B must still hold, including during the fold.
+    const folded = (prior === 'older' || prior === 'older-pointer') &&
+      !frame.pending && !frames[0].sourceFolded && frame.sourceFolded;
+    const sourceChange = folded ? frame.sourceHeight - frames[0].sourceHeight : 0;
     positions.push({ ...frame, viewportTop: frame.viewportTop - restoredSpace,
-      listTop: frame.listTop - restoredSpace });
+      listTop: frame.listTop - restoredSpace - sourceChange });
   }
   // Compare the full range. Two frames within a pixel of the last one
   // can still be nearly two pixels apart from each other.
@@ -199,6 +219,8 @@ async function destinations() {
 
 async function scene(facts, look, scheme, width, prior = 'peer') {
   const retry = prior === 'retry', own = prior === 'recent' || prior === 'hour';
+  const older = prior === 'older' || prior === 'older-pointer';
+  const keyboard = prior === 'older' && width === 1280;
   const phone = width === 390, peer = 'fixture-other-person';
   const name = [engine, look, scheme, width, prior].join('-');
   const report = { name, attempts: [], errors: [], commands: [], sends: 0 };
@@ -211,8 +233,13 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
   // same time for every live read, including those racing with teardown.
   const sent = prior === 'hour' ? Date.now() - 61 * 60000 : undefined;
   const reply = await control({ method: 'agent_message', operation_id: name + '-prior', sender: own ? facts.actor : peer, topic_id: name,
-    body: 'Is the gate open?', whole_topic: true, read: true, at_ms: sent, post_args: { reply_to: root } });
+    body: older ? 'Can you check that the front gate will be open for the delivery on Monday morning?' : 'Is the gate open?', whole_topic: true, read: true, at_ms: sent, post_args: { reply_to: root } });
   assert.equal(reply.status, 'committed');
+  if (older) {
+    const next = await control({ method: 'agent_message', operation_id: name + '-next', sender: peer, topic_id: name,
+      body: 'The van is ready.', whole_topic: true, read: true, post_args: { reply_to: root } });
+    assert.equal(next.status, 'committed');
+  }
   const view = await control({ method: 'stack_act', operation_id: name + '-chat', sender: facts.actor,
     kind: 'stack.level', message_id: root, args: { view: 'chat', level: 'open' } });
   assert.equal(view.status, 'committed');
@@ -227,7 +254,7 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
   const box = page.locator(composer ? '#messages .stack-replies + .chat-dossier-reply' : '#messages .card-reply-composer');
   const field = box.locator('textarea[id$="-writing-body"]:visible');
   const send = box.locator('button.compose-send:visible');
-  const words = width === 390 ? 'Yes.' : 'The gate is open. I will lock it tonight.';
+  const words = older ? 'Yes' : width === 390 ? 'Yes.' : 'The gate is open. I will lock it tonight.';
   // Action timing adds ?__aim_timing=… to the same command path.
   const isCommand = url => url.origin === facts.origin && url.pathname === '/api/command';
   let gate, release;
@@ -252,6 +279,11 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
     assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), false);
     await target.locator(':scope > .chat-surface').waitFor();
     if (sent) assert.equal(await target.locator('.message-author .message-time time').getAttribute('data-ms'), String(sent));
+    if (older && phone) {
+      // Leave space below the long message for its touch toolbar.
+      await target.locator(':scope > .message-preview').evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await settle();
+    }
     if (composer) await field.waitFor();
     for (const refused of retry ? [true, false] : [false]) {
       if (!await field.isVisible()) {
@@ -260,6 +292,14 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
           if (!await target.evaluate(el => el.classList.contains('lit'))) await preview.tap();
         } else await preview.hover();
         const replyButton = page.locator('.message-bar:visible [data-act=reply]');
+        if (older && phone) {
+          await settle();
+          report.toolbar = await replyButton.evaluate(button => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return { x, y, width, height, hit: button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) };
+          });
+          assert.ok(report.toolbar.hit, JSON.stringify(report.toolbar));
+        }
         if (phone) await replyButton.tap();
         else await replyButton.click();
       }
@@ -267,7 +307,7 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
       if (retry && !refused) assert.equal(await field.inputValue(), words, 'the refused draft is recoverable');
       else await field.fill(words);
       gate = new Promise(resolve => { release = resolve; });
-      await send.evaluate(observeSend, words);
+      await send.evaluate(observeSend, { text: words, sourceId: reply.result.message_id });
       const request = page.waitForRequest(r => isCommand(new URL(r.url())) && r.postDataJSON()?.kind === 'submission.prepare');
       if (phone) await send.tap();
       else await send.click();
@@ -280,6 +320,15 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
       }), 'pending bubble above the kept composer');
       await settle();
       await shot(refused ? 'before-refusal' : 'pending');
+      if (keyboard && await local.evaluate(el => el.previousElementSibling?.matches('.reply-echo'))) {
+        await local.focus();
+        // WebKit includes buttons in keyboard navigation with Option-Tab.
+        report.reverseKey = engine === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab';
+        await page.keyboard.press(report.reverseKey);
+        report.focusBefore = await page.evaluate(() => document.activeElement?.className);
+        assert.ok(await local.evaluate(el => el.previousElementSibling === document.activeElement &&
+          document.activeElement.matches('.reply-echo')), 'the pending parent is keyboard reachable');
+      }
       release(refused);
       if (refused) {
         await local.locator('.pending-send-reason').waitFor();
@@ -293,6 +342,13 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
       const frames = await page.evaluate(() => window.finishPendingTrace());
       report.attempts.push({ refused, frames });
       checkTrace(frames, refused, prior, phone);
+      if (keyboard) {
+        report.focusAfter = await page.evaluate(() => document.activeElement?.className);
+        const saved = page.locator('#messages .message-card[data-id="' + frames.at(-1).id + '"]');
+        assert.ok(await saved.evaluate(el => document.activeElement === el ||
+          document.activeElement === el.previousElementSibling && document.activeElement.matches('.reply-echo')),
+          'confirmation keeps focus on the reply or its parent link');
+      }
       if (phone && !composer && !refused) {
         // Light the source after recording so its star is available for
         // hit testing without changing the geometry of the real send.
@@ -323,6 +379,8 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
     report.passed = true;
   } catch (error) {
     report.error = error.stack;
+    if (older && !report.attempts.length)
+      report.interruptedFrames = await page.evaluate(() => window.finishPendingTrace?.()).catch(() => null);
     await shot('failure').catch(() => {});
     console.error(name, error.message);
   } finally {
@@ -337,11 +395,17 @@ try {
   if (composer) await centerDossier(facts);
   browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const quick = args.includes('--quick');
-  for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
+  const olderOnly = args.includes('--older');
+  assert.ok(!(composer && olderOnly), 'the kept composer replies to the opening');
+  if (!olderOnly) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
     if (quick && (look !== 'paper' || scheme !== 'light')) continue;
     for (const width of [1280, 390]) await scene(facts, look, scheme, width);
   }
-  if (!quick) {
+  if (!composer && !quick) {
+    for (const width of [1280, 390]) await scene(facts, 'paper', 'light', width, 'older');
+    await scene(facts, 'paper', 'light', 1280, 'older-pointer');
+  }
+  if (!quick && !olderOnly) {
     for (const width of [1280, 390]) await scene(facts, 'paper', 'light', width, 'retry');
     for (const prior of ['recent', 'hour']) await scene(facts, 'paper', 'light', 1280, prior);
   }

@@ -4091,7 +4091,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   &[data-echo-words] > .reply-echo-heading { display:none; }
   &:is(:hover,:focus-visible) { text-decoration:underline; text-underline-offset:.15em; }
   &:focus-visible { outline:none; text-decoration-thickness:2px; }
-  & + [data-id][data-chat-bubble], & + .message-fold { margin-top:var(--chat-pointer-gap); }
+  & + :is([data-id],[data-pending-send])[data-chat-bubble], & + .message-fold { margin-top:var(--chat-pointer-gap); }
   & + .message-fold > [data-chat-bubble] { margin-top:0; }
 }
 @media (max-width:760px) {

@@ -1,7 +1,7 @@
 // Local submission presentation. No item here enters the canonical message map.
 import { bigEmoji, bubbleRows, paintBubbleTime } from './direct-messages.mjs';
 import { cardClass } from './author-colors.mjs';
-import { pendingReplyStart, rememberPendingReply, refreshPendingChat, releasePendingReply } from './dossier-chat.mjs';
+import { pendingReplyForLink, pendingReplyStart, rememberPendingReply, refreshPendingChat, releasePendingReply } from './dossier-chat.mjs';
 import { paintAuthor } from './marks.mjs';
 import { paintReplyLine } from './replies.mjs';
 import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
@@ -32,7 +32,7 @@ export function keepPendingSendPlace(host, paint, { current = () => true,
   restore = null,
   scroll = delta => host.ownerDocument.defaultView.scrollBy({ top: delta, behavior: 'instant' }) } = {}) {
   const doc = host.ownerDocument, active = doc.activeElement;
-  const candidate = active?.closest?.('[data-pending-send]');
+  const candidate = active?.closest?.('[data-pending-send]') ?? pendingReplyForLink(active);
   const card = candidate && host.contains(candidate) ? candidate : null;
   const cards = host.querySelectorAll('[data-pending-send]');
   if (!card && !cards.length) return paint();
@@ -256,7 +256,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       // immediate parent card. Canonical records and local submissions stay apart.
       const offered = target(message.reply_to ? { kind: 'message', id: message.reply_to } : null, item);
       const container = floating?.isConnected ? floating : offered && host.contains(offered) ? offered : host;
-      if (!direct && message.reply_to) rememberPendingReply(card, message.reply_to, item.attemptedMs);
+      if (!direct && message.reply_to) rememberPendingReply(card, message, item.attemptedMs);
       if (!groups.has(container)) groups.set(container, []);
       groups.get(container).push(card);
     }
@@ -315,11 +315,17 @@ export function adoptPendingSend(host, editors, message, { topicId, authority = 
     const active = host.ownerDocument.activeElement;
     const refocus = card === active || card.contains(active) || Boolean(directLines.get(card)?.line.contains(active));
     dropDirectLine(card);
-    releasePendingReply(card);
+    const focusedEcho = releasePendingReply(card);
     for (const node of card.querySelectorAll('.pending-send-state, .pending-send-check, .pending-send-reason')) node.remove();
     delete card.dataset.pendingSend; delete card.dataset.sendState; card.classList.remove('pending-send');
     cards.delete(item.id); adopted.add(item);
-    return { card, refocus, active, item, editor };
+    // A Chat parent link is a sibling. Its saved replacement may not exist
+    // yet, so carry its keyboard focus on the surviving card.
+    if (focusedEcho && current() && card.isConnected &&
+        (host.ownerDocument.activeElement === host.ownerDocument.body || host.ownerDocument.activeElement === active)) {
+      card.focus({ preventScroll: true });
+    }
+    return { card, refocus: refocus || focusedEcho, active, item, editor };
   }
   return null;
 }

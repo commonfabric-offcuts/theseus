@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as chatView from '../web/dossier-chat.mjs';
 import { laterActs, rowsOf } from '../web/stack-order.mjs';
 import { StackFeed, stackActEnvelope } from '../web/stack-feed.mjs';
 import { CardScroll } from '../web/card-scroll.mjs';
@@ -596,6 +597,68 @@ test('1907 earlier parent links follow the answering bubble and reset in Cards',
   for (const message of messages.values()) message.stack_position.view = 'cards';
   draw();
   assert.deepEqual(list.querySelectorAll('.reply-echo').map(link => link.dataset.chatSide), [undefined, undefined]);
+});
+
+test('2155 a pending reply to an older message keeps the saved Chat link outside its bubble', () => {
+  const { doc, list, messages, state, draw } = renderer('open', 1, 2);
+  for (const message of messages.values()) message.stack_position.view = 'chat';
+  const parent = messages.get('r1'), now = Date.now();
+  Object.assign(parent, { acts: {}, whisper: false, body: 'Can you check the gate before we leave?' });
+  messages.get('r2').sent_ms = now - 3600000;
+  const landed = [];
+  state.on = { landReply: id => landed.push(id) };
+  draw();
+  const replies = list.querySelector('.stack-replies');
+  const card = doc.createElement('div'), heading = doc.createElement('span');
+  card.ownerDocument = doc;
+  card.className = 'message-card pending-send';
+  card.dataset.pendingSend = 'local';
+  heading.className = 'message-author';
+  card.append(heading);
+  replies.append(card);
+  const local = { topic_id: 'topic', body: 'Yes', author_id: 'reader', reply_to: 'r1', reply_to_author: 'writer' };
+  const paint = () => {
+    chatView.rememberPendingReply(card, local, now);
+    chatView.refreshPendingChat(replies, [card]);
+    return replies.querySelector('.reply-echo');
+  };
+  const echo = paint(), divider = replies.querySelector('.chat-time-break');
+  assert.equal(echo.dataset.chatSide, 'own');
+  assert.equal(echo.dataset.chatParent, 'peer');
+  assert.equal(echo.querySelector('.reply-echo-excerpt').dataset.words, parent.body);
+  assert.equal(card.dataset.replyEcho, '');
+  assert.equal(divider.nextElementSibling, echo);
+  assert.equal(echo.nextElementSibling, card);
+  assert.equal(chatView.pendingReplyStart(card), divider);
+  assert.equal(paint(), echo, 'repaint keeps the same link');
+  echo.onclick();
+  assert.deepEqual(landed, ['r1']);
+  const question = messages.get('r2');
+  Object.assign(question, { whisper: false, question: {}, options: ['Yes', 'No'] });
+  draw();
+  local.reply_to = question.id;
+  assert.equal(paint(), null, 'a full question ends the run but is still adjacent');
+  assert.equal(card.dataset.replyParentVisible, '');
+  assert.equal(card.dataset.chatRun, 'only');
+  local.reply_to = parent.id;
+  assert.ok(paint());
+  parent.whisper = true;
+  assert.equal(paint(), null, 'a private parent cannot appear on a public send');
+  assert.equal(card.dataset.replyEcho, undefined);
+  parent.whisper = false;
+  parent.withdrawal = {};
+  assert.equal(paint().querySelector('.reply-echo-excerpt').dataset.words, '');
+  delete parent.withdrawal;
+  for (const view of ['cards', 'chat']) {
+    for (const message of messages.values()) message.stack_position.view = view;
+    draw();
+    assert.equal(Boolean(paint()), view === 'chat');
+    assert.equal(replies.querySelectorAll('.reply-echo').length, Number(view === 'chat'));
+  }
+  chatView.releasePendingReply(card);
+  assert.equal(card.dataset.replyEcho, undefined);
+  assert.equal(replies.querySelector('.reply-echo'), null);
+  assert.equal(replies.querySelector('.chat-time-break'), null);
 });
 
 test('1907 Chat repeats the words for a shared parent and Cards keeps its compact marker', () => {

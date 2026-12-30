@@ -1189,7 +1189,8 @@ function makeEchoButton(doc) {
   return button;
 }
 
-function paintReplyEcho(section, entry, previous, { state, messages, nameOf, colorOf, doc, exchange, coveredSource, covered }, visible, parents, inRecord = true) {
+function paintReplyEcho(section, entry, previous, context, visible, parents, inRecord = true) {
+  const { state, messages, doc, exchange, coveredSource, covered } = context;
   const card = cardIn(entry), item = messages.get(entry.dataset.id), id = item.reply_to;
   const parent = id ? messages.get(id) : null;
   const group = exchange?.members.get(item.id);
@@ -1207,6 +1208,35 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
     return null;
   }
 
+  return paintEchoLink(section, card, item, parent, context, parents,
+    () => line(section, `reply-echo:${item.id}`, () => makeEchoButton(doc)));
+}
+
+// Local cards have no canonical id or line-cache entry. Use their own
+// button, but the same excerpt, withdrawal policy and landing behavior.
+function pendingEchoPainter(section, { messages, state, nameOf, colorOf, doc, coveredSource, covered }) {
+  const context = { state, nameOf, colorOf, doc };
+  return (card, { message, echo }) => {
+    const id = message.reply_to, parent = messages.get(id);
+    if (!message.reply_to_author || !parent || parent.withheld || id === coveredSource || covered?.has(id) ||
+        parent.topic_id !== message.topic_id || parent.author_id !== message.reply_to_author ||
+        !(parent.whisper === false || parent.whisper === true && message.whisper)) return null;
+    const link = paintEchoLink(section, card, message, parent, context, null,
+      () => echo ?? makeEchoButton(doc));
+    return chatEchoSide(link, message, state.viewer);
+  };
+}
+
+function chatEchoSide(echo, item, viewer) {
+  const side = item.author_id === viewer ? 'own' : 'peer';
+  if (echo.dataset.chatSide !== side) echo.dataset.chatSide = side;
+  const parent = item.reply_to_author === viewer ? 'own' : 'peer';
+  if (echo.dataset.chatParent !== parent) echo.dataset.chatParent = parent;
+  return echo;
+}
+
+function paintEchoLink(section, card, item, parent, { state, nameOf, colorOf, doc }, parents, getEcho) {
+  const id = item.reply_to, marker = replyMarkers.get(card);
   const name = nameOf(item.reply_to_author);
   const sent = parent?.sent_ms ?? item.reply_to_sent_ms;
   const time = Number.isSafeInteger(sent) ? shownTime(sent) : '';
@@ -1242,7 +1272,7 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
   const cited = quote && messagePreview({ body: quote });
   const words = withdrawn ? '' : cited || messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
   card.dataset.replyEcho = cited ? 'quote' : '';
-  const echo = line(section, `reply-echo:${item.id}`, () => makeEchoButton(doc));
+  const echo = getEcho();
   const parts = echoParts.get(echo);
   parts.parent = parent ?? { author_id: item.reply_to_author, author_kind: item.reply_to_author_kind };
   parts.author.dataset.words = name;
@@ -3258,10 +3288,7 @@ function paintStack(section, stack, byId, context) {
         bubble ? null : echoParents, !arrival || inRecord);
       if (echo) {
         if (bubble) {
-          const side = item.author_id === state.viewer ? 'own' : 'peer';
-          if (echo.dataset.chatSide !== side) echo.dataset.chatSide = side;
-          const parent = item.reply_to_author === state.viewer ? 'own' : 'peer';
-          if (echo.dataset.chatParent !== parent) echo.dataset.chatParent = parent;
+          chatEchoSide(echo, item, state.viewer);
         } else {
           delete echo.dataset.chatSide;
           delete echo.dataset.chatParent;
@@ -3277,7 +3304,9 @@ function paintStack(section, stack, byId, context) {
     // Reconcile runs from the rows actually shown, including Only new,
     // edits and arrivals. The opening message and Record keep their faces.
     paintChatReplies([head, answerPeek, ...openedQuestions], context, false);
-    paintChatReplies(chatRows ?? desired, context, chat && !record, stack.head.id, p.replies, lastChatSent);
+    paintChatReplies(chatRows ?? desired, context, chat && !record, stack.head.id, p.replies, lastChatSent, {
+      previousId: previous?.dataset.id ?? null, paintEcho: chatRows && pendingEchoPainter(section, replyContext),
+    });
   }
   const recordEdits = record && coverRecord
     ? paintRecordRevisions(section, stack, [stack.head, ...stack.replies], context) : null;

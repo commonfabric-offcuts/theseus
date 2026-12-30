@@ -182,6 +182,39 @@ test('2155 pending Chat words and their one surface survive receipt and adoption
   assert.equal(f.doc.activeElement, link);
 });
 
+for (const raced of [false, true]) test(`2155 focus on a pending parent link follows the saved reply (race ${raced})`, t => {
+  const f = fixture(t), { replies, draw } = pendingDossier(f);
+  f.item.snapshot.reply_to = 'earlier';
+  const echo = f.doc.createElement('button');
+  echo.className = 'reply-echo';
+  chatView.paintChatReplies([], { state: { viewer: 'person' }, messages: new Map() }, true, 'root',
+    replies, undefined, { previousId: 'later', paintEcho: () => echo });
+  draw();
+  const card = f.card();
+  assert.equal(echo.nextElementSibling, card);
+  echo.focus();
+  const sent = confirm(f);
+  if (raced) {
+    const saved = f.doc.createElement('div');
+    saved.dataset.id = sent.id;
+    replies.prepend(saved);
+    pending.reconcilePlacedSend(f.host, [f.editor], sent, saved, { topicId: 't' });
+    assert.equal(f.doc.activeElement, saved);
+  } else {
+    pending.keepPendingSendPlace(f.host, () => {
+      const adopted = pending.adoptPendingSend(f.host, [f.editor], sent, { topicId: 't' });
+      assert.equal(adopted.card, card);
+      // The feed inserts the card before the stack puts it back. Reparenting
+      // can blur a focused card even though the card itself survives.
+      f.host.prepend(card);
+      f.doc.activeElement = f.doc.body;
+      replies.append(card);
+    }, { keepPageAnchor: true });
+    assert.equal(f.doc.activeElement, card);
+  }
+  assert.equal(echo.isConnected, false);
+});
+
 for (const minutes of [1, 60, 61]) test(`2155 pending and saved Chat runs agree after ${minutes} minutes`, t => {
   const f = fixture(t), { replies, draw } = pendingDossier(f);
   const now = f.item.attemptedMs = Date.now();

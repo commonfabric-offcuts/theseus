@@ -220,8 +220,10 @@ export function chatDivider(sent, doc) {
 // Local replies have no message id. Keep their presentation separate from
 // the saved list, but continue its last visible speaker and clock.
 const pending = new WeakMap(), tails = new WeakMap();
-export function rememberPendingReply(card, parent, attempted) {
-  if (!pending.has(card)) pending.set(card, { parent, attempted: attempted ?? Date.now() });
+export function rememberPendingReply(card, message, attempted) {
+  if (!pending.has(card)) pending.set(card, { attempted: attempted ?? Date.now() });
+  // Refresh the privacy-checked parent context on every submission paint.
+  pending.get(card).message = message;
 }
 
 // Join both corners immediately. A new canonical pass owns its own run,
@@ -240,20 +242,33 @@ function extendRun(local, tail) {
   }
 }
 
+// The keyboard can be on the parent link just before receipt. Its card
+// owns the focus hold across both the feed move and stack arrangement.
+export function pendingReplyForLink(link) {
+  const card = link?.nextElementSibling;
+  return card && pending.get(card)?.echo === link ? card : null;
+}
+
 export function releasePendingReply(card) {
   const local = pending.get(card);
-  if (!local) return;
+  if (!local) return false;
   extendRun(local, null);
+  const focusedEcho = local.echo && local.echo === card.ownerDocument.activeElement;
   local.divider?.remove();
+  local.echo?.remove();
+  delete card.dataset.replyEcho;
   pending.delete(card);
   const heading = card.querySelector(':scope > .message-author');
   if (heading) delete heading.dataset.pendingTime;
+  return Boolean(focusedEcho);
 }
 
-// Advance the insertion cursor past both nodes on an unchanged repaint.
+// Keep the entire group together on repaint, including a time break
+// before an older parent's link.
 export function pendingReplyStart(card) {
-  const divider = pending.get(card)?.divider;
-  return divider?.nextElementSibling === card ? divider : card;
+  const { divider, echo } = pending.get(card) ?? {};
+  const first = echo?.nextElementSibling === card ? echo : card;
+  return divider?.nextElementSibling === first ? divider : first;
 }
 
 export function refreshPendingChat(container, cards) {
@@ -283,17 +298,29 @@ export function refreshPendingChat(container, cards) {
     if (status && status.parentElement !== owner) owner.append(status);
     const before = pending.get(cards[index - 1]), after = pending.get(cards[index + 1]);
     const gap = chat && chatBreak(before?.attempted ?? tail?.sent, local.attempted);
+    const parent = local.message.reply_to;
+    const opening = chat && parent === section.dataset.stack;
+    const adjacent = chat && !before && parent === tail?.id;
+    const echo = chat && !opening && !adjacent && tail?.paintEcho?.(card, local);
+    if (echo) {
+      if (echo.nextElementSibling !== card) container.insertBefore(echo, card);
+    } else {
+      local.echo?.remove();
+      delete card.dataset.replyEcho;
+    }
+    local.echo = echo || null;
     if (gap) {
       const divider = local.divider ??= chatDivider(local.attempted, card.ownerDocument);
-      if (divider.nextElementSibling !== card) container.insertBefore(divider, card);
+      const first = echo || card;
+      if (divider.nextElementSibling !== first) container.insertBefore(divider, first);
     } else local.divider?.remove();
     const followsOwn = !gap && (before || tail?.card);
     extendRun(local, chat && !before && followsOwn ? tail : null);
     const more = after && !chatBreak(local.attempted, after.attempted);
     const run = followsOwn ? (more ? 'middle' : 'last') : (more ? 'first' : 'only');
     mark(card, 'chatRun', chat ? run : null);
-    mark(card, 'chatOpening', chat && local.parent === section.dataset.stack ? 'plain' : null);
-    mark(card, 'replyParentVisible', chat && !before && local.parent === tail?.id ? '' : null);
+    mark(card, 'chatOpening', opening ? 'plain' : null);
+    mark(card, 'replyParentVisible', adjacent ? '' : null);
     mark(heading, 'pendingTime', chat ? shownTime(local.attempted) : null);
     paintSurface(card, chat ? 'own' : null);
   }
@@ -349,7 +376,7 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 
-export function paintChatReplies(entries, context, active, root, container, lastSent) {
+export function paintChatReplies(entries, context, active, root, container, lastSent, { previousId, paintEcho } = {}) {
   const { state, messages } = context;
   const items = [], rows = [];
   for (const entry of entries) {
@@ -374,7 +401,9 @@ export function paintChatReplies(entries, context, active, root, container, last
   if (container) {
     const last = items.at(-1);
     const card = sameSpeaker({ author_id: state.viewer }, last) ? cardIn(rows.at(-1)) : null;
-    if (active) tails.set(container, { container, sent: lastSent, id: last?.id, card, run: card?.dataset.chatRun });
+    // A visible full card breaks the run but can still be the adjacent parent.
+    const id = previousId === undefined ? last?.id : previousId;
+    if (active) tails.set(container, { container, sent: lastSent, id, card, run: card?.dataset.chatRun, paintEcho });
     else tails.delete(container);
   }
 }
