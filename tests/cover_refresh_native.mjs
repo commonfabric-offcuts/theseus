@@ -623,7 +623,6 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       return { topic, ids, refresh, body: request.body, href: '?' + new URLSearchParams({ topic, message }) };
     };
     const current = await seedRequest('refresh738-mutants', false);
-    const legacy = await seedRequest('refresh738-legacy', true);
 
     const tapOn = async (p, selector) => { await centre(p, selector); await press(p, 'phone', selector); };
     const painted = (p, selector) => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
@@ -656,13 +655,11 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       if (await painted(p, folded)) await tapOn(p, folded);
       const preview = card(ids.answer) + ' > .message-preview', editor = '#reply-' + ids.answer + '-writing-body';
       await until(() => painted(p, preview), 'seeded answer visible');
-      // A saved reply can make the first tap open Reader immediately.
-      const reading = () => painted(p, '#reader[open]');
-      if (!await reading() && !await painted(p, editor)) {
+      if (!await painted(p, editor)) {
         await tapOn(p, preview);
-        await until(async () => await reading() || painted(p, editor), 'first tap opens this answer or its reply');
+        await until(() => painted(p, editor), 'first tap opens this answer’s reply');
       }
-      if (!await reading()) await tapOn(p, preview);
+      await tapOn(p, preview);
       await until(async () => (await readerWords(p))?.endsWith('The lake opens in May; the road report is linked.'), 'Reader on the actual answer');
     };
 
@@ -689,7 +686,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       } else geometry(state, 'phone');
     };
 
-    const keyboard = async (p, phase, mutant, name) => {
+    const keyboard = async (p, phase, mutant, name, legacy) => {
       const entry = phase === 'reader-source-entry', where = scope('reader', legacy.ids.root);
       const selector = where + ' ' + CONTROL;
       // Keep the Ask attachment button present on blur. Otherwise the empty
@@ -699,12 +696,11 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       const readNote = () => p.evaluate(`document.querySelector(${JSON.stringify(field)})?.value`);
       if (note) {
         await until(() => painted(p, field + ':enabled'), 'the cover Ask field is ready');
-        if (await readNote() === '') {
-          await centre(p, field);
-          await tap(p, field, 'centre');
-          assert.ok(await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(field)})`));
-          await p.send('Input.insertText', { text: note });
-        }
+        assert.equal(await readNote(), '');
+        await centre(p, field);
+        await tap(p, field, 'centre');
+        assert.ok(await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(field)})`));
+        await p.send('Input.insertText', { text: note });
         assert.equal(await readNote(), note, 'unsent cover note');
       }
       await showAnswer(p, legacy.ids);
@@ -766,12 +762,15 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     assert.deepEqual(candidate.hashes, candidate.candidate_hashes);
     for (const phase of ['lost-pending', 'visible-text', 'small-target', 'keyboard-target', ...(engine === 'webkit' ? ['reader-tab-boundary', 'reader-source-entry'] : [])]) {
       const isKey = ['keyboard-target', 'reader-tab-boundary', 'reader-source-entry'].includes(phase);
-      const { topic, ids, refresh } = isKey ? legacy : current;
       const run = async (receipt, expectedPhase) => {
         assert.equal(receipt.phase, expectedPhase);
         assert.equal(receipt.restored, expectedPhase === 'restored');
         const mutant = expectedPhase === phase ? phase : null;
-        const name = `${topic}-${phase}-${receipt.phase}`;
+        // Drafts persist across pages. Start each keyboard route on a fresh
+        // copy of the same conversation so a prior note cannot change focus.
+        const request = isKey ? await seedRequest(`refresh738-${phase}-${expectedPhase}`, true) : current;
+        const { topic, ids, refresh } = request;
+        const name = isKey ? topic : `${topic}-${phase}-${receipt.phase}`;
         assert.deepEqual(receipt.candidate_hashes, candidate.hashes);
         const changed = Object.keys(candidate.hashes).filter(path => receipt.hashes[path] !== candidate.hashes[path]);
         assert.deepEqual(changed, mutant ? [phase.startsWith('reader-') ? 'reader.mjs' : 'cover-refresh.mjs'] : []);
@@ -780,7 +779,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         try {
           assert.ok(await p.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${receipt.stamp}/')`));
           const where = await reveal(p, ids.root);
-          if (isKey) await keyboard(p, phase, mutant, name);
+          if (isKey) await keyboard(p, phase, mutant, name, request);
           else {
             await centre(p, where + ' ' + CONTROL);
             // Even the lost-pending mutant must have received this request.
