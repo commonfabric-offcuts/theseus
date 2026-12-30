@@ -489,17 +489,17 @@
   },
   {
    "item": 114,
-   "act": "Reply on the bar opens the Reader on the lit message with the cursor in the reply",
+   "act": "Reply on the card focuses the exact inline reply",
    "break": [
     [
      "web/message-menu.mjs",
-     "button.onclick = () => { if (this.lit) this.claim(cardIn(this.lit)); this.act(name); };",
-     "button.onclick = () => { if (this.lit) this.claim(cardIn(this.lit)); name === 'reply' || this.act(name); };"
+     "if (control.getAttribute('aria-disabled') !== 'true')\n          this.act(control.dataset.cardTool ?? control.dataset.react ?? (edit ? 'edit-pill' : 'reply'), entry);",
+     "if (control.getAttribute('aria-disabled') !== 'true' && !control.classList.contains('message-card-reply'))\n          this.act(control.dataset.cardTool ?? control.dataset.react ?? (edit ? 'edit-pill' : 'reply'), entry);"
     ]
    ],
    "check": {
     "native": "reading",
-    "case": "Reply on the bar opens the Reader"
+    "case": "Reply on the card focuses its own inline reply"
    }
   },
   {
@@ -3772,8 +3772,8 @@
    "break": [
     [
      "web/message-menu.mjs",
-     "    if (words) this.copy(item, words); else this.copy(item);\n",
-     "    if (words) this.copy(item, words);\n"
+     "    if (words === null) this.copy(item);",
+     "    if (words === null) return true;"
     ]
    ],
    "check": {
@@ -10453,8 +10453,8 @@
    "break": [
     [
      "web/app.mjs",
-     "cardScroll.whole(item.id, 'foreground')",
-     "cardScroll.whole(item.id)"
+     "copyText(known) : cardScroll.whole(item.id, 'foreground')",
+     "copyText(known) : cardScroll.whole(item.id)"
     ]
    ],
    "check": {
@@ -21390,8 +21390,8 @@
    "break": [
     [
      "web/feed-passages.mjs",
-     "      if (this.lit && drawnText(this.lit.words) !== this.lit.text) this.clear(); else this.paint();",
-     "      this.clear();"
+     "      this.paint();\n    });",
+     "      this.clear();\n    });"
     ]
    ],
    "check": {
@@ -21405,8 +21405,8 @@
    "break": [
     [
      "web/feed-passages.mjs",
-     "      if (this.lit && drawnText(this.lit.words) !== this.lit.text) this.clear(); else this.paint();",
-     "      this.clear();"
+     "      this.paint();\n    });",
+     "      this.clear();\n    });"
     ]
    ],
    "check": {
