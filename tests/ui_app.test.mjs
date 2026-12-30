@@ -1373,6 +1373,7 @@ test('without admission capability cleanup stalled transport aborts after budget
   assert.equal((await f.journal.own(f.editor.key)).snapshot.draft.body, f.row.snapshot.draft.body);
   f.transport.bootstrap = bootstrap; f.registry.runtime.readTimeoutMs = 5000;
   assert.deepEqual((await f.open(0)).source.source_ref, f.facts.sources[0]);
+  assert.equal(sourceReads, 1, 'only the fresh opening dispatches a source read');
 });
 
 test('cleanup serializes actual transport across reply and note editors', async t => {
