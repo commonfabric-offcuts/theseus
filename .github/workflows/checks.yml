@@ -324,14 +324,27 @@ jobs:
           plan = json.loads(env.get('PLAN_SHARDS') or '[]')
           try:
               split_modes = browser_parts.planned_parts(plan)
-              steps, required, jobs, missing_jobs, missing = check.combine_unit_results(docs, plan, receipts)
           except (check.Refused, ValueError) as error:
               sys.exit(str(error))
           # A timed-out job may never upload its summary. Its job log still holds completed run_step records.
           # These are diagnostic evidence, not a substitute for a finished shard or its checked-out-tree proof.
           cancel_path = os.path.join(shards_dir, "cancelled.json")
           cancelled = json.load(open(cancel_path)) if os.path.exists(cancel_path) else []
-          plan_by_name = {s.get("name", s["steps"]): s["steps"].split(",") for s in json.loads(env.get("PLAN_SHARDS") or "[]")}
+          # A logged count belongs to one job's planned half, never to the joined mode.
+          plan_by_name = {s.get("name", s["steps"]): s for s in plan}
+          cancelled_names = {job["name"] for job in cancelled}
+          uploaded = {}
+          for doc, receipt in zip(docs, receipts):
+              shard = (receipt.get("shard") or {}).get("name")
+              if shard not in cancelled_names:
+                  continue
+              for step in doc.get("steps", []):
+                  key = (shard, step["name"])
+                  if key in uploaded:
+                      sys.exit("a cancelled job uploaded a step twice")
+                  uploaded[key] = step
+          logged = set()
+          steps = []  # Only unsplit results recovered without an upload.
           cancelled_shards = []
           stamp = r"(\d{4}-\d\d-\d\dT\S+Z) "
           for job in cancelled:
@@ -339,6 +352,8 @@ jobs:
                       or job.get("commit") != env.get("GITHUB_SHA") or job.get("name") not in plan_by_name
                       or job.get("conclusion") not in ("cancelled", "timed_out")):
                   sys.exit("cancelled job does not belong to this run, attempt and plan")
+              planned = plan_by_name[job["name"]]
+              planned_steps = planned["steps"].split(",")
               cancel_times = re.findall(stamp + r"##\[error\]The operation was canceled\.", job.get("log") or "")
               cancelled_at = cancel_times[0] if cancel_times else job["completed_at"]
               recovered = []
@@ -350,17 +365,25 @@ jobs:
                       result = json.loads(match[2])
                   except ValueError:
                       continue
-                  if (set(result) != {"name", "exit", "passed", "counts"} or result["name"] not in plan_by_name[job["name"]]
+                  if (set(result) != {"name", "exit", "passed", "counts"} or result["name"] not in planned_steps
                           or type(result["passed"]) is not bool or type(result["exit"]) is not int):
                       continue
-                  if result["name"] in recovered:
+                  key = (job["name"], result["name"])
+                  if key in logged:
                       sys.exit("a cancelled job logged a step twice")
+                  logged.add(key)
                   recovered.append(result["name"])
-                  present = [s for s in steps if s["name"] == result["name"]]
-                  if present:
-                      if any(s.get(k) != v for s in present for k, v in result.items()):
+                  step = uploaded.get(key)
+                  if step is not None:
+                      half = planned.get("browser_parts", {}).get(result["name"])
+                      part = step.get("browser_part")
+                      if "browser_part" in step and (not isinstance(part, dict) or type(part.get("index")) is not int
+                                                     or part["index"] != half):
+                          sys.exit("cancelled job upload differs from its planned browser half")
+                      # Python equality alone treats a JSON boolean as the number 0 or 1.
+                      fields = {k: step[k] for k in result if k in step}
+                      if json.dumps(fields, sort_keys=True) != json.dumps(result, sort_keys=True):
                           sys.exit("cancelled job log differs from its uploaded result")
-                      step = present[0]
                   else:
                       step = result
                       if step["name"] not in split_modes:
@@ -369,6 +392,12 @@ jobs:
                               github_job=job["id"], logged_at=match[1])
               cancelled_shards.append({"shard": job["name"], "job": job["id"], "cancelled_at": cancelled_at,
                                        "conclusion": job["conclusion"], "recovered": recovered, "log_error": job.get("log_error")})
+          # Join complete uploads once. Log-only records cannot complete a split mode.
+          try:
+              combined_steps, required, jobs, missing_jobs, missing = check.combine_unit_results(docs, plan, receipts)
+          except (check.Refused, ValueError) as error:
+              sys.exit(str(error))
+          steps = combined_steps + steps
           names = [step["name"] for step in steps]
           if len(names) != len(set(names)):
               sys.exit("a step ran in two shards: %s" % sorted(n for n in set(names) if names.count(n) > 1))

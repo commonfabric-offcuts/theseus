@@ -138,7 +138,8 @@ class BrowserShards(unittest.TestCase):
         self.assertIn('native-f,native-g', [s['steps'] for s in browser])
         self.assertEqual(sorted(s['minutes'] for s in browser), [20, 25, 25, 30, 35, 40])
 
-    def combine(self, absent=(), refused=(), narrow=False, cancelled=None, plan=None, partial=False, event='push', scoped=None):
+    def combine(self, absent=(), refused=(), narrow=False, cancelled=None, plan=None, partial=False, event='push',
+                scoped=None, uploads=None):
         plan = self.plan() if plan is None else plan
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -169,6 +170,8 @@ class BrowserShards(unittest.TestCase):
                     part, total = map(int, shard['python_shard'].split('/'))
                     doc['python_shard'] = {'index': part, 'total': total, 'files': shard['files']}
                     doc['steps'][0]['counts'] = {'tests': 1, 'status': 'OK'}
+                if uploads and index in uploads:
+                    doc['steps'] = uploads[index]
                 if partial and index == 0:
                     doc['steps'] = self.logged_results()
                 if index in refused:
@@ -238,6 +241,100 @@ class BrowserShards(unittest.TestCase):
         fixture = self.cancellation()
         return [{'name': fixture['name'], 'steps': ','.join(fixture['steps'])},
                 {'name': 'remaining steps', 'steps': ','.join(n for n in release_check.REQUIRED if n not in fixture['steps'])}]
+
+    def rail_replay(self, fail_second=False):
+        # Release 1262 logged 133 Rail cases on one job, with 125 on its partner.
+        mode = 'native-rail'
+        inventory = ['Rail case %d' % i for i in range(258)]
+        inventory[133] = browser_parts.BOUNDARIES[mode] + ' first after split'
+        native = next(n for n in release_check.NATIVE_STEPS if n.name == 'rail')
+        plan, uploads, cancelled = [], {}, []
+        for index, count in enumerate((133, 125)):
+            half = index + 1
+            job = 'browser %d' % half
+            plan.append({'name': job, 'steps': mode, 'browser_parts': {mode: half}})
+            failed = [inventory[-1]] if index and fail_second else []
+            counts = {'tests': count, 'pass': count - len(failed), 'fail': len(failed),
+                      'failed': failed, 'browser_closed': True}
+            result = {'name': mode, 'exit': len(failed), 'passed': not failed, 'counts': counts}
+            uploads[index] = [dict(result, tool='browser harness',
+                                   browser_part={'index': half, 'inventory': inventory, 'split': 133},
+                                   argv=['node', native.harness, 'chrome', 'out', *native.flags, '', str(half)],
+                                   started_at='2026-11-17T14:08:30Z', finished_at='2026-11-17T15:22:00Z')]
+            cancelled.append(dict(self.cancellation_input()[0], name=job, id=100 + index,
+                                  log='2026-11-17T15:22:00Z ' + json.dumps(result) + '\n'))
+        plan.append({'name': 'remaining steps', 'steps': ','.join(n for n in release_check.REQUIRED if n != mode)})
+        return plan, uploads, cancelled
+
+    def test_cancelled_rail_logs_match_only_their_uploaded_half(self):
+        plan, uploads, logs = self.rail_replay()
+        for cancelled in (logs[:1], logs[1:], logs[::-1]):
+            with self.subTest(jobs=[job['name'] for job in cancelled]):
+                code, summary, printed, _ = self.combine(plan=plan, uploads=uploads, cancelled=cancelled)
+                self.assertEqual(code, 1, 'cancellation must produce a non-passing summary')
+                self.assertEqual(printed['missing'], [])
+                self.assertEqual(summary['failed'], [])
+                self.assertEqual(summary['missing_jobs'], [])
+                self.assertFalse(summary['passed'] or summary['tree_unchanged'] or summary['quarantine']['green'])
+                self.assertTrue(self.judged[0])
+                self.assertEqual(self.provenance['cancelled_shards'], summary['cancelled_shards'])
+                self.assertEqual([j['recovered'] for j in summary['cancelled_shards']], [['native-rail']] * len(cancelled))
+                rail, = [s for s in summary['steps'] if s['name'] == 'native-rail']
+                self.assertEqual(rail['counts'], {'tests': 258, 'pass': 258, 'fail': 0,
+                                                  'failed': [], 'browser_closed': True})
+                self.assertTrue(release_check.ran_whole(rail))
+                self.assertNotIn('github_job', rail)
+                self.assertEqual([p['counts']['tests'] for p in rail['browser_parts']], [133, 125])
+                self.assertEqual([p.get('github_job') for p in rail['browser_parts']],
+                                 [j['id'] if j in cancelled else None for j in logs])
+
+    def test_cancelled_rail_rejects_mismatched_or_repeated_evidence(self):
+        plan, uploads, logs = self.rail_replay()
+        job = logs[0]
+        for log, reason in ((job['log'].replace('"tests": 133', '"tests": 258'), 'differs'),
+                            (job['log'].replace('"passed": true', '"passed": false'), 'differs'),
+                            (job['log'].replace('"exit": 0', '"exit": 1'), 'differs'),
+                            (job['log'].replace('"browser_closed": true', '"browser_closed": 1'), 'differs'),
+                            (logs[1]['log'], 'differs'), (job['log'] * 2, 'twice')):
+            with self.subTest(log=log):
+                code, summary, _, _ = self.combine(plan=plan, uploads=uploads, cancelled=[dict(job, log=log)])
+                self.assertIsNone(summary)
+                self.assertIn(reason, code)
+        code, summary, _, _ = self.combine(plan=plan, uploads=uploads, cancelled=[job, job])
+        self.assertIsNone(summary)
+        self.assertIn('twice', code)
+
+    def test_cancelled_rail_rejects_wrong_half_and_duplicate_upload(self):
+        plan, uploads, logs = self.rail_replay()
+        for wrong in (2, True):
+            with self.subTest(index=wrong):
+                uploads[0][0]['browser_part']['index'] = wrong
+                code, summary, _, _ = self.combine(plan=plan, uploads=uploads, cancelled=logs[:1])
+                self.assertIsNone(summary)
+                self.assertIn('planned browser half', code)
+        uploads[0][0]['browser_part']['index'] = 1
+        uploads[0].append(uploads[0][0])
+        code, summary, _, _ = self.combine(plan=plan, uploads=uploads, cancelled=logs[:1])
+        self.assertIsNone(summary)
+        self.assertIn('twice', code)
+
+    def test_cancelled_rail_never_replaces_a_missing_upload_or_masks_failure(self):
+        plan, uploads, logs = self.rail_replay(fail_second=True)
+        for index in (0, 1):
+            with self.subTest(absent=index):
+                code, summary, printed, _ = self.combine(plan=plan, uploads=uploads, cancelled=logs, absent=(index,))
+                self.assertEqual(code, 1)
+                self.assertEqual(printed['missing'], ['native-rail'])
+                self.assertEqual(summary['missing_jobs'], [plan[index]['name']])
+                self.assertFalse(any(s['name'] == 'native-rail' for s in summary['steps']))
+                self.assertIn('the release check did not run native-rail', self.judged[1])
+        code, summary, printed, _ = self.combine(plan=plan, uploads=uploads, cancelled=logs)
+        self.assertEqual(code, 1)
+        rail, = [s for s in summary['steps'] if s['name'] == 'native-rail']
+        self.assertEqual(rail['counts']['failed'], ['Rail case 257'])
+        self.assertEqual((rail['counts']['tests'], rail['counts']['pass'], rail['counts']['fail']), (258, 257, 1))
+        self.assertEqual(printed['failed'], ['native-rail'])
+        self.assertIn('native-rail failed (exit 1)', self.judged[1])
 
     def test_scoped_cancel_keeps_results_and_omissions_without_hiding_a_missing_python_partition(self):
         fixture = self.cancellation()
