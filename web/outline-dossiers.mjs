@@ -131,12 +131,6 @@ export class OutlineDossiers {
     this.pictureStars = pictures;
     this.pageStars = pages;
     this.outline = outline; this.states = new Map(); this.epoch = 0;
-    this.observer = new outline.doc.defaultView.MutationObserver(records => {
-      // Painting these children cannot change which topic parents are drawn.
-      // Their own mutation echo used to synchronously read every parent again.
-      if (records.some(record => !record.target.closest?.('.ol-dossiers'))) this.sync();
-    });
-    this.observer.observe(outline.list, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','inert','open','data-star-topic-id']});
     const Observer = outline.doc.defaultView.IntersectionObserver;
     this.viewport = Observer ? new Observer(entries => {
       for (const { target, isIntersecting } of entries) {
@@ -154,8 +148,6 @@ export class OutlineDossiers {
         else this.deferRecovery(state);
       }
     }) : null;
-    const rail = outline.host.closest('.rail');
-    if (rail) this.observer.observe(rail, {attributes:true, attributeFilter:['class']});
   }
   begin(retained = false) {
     // The next owner must never join a view the retired run already sent.
@@ -255,10 +247,11 @@ export class OutlineDossiers {
       }
     });
   }
-  parents() {
-    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id], [data-star-topic-id]')].filter(el =>
-      (el.getClientRects().length && !el.closest('[inert]')) ||
-      (this.saved?.has(starTopicId(el)) && !el.closest('[hidden], details:not([open])')));
+  parents(drawn = new Map()) {
+    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id], [data-star-topic-id]')].filter(el => {
+      if (!drawn.has(el)) drawn.set(el, el.getClientRects().length !== 0 && !el.closest('[inert]'));
+      return drawn.get(el) || (this.saved?.has(starTopicId(el)) && !el.closest('[hidden], details:not([open])'));
+    });
     return [...new Map(parents.map(parent => [starTopicId(parent), parent])).values()];
   }
   // A phone can start a write with the drawer closed, before its topic
@@ -280,7 +273,7 @@ export class OutlineDossiers {
     }
     return state;
   }
-  sync() {
+  sync(drawn) {
     if (!this.outline.handles || this.outline.starsPaused && !this.saved?.size) return;
     if (this.pictureStars && !this.outline.handles.bootstrap.read_formats?.image_stars?.includes('image-stars-v1')) return;
     const landing = swipeLanding(this.outline.doc?.defaultView);
@@ -289,7 +282,7 @@ export class OutlineDossiers {
       this.pendingSync ??= landing.then(() => { this.pendingSync = null; this.sync(); });
       return;
     }
-    const parents = this.parents(), ids = new Set(parents.map(starTopicId));
+    const parents = this.parents(drawn), ids = new Set(parents.map(starTopicId));
     for (const [id, state] of this.states) {
       if (!ids.has(id) && state.visible) {
         this.viewport?.unobserve(state.parent);
@@ -367,12 +360,12 @@ export class OutlineDossiers {
     };
     if (!handles || current()) state.pendingMore = { cursor, current };
   }
-  refresh(alreadyReading = null, topicIds = null) {
+  refresh(alreadyReading = null, topicIds = null, drawn) {
     // Changes can be accepted while the new topic waits for writing recovery.
     if (this.outline.starsPaused) {
       for (const state of this.states.values()) if (!topicIds || topicIds.has(state.id)) state.stale = true;
     }
-    const parents = this.sync() ?? [];
+    const parents = this.sync(drawn) ?? [];
     return Promise.all(parents.filter(parent => !topicIds || topicIds.has(starTopicId(parent))).map(parent => {
       const state = this.states.get(starTopicId(parent));
       if (state?.inViewport === false) { state.stale = true; return true; }

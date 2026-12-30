@@ -361,6 +361,7 @@ export class OutlineRail {
     this.notebookStars = new OutlineDossiers(this,{pages:true});
     this.imageStars = new OutlineDossiers(this, { pictures: true });
     this.starLists = [this.dossiers, this.notebookStars, this.imageStars];
+    this.watchStarParents();
     // ↑ above its first row (New outcome, the heading's pencil) and ↓ below its last go on in the side rail: up to the
     // chips and the logo block, down to the account tile (arrow-reach.mjs).
     this.tree = new KeyTree({ root: this.list, doc: this.doc, column: this.host.closest('.rail') ?? this.host, rows: () => this.treeRows(), act: (action, row, rows) => this.act(action, row, rows), selectOnPress: true, also: [this.newOutcome] });
@@ -707,9 +708,25 @@ export class OutlineRail {
   startStars(handles) {
     if (this.handles !== handles || !this.starsPaused) return;
     this.starsPaused = false;
-    this.dossiers.sync();
-    this.notebookStars.sync();
-    this.imageStars.sync();
+    this.syncStarLists();
+  }
+  watchStarParents() {
+    const observer = new this.doc.defaultView.MutationObserver(records => {
+      if (records.some(record => !record.target.closest?.('.ol-dossiers') &&
+          (record.type === 'childList' || record.oldValue !== record.target.getAttribute(record.attributeName)))) {
+        this.syncStarLists();
+      }
+    });
+    observer.observe(this.list, { childList: true, subtree: true, attributes: true,
+      attributeOldValue: true, attributeFilter: ['hidden', 'inert', 'open', 'data-star-topic-id'] });
+    const rail = this.host.closest('.rail');
+    if (rail) observer.observe(rail, { attributes: true, attributeOldValue: true, attributeFilter: ['class'] });
+  }
+  syncStarLists() {
+    // Starred dossier, Notebook and image rows share the same topic parents.
+    // Inserting a starred child does not change whether its topic is drawn.
+    const drawn = new Map();
+    for (const stars of this.starLists) stars.sync(drawn);
   }
   // Watch the authorized open workspace lists and only Notebook topics whose
   // starred pages are displayed. Personal changes cover stars/counts globally.
@@ -1175,8 +1192,9 @@ export class OutlineRail {
     }
     // Share a sync read begun during this pass, but follow any older read
     // (including More/visible-row sync) which may predate the changed window.
-    const pictures = wants('stars') || !dirty?.sidebar && wants('topics') ? this.imageStars.refresh(starReads, dirty?.pictureTopics) : [];
-    const stars = [...(wants('stars') || !dirty?.sidebar && wants('topics') ? await this.dossiers.refresh(starReads, dirty?.starTopics) : []),
+    const drawn = new Map();
+    const pictures = wants('stars') || !dirty?.sidebar && wants('topics') ? this.imageStars.refresh(starReads, dirty?.pictureTopics, drawn) : [];
+    const stars = [...(wants('stars') || !dirty?.sidebar && wants('topics') ? await this.dossiers.refresh(starReads, dirty?.starTopics, drawn) : []),
       ...(wants('pages') || !dirty?.sidebar && wants('topics') ? await this.notebookStars.refresh(starReads, dirty?.pageTopics) : [])];
     stars.push(...await pictures);
     if (mine()) this.restoreSnapshotScroll(true);
@@ -2828,7 +2846,7 @@ export class OutlineRail {
     // gives the current topic list its foreground reads before any stars.
     if (this.host.hidden) this.host.hidden = false;
     for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.(Boolean(this.single));
-    if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); this.imageStars.sync(); }
+    if (!this.starting || this.restored) this.syncStarLists();
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.followedItems(), this.failed || null, () => this.reload());
     this.forYouOutcomes = expanded;
     this.handles.forYouOutcomes?.(expanded);
