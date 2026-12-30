@@ -91,6 +91,7 @@ function checkTrace(frames, refused, prior, phone) {
   const last = frames.at(-1);
   if (refused) assert.match(last.status, /^Not sent/);
   else assert.ok(last.id && !last.pending && last.status === undefined, 'the status left on adoption');
+  let creditSettled = false;
   for (const frame of frames) {
     assert.ok(frame.count === 1 && frame.side === 'own' && frame.surfaces === 1 && frame.same, JSON.stringify(frame));
     assert.ok(frame.below && frame.width > 0 && frame.height > 0 && Math.abs(frame.edge) <= 1, JSON.stringify(frame));
@@ -103,12 +104,14 @@ function checkTrace(frames, refused, prior, phone) {
       assert.deepEqual([frame.neighbor, frame.neighborRadius], [prior === 'recent' ? 'first' : 'only', last.neighborRadius]);
     }
     // On a phone, closing the pencil can unwrap the previous author's
-    // credit. Account for only that line and still check the gap directly.
+    // credit once. Reject a bounce back to two lines even if the gap holds.
     const shift = frame.listTop - last.listTop;
     const credit = frame.previousCredit - last.previousCredit;
-    const wrapped = phone && Math.abs(Math.abs(credit) - frame.creditLine) <= 1;
-    assert.ok(Math.abs(shift - (wrapped ? credit : 0)) <= 1, 'list offset shifted ' + JSON.stringify([frame, last]));
-    for (const key of ['width', 'height', 'right', 'top', 'gap']) {
+    if (Math.abs(credit) <= 1) creditSettled = true;
+    else assert.ok(phone && !creditSettled && credit > 0 && Math.abs(credit - frame.creditLine) <= 1,
+      'unexpected preceding byline change ' + JSON.stringify([frame, last]));
+    assert.ok(Math.abs(shift - (creditSettled ? 0 : credit)) <= 1, 'list offset shifted ' + JSON.stringify([frame, last]));
+    for (const key of ['width', 'height', 'right', 'top', 'gap', 'viewportTop']) {
       assert.ok(Math.abs(frame[key] - last[key]) <= 1, key + ' shifted ' + JSON.stringify([frame, last]));
     }
   }
