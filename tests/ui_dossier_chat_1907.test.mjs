@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bubbleReply, chatItem, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
-import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
+import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier, rememberUnreadPreviews, unreadGap } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
@@ -186,6 +186,26 @@ test('1907 a named older ask does not shrink the contiguous tail or inflate its 
   assert.equal(missingReplies(rows, null, 7, 0), 0);
 });
 
+test('2119 a closed Chat keeps the unread boundary as a sparse Ask enters the loaded tail', () => {
+  const paging = { replies: new Map([['root', 29]]), waitingAsks: new Map([['root', [['m23', 1]]]]) };
+  const preview = (seqs, snapshot, readAsk = false) => rememberUnreadPreviews(paging, {
+    dossiers: [{ root_id: 'root', message_cursor: 29, new_after_sent: snapshot }],
+    items: seqs.map(seq => ({ seq, id: 'm' + seq, stack_position: { root_id: 'root' }, unread: seq !== 23 || !readAsk })),
+  }, item => item.unread);
+  const gap = cursor => unreadGap(paging, 'root', cursor);
+  const snapshot = { count: 18, through: 30, first_id: 'm13' };
+  preview([13, 28, 29, 30], snapshot);
+  assert.deepEqual([gap(29), gap(17), gap(13), gap(null)], [12, 4, 0, 0]);
+  preview([13, 28, 29, 30], { ...snapshot, count: 4 });
+  assert.equal(gap(29), 0);
+  preview([1, 29, 30]);
+  assert.equal(gap(29), 0);
+  for (const readAsk of [true, false]) {
+    preview([2, 3, 4, 5, 6, 23, 29, 30], null, readAsk);
+    assert.deepEqual([gap(29), gap(17), gap(6)], [12, 11, 0]);
+  }
+});
+
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('1907 newest selection hides older resident pages, preserves arrivals and reveals at most twelve', () => {
@@ -313,6 +333,25 @@ test('1907 eviction reschedules once while genuine failed reads stay manual', as
   await tick();
   assert.deepEqual(runs, ['evicted', 'refused', 'evicted']);
 });
+test('2119 a second eviction releases the count for this window only', async () => {
+  const settled = [];
+  let calls = 0;
+  const jobs = new Map([['r', { cursor: 9, limit: 5 }]]);
+  const queue = new DossierFill(() => true, () => jobs, async () => {
+    assert.equal(queue.pending('r', 9, 5), true);
+    calls++;
+    return EVICTED;
+  }, assert.fail, root => settled.push(root));
+  await queue.ready();
+  await tick();
+  assert.equal(calls, 2);
+  assert.deepEqual(settled, ['r']);
+  assert.equal(queue.pending('r', 9, 5), false);
+  assert.equal(queue.pending('r', 9, 3), true);
+  assert.equal(queue.pending('r', 8, 5), true);
+  assert.equal(queue.pending('r', 9, 0), false);
+});
+
 test('1907 same clock samples in either order, no fill until first card and ready', async t => {
   const key = Symbol.for('theseus.dossierMilestone'), previous = globalThis[key];
   t.after(() => { if (previous) globalThis[key] = previous; else delete globalThis[key]; });

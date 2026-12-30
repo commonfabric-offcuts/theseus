@@ -196,7 +196,7 @@ import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './im
 import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
-import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from './dossier-fill.mjs';
+import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier, rememberUnreadPreviews, unreadGap } from './dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault,
   readingSettings, receiveDefault } from './dossier-settings.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
@@ -5090,6 +5090,7 @@ function releaseWindowReferences() {
       views.dossierPaging?.replies.delete(id);
       views.dossierPaging?.earlierCounts.delete(id);
       views.dossierPaging?.newAfterSent?.delete(id);
+      views.dossierPaging?.unreadFloors?.delete(id);
     }
     if ((newAbove.delete(id) || pending || cold) && Number.isSafeInteger(seq)) coldArrivals = {
       before: Math.max(coldArrivals?.before ?? 0, seq + 1), after: Math.min(coldArrivals?.after ?? seq - 1, seq - 1) };
@@ -5915,6 +5916,7 @@ function feedOf() {
       if (cursor) return {
         remaining: paging.earlierCounts.get(root), newAfterSent: paging.newAfterSent?.get(root),
         cursor, waiting: paging.waitingAsks?.get(root),
+        chatPending: stack => stack.id === root && paging.chatFill.pending(root, cursor, chatLimitFor(paging, stack, cursor, true)),
         load: () => run(() => paging.chatFill.earlier(root, () => {
           const before = paging.replies.get(root);
           if (before) return loadDossierMembers(root, before, null, () => paging.replies.get(root) === before);
@@ -10229,6 +10231,13 @@ function openDossierPage(paging, access) {
   return paging === views?.dossierPaging && access === listAccessEpoch && !retired && !topicUnavailable &&
     !registry.disposed && !authorityReviewPending();
 }
+function chatLimitFor(paging, stack, cursor, closed) {
+  const remaining = paging.earlierCounts.get(stack.id);
+  const tail = missingReplies(stack.replies, cursor, paging.preferences?.reply_count ?? 7, remaining);
+  if (!closed) return tail;
+  const gap = unreadGap(paging, stack.id, cursor);
+  return Math.max(tail, Math.min(gap, remaining ?? gap));
+}
 function chatCandidates(paging) {
   const state = stackState($('messages')), jobs = new Map();
   if (state.only) return jobs;
@@ -10236,8 +10245,10 @@ function chatCandidates(paging) {
     const root = stack.id, cursor = paging.replies.get(root);
     if (!cursor || root !== stack.dossier || state.savedLevels.get(root)?.view !== 'chat') continue;
     const section = state.sections.get(root);
-    if (section?.dataset.fold !== 'open' || !section.isConnected || !section.getClientRects().length) continue;
-    const limit = missingReplies(stack.replies, cursor, paging.preferences?.reply_count ?? 7, paging.earlierCounts.get(root));
+    // Closed Chat's disclosure counts the same recent rows as Open. Fill
+    // that window through the existing bounded queue before counting it.
+    if (!section?.isConnected || !section.getClientRects().length) continue;
+    const limit = chatLimitFor(paging, stack, cursor, section.dataset.fold !== 'open');
     if (limit) jobs.set(root, { cursor, limit });
   }
   return jobs;
@@ -10273,6 +10284,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   }
   if (!recovering) paging.cursor = cursor;
   paintDossierCounts(page, paging, initial);
+  rememberUnreadPreviews(paging, page, item => item.unread || dossierForYou(item));
   paintViews('messages');
   if (paging.hasEvicted) refreshDossierCounts(true);
   return true;
@@ -13167,7 +13179,11 @@ async function initialize() {
       (root, cursor, limit, valid) => loadDossierMembers(root, cursor, null,
         () => valid() && dossierPaging.replies.get(root) === cursor,
         { background: true, keepEarlier: true, chatLimit: limit }),
-      error => status(error));
+      error => status(error),
+      root => {
+        if (dossierSection(root)?.dataset.fold !== 'open')
+          keepListAnchor(() => paintViews('messages'), null, { chatChange: true });
+      });
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), newMessage: $('new-message'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
       jump: jumpOpenDossier, jumpUnread: root => followDossierJump(() => jumpOpenDossierUnread(root)), restore: landKeptDossier, menu: menuOpenDossier, snoozeMenu: menuSnoozedDossier,

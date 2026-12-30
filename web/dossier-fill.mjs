@@ -6,6 +6,50 @@ export function missingReplies(replies, cursor, count, earlier) {
   return Math.max(0, Math.min(earlier ?? count, count - recent));
 }
 
+// Core can send just the first and newest unread replies after a send.
+// The six extra preview slots go to waiting Asks, then oldest unread rows.
+// Fill only toward that gap, in ordinary earlier-page increments. A lone
+// older star or marked reply must not trigger a walk through the archive.
+function unreadFloor(replies, cursor, snapshot, fresh, waiting = []) {
+  const asks = new Set(waiting.map(([id]) => id));
+  const sparse = replies.filter(item => item.seq < cursor && (fresh(item) || asks.has(item.id)));
+  const oldestNew = sparse.filter(item => fresh(item) && !asks.has(item.id));
+  let floor = sparse.length >= 6 && oldestNew.length ? Math.max(...oldestNew.map(item => item.seq)) : cursor;
+  if (snapshot) {
+    const first = replies.find(item => item.id === snapshot.first_id);
+    if (first && first.seq < cursor && replies.filter(item =>
+        item.seq >= first.seq && item.seq <= snapshot.through && fresh(item)).length < snapshot.count)
+      floor = Math.min(floor, first.seq);
+  }
+  return floor;
+}
+
+// A waiting Ask may move inside the contiguous tail on the next page.
+// Remember the opening boundary until the cursor reaches it, even if
+// reading or paging changes which of the six preview rows still look new.
+export function rememberUnreadPreviews(paging, page, fresh) {
+  const groups = new Map();
+  for (const row of page.dossiers) {
+    if (row.message_cursor && paging.replies.has(row.root_id)) groups.set(row.root_id, []);
+  }
+  for (const item of page.items) {
+    const root = item.stack_position.root_id;
+    if (item.id !== root) groups.get(root)?.push(item);
+  }
+  for (const row of page.dossiers) {
+    const replies = groups.get(row.root_id);
+    if (!replies) continue;
+    const floor = unreadFloor(replies, row.message_cursor, row.new_after_sent, fresh, paging.waitingAsks?.get(row.root_id));
+    if (floor < row.message_cursor) (paging.unreadFloors ??= new Map()).set(row.root_id, floor);
+    else paging.unreadFloors?.delete(row.root_id);
+  }
+}
+
+export function unreadGap(paging, root, cursor) {
+  const floor = paging.unreadFloors?.get(root);
+  return floor && cursor > floor ? Math.min(12, cursor - floor) : 0;
+}
+
 // A count belongs to the cursor in the same snapshot. Arrivals after that
 // cursor do not change the number of older replies on the server.
 export function rememberEarlier(paging, root, cursor, remaining) {
@@ -34,8 +78,8 @@ export function chatPlace(node, current, scroll) {
 // One queue per topic visit. No scroll listener. A redraw replaces the list
 // of eligible roots, including when the reader switches back to Cards.
 export class DossierFill {
-  constructor(current, candidates, read, failed) {
-    Object.assign(this, { current, candidates, read, failed });
+  constructor(current, candidates, read, failed, fallback) {
+    Object.assign(this, { current, candidates, read, failed, fallback });
     this.active = new Map();
     this.attempts = new Map();
     this.manual = new Set();
@@ -109,10 +153,15 @@ export class DossierFill {
       }
     });
   }
+  pending(root, cursor, limit) {
+    const last = this.attempts.get(root);
+    return limit > 0 && !(last?.exhausted && last.cursor === cursor && last.limit === limit);
+  }
   async fill(root, job) {
     const valid = () => this.current() && !job.stale;
+    let result;
     try {
-      const result = await this.read(root, job.cursor, job.limit, valid);
+      result = await this.read(root, job.cursor, job.limit, valid);
       if (result === EVICTED && !job.retried && valid()) job.retry = true;
     } catch (error) {
       // A failed automatic read leaves the existing Earlier control usable.
@@ -121,6 +170,12 @@ export class DossierFill {
       this.active.delete(root);
       if (!this.active.size) this.place = null;
       if (job.stale) this.attempts.delete(root);
+      else if (result !== true && !job.retry && valid()) {
+        // A failed read or a second eviction leaves this particular
+        // window available to open manually. A new size gets a fresh try.
+        job.exhausted = true;
+        this.fallback?.(root);
+      }
       this.changed();
     }
   }
