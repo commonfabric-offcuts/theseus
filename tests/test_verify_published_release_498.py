@@ -257,24 +257,37 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.write(folder / 'DEPLOY-START.json', dict(spec, merge=merge))
         self.train = dict(train, judgment='pending' if ordinary else dict(judgment, head=carry))
         self.records[0].update(commit=merge, previous=base, measurements={'train': self.train}, deployed_ms=300)
-        self.recorder.settings = {'workspace': 'workspace'}
-        self.review = dict(author='reviewer', author_kind='agent', topic_id='topic', revision=1, sent_ms=200,
+        self.recorder.settings = {'workspace': 'workspace', 'seat': 'landing'}
+        self.review = dict(author='reviewer', author_kind='agent', topic_id='topic', revision=1, seq=10, sent_ms=200,
                            body=f'> Read the resolution.\n\n(codex) ship — item 498, round 2 at {carry}\n')
-        self.freeze = dict(head_commit=frozen, at_ms=100, by='builder')
+        self.freeze = dict(head_commit=frozen, at_ms=100, by='builder', source_piece_id='piece')
+        self.round = dict(stage_id='review', round=2, left_ms=150, left_outcome='approved')
+        self.later = []
 
         def board(name, args):
+            if name == 'workspace':
+                return {'workspace': {'coordinator_id': 'recipient'}}
             if name == 'role_stations':
                 self.assertEqual(args, {'workspace_id': 'workspace'})
-                return {'holders': [{'actor_id': 'reviewer'}], 'stations': {'audit': [0]}}
+                actors = ('reviewer', 'landing', 'former', 'other', 'recipient')
+                return {'holders': [{'actor_id': actor} for actor in actors],
+                        'stations': {'audit': [0, 1, 2, 3, 4], 'build': [1, 4]}}
+            if name == 'pipeline_clock':
+                self.assertEqual(args, {'piece_id': 'piece'})
+                return {'record': dict(lane='builder', lanes=[dict(lane='former')])}
+            if name == 'topic_messages':
+                self.assertEqual(args['topic_id'], 'topic')
+                return self.later[args['cursor'] - 10] if self.later else {'items': [], 'next_cursor': None}
             if name == 'pipeline_item':
                 self.assertEqual(args, {'workspace_id': 'workspace', 'number': 498})
-                return {'item': {'pieces': [dict(kind='release', commit=merge, topic={'id': 'topic'},
-                                                 items=[498], freeze=self.freeze)]}}
+                source = dict(id='piece', kind='piece', approval={'at_ms': 150}, stages_so_far=[self.round])
+                release = dict(kind='release', commit=merge, topic={'id': 'topic'}, items=[498], freeze=self.freeze)
+                return {'item': {'pieces': [source, release]}}
             if name == 'source':
                 ref = args['source_ref']
                 self.assertIn(ref['id'], [audit, original_review])
                 if ref['id'] == original_review:
-                    return dict(self.review, body=f'(codex) ship — item 498, round 1 at {frozen}')
+                    return dict(self.review, seq=5, body=f'(codex) ship — item 498, round 2 at {frozen}')
                 return self.review
             return self.board(name, args)
 
@@ -313,6 +326,30 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.review['body'] = f"(codex) hold — item 498, round 2 at {spec['source']}"
         with self.assertRaisesRegex(verification.Refused, 'Audit'):
             self.verify(folder)
+
+    def test_later_hold_supersedes_ordinary_carry_ship_in_the_approved_round(self):
+        folder, spec = self.single_carry(ordinary=True)
+        self.serve()
+        hold = dict(author_id='other', sent_ms=250, body=self.review['body'].replace('ship', 'hold'))
+        self.later = [dict(items=[dict(hold, author_id='former')], next_cursor=11),
+                      dict(items=[hold], next_cursor=None)]
+        for head in (spec['source'], spec['approved_head']):
+            hold['body'] = f'(codex) hold — item 498, round 2 at {head}'
+            with self.subTest(head=head), self.assertRaisesRegex(verification.Refused, 'Audit'):
+                self.verify(folder)
+        hold.update(sent_ms=301)
+        self.assertEqual(self.verify(folder)['runtime']['observed'], 'live')
+        hold.update(sent_ms=250, body=hold['body'].replace('round 2', 'round 1'))
+        self.assertEqual(self.verify(folder)['runtime']['observed'], 'live')
+
+    def test_single_ordinary_verdict_needs_the_approved_round_and_an_independent_reviewer(self):
+        folder, _ = self.single_carry(ordinary=True)
+        self.serve()
+        for change in (dict(author='former'), dict(author='landing'), dict(author='recipient'),
+                       dict(body=self.review['body'].replace('round 2', 'round 1'))):
+            with self.subTest(change=change), patch.dict(self.review, change):
+                with self.assertRaisesRegex(verification.Refused, 'Audit'):
+                    self.verify(folder)
 
     def test_single_conflict_refuses_wrong_or_unavailable_approval(self):
         folder, spec = self.single_carry()

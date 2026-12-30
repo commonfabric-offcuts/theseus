@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import startup_archive_carry  # noqa: E402
 from cleanup_released_work import releases  # noqa: E402
-from aim_next.ordinary_landing import VERDICT, audit_decision  # noqa: E402
+from aim_next.ordinary_landing import (  # noqa: E402
+    VERDICT, audit_decision, independent_auditors, piece_build_lanes,
+)
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
 from release_group import require_group_archive, verify_carry, verify_premerge_packet  # noqa: E402
@@ -165,7 +167,52 @@ def single_freeze(recorder, record, spec, number, original):
     require(len(pieces) == 1, reason)
     freeze = pieces[0].get('freeze') or {}
     require(freeze.get('head_commit') == original, reason)
-    return freeze
+    return freeze, item['pieces']
+
+
+def resolution_review(recorder, record, spec, number, original, reason):
+    """Use the source piece's approved round and the same exclusions as an ordinary offer."""
+    freeze, pieces = single_freeze(recorder, record, spec, number, original)
+    source_id = freeze['source_piece_id']
+    source = next((p for p in pieces if p['kind'] == 'piece' and p['id'] == source_id), None)
+    require(source and source.get('approval'), reason)
+    rounds = [stage['round'] for stage in source['stages_so_far']
+              if stage['stage_id'] == 'review' and stage['left_outcome'] == 'approved'
+              and stage['left_ms'] == source['approval']['at_ms']]
+    require(len(rounds) == 1, reason)
+    clock = recorder.view('pipeline_clock', {'piece_id': source_id})['record']
+    workspace = {'workspace_id': recorder.settings['workspace']}
+    roles = recorder.view('role_stations', workspace)
+    actors = [holder['actor_id'] for holder in roles['holders']]
+    builders = [actors[i] for i in roles['stations']['build']]
+    coordinator = recorder.view('workspace', workspace)['workspace']['coordinator_id']
+    require(coordinator in builders or len(builders) == 1, reason)
+    recipient = coordinator if coordinator in builders else builders[0]
+    holders = [actors[i] for i in roles['stations']['audit']]
+    lanes = piece_build_lanes(clock) | {recorder.settings['seat']}
+    return freeze, rounds[0], independent_auditors(holders, freeze['by'], recipient, lanes)
+
+
+def check_latest_ordinary_verdict(recorder, spec, record, auditors, message, decision, reason):
+    """Check only the interval from the cited ordinary verdict to deployment."""
+    cursor = message['seq']
+    while True:
+        page = recorder.view('topic_messages', {'topic_id': spec['topic'], 'cursor': cursor, 'limit': 50})
+        for row in page['items']:
+            if row['sent_ms'] > record['deployed_ms']:
+                return
+            if row['author_id'] not in auditors or row.get('whisper') or row.get('removal'):
+                continue
+            if row.get('preview'):
+                row = recorder.view('source', {'source_ref': {'kind': 'message', 'id': row['id']}})
+            require(not row.get('withheld') and (row.get('edited_ms') or 0) <= record['deployed_ms'], reason)
+            newer = audit_decision(row['body'])
+            if newer and newer[1] in (spec['approved_head'], spec['source']) and newer[2:] == decision[2:]:
+                raise Refused(reason)
+        if page['next_cursor'] is None:
+            return
+        require(page['next_cursor'] > cursor, reason)
+        cursor = page['next_cursor']
 
 
 def check_single_resolution(recorder, record, spec, train, rows, original):
@@ -193,16 +240,13 @@ def check_single_resolution(recorder, record, spec, train, rows, original):
         ids = list(dict.fromkeys(re.findall(r'\bm-[0-9a-f]{32}\b', rows[0]['review'])))
         require(1 <= len(ids) <= 2, reason)
 
-    freeze = single_freeze(recorder, record, spec, number, original)
-    workspace = recorder.settings['workspace']
-    roles = recorder.view('role_stations', {'workspace_id': workspace})
-    auditors = {holder['actor_id'] for i, holder in enumerate(roles['holders']) if i in roles['stations']['audit']}
+    freeze, approved_round, auditors = resolution_review(recorder, record, spec, number, original, reason)
     proof = None
     for review_id in ids:
         message = recorder.view('source', {'source_ref': {'kind': 'message', 'id': review_id}})
         revision = message.get('revision')
         require(message.get('author_kind') == 'agent' and message.get('author') in auditors
-                and message['author'] != freeze.get('by') and message.get('topic_id') == spec['topic']
+                and message.get('topic_id') == spec['topic']
                 and not (message.get('withheld') or message.get('removal') or message.get('whisper')
                          or message.get('withdrawal'))
                 and type(revision) is int and revision > 0
@@ -211,10 +255,12 @@ def check_single_resolution(recorder, record, spec, train, rows, original):
         decision = audit_decision(message.get('body') or '')
         require(decision is not None, reason)
         status, head, round_number, items = decision
-        require(status == 'ship' and items == {number} and round_number > 0, reason)
+        require(status == 'ship' and items == {number} and round_number == approved_round, reason)
         if kind == 'ordinary' and head == original:
             continue
         require(head == carry and proof is None, reason)
+        if kind == 'ordinary':
+            check_latest_ordinary_verdict(recorder, spec, record, auditors, message, decision, reason)
         proof = {'message_id': review_id, 'revision': revision, 'carry': carry}
     require(proof is not None, reason)
     return {'resolution': proof}
