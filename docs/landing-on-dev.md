@@ -184,6 +184,19 @@ activation findings from the released source. A later retry of an older
 publication uses the original deployment health receipt and identifies it as
 historical evidence.
 
+For one item carried onto Live, verification checks the carry’s parents in
+order (approved head, Live predecessor) and the publication’s parents in
+order (Live predecessor, carry). The published tree must equal the carry
+tree. A clean merge must reproduce that tree. If Git reports a conflict,
+the deployment’s train must identify a public Audit ship verdict for that
+exact carry in the item’s topic. For a judged train, use `judgment.audit`.
+For an ordinary train, include the full resolution message ID in `review`
+alongside the original review ID if needed. The verifier checks the release
+freeze, the reviewer’s Audit role and the verdict as of deployment. It
+refuses later edits and records the message ID, revision and carry under
+`resolution` before cleanup. Generated startup archive receipts retain
+their separate verification path.
+
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
 their checkout evidence in `cleanup.worktrees`. While setting up the landing,
