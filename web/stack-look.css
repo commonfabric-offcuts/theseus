@@ -4488,6 +4488,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     margin:.5rem 0 0;
     & .sent-file-tile { --muted:var(--sent-file-ink); }
   }
+  /* A toolbar placed below a marked bubble must leave Unstar reachable.
+     Only the visible refusal needs this space. Touch has its own track. */
+  &.lit > .starred-fold-feedback { padding-block-start:var(--chat-feedback-space,0px); }
   & > .message-reactions {
     grid-row:reactions;
     margin:0;

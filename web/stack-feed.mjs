@@ -3009,9 +3009,13 @@ export class StackFeed {
     const control = byline && target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
     const chrome = !entry || target.closest('.stack-head,.stack-toggle,.dossier-cover') ||
       byline?.contains(target) && !byline.matches('.fold-line') && !byline.contains(control);
-    return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
+    return { found, item: entry && this.messages().get(entry.dataset.id),
+      bubble: Boolean(cardIn(entry)?.dataset.chatBubble), whole: Boolean(found.section && chrome) };
   }
   starredDossierSwipe(gesture) {
+    // In the full feed a star normally makes the card a dossier handle.
+    // An opted-in Chat swipe must reach the same fold guard as Single Dossier.
+    if (gesture?.bubble && this.doc.documentElement.dataset.foldOnSwipe === 'on') return false;
     return Boolean(this.keepArchivedStarred && !gesture?.whole && gesture?.found.section && gesture.item &&
       positionOf(gesture.found.stack)?.below === false && this.actsOf(gesture.item.id, gesture.item).starred);
   }

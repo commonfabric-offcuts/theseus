@@ -82,6 +82,7 @@ function pressOf(doc) {
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
+const FOLD_FEEDBACK_BUTTON = '.starred-fold-feedback button';
 
 // On touch screens the count can move out from under the finger, leaving
 // Update or the adjacent Archive button there. Remember only a newly
@@ -348,6 +349,10 @@ export class MessageMenu {
     // The compatibility mouse press would focus the opening card (and
     // move the tab) before click. Let claim focus the tab on the click.
     host.addEventListener('mousedown', event => {
+      // Focusing the bubble here inserts the touch toolbar under the finger
+      // and moves Unstar away before mouseup. Leave focus to the click.
+      if (this.touch && event.button === 0 &&
+          event.target.closest?.(FOLD_FEEDBACK_BUTTON)?.closest('[data-chat-bubble]')) event.preventDefault();
       // A touch bar under the preceding Chat bubble takes up space. If
       // focus moves on mouse down, WebKit can release over a different
       // reply. Let click claim focus for the folded line or its byline.
@@ -454,6 +459,7 @@ export class MessageMenu {
           && !event.target.closest?.('.message-preview-cue, [data-designed-words], .inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
+          && !(card.dataset.chatBubble && event.target.closest?.(FOLD_FEEDBACK_BUTTON))
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
@@ -1018,6 +1024,7 @@ export class MessageMenu {
         // Grow only the track below the tapped words. Clamping the bar to
         // the bottom of the screen would put it back over a long message.
         card.style.setProperty('--chat-bar-space', (height + 8) + 'px');
+        card.style.removeProperty('--chat-feedback-space');
         const left = own ? box.right - width : box.left;
         this.bar.style.left = Math.max(BAR_MARGIN, Math.min(left, view - width - BAR_MARGIN)) + 'px';
         this.bar.style.top = (box.bottom + 4) + 'px';
@@ -1037,6 +1044,8 @@ export class MessageMenu {
           (!own || !badge || left >= badge.right + 3);
         const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
         card.style.removeProperty('--chat-bar-space');
+        // The fold refusal can appear after hover has positioned this bar.
+        card.style.setProperty('--chat-feedback-space', fits ? '0px' : (height + 4) + 'px');
         this.bar.style.left = (fits ? left : Math.max(BAR_MARGIN, Math.min(box.right - width, view - width - BAR_MARGIN))) + 'px';
         this.bar.style.top = (fits ? above : below) + 'px';
         return;
