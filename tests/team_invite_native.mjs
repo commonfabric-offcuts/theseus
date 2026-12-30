@@ -549,23 +549,36 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     const workspace = await outcome('Invite, a member only', { team: [facts.agent], owner: facts.agent });
     const p = await open('invite-member', workspace);
     await until(async () => (await teamNames(p)).length >= 2, 'the team shows');
-    assert.equal((await view('workspace', { workspace_id: workspace })).workspace.owner_id, facts.agent);
-    assert.equal(await p.evaluate(`[...document.querySelectorAll('${outcomeAdd},${newChoice},.team-add-agent,${agentDraft}')]
-      .some(e => e.getClientRects().length)`), false, 'a member has no visible invitation control');
-    // The closed picker would mask an unauthorised New agent choice.
-    assert.ok(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(newChoice)})].every(e => e.hidden)`),
-      'New agent must itself be hidden or absent for a member');
-    assert.equal(invites(p).length, 0);
+    const checkMember = async () => {
+      assert.equal((await view('workspace', { workspace_id: workspace })).workspace.owner_id, facts.agent);
+      assert.equal(await p.evaluate(`[...document.querySelectorAll('${outcomeAdd},${newChoice},.team-add-agent,${agentDraft}')]
+        .some(e => e.getClientRects().length)`), false, 'a member has no visible invitation control');
+      assert.equal(invites(p).length, 0);
+    };
+    const handBack = async operation_id => {
+      await control({ method: 'outcome_change', operation_id, sender: facts.agent, workspace_id: workspace, owner: facts.actor });
+      await until(() => drawn(p, outcomeAdd), 'the owner can now add to the team');
+      assert.equal((await view('workspace', { workspace_id: workspace })).workspace.owner_id, facts.actor);
+      // Complete · Archive appearing above Team moves the button before the press.
+      await until(() => drawn(p, '#target-panel .tg-end'), 'the target card offers its owner Complete · Archive');
+      assert.equal(await p.evaluate('window.inviteMemberPage'), true, 'ownership changed on the original page');
+    };
+    await checkMember();
     await p.evaluate('window.inviteMemberPage = true');
     await shot(p, 'invite-member-only-1440');
-    // Handed back, the outcome is the person's to organise: the page learns it and offers the invite.
-    await control({ method: 'outcome_change', operation_id: 'invite-member-handed-back', sender: facts.agent, workspace_id: workspace, owner: facts.actor });
-    await until(() => visible(p, outcomeAdd), 'the owner can now add to the team');
-    assert.equal((await view('workspace', { workspace_id: workspace })).workspace.owner_id, facts.actor);
-    // The target card above learns it on the same commit and offers its owner Complete · Archive (item 404), which
-    // moves the Team panel down: the press waits until the page has both, as a person's eye would.
-    await until(() => visible(p, '#target-panel .tg-end'), 'the target card offers its owner Complete · Archive');
-    assert.equal(await p.evaluate('window.inviteMemberPage'), true, 'ownership changed on the original page');
+
+    // The picker creates its choices on open. Revoke access while New agent
+    // is present so closing its parent cannot mask a stale permission.
+    await handBack('invite-member-handed-back');
+    await press(p, outcomeAdd);
+    await until(() => drawn(p, newChoice), 'the owner sees New agent before handoff');
+    await control({ method: 'outcome_change', operation_id: 'invite-member-handed-on', sender: facts.actor, workspace_id: workspace, owner: facts.agent });
+    await until(async () => !await visible(p, outcomeAdd), 'the member loses Add');
+    await checkMember();
+    assert.ok(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(newChoice)})].every(e => e.hidden)`),
+      'New agent must itself be hidden or absent for a member');
+
+    await handBack('invite-member-restored');
     await openFromOutcome(p, workspace);
     assert.equal(invites(p).length, 0, 'opening the draft sends no invitation');
     assert.equal(p.calls.some(c => c.payload?.kind === 'workspace.hosted_seat_add'), false);
