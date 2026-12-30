@@ -2753,8 +2753,15 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     // ReadAdmission), as it is while a page loads. ⌘C is the person's own act, and its read of the whole message
     // never waits on that lane: here the lane refuses every background read of a message's source.
     const busy = { error: { code: 'SERVER_BUSY', message: 'This read could not enter its bounded lane.', retryable: true } };
-    await control({ method: 'read_fault', name: 'source', read_class: 'background', status: 503, body: busy, count: 50 });
+    // An already visible excerpt can start its read ahead during opening.
+    // Keep it pending so focus cannot retry and fill the cache before ⌘C.
+    const since = (await control({ method: 'admission_events', after: Number.MAX_SAFE_INTEGER })).next;
+    const hold = topic + '-read-ahead';
+    const held = async () => (await control({ method: 'admission_events', after: since })).events.some(e => e.event === 'hold-enter' && e.hold_id === hold);
+    let released = false;
+    await control({ method: 'read_hold', hold_id: hold, name: 'source', phase: 'callback', read_class: 'background', count: 1 });
     try {
+      await control({ method: 'read_fault', name: 'source', read_class: 'background', status: 503, body: busy, count: 50 });
       const p = await open('reading-copy', 'laptop', topic, ids.short);
       const written = async id => (await view('source', { source_ref: { kind: 'message', id } })).body;
       // The page's own clipboard: what it is handed is kept on the page, and the Mac's pasteboard is never touched.
@@ -2780,20 +2787,14 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.equal(await copy(), true, 'the page takes ⌘C on the lit message');
       const short = await written(ids.short);
       await becomes(copied, [short], 'the lit message\'s words, as written, are on the clipboard');
-      // Keep the read ahead pending. If it already failed, focus could retry
-      // it in the foreground and fill the cache before ⌘C needs its own read.
       const whole = await written(ids.long);
-      const since = (await control({ method: 'admission_events', after: Number.MAX_SAFE_INTEGER })).next;
-      const hold = topic + '-read-ahead';
-      await control({ method: 'read_hold', hold_id: hold, name: 'source', phase: 'callback', read_class: 'background', count: 1 });
-      try {
-        await p.key('ArrowUp');
-        await until(async () => (await lit(p)).join() === ids.long, 'the keys light the cut-off message above');
-        await until(async () => (await control({ method: 'admission_events', after: since })).events.some(e => e.event === 'hold-enter' && e.hold_id === hold),
-          'the server holds the background read for the lit card');
-        assert.equal(await copy(), true, 'the page takes ⌘C on it');
-        await becomes(copied, [short, whole], 'the whole message is on the clipboard, not its excerpt, though the background lane is busy');
-      } finally { await control({ method: 'read_release', hold_id: hold }); }
+      await p.key('ArrowUp');
+      await until(async () => (await lit(p)).join() === ids.long, 'the keys light the cut-off message above');
+      await until(held, 'the server holds the background read for the cut-off card');
+      assert.equal(await copy(), true, 'the page takes ⌘C on it');
+      await becomes(copied, [short, whole], 'the whole message is on the clipboard, not its excerpt, though the background lane is busy');
+      await control({ method: 'read_release', hold_id: hold });
+      released = true;
       assert.equal(await p.evaluate(`document.querySelector('#app-status').textContent.includes('Could not copy')`), false, 'nothing says the copy was refused');
       // The Reader's ⇧⌘C gives the same words.
       await openReadingTools(p, 'laptop', ids.long, 'Line 0');
@@ -2817,7 +2818,13 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.deepEqual(await copied(), [short, whole, whole], 'and puts nothing of its own on the clipboard');
       assert.deepEqual(p.errors, []);
       await p.close();
-    } finally { await control({ method: 'read_fault_clear' }); }
+    } finally {
+      if (!released) {
+        if (!await held()) await control({ method: 'read_cancel', hold_id: hold });
+        await control({ method: 'read_release', hold_id: hold });
+      }
+      await control({ method: 'read_fault_clear' });
+    }
   });
 
   // A card's words, pressed and read as the cases below press and read them (item 478): where some of its words are
