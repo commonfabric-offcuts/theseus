@@ -902,9 +902,10 @@ windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
 
-The topic header shows **For you** for waiting items, unread answers,
-Checking, due comment deadlines and completed or failed actions in this
-outcome. Future schedules and snoozes alone leave the header clear.
+The topic header shows **For you** only when an active Ask in this topic
+is waiting on you. While visible it includes the topic's other waits and
+unread answers in the count. The rail still opens the full list, including
+Checking, due comment deadlines, action results and future entries.
 
 The Web window and phone sheet share a **Coming up** fold. It keeps the
 reader's saved fold preference and shows the first 50 entries from the

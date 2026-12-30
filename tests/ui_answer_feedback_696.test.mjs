@@ -244,6 +244,22 @@ test('count reads reconcile a confirmed answer independently of the topic and ch
   const feedback = current => topicWaitFeedback(f.doc, current, 'tony', () => 1, () => ({ root: 'dossier' }));
   assert.deepEqual(feedback(topic).wait_counts, { questions: 0, to_accept: 0 });
   assert.deepEqual(feedback(topic).waiting_roots, []);
+  const manual = { root_id: 'manual', cover_revision: 1, answers: null };
+  const stale = { ...topic, first_ask_id: 'ask', waiting_roots: [root, manual],
+    wait_counts: { questions: 2, to_accept: 0 } };
+  assert.equal(feedback(stale).first_ask_id, null, 'a manual wait cannot keep a locally answered Ask lit');
+  const another = { root_id: 'other', cover_revision: 3, answers: { asks: [['other-ask', 1]] } };
+  assert.equal(feedback({ ...stale, waiting_roots: [root, another] }).first_ask_id, 'other-ask',
+    'target the remaining counted Ask even before its topic entry loads');
+  const mixed = { ...stale, waiting_roots: [{ ...root, answers: null }, manual],
+    asks: [{ actor_id: 'tony', message_id: 'ask' }, { actor_id: 'tony', message_id: 'other-ask' }] };
+  assert.equal(feedback(mixed).first_ask_id, 'other-ask', 'a sibling Ask can share a manual wait');
+  assert.equal(feedback({ ...mixed, first_ask_id: null }).first_ask_id, null);
+  const bounded = { ...mixed, waiting_roots: undefined };
+  assert.equal(feedback(bounded).first_ask_id, 'other-ask', 'large opening without counted roots');
+  assert.equal(feedback({ ...bounded, asks: [mixed.asks[0]] }).first_ask_id, null);
+  assert.equal(feedback({ ...bounded, first_ask_id: null }).first_ask_id, null);
+  assert.equal(stale.first_ask_id, 'ask', 'keep the received snapshot intact');
   const replaced = { ...root, answers: { asks: [['replacement', 1]], acceptance: false } };
   const renewed = { ...topic, waiting_roots: [replaced], wait_counts_at: 12,
     asks: [{ message_id: 'ask', actor_id: 'tony' }] };

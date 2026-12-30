@@ -6997,10 +6997,11 @@ function askDossier(id, includeCover = true) {
 }
 
 function topicWithWaitCounts(current) {
-  const paging = views?.dossierPaging, attention = paging?.agentAttention;
+  const paging = views?.dossierPaging;
+  const attention = paging?.topicId === current?.id ? paging?.agentAttention : null;
   return current && attention?.wait_counts
     ? { ...current, wait_counts: attention.wait_counts, waiting_roots: attention.waiting_roots,
-      wait_counts_at: paging.agentAttentionAt } : current;
+      wait_counts_at: paging.agentAttentionAt, first_ask_id: attention.first_ask_id } : current;
 }
 
 function forYouDismissals() {
@@ -7040,12 +7041,12 @@ function paintHeader(current) {
       revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), shown.title)),
       paintBar: (record, canDone) => {
         const waiting = topicForYouCount(record);
-        const paging = views?.dossierPaging;
-        topicAnswerCount = paging?.topicId === record.id ? paging.answerCount ?? 0 : 0;
+        const paging = views?.dossierPaging?.topicId === record.id ? views.dossierPaging : null;
+        topicAnswerCount = paging?.answerCount ?? 0;
         forYouWindow?.setTopic(record.id, record.title, waiting, topicAnswerCount);
-        desktopTopicBar?.setAnswerCount(topicAnswerCount, forYouWindow?.hasHeaderItems);
+        desktopTopicBar?.setAnswerCount(topicAnswerCount);
         desktopTopicBar?.paintTopic(record, canDone, paging?.agentAttention, waiting);
-        desktopTopicBar?.setKnowledgeUnread(paging?.topicId === record.id ? paging.counts?.knowledge_unread ?? 0 : 0);
+        desktopTopicBar?.setKnowledgeUnread(paging?.counts?.knowledge_unread ?? 0);
         phoneTopicWaits = waiting;
         paintPhoneForYou();
       } });
@@ -13572,7 +13573,7 @@ async function initialize() {
       const topicId = topic?.id, landing = landingSerial;
       const panel = await run(openForYouWindow);
       // A newer landing owns the page even if this lazy open later refuses.
-      if (!topicId || topic?.id !== topicId || !opener.isConnected || landingSerial !== landing) return null;
+      if (!topicId || topic?.id !== topicId || !opener.isConnected || opener.hidden || landingSerial !== landing) return null;
       if (!panel) return false;
       return await run(() => {
         const shown = topicWaitFeedback(document, withTopicDisplayTitle(topicWithWaitCounts(topic)), bootstrap.actor, askRevision, askDossier);
@@ -18087,14 +18088,17 @@ function phoneSheetAvailable(allowLoading = false) {
     typeof window.HTMLDialogElement?.prototype.showModal === 'function';
 }
 
+function phoneTopicHasAsk() {
+  return desktopTopicBar?.topic?.id === topic?.id && Boolean(desktopTopicBar?.askTarget);
+}
+
 function paintPhoneForYou() {
   if (personPage) return;
   const chip = $('phone-for-you');
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
   const sheetAvailable = phoneSheetAvailable(Boolean(topicAnswerCount));
-  const live = sheetAvailable && forYouWindow.hasHeaderItems;
-  chip.hidden = count === 0 && !live && !topicAnswerCount;
+  chip.hidden = !phoneTopicHasAsk();
   if (sheetAvailable) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
@@ -18107,11 +18111,8 @@ function paintPhoneForYou() {
   }
   const tally = chip.querySelector('.for-you-chip-count');
   const number = count ? String(count) : '';
-  const actionOnly = !count && !topicAnswerCount && live && !forYouWindow.hasChecking && !forYouWindow.hasDeadlines;
-  const answerWords = actionOnly ? 'For you' : answerCountWords(topicAnswerCount, count);
-  const name = topicAnswerCount ? (count ? `${count} for you${answerWords}` : answerWords)
-    : count ? `For you · ${count}` : 'For you';
-  chip.toggleAttribute('data-answer-only', actionOnly || (!count && topicAnswerCount > 0));
+  const answerWords = answerCountWords(topicAnswerCount, count);
+  const name = topicAnswerCount ? `${count} for you${answerWords}` : `For you · ${count}`;
   const answerTally = chip.querySelector('.for-you-answer-count');
   if (answerTally.textContent !== answerWords) answerTally.textContent = answerWords;
   if (tally.textContent !== number) tally.textContent = number;
@@ -18152,8 +18153,9 @@ async function openRailForYou(opener) {
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasHeaderItems)) return;
-  const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
+  if (!record) return;
+  const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id &&
+    opener.isConnected && phoneTopicHasAsk();
   if (!current()) return;
   const panel = forYouWindow ?? (topicAnswerCount ? await openForYouWindow() : null);
   if (!current()) return;
@@ -18226,7 +18228,6 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   let readingFrame;
   forYouWindow = new ForYouWindow({
     layer, workspace, phoneChip: topic || team || route?.kind === 'workspace' ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
-    headerChanged: () => { if (topic && current()) paintHeader(topic); },
     upcoming: {
       binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
       read: (name, args, owns, signal) => read(name, args, signal, name !== 'coming_up', owns),
