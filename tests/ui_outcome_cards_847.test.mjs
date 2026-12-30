@@ -243,13 +243,25 @@ test('945 page ID retirement leaves the retained owner intact and late page call
 });
 
 test('847 a directly reached outcome uses its provisional outline row as the topic-list owner', async () => {
-  const read=[], outline=Object.assign(Object.create(OutlineRail.prototype),{
-    handles:{workspaceId:'outside',workspaceTitle:'Outside',view:async()=>({instance_id:'847-test',items:[],next_cursor:null})},run:1,
-    pages:new WorkspacePages('847-test'),paint(){},isOpen:()=>true,outcome:item=>item,
-    loadTopics:item=>read.push(['topics',item.id]),readConversation:item=>read.push(['conversation',item.id]),
-    dossiers:{refresh:async()=>[]},notebookStars:{refresh:async()=>[]},imageStars:{states:new Map(),refresh:async()=>[]}});
-  await outline.load();
-  assert.deepEqual(read,[['topics','outside'],['conversation','outside']]);
+  const reads = [];
+  const provisional = { id: 'outside' };
+  const starList = () => ({ states: new Map(), refresh: async () => [] });
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    handles: { workspaceId: 'outside', workspaceTitle: 'Outside',
+      view: async () => ({ instance_id: '847-test', items: [], next_cursor: null }) },
+    run: 1, pages: new WorkspacePages('847-test'), outcomes: new Map(), paint() {},
+    isOpen: () => true,
+    outcome(item) {
+      assert.equal(item.id, provisional.id);
+      assert.equal(item.provisional, true);
+      return provisional;
+    },
+    loadTopics: owner => reads.push(owner),
+    dossiers: starList(), notebookStars: starList(), imageStars: starList(),
+  });
+  assert.equal(await outline.load(), true);
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0], provisional);
 });
 
 const memory=()=>{const held=new Map();return{getItem:key=>held.get(key),setItem:(key,value)=>held.set(key,value)};};

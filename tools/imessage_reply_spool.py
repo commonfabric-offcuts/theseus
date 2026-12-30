@@ -15,6 +15,7 @@ import pwd
 import re
 import stat
 import sys
+import unicodedata
 import uuid
 
 from aim_next.contract import _json
@@ -64,6 +65,53 @@ def _record(raw, *shapes):
 
 def _positive(value):
     return type(value) is int and 0 < value < 2**63
+
+
+QUIET = re.compile(r"(" + GUID.pattern + r")\.(0|[1-9][0-9]{0,18})\.quiet")
+HASH = re.compile("[0-9a-f]{64}")
+
+
+def _emoji(value):
+    # The Swift writer checks character boundaries. Reject additional base
+    # characters, control bytes and oversize sequences again at the relay.
+    if not isinstance(value, str) or not 0 < len(value.encode()) <= 16:
+        return False
+    # macOS may send a newer emoji than the system Python knows. Consult
+    # the same Unicode data as Core, preserving the exact spelling on wire.
+    from aim_next.emoji_reactions import EMOJI
+    if value in EMOJI or (len(value) == 2 and all(0x1F1E6 <= ord(c) <= 0x1F1FF for c in value)):
+        return True
+    return (value[0].isprintable() and not value[0].isspace()
+            and all(unicodedata.category(c).startswith("M") or 0x1F3FB <= ord(c) <= 0x1F3FF for c in value[1:]))
+
+
+def _feedback(raw, guid, generation, order):
+    common = {"v", "kind", "guid", "alias", "generation", "sent_ms"}
+    reaction = common | {"target_guid", "target_from_me", "target_sent_ms", "target_digest",
+                         "reaction", "removed", "emoji", "from"}
+    receipt = common | {"digest", "read_ms"}
+    event = _record(raw, reaction, receipt)
+    now, sent = _now_ms(), event["sent_ms"]
+    require(type(event["v"]) is int and event["guid"] == guid and valid_alias(event["alias"])
+            and _positive(event["generation"]) and event["generation"] == generation
+            and _positive(sent) and sent <= now)
+    if order == 0:
+        require(event.keys() == receipt and event["v"] == 4 and event["kind"] == "read"
+                and isinstance(event["digest"], str) and HASH.fullmatch(event["digest"])
+                and _positive(event["read_ms"]) and sent <= event["read_ms"] <= now
+                and now - event["read_ms"] < DAY and event["read_ms"] - sent < 7 * DAY)
+    else:
+        require(event.keys() == reaction and event["v"] == 3 and event["kind"] == "tapback"
+                and now - sent < DAY and type(event["removed"]) is bool
+                and _positive(event["target_sent_ms"]) and event["target_sent_ms"] <= now
+                and type(event["target_from_me"]) is bool and event["target_guid"] != guid
+                and (event["from"] is None or valid_alias(event["from"]))
+                and event["reaction"] in ("love", "like", "dislike", "laugh", "emphasize", "question", "emoji"))
+        check_guid(event["target_guid"])
+        digest = event["target_digest"]
+        require((isinstance(digest, str) and HASH.fullmatch(digest)) if event["target_from_me"] else digest is None)
+        require(_emoji(event["emoji"]) if event["reaction"] == "emoji" else event["emoji"] is None)
+    return event
 
 
 @dataclass(frozen=True)
@@ -126,12 +174,28 @@ class Spool:
                 and 0 < lease["expires_ms"] - _now_ms() <= 90_000)
         return lease["generation"]
 
-    def stamp(self, guid):
+    def stamp(self, guid, order=None):
         check_guid(guid)
         with self.directory("replies") as directory:
             generation = self._lease(directory)
-            identity = self._file(directory, guid + ".json", self.reader, LIMIT)
-            return {"generation": generation, "identity": identity}
+            name = guid + ".json" if order is None else f"{guid}.{order}.quiet"
+            identity = self._file(directory, name, self.reader, LIMIT)
+            stamp = {"generation": generation, "identity": identity}
+            if order is not None:
+                stamp["order"] = order
+            return stamp
+
+    def feedback(self, name):
+        match = QUIET.fullmatch(name)
+        require(match)
+        guid, order = match[1], int(match[2])
+        require(order < 2**63)
+        stamp = self.stamp(guid, order)
+        with self.directory("replies") as directory:
+            require(self._lease(directory) == stamp["generation"])
+            raw = self._read(directory, name, self.reader, LIMIT, stamp["identity"])
+        require(self.stamp(guid, order) == stamp)
+        return _feedback(raw, guid, stamp["generation"], order), hashlib.sha256(raw).hexdigest(), stamp
 
     def generation(self):
         """A committed reply outlives the event file, but never its consent."""
@@ -170,12 +234,13 @@ class Spool:
         with os.scandir(directory) as entries:
             for i, entry in enumerate(entries):
                 require(i < 144)
-                if entry.name.endswith(".json") and GUID.fullmatch(entry.name[:-5]):
+                quiet = QUIET.fullmatch(entry.name)
+                if quiet or (entry.name.endswith(".json") and GUID.fullmatch(entry.name[:-5])):
                     try:
                         info = entry.stat(follow_symlinks=False)
                     except FileNotFoundError:
                         continue  # The reader consumed a completed receipt.
-                    ids.append((info.st_mtime_ns, info.st_ino, entry.name[:-5]))
+                    ids.append((info.st_mtime_ns, info.st_ino, entry.name if quiet else entry.name[:-5]))
         require(len(ids) <= 128)
         return [guid for _, _, guid in sorted(ids)]
 
@@ -210,10 +275,17 @@ class Spool:
     def cleanup(self):
         """The reader alone removes events. Reap only our finished ID files."""
         with self.directory("reply-acks") as directory, self.directory("replies") as replies:
+            with os.scandir(replies) as files:
+                quiet = set()
+                for i, entry in enumerate(files):
+                    require(i < 144)
+                    match = QUIET.fullmatch(entry.name)
+                    if match:
+                        quiet.add(match[1])
             with os.scandir(directory) as entries:
                 for entry in entries:
                     name = entry.name
-                    if not GUID.fullmatch(name):
+                    if not GUID.fullmatch(name) or name in quiet:
                         continue
                     try:
                         os.stat(name + ".json", dir_fd=replies, follow_symlinks=False)
@@ -239,7 +311,8 @@ class Spool:
                 os.fsync(fd)
                 _no_acl(fd)
                 _check(os.fstat(fd), self.host, self.group, 0o640)
-                require(self.stamp(guid) == stamp)
+                current = self.stamp(guid, stamp["order"]) if "order" in stamp else self.stamp(guid)
+                require(current == stamp)
                 os.replace(temp, guid, src_dir_fd=directory, dst_dir_fd=directory)
                 os.fsync(directory)
             finally:

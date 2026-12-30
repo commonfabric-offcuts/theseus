@@ -131,6 +131,36 @@ test('887 actual Notebook writer drives grey, failure and retry to green without
   assert.equal(p.status.querySelector('button').textContent,'Try again');await p.status.querySelector('button').onclick();assert.ok(s.saved.querySelector('[data-save="saved"]'));
   assert.equal(w.dirty,false);assert.equal(w.base.content.body,w.value.body);assert.equal(calls[1].operation_id,calls[0].operation_id);
 });
+test('2032 the sheet shows saving during a reload retry and one Try again after a second reload',async t=>{
+  const {sheet:s,p}=await fixture(t);
+  p.holdPage=()=>()=>{};p.paintDraft=()=>{};p.paintImages=()=>{};p.paintPageState=()=>{};
+  p.list=p.node('ol');p.conflictPanel=p.node('section');p.revisionShown=()=>s.revised(p);
+  const source={instance_id:'i',source_ref:{kind:'memory',id:'p',revision:1},owner_scope:{kind:'topic',id:'t'},
+    title:'Notes',body:'## First',attachments:[],references:[],reader_may_write:true,starred:false};
+  let held=null;
+  const calls=[], states=[];
+  const open=async()=>{
+    p.writing=new NotebookWriting({item:'p',bootstrap:{instance_id:'i',actor:'reader',authority:{authority_id:'a',authority_epoch:'e'}},
+      store:{get:async()=>structuredClone(held),put:async value=>{held=structuredClone(value);}},delay:60000,
+      api:{view:async (name,args)=>name==='operation'
+        ? {instance_id:'i',operation_id:args.operation_id,recorded:false,status:'unknown'} : structuredClone(source),
+        command:async envelope=>{
+          calls.push(envelope);
+          states.push(Boolean(s.saved.querySelector('[data-save="saving"]')));
+          throw Object.assign(Error('Not delivered'),{checkedUnknown:true});
+        }},
+      changed:()=>NotebookPage.prototype.writingChanged.call(p)});
+    await p.writing.open();
+  };
+  t.after(()=>p.writing.close());
+  await open();p.writing.edit({body:'## Exact words'},p.writing.capture());await p.writing.flush();
+  p.writing.close();await open();
+  assert.equal(calls.length,2);assert.deepEqual(calls[1],calls[0]);assert.equal(states[1],true);
+  p.writing.close();await open();
+  assert.equal(calls.length,2);assert.equal(p.writing.value.body,'## Exact words');
+  assert.match(p.status.text,/Not saved yet/);assert.equal(s.saved.querySelector('[data-save]'),null);
+  assert.deepEqual(p.status.querySelectorAll('button').map(b=>b.textContent),['Try again']);
+});
 test('1989 a conflicted save shows one working check before offering the saved version',async t=>{
   const {p}=await fixture(t);
   p.holdPage=()=>()=>{};p.paintDraft=()=>{};p.paintImages=()=>{};p.paintPageState=()=>{};
@@ -221,4 +251,35 @@ test('887 review empty recovery region remains rendered and fills the same regio
   p.say('Permission refused. Words kept.','attention',()=>{});
   assert.ok(p.status===region);assert.ok(s.status.children[0]===region);assert.match(region.text,/Permission refused/);assert.ok(region.querySelector('button'));
   assert.notEqual(cssRule('.notebook-sheet-status').display,'none');assert.equal(s.status.hidden,false);assert.equal(region.hidden,false);
+});
+
+test('recovery keeps the confirmation space only while the same sheet heading still fits', async t => {
+  const {sheet, p} = await fixture(t);
+  sheet.saved.getBoundingClientRect = () => ({width: 67.5});
+  for (const width of [500, 360]) {
+    sheet.heading.clientWidth = width;
+    p.say('Saved to Theseus', 'saved');
+    assert.ok(sheet.saved.querySelector('time'));
+    p.say('Connection lost', 'attention');
+    sheet.fitSaveTime();
+    assert.equal(sheet.saved.childElementCount, 0, 'no stale confirmation is announced');
+    assert.equal(sheet.saved.style.width, '67.5px');
+    sheet.heading.clientWidth -= 110;
+    sheet.fitSaveTime();
+    assert.ok(!sheet.saved.style.width, 'a new dock width releases the old reservation');
+  }
+});
+
+test('visible controls precede notices and recovery stays below the sheet when switching modes', async t => {
+  const {sheet, p} = await fixture(t);
+  const tools = p.host.querySelector('.notebook-tools');
+  for (const fullScreen of [true, false, true, false]) {
+    await sheet.open('p', {fullScreen});
+    assert.equal(tools.hidden, !fullScreen);
+    if (fullScreen) assert.ok(p.host.children[0] === tools);
+    assert.ok(p.host.children[fullScreen ? 1 : 0] === p.pageNotice);
+    assert.ok(sheet.body.children.at(-2) === p.host);
+    assert.ok(sheet.body.children.at(-1) === sheet.status);
+    assert.ok(sheet.status.children[0] === p.status);
+  }
 });

@@ -14,6 +14,7 @@ from .knowledge import RECALL_SECONDS, _knowledge_names, _knowledge_text
 from .for_you_wiki_deadlines import COMMENT_FIELD, queue_deadline_notices
 from .knowledge_pages import _label, wiki_record_sections, wiki_value_condition, wiki_value_slot
 from .message_edit import current_words, is_held, reading, revision, withheld, words
+from .withdrawal import OWN_WITHDRAWN_ASK
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import MEMBERS, StackRoots
@@ -1224,11 +1225,15 @@ class WikiProposals:
         name = (self._act_value(db, dossier, "name", "") or {}).get("name")
         first = db.execute("SELECT " + revision() + " AS revision,CASE WHEN r.kind='retracted' THEN '' ELSE " +
                            words(chars=1024, plain=True) + " END AS body,r.kind AS removal,m.attachments,"
-                           "m.author_id,m.sent_ms,t.workspace_id," + wordless_sql() + " AS wordless"
+                           "m.author_id,m.sent_ms,t.workspace_id," + wordless_sql() + " AS wordless,"
+                           + OWN_WITHDRAWN_ASK + " AS own_withdrawn"
                            " FROM messages m JOIN topics t ON t.id=m.topic_id"
-                           " LEFT JOIN message_removals r ON r.message_id=m.id WHERE m.id=?", (dossier,)).fetchone()
-        attachments = json.loads(first["attachments"]) if first["wordless"] and not (name or first["removal"]) else []
+                           " LEFT JOIN message_removals r ON r.message_id=m.id WHERE m.id=:root",
+                           {"root": dossier, "actor": actor}).fetchone()
+        attachments = (json.loads(first["attachments"]) if first["wordless"]
+                       and not (name or first["removal"] or first["own_withdrawn"]) else [])
         fallback = AttachmentTitles(db, [attachments]).fields(
             first["workspace_id"], first["author_id"], first["sent_ms"], attachments)
-        title = dossier_title(dossier, first["revision"], name, first["body"]) or fallback.pop("attachment_name", "")
+        title = dossier_title(dossier, first["revision"], name, first["body"],
+                              own_withdrawn=first["own_withdrawn"]) or fallback.pop("attachment_name", "")
         return {"topic_id": message["topic_id"], "dossier_title": title, **fallback}

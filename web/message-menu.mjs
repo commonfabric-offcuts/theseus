@@ -29,7 +29,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { archiveDossierKey, fileDossierKey, readerMessageKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
+import { archiveDossierKey, fileDossierKey, readerMessageKey, pageItself, writing, readingMovement, plainReturn, returnInput, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
@@ -82,6 +82,7 @@ function pressOf(doc) {
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
+const FOLD_FEEDBACK_BUTTON = '.starred-fold-feedback button';
 
 // On touch screens the count can move out from under the finger, leaving
 // Update or the adjacent Archive button there. Remember only a newly
@@ -199,7 +200,7 @@ class CardFooter {
 export class MessageMenu {
   // host: #messages. messages(): current feed including dossier heads. viewer, kind:
   // who reads. reply(id, card): the Reader on it, the cursor in the reply.
-  // inlineReply(id, card): the card's Reply in that source card.
+  // inlineReply(id, card, opener): the card's Reply in that source card.
   // foldMessage(item): fold the open Chat reply for this viewer.
   // thumb(item, on) and answer(item, yes|no): the person's acts.
   // expand(card, item): reads a cut-off card on in place. more(item, button):
@@ -217,6 +218,7 @@ export class MessageMenu {
   constructor({ host, cardLayer = null, feedTop = () => 0, messages, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, foldMessage, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
     Object.assign(this, { host, cardLayer, feedTop, messages, viewer, kind, reply, inlineReply, quote, thumb, answer, more, foldMessage, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    this.returnInput = returnInput(doc);
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
@@ -242,7 +244,6 @@ export class MessageMenu {
       // too. On a press elsewhere, growing the old bubble's touch track
       // would move the target before click. Let the new selection paint.
       if (changed && this.lit && cardIn(this.lit).dataset.chatBubble) {
-        this.pressedBubble = null;
         if (!pressed || cardIn(this.lit).contains(pressed)) this.paintBar();
       }
     };
@@ -317,7 +318,6 @@ export class MessageMenu {
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch, event.target);
-      pressOf(doc).keyboard = false;
       // A click can leave the very same header focused, even :focus-visible.
       // Keep the keys' destination and change only how the folder is painted.
       host.toggleAttribute('data-dossier-pointer', true);
@@ -349,6 +349,20 @@ export class MessageMenu {
     // The compatibility mouse press would focus the opening card (and
     // move the tab) before click. Let claim focus the tab on the click.
     host.addEventListener('mousedown', event => {
+      // Focusing the bubble here inserts the touch toolbar under the finger
+      // and moves Unstar away before mouseup. Leave focus to the click.
+      if (this.touch && event.button === 0 &&
+          event.target.closest?.(FOLD_FEEDBACK_BUTTON)?.closest('[data-chat-bubble]')) event.preventDefault();
+      // A touch bar under the preceding Chat bubble takes up space. If
+      // focus moves on mouse down, WebKit can release over a different
+      // reply. Let click claim focus for the folded line or its byline.
+      if (this.touch && event.button === 0 &&
+          event.target.closest?.('[data-chat-bubble][data-folded=true]') &&
+          (!event.target.closest('.message-author, button') ||
+           event.target.closest('.author-name, .delegated-for'))) event.preventDefault();
+      // Focusing the dots before the touch click opens the Chat toolbar
+      // directly above them, moving the button out from under the finger.
+      if (this.touch && event.target.closest?.('[data-chat-ask] .waiting-silence')) event.preventDefault();
       if (tabPress?.tab.contains(event.target) && !writing(doc.activeElement) &&
           doc.getSelection?.()?.isCollapsed !== false) event.preventDefault();
     }, true);
@@ -405,7 +419,7 @@ export class MessageMenu {
         if (press.selected) headClick(host, entry, { target: press.tab });
         return;
       }
-      if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
+      if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle, .chat-more')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
       if (this.touch && !event.target.closest?.('.stack-head, .fold-line, .stack-earlier')) this.acted(entry.dataset.id);
@@ -421,17 +435,6 @@ export class MessageMenu {
         return;
       }
       const card = cardIn(entry), pill = replyPill(card);
-      // The transparent hit area around the text belongs to the bubble.
-      // A press on padding can show the bar, but only words open Reader.
-      if (card.dataset.chatBubble === 'own' && event.target === card && event.detail > 0 &&
-          event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
-        const box = card.querySelector(':scope > .chat-surface')?.getBoundingClientRect();
-        if (box && event.clientX >= box.left && event.clientX <= box.right &&
-            event.clientY >= box.top && event.clientY <= box.bottom) {
-          this.pressOwnBubble(entry, false);
-          return;
-        }
-      }
       // Bubble buttons already own their action, including the excerpt link.
       if (card.classList.contains('dm-bubble') && event.target.closest?.('button')) return;
       // The Edit strip is still active. Reply requires the button itself.
@@ -456,6 +459,7 @@ export class MessageMenu {
           && !event.target.closest?.('.message-preview-cue, [data-designed-words], .inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
+          && !(card.dataset.chatBubble && event.target.closest?.(FOLD_FEEDBACK_BUTTON))
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
@@ -545,7 +549,6 @@ export class MessageMenu {
       }
       // Resolve Return before stale DOM focus can restore another pane’s light.
       if (plainReturn(event)) { this.returnKey(event); return; }
-      if (!event.isComposing && !['Enter', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) pressOf(doc).keyboard = true;
       if (event.isComposing || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Enter', ' '].includes(event.key)) return;
       reverseTab = event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey ? event : null;
       const at = doc.activeElement, entry = this.entryOf(at);
@@ -595,7 +598,7 @@ export class MessageMenu {
       if (event.target.matches?.('.message-card')) this.refreshReadingFade(event.target);
     }, { passive: true, capture: true });
     host.addEventListener('focusin', event => {
-      const focused = event.target, press = pressOf(doc);
+      const focused = event.target, press = this.returnInput;
       // A pointer press needs the target to stay under it until release.
       if (!press.keyboard || !focused.closest?.('[data-reading-fade]')) return;
       const card = focused.closest('.message-card');
@@ -668,7 +671,7 @@ export class MessageMenu {
     // gets it back once its full message shows again, as a message a dossier
     // folds and unfolds does (barless). A lit message
     // its stack folds away loses its light, and its bar with it (place).
-    const redrawTools = ['data-dossier-end', 'data-end-read', 'data-whole', 'data-full', 'data-floating-entry', 'data-folded', 'hidden'];
+    const redrawTools = ['data-dossier-end', 'data-end-read', 'data-whole', 'data-full', 'data-chat-cap', 'data-floating-entry', 'data-folded', 'hidden'];
     const refresh = new doc.defaultView.MutationObserver(changes => {
       for (const change of changes) {
         if (!redrawTools.includes(change.attributeName) ||
@@ -739,7 +742,7 @@ export class MessageMenu {
     // A Chat excerpt sits between cards. Removing the preceding touch bar
     // on pointerup or focusin shifts the excerpt away from the pending
     // native click. Let the link hand focus to its original first.
-    if (this.touch && !pressOf(this.doc).keyboard && target?.closest?.('.reply-echo[data-chat-side]')) return true;
+    if (this.touch && !this.returnInput.keyboard && target?.closest?.('.reply-echo[data-chat-side]')) return true;
     return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools, .notice-actions, .emoji-picker'));
   }
   // The entries on show, in the page's order; a stack's folded replies are not.
@@ -794,13 +797,18 @@ export class MessageMenu {
   // ends a drag selecting words leaves it, so the words stay selected.
   claim(target, selectDossier = true) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
-    if (!at || at.closest('.message-changes-toggle, .message-edit-history-button, .message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
+    if (!at || at.closest('.chat-more, .message-changes-toggle, .message-edit-history-button, .message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
     const title = selectDossier ? dossierTab(this.host, at) : null;
     const header = title ?? at.closest('.stack-toggle');
     const entry = header ? null : this.entryOf(at);
     const stop = header ?? (entry && (cardIn(entry).hidden ? entry.querySelector('.fold-line') : cardIn(entry)));
-    if (!stop || stop === this.doc.activeElement || !stop.getClientRects().length) return;
+    if (stop && stop === focused) {
+      // Moving back over a keyboard-selected bubble also ends keyboard input.
+      if (!selectDossier && stop.dataset?.chatBubble) this.host.toggleAttribute('data-dossier-pointer', true);
+      return;
+    }
+    if (!stop || !stop.getClientRects().length) return;
     // A hover can move focus while the browser still considers it keyboard focus.
     if (!selectDossier) this.host.toggleAttribute('data-dossier-pointer', true);
     if (title) stop.tabIndex = -1;
@@ -821,20 +829,15 @@ export class MessageMenu {
   get touchTools() {
     return this.doc.documentElement?.getAttribute?.('data-touch-card-tools') != null;
   }
-  // Hover and focus can light a card before its first click. Only a
-  // completed press on its own words counts toward opening the Reader.
-  pressOwnBubble(entry, words = true) {
-    if (words && this.pressedBubble === entry && this.lit === entry) {
-      this.light(null);
-      return true;
-    }
-    this.pressedBubble = entry;
+  // Focus can light the card before its click. Only a touch that began
+  // on an already selected bubble should fold it on release.
+  pressBubble(entry) {
+    const fold = !this.touch || this.before === entry;
     this.light(entry);
-    return false;
+    return fold;
   }
   light(entry, intent = true) {
     if (preparedDossierOf(entry)) entry = null;
-    if (entry !== this.pressedBubble) this.pressedBubble = null;
     // With no lit card there is nothing to place. In particular a late wakes
     // notice can resize the page during WebKit's first rail layout in Agents.
     if (entry && !this.lit) {
@@ -887,7 +890,6 @@ export class MessageMenu {
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
     if (card.dataset.cardEdit !== undefined) {
-      this.pressedBubble = null;
       if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, false);
       // The touch toolbar lights the whole card. The open editor already has focus.
       if (open?.anchor === this.buttons.pin) open.close(false);
@@ -1017,13 +1019,34 @@ export class MessageMenu {
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
     if (bubble && !panel) {
       const own = bubble === 'own';
-      if (this.touchTools || (own && this.pressedBubble === this.lit)) {
+      if (this.touchTools) {
         // Grow only the track below the tapped words. Clamping the bar to
         // the bottom of the screen would put it back over a long message.
         card.style.setProperty('--chat-bar-space', (height + 8) + 'px');
+        card.style.removeProperty('--chat-feedback-space');
         const left = own ? box.right - width : box.left;
         this.bar.style.left = Math.max(BAR_MARGIN, Math.min(left, view - width - BAR_MARGIN)) + 'px';
         this.bar.style.top = (box.bottom + 4) + 'px';
+        return;
+      }
+      // Keep desktop tools clear of the corner mark and byline controls.
+      if (card.dataset.starred === 'true' || 'chatPinned' in card.dataset) {
+        const badge = card.querySelector(':scope > .chat-star')?.getBoundingClientRect();
+        let left = (own || !badge ? box.right : badge.left - 3) - width;
+        for (const mark of card.querySelectorAll(':scope > .message-author :is(.card-star,.chat-pin)')) {
+          const rect = mark.getBoundingClientRect();
+          if (rect.width && left < rect.right && left + width > rect.left)
+            left = own ? rect.left - width - 3 : (badge?.right ?? box.right) + 3;
+        }
+        const above = box.top - height + 4;
+        const fits = above >= feedTop + 4 && left >= BAR_MARGIN && left + width <= view - BAR_MARGIN &&
+          (!own || !badge || left >= badge.right + 3);
+        const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
+        card.style.removeProperty('--chat-bar-space');
+        // The fold refusal can appear after hover has positioned this bar.
+        card.style.setProperty('--chat-feedback-space', fits ? '0px' : (height + 4) + 'px');
+        this.bar.style.left = (fits ? left : Math.max(BAR_MARGIN, Math.min(box.right - width, view - width - BAR_MARGIN))) + 'px';
+        this.bar.style.top = (fits ? above : below) + 'px';
         return;
       }
       card.style.removeProperty('--chat-bar-space');
@@ -1344,7 +1367,7 @@ export class MessageMenu {
     this.acted(item.id);
     // A finger can press Fold on a bar that the mouse just revealed.
     if (name === 'fold' && card.dataset.chatBubble && !this.buttons.fold.hidden) return this.foldMessage?.(item);
-    if (name === 'reply') return this.inlineReply(item.id, card);
+    if (name === 'reply') return this.inlineReply(item.id, card, this.buttons.reply);
     if (name === 'emoji') return card.querySelector('.emoji-add')?.openPicker?.(this.buttons.emoji);
     if (name === 'pop' && !this.doc.documentElement?.hasAttribute('data-touch-card-tools') && this.canPopOut?.(item)) {
       this.popOut?.(item.id);
@@ -1377,7 +1400,7 @@ export class MessageMenu {
     // Engines can turn :focus-visible on as Enter begins. A pointer-opened
     // drawer's stale focus had no ring before that key; it cannot acquire
     // ownership from the very Return being resolved. Tab/arrows still do.
-    const intent = returnIntent(event, this.doc, this.returnHost(event.target), shownSelected, pressOf(this.doc).keyboard !== false);
+    const intent = returnIntent(event, this.doc, this.returnHost(event.target), shownSelected, this.returnInput.keyboard !== false);
     if (!intent) return false;
     event.preventDefault(); event.stopPropagation();
     const entry = intent.entry, item = entry && this.item(entry.dataset.id);
@@ -1387,7 +1410,12 @@ export class MessageMenu {
     else if (intent.dossier) intent.dossier.querySelector('.stack-tools [data-tool="reply"]')?.click();
     else if (item && !isDismissOnlyMessage(item, this.viewer)) {
       this.acted(item.id);
-      const card = cardIn(entry), chosen = this.passages.chosen(entry);
+      const card = cardIn(entry);
+      if (card.dataset.chatBubble) {
+        if (!event.repeat) card.click();
+        return true;
+      }
+      const chosen = this.passages.chosen(entry);
       if (chosen) this.quote(item.id, card, chosen);
       else {
         const edit = this.editChoice?.(item, card);
@@ -1534,8 +1562,8 @@ export class MessageMenu {
   }
   // Passage lighting follows the same visible promise as captured Return.
   returns(at = this.doc.activeElement) {
-    if (open) return false;
-    const intent = returnIntent({ key: 'Enter', target: at }, this.doc, this.returnHost(at), shownSelected, pressOf(this.doc).keyboard !== false);
+    if (open || (this.lit && cardIn(this.lit).dataset.chatBubble)) return false;
+    const intent = returnIntent({ key: 'Enter', target: at }, this.doc, this.returnHost(at), shownSelected, this.returnInput.keyboard !== false);
     return Boolean(intent?.entry && intent.entry === this.lit);
   }
   // The bar sits at the end of the page, so the keys reach it from its card:
@@ -1634,6 +1662,10 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
   Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, y))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
 }
 
+export function touchMenuSheet(win) {
+  return Boolean(win.matchMedia?.('(max-width: 760px) and (hover: none) and (pointer: coarse)').matches);
+}
+
 // anchor: a ⋯ button, or the card a right-click landed on; at: where the
 // pointer was for a right-click, else the menu sits under the anchor. items:
 // [{ label, glyph, act, keys }] in order; glyph, the name of the glyph shown
@@ -1645,6 +1677,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, showRename = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, wrapStatus = false, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
+  const touchSheet = sheet && touchMenuSheet(win);
   const railSelection = sheet && phoneRailSelection(anchor);
   const select = selectRow && railSelection && railSelection.phoneItem(anchor);
   if (select) items = [...items, select];
@@ -1697,7 +1730,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     }
     // The glyph follows the words in the document and is drawn before them (aim.css), so the row reads as its words.
     button.append(glyphs[index]);
-    if (item.keys || item.submenu) {
+    if (item.submenu || (item.keys && !touchSheet)) {
       const keys = element(doc, 'span', { className: 'menu-keys', textContent: item.submenu ? '▸' : item.keys });
       if (item.submenu) keys.setAttribute('aria-hidden', 'true');
       button.append(keys);
@@ -1706,7 +1739,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     return button;
   };
   const dossier = label === 'This dossier';
-  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader,
+  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader, touchSheet,
     glyphFor: item => glyphs[items.indexOf(item)], showRename: showRename || Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
@@ -1743,6 +1776,14 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
       event.stopPropagation();
     });
   }
+  // A sheet can be shorter than its contents even without desktop fitting.
+  // Reveal keyboard and requested focus without moving the underlying page.
+  const focusButton = (button, reveal = false) => {
+    if (!button) return;
+    button.focus({ preventScroll: true });
+    if ((reveal || root.classList.contains('menu-sheet')) && root.scrollHeight > root.clientHeight)
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   const requested = focusKey === null ? null : palette?buttons.find(button=>button.dataset.menuKey===focusKey):buttons[items.findIndex(item => item.key === focusKey)];
   const first = requested && !requested.disabled ? focusTarget(requested) : palette?.first ?? buttons
     .filter(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true')
@@ -1795,8 +1836,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     if (!enabled.length) return;
     const now = enabled.indexOf(doc.activeElement);
     const next = step === -Infinity ? 0 : step === Infinity ? enabled.length - 1 : ((now < 0 ? 0 : now) + step + enabled.length) % enabled.length;
-    enabled[next].focus({ preventScroll: true });
-    if (fit && root.scrollHeight > root.clientHeight) enabled[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    focusButton(enabled[next], fit);
   };
   const dismissal = dismissPopoverOnPress(doc, root,
     target => root.contains(target) || (!restoreOnOutside && at === null && anchor.contains(target)),
@@ -1830,7 +1870,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     button.dataset.menuLabel = label;
     button.setAttribute('aria-label', label);
   }
-  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), refreshBringBackLabel, settle(confirmed, words = '') {
+  const menu = { anchor, root, focusButton, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), refreshBringBackLabel, settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));
@@ -1885,7 +1925,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   mountMessageMenu(doc, anchor, root);
   const box = anchor.getBoundingClientRect();
   placeMessageOverlay(root, box, { anchor, at, sheet, fit, win });
-  first?.focus({ preventScroll: true });
+  focusButton(first);
   return menu;
 }
 

@@ -101,7 +101,8 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0, dismissedJump=0;
  const chip=get('phone-for-you');chip.hidden=false;
  const releaseToasts = { gap: null, updates(text) { this.text = text; } };
- const scope={$:get,showLineVisibility,freshness:{stopped:false},updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
+ const reply = {}, closedReplies = [];
+ const scope={$:get,showLineVisibility,isolatedChatReply:reply,finishIsolatedChatReply:(...args)=>closedReplies.push(args),freshness:{stopped:false},updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
   paintPhoneForYou() {},
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
   desktopJump:{dismiss:()=>dismissedJump++},
@@ -113,6 +114,7 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  update({kind:'manual',message:'Inspect the runtime'});assert.equal(notice.hidden,false);assert.equal(releaseToasts.text,'');
  const close=notice.querySelector('button.page-notice-close');assert.ok(close);close.onclick();
  for(const kind of ['current','retry','manual','authority','forbidden','reconnect']){update({kind,message:'Manual state'});assert.equal(notice.hidden,true,kind);}
+ assert.deepEqual(closedReplies, [[reply, false]], 'authority loss closes isolation without restoring the old reading position');
  assert.equal(reconnects,1,'underlying recovery still runs after presentation is closed');
  assert.equal(clearedDossiers,1,'authority loss clears the roster even if the update notice was closed');
  assert.equal(closedAgentCard,1,'the authority fence closes open agent details');

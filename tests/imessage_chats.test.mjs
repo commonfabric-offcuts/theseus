@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { coverSheet, copyOfCover, coverQuoteSource } from '../web/dossier-cover.mjs';
 import { AskChoices, choiceControls, configureAskChoices, hasDismissOnlyChat, paintChoiceRows } from '../web/ask-choice-controls.mjs';
 import { MessageMenu } from '../web/message-menu.mjs';
+import { returnInput } from '../web/pane-keys.mjs';
 import { Reader } from '../web/reader.mjs';
 import { MessageWindows } from '../web/message-windows.mjs';
 import { ForYouWindow } from '../web/for-you-window.mjs';
@@ -457,7 +458,9 @@ test('1810 repainting a notice removes Record and window Reply while keeping rea
   doc.body.append(card);
   card.focus();
   const calls = [], menu = Object.assign(Object.create(MessageMenu.prototype), {
+    returnInput: returnInput(doc),
     doc, viewer: 'owner', host: doc.body, lit: card, item: () => item, acted() {},
+    buttons: { reply: doc.createElement('button') },
     inlineReply: () => calls.push('reply'), quote: () => calls.push('quote'),
     returnHost: () => ({ querySelectorAll: () => [card] }), passages: { chosen: () => null },
   });

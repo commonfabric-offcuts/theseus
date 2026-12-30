@@ -169,7 +169,8 @@ try {
             return words.bottom <= choices.top || choices.bottom <= words.top;
           }));
           assert.equal(pinWraps, false, 'the pin choices fit beside their label at this width');
-          assert.equal(await menu.locator('.palette-keys').count(), Number(!single));
+          assert.equal(await menu.locator('.palette-keys').count(), Number(!single && !phone));
+          assert.equal(await menu.locator('.palette-rows button[data-menu-key=moves]').count(), Number(!single && phone));
           assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌃⌘→');
           assert.equal(await menu.locator('[data-menu-key="File to wiki…"] svg[data-glyph=knowledge]').count(), 1);
           assert.equal(await choice('Open in Reader').count(), 0);

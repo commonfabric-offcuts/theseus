@@ -771,9 +771,15 @@ export class Api {
     const repeatDraft = saved.kind === 'draft.save' && saved.args?.source_ref?.kind === 'message' &&
       saved.expected?.draft_revision > 0 && typeof saved.args.body === 'string' && saved.args.body.trim() &&
       !saved.args.attachments?.length && !('for_actor' in saved);
-    const send = () => this.retryBusy(() => repeatDraft && this.live
-      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy, bounded: options?.boundedBusy });
+    const dispatch = () => repeatDraft && this.live
+      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options);
+    // The Notebook journal has already spent its one automatic retry.
+    // Let CommandChecks look up a lost reply, but suppress both the busy
+    // loop and the transport's own replay after a reconnect.
+    const send = saved.kind === 'memory.revise' && options?.notebookSave === 'reload'
+      ? () => this.request('/api/command', saved, { ...options, journaledSend: true })
+      : () => this.retryBusy(dispatch, options?.signal, options?.timing,
+        { current: options?.whileBusy, bounded: options?.boundedBusy });
     const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
     return result.finally(() => { if (changesContent) this.invalidateViews(); });
   }
