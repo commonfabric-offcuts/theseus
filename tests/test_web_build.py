@@ -402,7 +402,7 @@ class WebBuildTests(unittest.TestCase):
 
 
 class _ServedBuildCase(unittest.TestCase):
-    def start(self):
+    def start(self, **serve_options):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.web = Path(self.tmp.name)
@@ -412,7 +412,8 @@ class _ServedBuildCase(unittest.TestCase):
         self.compressible = b"export const repetitions = '" + b"Workshop " * 80000 + b"';\n"
         (self.web / "large.mjs").write_bytes(self.compressible)
         self.server = create_server(lambda: None, "new-test", "test-owner", self.web, token="test-session")
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       kwargs={"poll_interval": .01, **serve_options}, daemon=True)
         self.thread.start()
         self.addCleanup(self.stop)
 
@@ -432,12 +433,23 @@ class _ServedBuildCase(unittest.TestCase):
 
 
 class IndexWarmupTests(_ServedBuildCase):
+    def test_default_server_leaves_the_index_cold_until_a_page_request(self):
+        with mock.patch("aim_next.server.AIMHTTPServer.start_index_warmup") as warm:
+            self.start()
+            self.assertTrue(self.server.owns_index)
+            # A successful API read proves the server passed its startup hook.
+            self.assertEqual(self.get("/api/build")[0], 200)
+            warm.assert_not_called()
+            self.assertFalse(self.server.build._index_cache)
+            self.assertIn(b"app.mjs", self.get("/")[2])
+            self.assertTrue(self.server.build._index_cache)
+
     def test_server_without_an_index_skips_the_warmup_thread(self):
         with tempfile.TemporaryDirectory() as root:
             with create_server(lambda: None, "new-test", "test-owner", Path(root)) as server:
                 with mock.patch("aim_next.server.ThreadingHTTPServer.serve_forever"), \
                         mock.patch("aim_next.server.threading.Thread") as thread:
-                    server.serve_forever()
+                    server.serve_forever(warm_index=True)
                     thread.assert_not_called()
 
     def test_racing_request_shares_the_build_while_probes_remain_responsive(self):
@@ -456,7 +468,7 @@ class IndexWarmupTests(_ServedBuildCase):
 
         with mock.patch.object(web_build, "modulepreloads", side_effect=hold) as build, \
                 mock.patch.object(web_build.Build, "asset", observe), ThreadPoolExecutor(1) as pool:
-            self.start()
+            self.start(warm_index=True)
             try:
                 self.assertTrue(building.wait(3), "the server starts building before the first request")
                 self.assertEqual(self.get("/api/build")[0], 200)
@@ -488,7 +500,7 @@ class IndexWarmupTests(_ServedBuildCase):
             return preloads(*args)
 
         with mock.patch.object(web_build, "modulepreloads", side_effect=observe) as build:
-            self.start()
+            self.start(warm_index=True)
             self.assertTrue(started.wait(3))
             worker[0].join(3)
             self.assertFalse(worker[0].is_alive())
@@ -500,7 +512,7 @@ class IndexWarmupTests(_ServedBuildCase):
         failed = threading.Event()
         with mock.patch.object(web_build, "modulepreloads", side_effect=[ValueError("transient"), ""]) as build, \
                 mock.patch("aim_next.server._stderr", side_effect=lambda event: failed.set()):
-            self.start()
+            self.start(warm_index=True)
             self.assertTrue(failed.wait(3))
             self.assertEqual(self.get("/api/build")[0], 200)
             self.assertIn(b"app.mjs", self.get("/")[2])

@@ -1,4 +1,5 @@
 import { pairFeedFence } from './feed-fence-copy.mjs';
+import { refreshChatWords } from './chat-disclosure.mjs';
 import { onLayout } from './after-paint.mjs';
 import { detailParts, detailRanges, stripDetails } from './card-details.mjs';
 import { applyTextDisplayRules } from './text-display-rules.mjs';
@@ -1673,6 +1674,25 @@ function separateCardTitle(doc, nodes, text) {
   return true;
 }
 
+// Inline Chat paragraphs need a selectable space. Map its two edges to
+// the original break so a quote still points into the authored words.
+export function spaceChatParagraphs(host, active) {
+  let previous;
+  for (const node of Array.from(host.childNodes)) {
+    const span = SOURCE.get(node);
+    if (!active) {
+      if (span?.chatGap) node.remove();
+      continue;
+    }
+    const paragraph = node.classList?.contains('md-p') && span;
+    if (previous && paragraph && previous.end < span.start) {
+      node.before(placed(host.ownerDocument.createTextNode(' '),
+        { start: previous.end, end: span.start, chatGap: true }));
+    }
+    previous = paragraph;
+  }
+}
+
 export function formatWords(host, text, options = {}) {
   if (deferFencePaint(host, () => formatWords(host, text, options))) return host;
   // The card's leading context button is outside the message's source words.
@@ -1703,7 +1723,12 @@ export function formatWords(host, text, options = {}) {
       if (blankRows > 0 && !between.trim()) next.style.setProperty('margin-block-start', `${blankRows}lh`);
     }
   }
-  host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
+  const chat = host.parentElement?.dataset?.chatBubble && host.classList.contains('message-preview');
+  host.replaceChildren(...(plainFlow && !chat ? [literalTextAt(doc, text, 0)] : nodes));
+  if (chat) {
+    spaceChatParagraphs(host, true);
+    refreshChatWords(host);
+  }
   if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
   if (options.broadcastWords) paintBroadcastWords(host, text, doc);
   if (marker) placeInlineReplyMarker(host, marker);
