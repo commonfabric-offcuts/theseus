@@ -150,16 +150,18 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
   // faded, or is gone, none beyond what the view reaches, and none once the person scrolls up.
   const blankBelow = p => p.evaluate(`(()=>{const end=${END}+scrollY;
     return Math.max(0,Math.round(Math.max(innerHeight,document.scrollingElement.scrollHeight)-Math.max(innerHeight,end)))})()`);
-  // Where a card is in the window, how far the view reaches past what the page holds, and how far the page ends
-  // past both the view and what it holds: a blank below the view.
+  // Measure the card and the scroll room. The bench's trailing margin
+  // belongs to the page even when its kept room ends at the window edge.
   const placeOf = (p, id) => p.evaluate(`(() => {
     const end = ${END};
     const box = document.querySelector(${JSON.stringify(card(id))}).getBoundingClientRect();
     const main = document.querySelector('main');
     const room = Object.fromEntries(['--line-room', '--arrival-room', '--arrival-tail'].map(name =>
       [name, main.style.getPropertyValue(name)]));
-    return { top: box.top, cardBottom: box.bottom, scroll: scrollY, viewport: innerHeight, end, room,
-      reach: innerHeight - end, blank: document.scrollingElement.scrollHeight - scrollY - Math.max(innerHeight, end) };
+    const margin = parseFloat(getComputedStyle(main).marginBottom);
+    const pageEnd = document.scrollingElement.scrollHeight - scrollY;
+    return { top: box.top, cardBottom: box.bottom, scroll: scrollY, viewport: innerHeight, end, room, margin,
+      reach: innerHeight - end, blank: pageEnd - Math.max(innerHeight + margin, end) };
   })()`);
   // Scrolls the page to its top, or its end, at once, and waits for the scroll it makes to be heard and drawn.
   const scrollPage = (p, to) => p.evaluate(`new Promise(r=>{const y=${to === 'end' ? 'Math.max(0,document.scrollingElement.scrollHeight-innerHeight)' : '0'};

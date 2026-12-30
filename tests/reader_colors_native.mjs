@@ -201,8 +201,10 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       // Native partial drag starts inside one passage and ends inside the next.
       const drag = await p.evaluate(`(() => {
         const lit = document.querySelector(${JSON.stringify(lit)});
-        const next = lit.nextElementSibling;
-        const point = (passage, offset) => {
+        let next = lit.nextElementSibling;
+        while (next && !next.hasAttribute('data-start')) next = next.nextElementSibling;
+        if (!next) throw new Error('The wrapped passage has no following source passage');
+        const point = (passage, offset, end = false) => {
           const words = document.createTreeWalker(passage, NodeFilter.SHOW_TEXT);
           for (let node; (node = words.nextNode()); offset -= node.length) {
             if (offset >= node.length) continue;
@@ -210,17 +212,33 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
             range.setStart(node, offset);
             range.setEnd(node, offset + 1);
             const box = range.getBoundingClientRect();
-            return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            const x = end ? box.right - 0.25 : box.left + 0.25;
+            const y = box.top + box.height / 2;
+            const hit = document.elementFromPoint(x, y);
+            return { x, y, hit: passage.contains(hit), start: passage.dataset.start, ink: node.data.slice(offset, offset + 8) };
           }
           throw new Error('Selection endpoint falls outside the source passage');
         };
-        return { from: point(lit, 2), to: point(next, 8) };
+        return { from: point(lit, 2), to: point(next, 8, true), existing: getSelection()?.toString() };
       })()`);
-      await p.send('Input.dispatchMouseEvent',{type:'mousePressed',...drag.from,button:'left',buttons:1,clickCount:1});
-      for(let n=1;n<=8;n++)await p.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:drag.from.x+(drag.to.x-drag.from.x)*n/8,y:drag.from.y+(drag.to.y-drag.from.y)*n/8,button:'left',buttons:1});
-      await p.send('Input.dispatchMouseEvent',{type:'mouseReleased',...drag.to,button:'left',buttons:0,clickCount:1});
-      const selection=await p.evaluate(`(()=>{const s=getSelection();return {text:s.toString(),rects:[...s.getRangeAt(0).getClientRects()].map(b=>({x:b.x,y:b.y,width:b.width,height:b.height}))}})()`);
-      assert.ok(selection.text.length>5,'native selection instrument selected source text');
+      assert.ok(drag.from.hit && drag.to.hit, 'native drag endpoints hit the two source passages: ' + JSON.stringify(drag));
+      const { from, to } = drag;
+      await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+      await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+      for (let n = 1; n <= 8; n++)
+        await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * n / 8, y: from.y + (to.y - from.y) * n / 8, button: 'left', buttons: 1 });
+      await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1 });
+      await p.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+      const selection = await p.evaluate(`(() => {
+        const selected = getSelection();
+        const rects = selected.rangeCount ? [...selected.getRangeAt(0).getClientRects()] : [];
+        const startOf = node => (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)
+          ?.closest('[data-start]')?.dataset.start;
+        return { text: selected.toString(), anchor: startOf(selected.anchorNode), focus: startOf(selected.focusNode),
+          rects: rects.map(box => ({ x: box.x, y: box.y, width: box.width, height: box.height })) };
+      })()`);
+      assert.ok(selection.text.length > 5, 'native drag selected source text: ' + JSON.stringify({ drag, selection }));
+      assert.deepEqual([selection.anchor, selection.focus], [from.start, to.start], 'native selection spans the exact source passages');
       const selectionColor=await p.evaluate(`getComputedStyle(document.querySelector('#source-body [data-start]'),'::selection').backgroundColor`);
       const selectionPixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
       await shot(p,'reading-colors-'+theme+'-selection');
