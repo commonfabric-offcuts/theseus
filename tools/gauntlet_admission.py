@@ -435,6 +435,22 @@ def _check_saved_owners(trained, candidate, tree, saved, pull, run, check):
     return producer, verdict
 
 
+def _check_repository_ids(pull, run, check, controller, saved):
+    """A direct judgment has one repository. Sparse PR links may omit its numeric ID."""
+    repos = [controller['repository']]
+    snapshots = [(pull, run, check)]
+    if saved is not None:
+        snapshots.append((saved['pr'], saved['run'], saved['verdict']))
+    for pr, producer, verdict in snapshots:
+        repos.extend((producer['repository'], producer['head_repository']))
+        # The associations have already been validated, including the two-empty-lists exception.
+        for linked in [pr] + producer['pull_requests'] + verdict['pull_requests']:
+            repos.extend(linked[side].get('repo', {}) for side in ('head', 'base'))
+    ids = [repo['id'] for repo in repos if 'id' in repo]
+    require(all(type(i) is int and i > 0 for i in ids) and len(set(ids)) <= 1,
+            'The GitHub repository IDs are invalid or inconsistent')
+
+
 def _producer(config, candidate, base, git, selectors, github, *, verdict=None, waive_success=False,
               capture=None, merged_train=None, saved=None):
     get, github = _github_reader(config, github)
@@ -494,8 +510,7 @@ def _producer(config, candidate, base, git, selectors, github, *, verdict=None, 
                     'The associated PR identity or source branch differs')
             for side in ('head', 'base'):
                 repo = linked[side].get('repo', {})
-                require(repo.get('full_name', repository) == repository and
-                        ('id' not in repo or repo['id'] == pull[side]['repo'].get('id')),
+                require(repo.get('full_name', repository) == repository,
                         'The associated PR repository differs')
 
     if lookahead is None:
@@ -510,6 +525,8 @@ def _producer(config, candidate, base, git, selectors, github, *, verdict=None, 
         if saved is None or run.get('pull_requests') != [] or check.get('pull_requests') != []:
             for owner in (run, check):
                 check_association(owner)
+        if capture is not None or saved is not None:
+            _check_repository_ids(pull, run, check, controller, saved)
         if capture is not None:
             require(pull.get('merged') is False and pull.get('state') == 'open' and type(pull.get('id')) is int and
                     pull['id'] > 0 and isinstance(pull['head'].get('ref'), str) and bool(pull['head']['ref']),

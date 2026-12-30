@@ -153,6 +153,49 @@ class MergedEvidence(bundle1087.DeployEntry1087):
                     with self.assertRaisesRegex(deploy.Refused, 'associated PR'):
                         self.capture()
 
+    def set_repo_ids(self, number):
+        for repo in (self.pr['head']['repo'], self.pr['base']['repo'],
+                     self.producer['repository'], self.producer['head_repository']):
+            repo['id'] = number
+
+    def test_premerge_conflicting_repo_ids_cannot_publish_a_capture(self):
+        self.set_repo_ids(10)
+        for repo in (self.pr['head']['repo'], self.pr['base']['repo'], self.producer['repository'],
+                     self.producer['head_repository'], self.check['pull_requests'][0]['base']['repo']):
+            with self.subTest(repo=repo), mock.patch.dict(repo, id=99):
+                records = {}
+                with mock.patch.object(deploy, 'run', self.no_waiters), self.assertRaisesRegex(
+                        deploy.Refused, 'repository ID'):
+                    deploy.admit(self.config, self.merged, github=self.github, judgment=self.judgment,
+                                 producer={'pr': train_fixture.PR, 'run': 101, 'check': 201}, capture=records)
+                self.assertEqual(records, {})
+
+    def test_premerge_preserved_repo_ids_must_match_even_when_live_owners_agree(self):
+        self.set_repo_ids(10)
+        self.prepare()
+        self.set_repo_ids(99)
+        self.refused_before_effects('repository ID')
+
+    def test_premerge_rechecks_repo_ids_after_both_pr_lists_clear(self):
+        self.set_repo_ids(10)
+        self.prepare()
+        original = deploy.runner_policy
+
+        def changed(*args, **kwargs):
+            self.producer['head_repository']['id'] = 99
+            return original(*args, **kwargs)
+
+        with mock.patch.object(deploy, 'runner_policy', side_effect=changed):
+            self.refused_before_effects('repository ID')
+        self.assertEqual(self.reads, 2)
+        self.assertEqual(self.evidence_of('00-admission')['premerge']['sha256'], self.digest)
+
+    def test_premerge_sparse_links_may_omit_repository_ids(self):
+        self.set_repo_ids(10)
+        self.producer['pull_requests'][0]['head']['repo'] = {'id': 10}
+        self.prepare()
+        self.verify_deploy()
+
     def test_premerge_dev_failure_with_later_waiter_keeps_red_judgment(self):
         self.check['conclusion'] = self.producer['conclusion'] = 'failure'
         self.prepare()
