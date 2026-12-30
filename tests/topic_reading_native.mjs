@@ -1835,48 +1835,80 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     }
   });
 
+  // Use the explicit Reader action. A press on the words can start an inline reply.
+  const openCardReader = async (p, device, id, starts) => {
+    if (device === 'laptop') await light(p, device, id, true);
+    else {
+      const footer = card(id) + ' > .message-reactions';
+      await centre(p, card(id));
+      await tap(p, footer, 'centre', null, async ({ x, y }) => {
+        assert.ok(await p.evaluate(`document.elementFromPoint(${x}, ${y}) === document.querySelector(${JSON.stringify(footer)})`),
+          'the first tap lands on the blank footer');
+      });
+      await until(async () => (await lit(p)).includes(id) && await bar(p), 'the intended card lights with its bar');
+    }
+    await press(p, device, BAR + ':not([hidden]) [data-act=more]');
+    const action = '.message-menu-list[role=menu][aria-label="This message"] button[data-menu-key="open-reader"]:enabled:not([aria-disabled="true"])';
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(action)})?.getClientRects().length)`),
+      device + ': the card offers Open in Reader');
+    await centre(p, action);
+    await press(p, device, action);
+    await until(() => p.evaluate(`document.querySelector('#reader[open]:not([data-editor-pending]) #source-body')?.textContent.startsWith(${JSON.stringify(starts)})`),
+      device + ': the intended message and its editor are ready in the Reader');
+  };
+
   await check('reading read cards sit back on the read fill, talk between agents is dimmed until pressed, and a card opened reads as read', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-look-' + device;
-      const ids = await seed(topic, [['said', { sender: 'fixture-other-person', join: true, addressees: [facts.actor], body: 'Another person\'s message, read already.' }],
+      const ids = await seed(topic, [['said', { sender: 'fixture-other-person', join: true, addressees: [facts.actor], body: 'Another person\'s message, read already.', read: true }],
         ['old', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'An older message, read already.', read: true }],
         ['talk', { sender: 'aim-ux', join: true, addressees: ['aim-core'], body: 'aim-ux to aim-core only: talk between agents.' }],
         ['fresh', { sender: 'aim-core', addressees: [facts.actor], body: 'A new message, not read yet.' }]]);
       const p = await open('reading-look-' + device, device, topic, ids.fresh);
-      const look = id => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(id))});return {read:c.hasAttribute('data-read'),fill:getComputedStyle(c).backgroundColor}})()`);
-      // The fills the design gives: --read-card under a person's card, and an agent's tint mixed toward it under an agent's.
-      const fill = (background, within) => p.evaluate(`(()=>{const d=document.createElement('div');d.className=${JSON.stringify(within)};d.style.background=${JSON.stringify(background)};
-        document.body.append(d);const c=getComputedStyle(d).backgroundColor;d.remove();return c})()`);
-      const tint = await p.evaluate(`[...document.querySelector(${JSON.stringify(card(ids.old))}).classList].find(c=>/^agent-(?!card$)/.test(c))`);
-      const readFill = await fill('var(--read-card)', ''), agentRead = await fill('color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))', tint);
+      // Use this card's own palette. A stack supplies its own --read-card.
+      const look = id => p.evaluate(`(() => {
+        const c = document.querySelector(${JSON.stringify(card(id))});
+        const probe = document.createElement('span');
+        probe.style.backgroundColor = 'color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))';
+        c.append(probe);
+        const mixed = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return { read: c.hasAttribute('data-read'), fill: getComputedStyle(c).backgroundColor, mixed,
+          person: c.classList.contains('person-card'), agent: c.classList.contains('agent-card') };
+      })()`);
       if (device === 'laptop') await away(p);
       const said = await look(ids.said), old = await look(ids.old), fresh = await look(ids.fresh);
+      assert.deepEqual([said.person, old.agent, fresh.agent], [true, true, true], device + ': one person and two agent cards');
       assert.deepEqual([said.read, old.read, fresh.read], [true, true, false], device + ': read, and not read, as the topic opened');
-      assert.equal(said.fill, readFill, device + ': another person\'s read card sits on the read fill');
-      assert.equal(old.fill, agentRead, device + ': an agent\'s read card keeps a share of its tint over the read fill');
-      assert.notEqual(fresh.fill, agentRead, device + ': an unread card does not');
-      // Talk between agents: one quiet line, dimmed; pressed, it wakes for the visit.
+      assert.equal(said.fill, said.mixed, device + ': another person’s read card keeps a share of their tint');
+      assert.equal(old.fill, old.mixed, device + ': a read agent card mixes its tint with the read fill');
+      assert.notEqual(fresh.fill, fresh.mixed, device + ': the unread card keeps its full tint');
+      // The quiet line keeps its text opaque. A press wakes the frame for the visit.
       const line = entry(ids.talk) + ' > .fold-line';
-      const dim = () => p.evaluate(`(()=>{const f=document.querySelector(${JSON.stringify(entry(ids.talk))});return {talk:f.dataset.talk,woken:'woken' in f.dataset,opacity:Number(getComputedStyle(f.querySelector('.fold-line')).opacity)}})()`);
+      const talk = () => p.evaluate(`(() => {
+        const row = document.querySelector(${JSON.stringify(line)}), fold = row.parentElement;
+        const message = fold.querySelector('.message-card');
+        return { talk: fold.dataset.talk, woken: 'woken' in fold, expanded: row.getAttribute('aria-expanded'),
+          opacity: getComputedStyle(row).opacity, visible: Boolean(message.getClientRects().length),
+          strength: Number(getComputedStyle(message).getPropertyValue('--talk-frame-opacity')) };
+      })()`);
       await centre(p, line);
       if (device === 'laptop') await away(p);
-      await until(async () => (await dim()).opacity < 0.7, device + ': talk between agents is dimmed');
-      assert.equal((await dim()).talk, 'agents');
+      await becomes(talk, { talk: 'agents', woken: false, expanded: 'false', opacity: '1', visible: false, strength: .62 },
+        device + ': talk between agents starts on one quiet line with full-strength text');
       await shot(p, 'reading-look-' + device);
       await press(p, device, line);
-      await until(async () => (await dim()).woken, device + ': pressed, it wakes');
-      // The light moves on to the new card; the woken line stays at full strength, unlit and unfocused.
-      await light(p, device, ids.fresh);
-      if (device === 'laptop') await away(p);
+      await until(async () => (await talk()).woken, device + ': pressed, it wakes');
       await p.evaluate('document.activeElement?.blur()');
-      await until(async () => !(await lit(p)).includes(ids.talk) && (await dim()).opacity === 1, device + ': and stays awake for the visit');
-      // Opened in the Reader, the new card reads as read at once.
-      if (device === 'laptop') await p.point(words(ids.fresh)); else await tap(p, words(ids.fresh));
-      await until(async () => (await readerOn(p))?.startsWith('A new message'), device + ': the new card opens');
-      await closeReader(p, device);
-      await until(async () => (await look(ids.fresh)).read, device + ': opened, it reads as read');
       if (device === 'laptop') await away(p);
-      assert.equal((await look(ids.fresh)).fill, agentRead, device + ': on the read fill');
+      await becomes(talk, { talk: 'agents', woken: true, expanded: 'true', opacity: '1', visible: true, strength: 1 },
+        device + ': the agent card stays awake after the press');
+      assert.equal((await look(ids.fresh)).read, false, device + ': the new card still reads as unread');
+      await openCardReader(p, device, ids.fresh, 'A new message');
+      await closeReader(p, device);
+      if (device === 'laptop') await away(p);
+      await until(async () => (await look(ids.fresh)).read, device + ': opened, it reads as read');
+      assert.equal((await look(ids.fresh)).fill, fresh.mixed, device + ': on the mixed read fill');
       assert.deepEqual(p.errors, []);
       await p.close();
     }
@@ -2110,17 +2142,17 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     }
   });
 
-  await check('reading the save status says when the writing was saved, "Saved to Theseus · 4:40 AM", in the topic\'s composer and in the Reader', async () => {
+  await check('reading the saved dot keeps the save time and reveals it on pointer hover in the topic\'s composer and the Reader', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-saved-' + device;
       const ids = await seed(topic, [['m', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'A message to answer.' }]]);
       const p = await open('reading-saved-' + device, device, topic, ids.m);
-      // A save status and the time beside it: the status's words, the time's words, when it was, and the words
+      // The saved dot and its timestamp: live status, visible dot, and the words
       // the page should give that time now (the time alone today, "Yesterday" and the time if midnight has passed).
       const beside = status => p.evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(status)}),t=s.parentElement.querySelector(':scope > time.save-time');
-        if(!t)return {status:s.textContent,time:null};const ms=Number(t.dataset.ms),at=new Date(ms),now=new Date(),day=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
+        if(!t)return {status:s.textContent,time:null};const dot=getComputedStyle(s,'::before'),ms=Number(t.dataset.ms),at=new Date(ms),now=new Date(),day=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
         const hours=at.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}),a=s.getBoundingClientRect(),b=t.getBoundingClientRect();
-        return {status:s.textContent,time:t.textContent,ms,expected:day(at)===day(now)?hours:'Yesterday '+hours,after:s.nextElementSibling===t,
+        return {status:s.textContent,live:s.getAttribute('role'),dot:s.dataset.save==='saved'&&a.width>0&&a.height>0&&parseFloat(dot.width)>0&&parseFloat(dot.height)>0&&dot.backgroundColor!=='transparent'&&dot.backgroundColor!=='rgba(0, 0, 0, 0)',time:t.textContent,ms,expected:day(at)===day(now)?hours:'Yesterday '+hours,after:s.nextElementSibling===t,
           line:b.width>0&&b.height>0&&b.top<a.bottom&&a.top<b.bottom&&b.left>=a.right-1,shown:getComputedStyle(t).display!=='none'&&getComputedStyle(t).visibility==='visible'}})()`);
       // Writes into a field, and returns the time shown once Theseus holds what was written.
       const write = async (where, field, status, text) => {
@@ -2135,7 +2167,19 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         assert.ok(shown.ms >= since && shown.ms <= until_, `${device} ${where}: the time is when this save happened`);
         assert.equal(shown.time, shown.expected, `${device} ${where}: the time reads as the page's times do`);
         assert.match(shown.time, /^(Yesterday )?\d{1,2}:\d{2} [AP]M$/, `${device} ${where}: a readable time`);
-        assert.deepEqual([shown.after, shown.line, shown.shown], [true, true, true], `${device} ${where}: the time shows right after the words, on their line`);
+        assert.deepEqual([shown.live, shown.dot, shown.after, shown.shown], ['status', true, true, false],
+          `${device} ${where}: a visible saved dot has a live status and a quiet timestamp`);
+        if (device === 'laptop') {
+          await p.point(status, 'move');
+          await until(async () => {
+            const hover = await beside(status);
+            return hover.shown && hover.line && hover.ms === shown.ms;
+          }, `${device} ${where}: hover reveals the same timestamp beside the status`);
+          await p.point(field, 'move');
+          await until(async () => !(await beside(status)).shown, `${device} ${where}: leaving hides the time again`);
+        } else {
+          assert.equal(await p.evaluate("matchMedia('(hover: none)').matches"), true, 'phone: no pointer hover');
+        }
         return shown;
       };
       // The topic's composer: no time before this page has seen a save; one after; a later save moves it.
@@ -2144,11 +2188,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const again = await write('composer', '#inline-writing-body', '#inline-save-state', ' And more.');
       assert.ok(again.ms > first.ms, device + ' composer: a later save moves the time');
       await shot(p, 'reading-saved-composer-' + device);
-      // The Reader, opened on the message. The cursor leaves the composer first, or Return is the composer's.
-      await p.evaluate('document.activeElement?.blur()');
-      if (device === 'laptop') { await light(p, device, ids.m, true); await p.key('Enter'); }
-      else { await centre(p, card(ids.m)); await tap(p, words(ids.m)); await until(async () => (await lit(p)).includes(ids.m), 'phone: the message lights'); await tap(p, words(ids.m)); }
-      await until(async () => (await readerOn(p))?.startsWith('A message to answer.'), device + ': the Reader opens on the message');
+      await openCardReader(p, device, ids.m, 'A message to answer.');
       assert.equal((await beside('#save-state')).time, null, device + ' Reader: no time before its reply is saved');
       await write('Reader', '#writing-body', '#save-state', 'A reply, saved.');
       await shot(p, 'reading-saved-reader-' + device);
@@ -3769,36 +3809,56 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   await check('reading replies gather into a stack under the message they answer, oldest first, folded to the newest and any unread, and its line opens the rest', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-stack-' + device;
-      // Read through "other"; three and four come after, unread. Three answers two, so it is in the stack too.
-      const ids = await seed(topic, [['root', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'The message the replies answer.' }],
+      // The separate message comes first. A later reply does not reorder dossiers.
+      const ids = await seed(topic, [['other', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'A message on its own.' }],
+        ['root', { sender: 'aim-core', addressees: [facts.actor], body: 'The message the replies answer.' }],
         ['one', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply one.' }],
-        ['two', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply two.' }],
-        ['other', { sender: 'aim-core', addressees: [facts.actor], body: 'A message on its own.', read: true }],
+        ['two', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply two.', read: true }],
         ['three', { sender: 'aim-core', reply_to: 'two', addressees: [facts.actor], body: 'Reply three, to reply two.' }],
         ['four', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply four, the newest.' }]]);
-      const name = Object.fromEntries(Object.entries(ids).map(([key, id]) => [id, key]));
-      const p = await open('reading-stack-' + device, device, topic, ids.root);
-      const stack = async () => {
-        const seen = await p.evaluate(`(()=>{const list=document.querySelector('#messages'),head=list.querySelector(${JSON.stringify(card(ids.root))}),s=head?.closest('.reply-stack');
-          if(!s)return null;const t=s.querySelector(':scope > .stack-toggle'),own=list.querySelector(${JSON.stringify(entry(ids.other))});
-          return {top:s.parentElement===list,head:s.firstElementChild.dataset.id,replies:[...s.querySelectorAll(':scope > .stack-replies > [data-id]')].map(e=>[e.dataset.id,e.getClientRects().length>0]),
-            expanded:t?.getAttribute('aria-expanded')??null,fold:s.dataset.fold,aboveOther:Boolean(s.compareDocumentPosition(own)&Node.DOCUMENT_POSITION_FOLLOWING),otherAlone:own.parentElement===list}})()`);
-        return seen && { ...seen, head: name[seen.head], replies: seen.replies.map(([id, shown]) => [name[id], shown]) };
-      };
-      await becomes(stack, { top: true, head: 'root', replies: [['one', false], ['two', false], ['three', true], ['four', true]], expanded: 'true', fold: 'folded',
-        aboveOther: true, otherAlone: true }, device + ': the replies under the message, oldest first as a chat reads; the unread ones and the newest in view, the rest folded behind one line; the stack above the message on its own, as its newest reply is newer');
+      const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.root] })).items[0].stack_position;
+      const choice = await control({ method: 'stack_act', sender: facts.actor, kind: 'stack.level',
+        message_id: ids.root, operation_id: topic + '-fold', args: { level: 'folded' } });
+      assert.equal(choice.status, 'committed');
+      assert.equal((await position()).level, 'folded', device + ': Core starts with an explicit fold');
+      const section = `#messages > .reply-stack[data-stack="${ids.root}"]`;
+      const line = section + ' > .stack-toggle';
+      const p = await open('reading-stack-' + device, device, topic, ids.root, 'window.holdReads = true');
+      const stack = () => p.evaluate(`(() => {
+        const ids = ${JSON.stringify(ids)};
+        const section = document.querySelector(${JSON.stringify(section)});
+        const singleton = document.querySelector('#messages > .reply-stack[data-stack="' + ids.other + '"][data-single="true"]');
+        if (!section || !singleton) return null;
+        const root = section.querySelector(':scope > [data-id="' + ids.root + '"]');
+        const independent = singleton.querySelector(':scope > [data-id="' + ids.other + '"]');
+        const replyNames = new Map(Object.entries(ids).map(([name, id]) => [id, name]));
+        const visible = [...section.querySelectorAll(':scope > .stack-replies > [data-id]')]
+          .filter(entry => entry.getClientRects().length > 0)
+          .map(entry => [replyNames.get(entry.dataset.id), entry.dataset.folded === 'true']);
+        const toggle = section.querySelector(':scope > .stack-toggle');
+        return { root: root?.dataset.id, other: independent?.dataset.id, visible, fold: section.dataset.fold,
+          expanded: toggle?.getAttribute('aria-expanded'), aboveOther: Boolean(section.compareDocumentPosition(singleton) & Node.DOCUMENT_POSITION_FOLLOWING) };
+      })()`);
+      const folded = { root: ids.root, other: ids.other, visible: [['two', true], ['three', false], ['four', false]], fold: 'folded', expanded: 'false', aboveOther: true };
+      await becomes(stack, folded, device + ': the saved fold retains the unread and newest replies and stands above the distinct singleton');
       await shot(p, 'reading-stack-' + device);
-      const line = `#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle`;
       await centre(p, line);
       await press(p, device, line);
       await until(async () => (await stack())?.fold === 'open', device + ': a press on the line opens the stack');
-      assert.deepEqual((await stack()).replies.map(([, shown]) => shown), [true, true, true, true], device + ': every reply shows');
-      assert.equal((await stack()).expanded, 'true', device + ': and the line folds them again');
+      const earlier = section + ' > .stack-replies > .stack-earlier.stack-run[aria-expanded="false"]';
+      if ((await stack()).visible.length < 4) {
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(earlier)})?.getClientRects().length)`),
+          device + ': the open stack offers its earlier run');
+        await centre(p, earlier);
+        await press(p, device, earlier);
+      }
+      await becomes(stack, { ...folded, visible: [['one', false], ['two', false], ['three', false], ['four', false]], expanded: 'true', fold: 'open' },
+        device + ': every reply shows in order, with the independent message outside the stack');
+      await until(async () => (await position()).level === 'open', device + ': Core records the open choice');
+      await centre(p, line);
       await press(p, device, line);
-      await until(async () => (await stack())?.fold === 'folded', device + ': a second press folds the stack back to its newest and unread replies (two states, item 394)');
-      const back = (await stack()).replies.map(([, shown]) => shown);
-      assert.deepEqual([back[0], back[1], back[3]], [false, false, true], device + ': the newest shows again (with any reply still unread), the older read replies folded');
-      assert.equal((await stack()).expanded, 'true', device + ': and the line is never a header alone');
+      await becomes(stack, folded, device + ': a second press folds the older read replies while keeping the unread and newest ones');
+      await until(async () => (await position()).level === 'folded', device + ': Core records the folded choice again');
       assert.equal(await readerOn(p), null, device + ': the line opens no message');
       assert.deepEqual(p.errors, []);
       await p.close();

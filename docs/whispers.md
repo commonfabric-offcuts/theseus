@@ -152,7 +152,10 @@ bodies before unroute or closing the context, including refused and error paths.
 A whisper keeps the existing dotted-line outline (the UI's dashed stroke)
 everywhere it is drawn: the feed, a dossier's sheets and header, the source
 above a composer's quote, and a phone. Its selection rectangle is dashed too;
-no solid spread rim is added around it. Keyboard focus on its source, writing
+no solid spread rim is added around it. A dossier can keep a blurred outer
+shadow and a hairline offset by at most one pixel on either axis. The hairline
+and any inset highlight must have zero or negative spread.
+Keyboard focus on its source, writing
 and who chip keeps the normal visible focus ring, with the dashed stroke.
 Public messages keep their ordinary frame and selection. No words, recipient,
 quote revision or privacy rule changes for this drawing (item 704).

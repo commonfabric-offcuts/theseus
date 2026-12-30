@@ -866,8 +866,8 @@ page painted. Its checks, by rule:
 - ⌥↑ and ⌥↓: "reading ⌥↑ and ⌥↓ move the line …", in the composer and the
   Reader, and "notebook while a card is written, option-Up and option-Down …"
   on the cards page; which line moves: `tests/ui_line_move.test.mjs`.
-- The saving sign's time: "reading the save status says when the writing was
-  saved …".
+- The save dot's timestamp, shown on pointer hover and kept in the DOM on touch:
+  "reading the saved dot keeps the save time and reveals it on pointer hover …".
 - @names add recipients as the person types, and an explicit audience choice
   holds when Core prepares the send. Prose, inline code, code fences and quoted
   lines share fixtures in `tests/ui_at_names.test.mjs` and

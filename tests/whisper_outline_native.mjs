@@ -379,6 +379,17 @@ const frameExpression = selector => `(()=>{const e=document.querySelector(${q(se
   return {border:['Top','Right','Bottom','Left'].map(k=>[s['border'+k+'Style'],s['border'+k+'Color'],parseFloat(s['border'+k+'Width'])]),
     outline:s.outlineStyle,ring:parseFloat(s.outlineWidth),shadow:s.boxShadow,box:{x:b.x,right:b.right,width:b.width,height:b.height},viewport:innerWidth,
     text:e.textContent,visible:!!e.getClientRects().length}})()`;
+export function noSolidRim(shadows) {
+  if (shadows === 'none') return true;
+  // Computed colors can contain commas. Split shadow layers outside colors.
+  return shadows.split(/,(?![^()]*\))/).every(layer => {
+    const lengths = layer.match(/-?(?:[0-9]*\.)?[0-9]+px\b/g)?.map(parseFloat) ?? [];
+    if (lengths.length < 2 || lengths.length > 4) return false;
+    const [x, y, blur = 0, spread = 0] = lengths;
+    if (/\binset\b/.test(layer)) return spread <= 0;
+    return blur > 0 || (spread <= 0 && Math.abs(x) <= 1 && Math.abs(y) <= 1);
+  });
+}
 function holdsFrame(f, selected, border = true) {
   assert.ok(f.visible && f.box.width > GEOMETRY_TOLERANCE_PX && f.box.height > GEOMETRY_TOLERANCE_PX, '704 frame: visible drawing');
   assert.ok(f.box.x >= -GEOMETRY_TOLERANCE_PX && f.box.right <= f.viewport + GEOMETRY_TOLERANCE_PX, '704 frame: within the page (2px tolerance)');
@@ -386,7 +397,8 @@ function holdsFrame(f, selected, border = true) {
     assert.equal(style, 'dashed', '704 frame: existing dotted whisper edge');
     assert.ok(width > 0 && color !== 'transparent' && !color.endsWith(', 0)'), '704 frame: every edge has visible ink');
   }
-  assert.equal(f.shadow, 'none', '704 frame: no solid spread ring around a whisper');
+  if (border) assert.equal(f.shadow, 'none', '704 frame: no shadow on the whisper card');
+  else assert.ok(noSolidRim(f.shadow), '704 frame: no solid spread ring around the whisper dossier');
   if (selected) {
     assert.equal(f.outline, 'dashed', '704 frame: dotted selection/focus rectangle');
     assert.ok(Math.abs(f.ring - 2) <= RING_TOLERANCE_PX, '704 frame: selection stays visible (0.25px tolerance)');
@@ -456,7 +468,7 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           observations.push({ name: `item 704 ${state}`, phase, device, theme, frame: f, header, tabShadow });
           try {
             if (header) {
-              assert.equal(tabShadow, 'none', '704 frame: no nested solid tab rectangle');
+              assert.ok(noSolidRim(tabShadow), '704 frame: no nested solid tab rectangle');
               holdsFrame(f, selected, false); holdsFrame(header, selected, false);
               assert.equal(f.outline, 'dashed', '704 frame: folded dossier keeps whisper edge');
               assert.equal(header.outline, 'dashed', '704 frame: nested dossier tab keeps whisper edge');
