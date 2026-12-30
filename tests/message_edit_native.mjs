@@ -1954,11 +1954,16 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await until(() => p.evaluate(`window.draftsHeld.some(d => d.topic_id === ${JSON.stringify(away)} && d.body === ${JSON.stringify(words)})`),
         'the exact draft save is held before it reaches Theseus');
       assert.notEqual(await p.evaluate(`document.querySelector('#inline-save-state').textContent`), 'Saved to Theseus', 'and Theseus has not had them');
+      const before = await view('editor_state', { source_ref: { kind: 'topic', id: away }, topic_id: away });
+      assert.equal(before.draft, null, 'Core has no saved draft to restore');
       await pressReload(p, 'laptop', away, '#inline-writing-body', words);
       await replaced(p, 'Reload loads the page');
       await arrived(p, away, there.note);
       await verifyReload();
-      await recovered(p, words);
+      // A local autosave reopens in its own box. Interrupted sends and
+      // files have separate recovery controls (docs/rails.md).
+      await until(async () => await valueOf(p, '#inline-writing-body') === words,
+        'the new document restores the exact device-only draft in the original topic');
       assert.deepEqual(p.errors, []);
       await p.close();
     } finally {
