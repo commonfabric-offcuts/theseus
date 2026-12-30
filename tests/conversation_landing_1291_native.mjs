@@ -108,9 +108,17 @@ try {
       for (const link of links) {
         await rail();
         const button = row.locator(link);
-        const href = await button.getAttribute('href');
+        const href = await button.getAttribute('data-href');
         run.visits.push({ link, href });
-        await press(button);
+        if (phone && link === '.ol-name') {
+          const disclosure = row.locator('.ol-disclosure');
+          const expanded = await disclosure.getAttribute('aria-expanded');
+          await press(button);
+          assert.equal(await disclosure.getAttribute('aria-expanded'), String(expanded === 'false'));
+          assert.equal(await page.locator('#rail-open').getAttribute('aria-expanded'), 'true');
+          assert.equal(new URL(page.url()).search, '?topic=t1');
+          await press(row.locator('.ol-conversation-control'));
+        } else await press(button);
         await check(page);
         assert.equal(href, '?topic=' + topic + (mine ? '&at=waiting' : ''));
         const tab = await context.newPage();
