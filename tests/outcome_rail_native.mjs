@@ -4912,6 +4912,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         assert.equal(await p.evaluate(`(b => b.checkVisibility() && b.textContent.trim() === 'Cards')(document.querySelector(${JSON.stringify(cards)}))`), true);
         await choose(cards);
       }
+    } else if (sheet) {
+      // This page remembers Cards after the earlier full-page visit. Start at the same menu
+      // button the switch would have returned to, without changing the saved view.
+      await p.evaluate(`document.querySelector('${notebookDialog} button.notebook-menu').focus()`);
     }
     await until(() => p.evaluate(`(() => {
       const page = document.querySelector(${JSON.stringify(host)});
