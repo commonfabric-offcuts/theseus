@@ -160,19 +160,47 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       expect(source.background===neutral[theme],theme+': the person\'s own message is read on the neutral page, not an agent\'s color');
       const {point:backgroundPoint,pixel:sourcePixel}=await behindWords();
       expect(painted({pixel:sourcePixel},neutral[theme]),theme+': painted background behind source words is the neutral page');
-      const target=await p.evaluate(`(()=>{const spans=[...document.querySelectorAll('#source-body [data-start]')];const s=spans.find(e=>e.getClientRects().length>1&&e.getBoundingClientRect().bottom<innerHeight/2)||spans[0];const range=document.createRange();range.selectNodeContents(s);const r=range.getClientRects()[0];return {start:s.dataset.start,x:r.x+2,y:r.y+r.height/2}})()`);
+      const target = await p.evaluate(`(() => {
+        const body = document.querySelector('#source-body');
+        const bounds = body.getBoundingClientRect();
+        for (const passage of body.querySelectorAll('[data-start]')) {
+          const range = document.createRange();
+          const words = document.createTreeWalker(passage, NodeFilter.SHOW_TEXT);
+          const rects = [];
+          while (words.nextNode()) {
+            range.selectNodeContents(words.currentNode);
+            rects.push(...[...range.getClientRects()].filter(rect => rect.width > 10));
+          }
+          const first = rects[0];
+          if (!first || first.top < bounds.top ||
+              !rects.some(rect => rect.top >= first.bottom - 1 && rect.bottom <= bounds.bottom)) continue;
+          return { start: passage.dataset.start, x: first.left + 2, y: first.top + first.height / 2 };
+        }
+        return null;
+      })()`);
+      assert.ok(target, 'a visible source passage wraps onto a second line');
       await p.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:target.x,y:target.y});
-      const hovered=await style('#source-body .hover-quote');
-      expect(hovered.background==='rgb(94, 97, 96)',theme+': own passage uses the same grey as the feed');
-      expect(contrast(hovered.color,hovered.background)>=4.5,theme+': passage hover text readable');
-      const coverage=await p.evaluate(`(()=>{const s=document.querySelector('#source-body .hover-quote'),range=document.createRange();range.selectNodeContents(s);const rects=r=>[...r].map(b=>({x:b.x,y:b.y,width:b.width,height:b.height}));return {text:s.textContent,span:rects(s.getClientRects()),textRange:rects(range.getClientRects()),lineHeight:getComputedStyle(s).lineHeight,paddingTop:getComputedStyle(s).paddingTop,paddingBottom:getComputedStyle(s).paddingBottom}})()`);
+      const lit = '#source-body .hover-quote[data-start="' + target.start + '"]';
+      await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(lit)}))`), 'pointer lights the wrapped passage');
+      const hovered = await style(lit);
+      // Pointer Light paints the passage's line bands as CSS gradients.
+      // Engines without the line field put the color on the passage itself.
+      const hoverBackground = await p.evaluate(`(() => {
+        const passage = document.querySelector(${JSON.stringify(lit)});
+        const boxes = [passage, ...passage.querySelectorAll('*'), passage.closest('#source-body')];
+        const paint = boxes.map(box => getComputedStyle(box).backgroundImage).join(';');
+        return paint.match(/linear-gradient\\((rgb\\([^)]*\\))/)?.[1] ?? getComputedStyle(passage).backgroundColor;
+      })()`);
+      expect(hoverBackground==='rgb(94, 97, 96)',theme+': own passage uses the same grey as the feed');
+      expect(contrast(hovered.color,hoverBackground)>=4.5,theme+': passage hover text readable');
+      const coverage=await p.evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(lit)}),range=document.createRange();range.selectNodeContents(s);const rects=r=>[...r].map(b=>({x:b.x,y:b.y,width:b.width,height:b.height}));return {text:s.textContent,span:rects(s.getClientRects()),textRange:rects(range.getClientRects()),lineHeight:getComputedStyle(s).lineHeight,paddingTop:getComputedStyle(s).paddingTop,paddingBottom:getComputedStyle(s).paddingBottom}})()`);
       const hoverPixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
       await shot(p,'reading-colors-'+theme+'-hover');
       assert.deepEqual(await geometry(),before,'hover cannot move or rewrap source/writing');
       assert.deepEqual(await style('#writing-body'),writing,'hover cannot recolor writing');
       // Native partial drag starts inside one passage and ends inside the next.
       const drag = await p.evaluate(`(() => {
-        const lit = document.querySelector('#source-body .hover-quote');
+        const lit = document.querySelector(${JSON.stringify(lit)});
         const next = lit.nextElementSibling;
         const point = (passage, offset) => {
           const words = document.createTreeWalker(passage, NodeFilter.SHOW_TEXT);
@@ -196,7 +224,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       const selectionColor=await p.evaluate(`getComputedStyle(document.querySelector('#source-body [data-start]'),'::selection').backgroundColor`);
       const selectionPixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
       await shot(p,'reading-colors-'+theme+'-selection');
-      const bands=[];
+      const bands=[], lines=new Set();
       for(const rect of coverage.textRange.filter(r=>r.width>10)) {
         const shared=selection.rects.find(r=>Math.abs(r.y-rect.y)<1&&Math.min(r.x+r.width,rect.x+rect.width)-Math.max(r.x,rect.x)>10);
         if(!shared)continue;
@@ -204,20 +232,21 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         // Look beyond adjacent lines so excessive paint cannot pass merely
         // because the scan clipped it to the desired selection height.
         const margin=2*parseFloat(coverage.lineHeight),top=rect.y-margin,bottom=rect.y+rect.height+margin;
-        const hover=paintedBand(hoverPixels,x,top,bottom,rgb(hovered.background));
+        const hover=paintedBand(hoverPixels,x,top,bottom,rgb(hoverBackground));
         // Chrome paints ::selection as computed; a harness whose engine paints it otherwise says what it painted.
-        const selectedPaint=p.selectionPaint?p.selectionPaint(selectionPixels,x,shared,rgb(selectionColor),rgb(hovered.background)):rgb(selectionColor);
+        const selectedPaint=p.selectionPaint?p.selectionPaint(selectionPixels,x,shared,rgb(selectionColor),rgb(hoverBackground)):rgb(selectionColor);
         const selected=paintedBand(selectionPixels,x,top,bottom,selectedPaint);
         assert.ok(hover&&selected,'pixel instrument finds both native paint bands: '+
-          JSON.stringify({x,rect,shared,hover,selected,hoverPaint:hovered.background,selectedPaint}));
+          JSON.stringify({x,rect,shared,hover,selected,hoverPaint:hoverBackground,selectedPaint}));
         assert.equal(paintedBand(selectionPixels,x,top,bottom,[255,0,255]),null,'wrong-color negative control is not a selection');
         bands.push({x,hover,selected});
+        lines.add(rect.y);
         // Chrome paints a selection over the whole line box, and the hover matches it exactly. Safari
         // paints less on some lines (docs/device-evidence.md), so there the hover only has to cover it.
         if(p.selectionWithinHover)expect(hover.top<=selected.top&&selected.bottom<=hover.bottom,theme+`: the hover covers all that a native selection paints (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
         else expect(Math.abs(hover.top-selected.top)<=1&&Math.abs(hover.bottom-selected.bottom)<=1,theme+`: hover and native selection have the same painted vertical extent (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
       }
-      assert.ok(bands.length>=2,'wrapped hover is measured on both lines');
+      assert.ok(lines.size>=2,'wrapped hover is measured on both lines');
       const previous=await field(p);await p.key('Enter');
       assert.equal(await field(p),previous+'> '+selection.text.split('\n').join('\n> ')+'\n\n','native partial selection quotes exactly');
       await p.key('z',4);assert.equal(await field(p),previous,'Undo restores the draft');
