@@ -1,4 +1,5 @@
 // Run in each checkout with the same fixture: node ../src/tests/cover_schedule_1640_native.mjs OUT chromium|webkit [--before] [--quick]
+// Use --pills for the schedule layout matrix on a checkout that already has schedules.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -8,7 +9,8 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
-const before = flags.includes('--before');
+const pills = flags.includes('--pills');
+const before = !pills && flags.includes('--before');
 const build = pencilBuild(['dossier-cover.mjs', 'stack-look.css', 'cover-actions.mjs', 'wiki-schedule.mjs',
   ...before ? [] : ['cover-schedule.mjs', 'cover-history.mjs']]);
 const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -42,6 +44,13 @@ async function setup(topic, actor, agent, command) {
     { id: 'publish', owner: agent, text: 'Send the bulletin', risky: 'The bulletin goes to every crew.' },
   ];
   await act('stack.cover', { sections: { when: 'Before the crews leave port.' }, actions: scheduleActions });
+  if (pills) {
+    const { cover_revision } = await view();
+    const fullWeek = { kind: 'weekly', days: [1, 2, 3, 4, 5, 6, 7], time: '17:00', aim: 'ready', tz,
+      tell_when_done: true, confirm_first: true };
+    await command('action.schedule', { message_id: root }, { action_id: 'forecast', schedule: fullWeek }, { cover_revision });
+    return { root, view, cover_revision, fullWeek };
+  }
   const changeWarning = () => act('stack.cover', { actions: scheduleActions.map(action =>
     action.id === 'publish' ? { ...action, risky: 'Also sends to visitors.' } : action) });
   for (let i = 0; i < 10; i++) {
@@ -66,7 +75,81 @@ async function setup(topic, actor, agent, command) {
   return { root, view, cover_revision, setWinds, changeWarning };
 }
 
-async function exercise(context, key, topic, phone, origin, { root, view, cover_revision, setWinds, changeWarning }) {
+// Paint projected states in the served cover without scheduling or running an action.
+async function checkPills(actions, shot, record, phone) {
+  const ready = { time: '17:00', aim: 'ready', tz };
+  const next = Date.parse('2030-12-31T01:00:00Z');
+  const groups = {
+    calendar: [
+      { kind: 'weekly', days: [1, 2, 3, 4, 5, 6, 7], ...ready, next_ms: next },
+      { kind: 'custom', days: [1, 2, 3, 4, 5], ...ready, paused: true },
+      { kind: 'weekly', days: [6, 7], ...ready },
+    ],
+    long: [
+      { kind: 'custom', days: [1, 3, 4, 5, 7], ...ready, paused: true },
+      { kind: 'weekly', days: [1, 2, 3, 4, 6, 7], ...ready },
+      { kind: 'after_activity', min_gap_hours: 168, tz },
+      { kind: 'once', once_at: next, next_ms: next, aim: 'ready', tz },
+    ],
+    other: [
+      { kind: 'morning', time: '07:00', tz }, { kind: 'nightly', time: '23:45', tz },
+      { kind: 'weekdays', ...ready }, { kind: 'every_hours', every_hours: 24, tz },
+    ],
+  };
+  if (!phone) groups.narrow = groups.long;
+  record.pills = {};
+  for (const [name, plans] of Object.entries(groups)) {
+    const geometry = await actions.evaluate(async (host, { name, plans }) => {
+      const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
+      const { drawCoverActions, runServices } = await import(new URL('cover-actions.mjs', entry).href);
+      host.style.maxWidth = name === 'narrow' ? '260px' : '';
+      const actions = plans.map((schedule, i) => ({
+        id: name + i, owner: 'crew', runs: [], schedule, text: ['Check tides', 'Update forecast', 'Check winds', 'Send report'][i],
+        ...(i === 1 && !schedule.paused ? { ask_id: 'ask', waiting_on: 'lee' } : {}),
+      }));
+      drawCoverActions(document, host, { revision: 1, actions },
+        { viewer: 'lee', topicId: 'harbor', rootId: 'forecast', nameOf: id => id }, runServices({ canRun: () => true }));
+      await document.fonts.ready;
+      return [...host.querySelectorAll('.cover-action')].map(row => {
+        const chip = row.querySelector('.cover-action-schedule.has-schedule');
+        const pill = chip.getBoundingClientRect(), run = row.querySelector('.cover-action-run').getBoundingClientRect();
+        const style = getComputedStyle(chip);
+        const radius = Math.min(parseFloat(style.borderTopRightRadius), pill.width / 2, pill.height / 2);
+        // Check the furthest corner of each word and the clock against the rounded inner border.
+        const inside = rect => {
+          const dx = Math.max(0, radius + pill.left - rect.left, rect.right - pill.right + radius);
+          const dy = Math.max(0, radius + pill.top - rect.top, rect.bottom - pill.bottom + radius);
+          return rect.width > 0 && rect.height > 0 && Math.hypot(dx, dy) <= radius - parseFloat(style.borderLeftWidth) + .5;
+        };
+        const label = chip.querySelector(':scope > span');
+        const words = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+        const range = document.createRange(), badWords = [];
+        for (let text; (text = words.nextNode());) {
+          for (const match of text.data.matchAll(/\S+/g)) {
+            range.setStart(text, match.index);
+            range.setEnd(text, match.index + match[0].length);
+            const rects = [...range.getClientRects()];
+            if (!rects.length || rects.some(r => !inside(r) || Math.abs(r.top - rects[0].top) > 1)) badWords.push(match[0]);
+          }
+        }
+        return { label: label.innerText, badWords, clockInside: inside(chip.querySelector('svg').getBoundingClientRect()),
+          gap: run.left - pill.right, runWidth: run.width, rowOverflow: row.scrollWidth - row.clientWidth,
+          labelOverflow: label.scrollWidth - label.clientWidth };
+      });
+    }, { name, plans });
+    record.pills[name] = geometry;
+    await shot('pills-' + name, actions);
+    assert.equal(geometry.length, plans.length);
+    assert.equal(await actions.locator('[data-schedule-action^="' + name + '"]').count(), plans.length);
+    // Keep comparison frames for every width even when the old stylesheet overflows.
+    for (const row of geometry) {
+      if (!row.label || !row.clockInside || row.badWords.length || row.gap < 4 ||
+        !row.runWidth || row.rowOverflow > 1 || row.labelOverflow > 1) faults.push([record.key, name, row]);
+    }
+  }
+}
+
+async function exercise(context, key, topic, phone, origin, { root, view, cover_revision, setWinds, changeWarning, fullWeek }) {
   const page = await context.newPage(), commands = [];
   const record = { key, shots: [] };
   results.push(record);
@@ -116,7 +199,9 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
     });
-    assert.ok(await node.evaluate(el => el.scrollWidth <= el.clientWidth + 1), name);
+    const overflow = await node.evaluate(el => el.scrollWidth - el.clientWidth);
+    if (!pills) assert.ok(overflow <= 1, name);
+    else if (overflow > 1) faults.push([key, name, { overflow }]);
     await node.screenshot({ path: join(out, key + '-' + name + '.png'), animations: 'disabled' });
     record.shots.push(name);
   };
@@ -160,6 +245,25 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     await verifyPencilBuild(page, build);
     assert.equal(await page.locator('html').getAttribute('data-look'), key.split('-')[2]);
     assert.equal(await rows.count(), 4);
+    if (pills) {
+      // Change only the notification checkbox on a real compact schedule.
+      const { days, ...fields } = fullWeek;
+      for (const tell_when_done of [false, true]) {
+        const prior = await chip('forecast').locator('span').first().elementHandle();
+        await edit('forecast');
+        assert.equal(await dialog.getByRole('button', { pressed: true }).count(), 7);
+        const tell = dialog.getByLabel("Tell me when it's done");
+        assert.equal(await tell.isChecked(), !tell_when_done);
+        await press(tell);
+        const saved = await apply('Save', 'forecast', { ...fields, tell_when_done });
+        assert.deepEqual(saved.days, days);
+        await prior.waitForElementState('hidden');
+      }
+      record.saved = commands.map(request => request.args.schedule);
+      await checkPills(actions, shot, record, phone);
+      assert.equal(commands.length, 2);
+      return;
+    }
     assert.match(await forecast.innerText(), /last run 2 h ago/);
     await shot('rows', sheet);
     if (before) {
@@ -348,9 +452,10 @@ try {
   }));
   await control({ method: 'navigation_workspaces', workspaces: [{ id: workspace_id, title: 'Weather', team: [agent] }] });
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [390, 1440]) for (const look of ['black', 'paper']) {
+  const widths = pills ? [320, 390, 500, 1440] : [390, 1440];
+  for (const width of widths) for (const look of ['black', 'paper']) {
     if (flags.includes('--quick') && (width !== (flags.includes('--desktop') ? 1440 : 390) || look !== 'black')) continue;
-    const key = [engine, width, look].join('-'), phone = width === 390, topic = 'weather-' + key;
+    const key = [engine, width, look].join('-'), phone = width <= 500, topic = 'weather-' + key;
     const data = await setup(topic, actor, agent, command);
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 1000 },
       reducedMotion: 'reduce', isMobile: phone, hasTouch: phone, colorScheme: 'light', timezoneId: tz });

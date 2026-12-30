@@ -1969,10 +1969,15 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   min-width:28px;min-height:28px;border-radius:2rem;color:var(--muted);text-align:left
 }
 .cover-action-schedule svg{flex:none;color:var(--muted)}
+/* Reserve Run's actual width, then let the label grow up to one line.
+   If even the longest word won't fit beside Run, the controls can wrap. */
 .cover-action .cover-action-schedule.has-schedule{
-  min-height:32px;padding:.2rem .65rem;border:1px solid var(--line);
+  flex:1 1 min-content;max-width:max-content;white-space:normal;overflow-wrap:normal;
+  min-height:32px;padding:.2rem .65rem;border:1px solid var(--line);border-radius:1.375rem;
   color:var(--ink);font-weight:600;line-height:1.25
 }
+.cover-action-schedule.has-schedule>span{min-width:0;text-wrap:balance}
+.cover-action-schedule.has-schedule~.cover-action-run{flex:none}
 .cover-action .cover-action-schedule.is-paused{border-style:dashed;color:var(--muted)}
 .cover-schedule-suffix{font-weight:450;color:var(--muted)}
 .cover-schedule-suffix::before{content:' · ';color:var(--muted)}
@@ -2000,7 +2005,6 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 @media(max-width:500px){
   .cover-action-controls{column-gap:.4rem}
-  .cover-action-schedule.has-schedule{max-width:calc(100% - 60px - .4rem)}
   .cover-schedule-suffix{display:block;font-size:.78rem}
   .cover-schedule-suffix::before{content:none}
   .is-paused .cover-schedule-suffix{font-size:inherit}

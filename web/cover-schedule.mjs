@@ -46,6 +46,15 @@ function time(at) {
   return (hour % 12 || 12) + ':' + minute + (hour < 12 ? ' AM' : ' PM');
 }
 
+function dayLabel(selected) {
+  // A compact label must not change the saved kind or the picker's day order.
+  const key = [...selected].sort().join(',');
+  if (key === '1,2,3,4,5,6,7') return 'Every day';
+  if (key === '1,2,3,4,5') return 'Weekdays';
+  if (key === '6,7') return 'Weekends';
+  return selected.map(day => days[day - 1]).join(', ');
+}
+
 function label(plan) {
   const ready = plan.aim === 'ready' ? 'ready by ' : '';
   if (plan.kind === 'every_hours') return 'Every ' + plan.every_hours + ' h';
@@ -56,7 +65,7 @@ function label(plan) {
     return 'Once · ' + date.format(plan.once_at) + ' ' + ready + time(local.at) + local.suffix;
   }
   const name = plan.kind === 'weekly' || plan.kind === 'custom'
-    ? plan.days.map(day => days[day - 1]).join(', ')
+    ? dayLabel(plan.days)
     : calendarPresets.find(([kind]) => kind === plan.kind)?.[1];
   return name + ' ' + ready + time(plan.time);
 }

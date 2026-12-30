@@ -47,6 +47,25 @@ test('1640 calendar and interval labels do not display the background activity p
   assert.equal(scheduleNext({ ...plan, kind:'after_activity', next_ms:null }), 'After new activity');
 });
 
+test('1763 compact calendar labels preserve the original schedule on checkbox edits', () => {
+  for (const kind of ['weekly', 'custom']) {
+    for (const [days, expected] of [
+      [[1, 2, 3, 4, 5, 6, 7], 'Every day'], [[1, 2, 3, 4, 5], 'Weekdays'], [[7, 6], 'Weekends'],
+      [[1, 3, 4, 6, 7], 'Mon, Wed, Thu, Sat, Sun'], [[1, 2, 3, 4, 5, 7], 'Mon, Tue, Wed, Thu, Fri, Sun'],
+    ]) {
+      const schedule = { kind, days: [...days], time: '17:00', aim: 'ready', tz, tell_when_done: true, confirm_first: true };
+      const words = expected + ' ready by 5:00 PM';
+      assert.deepEqual(scheduleWords({ schedule }), [words]);
+      assert.deepEqual(scheduleWords({ schedule: { ...schedule, paused: true } }), ['Paused', words]);
+      assert.deepEqual(scheduleWords({ schedule, ask_id: 'ask', waiting_on: 'lee' }, 'lee'), [words, 'waiting on you']);
+      const draft = scheduleDraft({ schedule });
+      draft.tell = false;
+      assert.deepEqual(scheduleArgs(draft), { ...schedule, days, tell_when_done: false });
+      assert.deepEqual(schedule.days, days);
+    }
+  }
+});
+
 test('1640 warned schedules default to asking and preserve an explicit opt-out', () => {
   const draft = scheduleDraft(item);
   assert.equal(draft.tell, true);
