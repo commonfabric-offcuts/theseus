@@ -249,22 +249,69 @@ func allowedText(_ value: String) -> Bool {
     return trimmed.range(of: files, options: .regularExpression) == nil
 }
 
-struct Event: Codable {
+let reactions = ["love", "like", "dislike", "laugh", "emphasize", "question", "emoji"]
+
+struct Event: Decodable {
     let v: Int
     let guid: String
     let alias: String
     let from: String?
     let generation: Int64
     let sent_ms: Int64
-    let text: String
+    var text: String?
+    var kind: String?
+    var target_guid: String?
+    var target_from_me: Bool?
+    var target_sent_ms: Int64?
+    var target_digest: String?
+    var reaction: String?
+    var emoji: String?
+    var removed: Bool?
+    var digest: String?
+    var read_ms: Int64?
+
+    var expiryAnchor: Int64 { read_ms ?? sent_ms }
+    var groupAlias: String { from == nil ? "" : alias }
 
     func encoded() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let bytes = try encoder.encode(self)
-        let validSource = from.map { v == 2 && validAlias($0) && $0 != alias } ?? (v == 1)
-        try require(bytes.count <= recordLimit && validSource && validGUID(guid) && validAlias(alias)
-                    && generation > 0 && sent_ms > 0 && allowedText(text), .invalidRecord)
+        func hashOK(_ value: String?) -> Bool {
+            value?.range(of: #"\A[0-9a-f]{64}\z"#, options: .regularExpression) != nil
+        }
+        try require(validGUID(guid) && validAlias(alias) && generation > 0 && sent_ms > 0 &&
+                    (from.map { validAlias($0) && $0 != alias } ?? true), .invalidRecord)
+        var fields: [String: Any] = ["v": v, "guid": guid, "alias": alias,
+                                     "generation": generation, "sent_ms": sent_ms]
+        switch v {
+        case 1, 2:
+            guard (v == 2) == (from != nil), let text, allowedText(text) else { throw Fault.invalidRecord }
+            fields["text"] = text
+            if let from { fields["from"] = from }
+        case 3:
+            guard kind == "tapback", let target_guid, validGUID(target_guid), target_guid != guid,
+                  let target_from_me, let target_sent_ms, target_sent_ms > 0,
+                  target_from_me ? hashOK(target_digest) : target_digest == nil,
+                  let removed, let reaction, reactions.contains(reaction),
+                  reaction == "emoji" ? (emoji.map { $0.count == 1 && $0.utf8.count <= 16 } ?? false)
+                                      : emoji == nil else { throw Fault.invalidRecord }
+            fields["kind"] = "tapback"
+            fields["from"] = from as Any
+            fields["target_guid"] = target_guid
+            fields["target_sent_ms"] = target_sent_ms
+            fields["target_from_me"] = target_from_me
+            fields["target_digest"] = target_digest as Any
+            fields["reaction"] = reaction
+            fields["emoji"] = emoji as Any
+            fields["removed"] = removed
+        case 4:
+            guard kind == "read", from == nil, let read_ms, read_ms >= sent_ms,
+                  let digest, hashOK(digest) else { throw Fault.invalidRecord }
+            fields["kind"] = "read"
+            fields["read_ms"] = read_ms
+            fields["digest"] = digest
+        default: throw Fault.invalidRecord
+        }
+        let bytes = try canonical(fields)
+        try require(bytes.count <= recordLimit, .invalidRecord)
         return bytes
     }
 

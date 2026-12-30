@@ -56,28 +56,33 @@ test('781 actual header routes New before folding; ordinary tab and words retain
 
 test('781 real header renderer derives count from unread messages and removes it at zero', () => {
   const doc = miniDocument(); doc.getElementById = () => null;
-  const card = doc.createElement('button'), s = stack(), unread = new Set([oldest.id, middle.id, newest.id]);
+  const section = doc.createElement('section'), card = doc.createElement('button'), s = stack();
+  section.append(card);
+  const unread = new Set([oldest.id, middle.id, newest.id]);
   const state = { renaming: null, checking: new Map() };
-  const paint = () => paintHead(card, s, { state, open: true, starred: false, unread: each => unread.has(each.id), nameOf: id => id, doc });
+  const paint = () => paintHead(card, s, section, { state, open: true, starred: false, unread: each => unread.has(each.id), nameOf: id => id, doc });
+  assert.equal(section.dataset.stackNewRoom, undefined);
   for (const [id, expected] of [[newest.id, ' · 3 new'], [middle.id, ' · 2 new'], [oldest.id, ' · 1 new']]) {
     paint(); const mark = card.querySelector('.stack-fresh'); assert.equal(mark.textContent, expected);
     assert.equal(mark.dataset.stackAct, 'new'); assert.equal(mark.getAttribute('role'), 'button');
     unread.delete(id);
   }
   paint(); assert.equal(card.querySelector('.stack-new-action'), null);
+  assert.equal(section.dataset.stackNewRoom, '', 'the section retains its New badge space through the visit');
   unread.add(root.id); paint(); assert.equal(card.querySelector('.stack-new').textContent, 'New');
 });
 
 test('526 one dossier count follows confirmed sighting while the card keeps its visit look', () => {
   const doc = miniDocument(); doc.getElementById = () => null;
-  const card = doc.createElement('button'), s = stack(), viewer = 'fixture-reader';
+  const section = doc.createElement('section'), card = doc.createElement('button'), s = stack(), viewer = 'fixture-reader';
+  section.append(card);
   s.replies[1].unread = false; // Core settled this agent-to-agent delivery on send.
   s.replies[2].author_id = viewer;
   const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
   for (const message of [s.head, ...s.replies]) views.messages.set(message.id, message);
   const unread = message => !readNow(message, { viewer });
   const state = { renaming: null, checking: new Map(), headerUnread: message => views.unreadForDossier(message, false) };
-  const paint = () => paintHead(card, s, { state, open: true, unread, nameOf: id => id, doc });
+  const paint = () => paintHead(card, s, section, { state, open: true, unread, nameOf: id => id, doc });
   paint();
   assert.equal(card.querySelector('.stack-fresh').textContent, ' · 2 for you');
   assert.equal(card.querySelectorAll('.stack-new-action').length, 1);
@@ -342,7 +347,7 @@ test('781 stale check survives until actual animation endpoint; arriving New is 
   const doc = miniDocument(), list = doc.createElement('div'), state = stacks.stackState(list), section = doc.createElement('div'), card = doc.createElement('button'), s = stack();
   doc.getElementById = () => null;
   const unread = new Set([newest.id]); section.append(card); list.append(section); state.sections.set(root.id, section);
-  const paint = () => paintHead(card, s, { state, open: true, starred: false, unread: each => unread.has(each.id), nameOf: id => id, doc });
+  const paint = () => paintHead(card, s, section, { state, open: true, starred: false, unread: each => unread.has(each.id), nameOf: id => id, doc });
   paint(); const mark = card.querySelector('.stack-fresh'); unread.clear();
   let finish, paints = 0, options;
   mark.animate = (frames, timing) => { options = { frames, timing }; return { finished: new Promise(resolve => { finish = resolve; }) }; };

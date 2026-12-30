@@ -11,6 +11,7 @@ import uuid
 from .colors import _offered
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _prefix
 from .message_edit import mark, plain, revision, withheld, words
+from .withdrawal import OWN_WITHDRAWN_ASK
 from .topic_preview import opening
 from .topic_reading import sent_to_person, unread_delivery
 from .whispers import VISIBLE
@@ -169,9 +170,10 @@ def _person_messages(db, actor, ids, *, part=None):
 
 def _person_previews(db, actor, ids):
     return {row["id"]: row for row in db.execute(
-        "SELECT m.id," + revision() + " AS revision,CASE WHEN gone.kind IS NULL THEN "
+        "SELECT m.id," + revision() + " AS revision," + OWN_WITHDRAWN_ASK + " AS own_withdrawn,"
+        "CASE WHEN gone.kind IS NULL THEN "
         + words(chars=1025, plain=True) + " ELSE '' END AS body,"
-        " (SELECT substr(CAST(json_extract(a.value,'$.text') AS BLOB),1,1025) FROM message_acts a"
+        " (SELECT substr(CAST(json_extract(a.value,'$.name') AS BLOB),1,1025) FROM message_acts a"
         " WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
         "FROM json_each(:ids) wanted CROSS JOIN messages m ON m.id=wanted.value "
         "LEFT JOIN message_removals gone ON gone.message_id=m.id WHERE " + VISIBLE,
@@ -186,7 +188,7 @@ def _person_dossier_title(root, previews):
         return "Dossier"
     name = _prefix(source["name"])[0] if source["name"] else None
     body = _prefix(source["body"].encode("utf-8"))[0]
-    return dossier_title(root, source["revision"], name, body) or "Dossier"
+    return dossier_title(root, source["revision"], name, body, own_withdrawn=source["own_withdrawn"]) or "Dossier"
 
 
 def _person_place(row, *, topic_title=None):

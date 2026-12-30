@@ -169,7 +169,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, refreshOpenBringBackLabel, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, openMessageMenu, touchMenuSheet, refreshOpenBringBackLabel, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -2210,7 +2210,7 @@ async function checkReplyTarget(editor, presentation, host,
 }
 // Own editable words act on a plain mouse release. Foreign and read-only
 // cards keep their reply and Reader gestures.
-let editBodyClick = null, editPointer = null, openingWordEdit = null;
+let phoneReplyTap = null, phoneReplyGesture = 0, editPointer = null, openingWordEdit = null;
 const editClickControl = target => {
   const control = target?.closest?.('a, button, input, textarea, select, img, [contenteditable], [role="button"], .image-thumb, .feed-fence-copy, .message-bar, .stack-head, .fold-line, .replied-mark, .note-corner, .cover-refresh-glyph, .stack-new-action');
   // The card itself has role=button for Space; its body is still the body.
@@ -2316,15 +2316,24 @@ function editAfterClicks(runEdit, words, abandoned) {
     else abandoned?.();
   }, editClickDelay);
 }
-const editClickMatches = event => {
-  const first = editBodyClick;
-  return first && !retired && !event.defaultPrevented && event.button === 0 && event.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
-    !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
-    (event.detail >= 2 || event.timeStamp >= first.time && event.timeStamp - first.time <= 400) &&
-    Math.hypot(event.clientX - first.x, event.clientY - first.y) <= 6 &&
-    !editClickControl(event.target) && event.target?.closest?.('.message-preview')?.parentElement === first.card &&
-    (!first.shown || cardReplies?.shown(first.id));
-};
+const phoneReplyWords = (target, card) => !editClickControl(target) &&
+  !target?.closest?.('.inline-code-click') &&
+  (target?.closest?.('.message-preview')?.parentElement === card ||
+    target?.closest?.('[data-designed-words]')?.closest('.message-card') === card);
+const phoneReplyTapMatches = (event, first) => first && first.gesture === phoneReplyGesture && !retired && !event.defaultPrevented &&
+  plainPointerClick(event) && event.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
+  phoneReplyWords(event.target, first.card) && (!first.shown || cardReplies?.shown(first.id));
+for (const kind of ['pointerdown', 'touchstart', 'keydown', 'wheel']) {
+  document.addEventListener(kind, event => {
+    phoneReplyGesture++;
+    if (!phoneReplyTap) return;
+    // Same-card contact can finish the pair while the first read is pending.
+    if ((kind === 'touchstart' || kind === 'pointerdown' && event.pointerType === 'touch') &&
+        phoneReplyWords(event.target, phoneReplyTap.card))
+      phoneReplyTap.gesture = phoneReplyGesture;
+    else phoneReplyTap = null;
+  }, { capture: true, passive: true });
+}
 document.addEventListener('pointerdown', event => {
   finishSecondEditPress(false);
   // The link form closes on focusout, before click. That first surface
@@ -2333,26 +2342,29 @@ document.addEventListener('pointerdown', event => {
   editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false,
     editSurface: !dismissingLink && messageEditSurface(activeMessageField(), event.target),
     hadSelection: window.getSelection?.()?.isCollapsed === false };
-  if (event.pointerType !== 'touch') editBodyClick = null;
 }, true);
 for (const kind of ['pointermove', 'pointerup']) document.addEventListener(kind, event => {
   if (editPointer?.id !== event.pointerId) return;
   if (Math.hypot(event.clientX - editPointer.x, event.clientY - editPointer.y) > 4) editPointer.dragged = true;
   const pending = openingWordEdit;
-  if (editPointer.dragged) finishSecondEditPress(false);
+  if (editPointer.dragged) {
+    if (phoneReplyTap) phoneReplyTap.gesture = null;
+    phoneReplyTap = null;
+    finishSecondEditPress(false);
+  }
   else if (kind === 'pointerup' && pending?.press) {
     const accept = plainPointerClick(event) && pending.words.contains(event.target) && !editClickControl(event.target);
     finishSecondEditPress(accept);
   }
 }, true);
 document.addEventListener('pointercancel', event => {
-  editBodyClick = null;
+  if (phoneReplyTap) phoneReplyTap.gesture = null;
+  phoneReplyTap = null;
   if (editPointer?.id !== event.pointerId) return;
   editPointer.dragged = true;
   finishSecondEditPress(false);
 }, true);
 document.addEventListener('keydown', () => {
-  editBodyClick = null;
   finishSecondEditPress(false);
 }, true);
 window.addEventListener('blur', () => finishSecondEditPress(false));
@@ -2384,7 +2396,7 @@ document.addEventListener('click', event => {
     return;
   }
   if (event.target?.closest?.('.inline-code-click') && plainPointerClick(event)) {
-    editBodyClick = null;
+    phoneReplyTap = null;
     return;
   }
   const desktop = desktopTextClick(event);
@@ -2409,27 +2421,25 @@ document.addEventListener('click', event => {
       return;
     }
   }
-  const first = editBodyClick, choice = editClickMatches(event);
-  editBodyClick = null;
-  if (!choice) return;
+  const first = phoneReplyTap;
+  phoneReplyTap = null;
+  if (!phoneReplyTapMatches(event, first)) return;
   event.preventDefault(); event.stopImmediatePropagation();
   // Only the accepted click replaces word selection; a drag stays a drag.
   document.defaultView.getSelection?.()?.removeAllRanges();
+  const gesture = phoneReplyGesture;
   run(async () => {
     const p = await first.opened;
-    if (retired || !p || p.sourceUnavailable || !first.card.isConnected) return;
+    if (retired || phoneReplyGesture !== gesture || !p || p.sourceUnavailable || !first.card.isConnected) return;
     if (registry.current === p && reader.dialog.open) return;
     if (!cardReplies?.shown(first.id)) return;
     return openMessageReader(first.id, first.card);
   });
 }, true);
-function rememberEditBodyClick(id, card, event, opened) {
-  if (event?.detail > 0 && event.button === 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
-      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
-      event.target?.closest?.('.message-preview')?.parentElement === card && !editClickControl(event.target)) {
-    const first = editBodyClick = { id, card, x: event.clientX, y: event.clientY, time: event.timeStamp, opened, shown: null };
-    opened.then(p => { first.shown = p; if (!p && editBodyClick === first) editBodyClick = null; });
-  }
+function beginPhoneReplyTap(id, card, event) {
+  if (!(event?.detail > 0) || !plainPointerClick(event) || editPointer?.type !== 'touch' || editPointer.dragged ||
+      !phoneReplyWords(event.target, card)) return null;
+  return phoneReplyTap = { id, card, gesture: phoneReplyGesture, opened: null, shown: null };
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
@@ -2980,7 +2990,15 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const chatReading = place?.node || !interaction?.writing && !interaction?.selection &&
       (chatChange || revised.length && list.querySelector('.reply-stack[data-view="chat"]')) &&
       firstWholeReply(list);
-    const hold = chatReading ? { node: chatReading, writing: false } : interaction;
+    // Filing the parent can restore a reply label above the words. Hold
+    // the selected body across that change, unless the reader moved on.
+    // A reply between others has a fold as its entry, but the pointer
+    // lands on the card inside that fold.
+    const selected = replyOpening?.selected && cardIn(replyOpening.node);
+    const body = selected && (!interaction || !interaction.selection && !interaction.writing && interaction.node === selected)
+      ? selected.querySelector(':scope > .message-preview') : null;
+    const target = chatReading || (body?.getClientRects().length && body);
+    const hold = target ? { node: target, writing: false } : interaction;
     const saved = captureListAnchor({ closingWriting, reading: replyOpening?.node ?? reading,
       coverChange, recordReading, interaction: hold });
     if (place && saved.interaction?.node === place.node) saved.interaction.top = place.top;
@@ -3778,6 +3796,10 @@ function deferRecordFolds(saved) {
   if (changed) feedOf().arrange();
 }
 
+function hasSelectedText(section, selection) {
+  return section && selection?.isCollapsed === false && selection.containsNode(section, true);
+}
+
 function deferredRecordRoots(list, { offscreen = false } = {}) {
   const state = stackState(list);
   const roots = [...state.deferredArrivalFolds?.keys() ?? []];
@@ -3786,8 +3808,7 @@ function deferredRecordRoots(list, { offscreen = false } = {}) {
   const selection = list.ownerDocument.getSelection();
   return roots.filter(root => {
     const section = state.sections.get(root);
-    return !replyPlaceVisible(list, section) &&
-      !(section && selection?.isCollapsed === false && selection.containsNode(section, true));
+    return !replyPlaceVisible(list, section) && !hasSelectedText(section, selection);
   });
 }
 
@@ -3797,6 +3818,33 @@ function applyDeferredRecordFolds(list, roots) {
     const fold = state.deferredArrivalFolds.get(root);
     state.deferredArrivalFolds.delete(root);
     if (state.sections.has(root)) state.arrivalFolds.set(root, fold);
+  }
+}
+
+function releaseFocusedRecordFolds(list) {
+  const state = stackState(list);
+  for (const [root, fold] of state.deferredArrivalFolds) {
+    if (!fold.readingId) continue;
+    const entry = messageEntries.get(fold.readingId);
+    const moved = readingGesture !== fold.gesture;
+    if (!fold.fromSelection && !moved && entry?.contains(document.activeElement)) continue;
+    // A gesture can start a selection across other cards after the snapshot.
+    // Wait for the range to clear before replacing the expanded run.
+    if (hasSelectedText(state.sections.get(root), list.ownerDocument.getSelection())) continue;
+    // The reader may have moved onto another card in the waiting fold.
+    // Keep that card, or the just-released row on a plain blur.
+    const active = entryOf(list, document.activeElement);
+    if (active) fold.archive.delete(active.dataset.id);
+    // A tap on the gutter releases the fold without scrolling. Keep the
+    // same row there, but yield to an actual change of reading position.
+    const samePlace = !moved || window.scrollY === fold.scrollY;
+    const prior = samePlace && entry?.isConnected && inView(entry) ? entry : null;
+    const reading = fold.fromSelection && !moved ? prior ?? active : active ?? prior;
+    keepListAnchor(() => {
+      applyDeferredRecordFolds(list, [root]);
+      feedOf().arrange();
+    }, null, { recordReading: root, replyOpening: reading && inView(reading)
+      ? { node: reading, selected: fold.fromSelection && !moved && reading === prior } : null });
   }
 }
 
@@ -3825,6 +3873,14 @@ function afterRecordArrival(saved) {
     } else if (drawn(list, id)) feedArrivals.push(entry);
   }
   const newest = feedArrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
+  for (const root of saved.roots) {
+    const fold = state.deferredArrivalFolds?.get(root);
+    if (fold?.readingId) {
+      fold.gesture = saved.gesture;
+      fold.scrollY = window.scrollY;
+      saved.nearBottom = false;
+    }
+  }
   const follow = Boolean(!openingHeld && saved.nearBottom && untouched() && newest && canFollowRecord());
   const offerBelow = (covered = null) => {
     if (!current()) return;
@@ -3888,6 +3944,7 @@ function watchListAnchor() {
     feedHoldRest = null;
     if (!canJumpNew(list)) return;
     if (pressHold.down || anchorDepth || anchorActing) { scheduleFeedHolds(); return; }
+    releaseFocusedRecordFolds(list);
     // The header or cover owns the reading position while it is visible.
     // Offer the arrivals in their held dossiers without compensating the page.
     if (topicHeaderInView()) { offerHeldRepliesAbove(list); return; }
@@ -4032,6 +4089,11 @@ function watchListAnchor() {
   };
   const acts = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchstart', 'touchmove', 'touchend', 'focusin'];
   for (const kind of acts) document.addEventListener(kind, acted, true);
+  list.addEventListener('focusout', scheduleFeedHolds);
+  const selectionChanged = () => {
+    if (stackState(list).deferredArrivalFolds?.size) scheduleFeedHolds();
+  };
+  document.addEventListener('selectionchange', selectionChanged);
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
   const resized = () => { acted(); scheduleFeedHolds(); };
@@ -4070,6 +4132,8 @@ function watchListAnchor() {
     clearWritingPlace();
     trimWritingRooms(true);
     for (const kind of acts) document.removeEventListener(kind, acted, true);
+    list.removeEventListener('focusout', scheduleFeedHolds);
+    document.removeEventListener('selectionchange', selectionChanged);
     window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', resized);
     window.visualViewport?.removeEventListener('resize', writingViewportResized);
     window.visualViewport?.removeEventListener('resize', scheduleFeedHolds);
@@ -4275,9 +4339,9 @@ const messageCards = {
       // A reply can live in the card: its controls must not be inside a
       // native button. Return remains the message menu's; Space opens it.
       const card = adoption?.card ?? node('div'); card.tabIndex = 0; card.setAttribute('role', 'button');
-      card.onclick = (_event, timing) => run(() => {
+      card.onclick = (_event, timing, canOpen) => run(() => {
         if (!cardReplies?.shown(item.id) && !isDismissOnlyMessage(feedMessages().get(item.id) ?? item, bootstrap.actor))
-          return replyInCard(item.id, card, timing);
+          return replyInCard(item.id, card, timing, null, canOpen);
         timingCall(timing, 'retire', false);
         return openMessageReader(item.id, card);
       });
@@ -4350,8 +4414,15 @@ const messageCards = {
         }
         // Space activates the card itself. Pointer shortcuts belong only to its words.
         if (event?.detail > 0 && (!inSource(event.target) || editClickControl(event.target))) return;
-        const opened = open(event, timing);
-        rememberEditBodyClick(item.id, card, event, opened);
+        const first = beginPhoneReplyTap(item.id, card, event);
+        const opened = open(event, timing, first ? () => first.gesture === phoneReplyGesture : undefined);
+        if (first) {
+          first.opened = opened;
+          opened.then(p => {
+            first.shown = p;
+            if (!p && phoneReplyTap === first) phoneReplyTap = null;
+          });
+        }
         return opened;
       };
       // On its card first, so a whisper's words name the card for a screen reader.
@@ -5517,6 +5588,12 @@ function paintDossierSourceStatus() {
   }
   for (const line of stale) line.remove();
 }
+// The Dock may still hold the old opening words while a withdrawal refills it.
+function dossierReplyTitle(feed, root, source) {
+  return feed.dossierName(root) || source.dossier?.name?.text ||
+    (source.dossier?.first?.own_withdrawn || ownWithdrawnQuestion(source, bootstrap.actor)
+      ? 'Dossier' : openDossiers?.titleOf(root) || dossierPreview(source, { viewer: bootstrap.actor }));
+}
 function registerOneDossierWorkflow(view) {
   const feed = feedOf(), owner = registry, composer = inline, replies = cardReplies, topicId = topic.id;
   const target = () => !retired && registry === owner && topic?.id === topicId &&
@@ -5595,8 +5672,22 @@ function registerOneDossierWorkflow(view) {
       readOnly: Boolean(outcomeReached || topic.archived || topic.replaced_by) }),
   }) : topicSummary;
   view.wheelhouse = view.enabled ? topicSummary : feedSummary;
+  function labelReply(reply, title) {
+    const label = title ? `Reply in ${title}` : 'Write a reply';
+    reply.callbacks.replyLabel = label;
+    if (reply.field.getAttribute('aria-label') !== label) reply.field.setAttribute('aria-label', label);
+  }
   function syncReply(root) {
-    if (root === replyRoot) return;
+    if (root === replyRoot) {
+      // Promotion or a rename can change the title without moving the editor.
+      // Use the current Feed, even when the card or Dock still has an old name.
+      const reply = root && replies.surface(owner.cards.get(root));
+      if (reply?.field && replyOpening?.mount?.contains(reply.field)) {
+        const title = feed.dossierName(root);
+        if (title) labelReply(reply, title);
+      }
+      return;
+    }
     const previous = replyRoot, opening = replyOpening = {};
     replyRoot = root;
     // A just-sent singleton can lose its bare framing after the menu's
@@ -5644,10 +5735,8 @@ function registerOneDossierWorkflow(view) {
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         // The reply can open before the dock loads. Keep the name through
         // subsequent composer paints without putting it in the empty field.
-        const title = openDossiers?.titleOf(root) || feed.dossierName(root) || dossierPreview(p.source);
-        reply.callbacks.replyLabel = title ? `Reply in ${title}` : 'Write a reply';
+        labelReply(reply, dossierReplyTitle(feed, root, p.source));
         field.placeholder = 'Write a reply…';
-        field.setAttribute('aria-label', reply.callbacks.replyLabel);
         if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
           field.focus({ preventScroll: true });
       } catch (error) {
@@ -7481,13 +7570,25 @@ async function readReaderDossier(presentation, read, current = () => true) {
     // A cleared name can expose a fallback which Core omitted when the name
     // was set. A split can make the displayed message the new singleton root.
     if (position.root_id !== id || attachmentOpening && !attachmentTitle(root)) {
-      const page = checkedView(await read('topic_messages', { topic_id: source.topic_id, message_ids: [position.root_id] }), bootstrap.instance_id);
-      if (!admitted()) return false;
-      root = page.items.find(item => item.id === position.root_id);
-      if (!root) throw Error('The dossier first message could not be confirmed.');
+      // A join can put the opening off-page while the Reader still shows
+      // its previous title. Match withdrawals without publishing a partial move.
+      const reader = registry.current;
+      const pending = reader.pendingDossierOpening = { lookup, root: position.root_id };
+      try {
+        const page = checkedView(await read('topic_messages', { topic_id: source.topic_id, message_ids: [position.root_id] }), bootstrap.instance_id);
+        if (!admitted()) return false;
+        root = page.items.find(item => item.id === position.root_id);
+        if (!root) throw Error('The dossier first message could not be confirmed.');
+        if (pending.withdrawn) root = { ...root, own_withdrawn: true };
+      } finally {
+        if (reader.pendingDossierOpening === pending) delete reader.pendingDossierOpening;
+      }
     }
-    name = attachmentTitle(root) || (grouped ? dossierPreview(root) : null);
-    if (name) titleFrom = root.title_from;
+    if (root?.own_withdrawn || ownWithdrawnQuestion(root, bootstrap.actor)) name = grouped ? 'Dossier' : null;
+    else {
+      name = attachmentTitle(root) || (grouped ? dossierPreview(root) : null);
+      if (name) titleFrom = root.title_from;
+    }
   }
   registry.current.dossierName = name;
   registry.current.dossierTitleFrom = titleFrom;
@@ -7515,7 +7616,9 @@ function readerDossierName(source) {
   }
   const dossier = source.dossier;
   if (!dossier) return null;
-  const named = dossier.name?.text || attachmentTitle(dossier.first);
+  if (dossier.name?.text) return dossier.name.text;
+  if (dossier.first?.own_withdrawn) return dossier.alone ? null : 'Dossier';
+  const named = attachmentTitle(dossier.first);
   if (named) return named;
   if (dossier.first?.attachments?.length && !dossier.alone) return dossierPreview(dossier.first) || null;
   return (dossier.alone ? '' : messagePreview(dossier.first)) || null;
@@ -7544,7 +7647,7 @@ async function searchDossierTitles(rows, current) {
       for (const { batch, page } of pages) for (const item of page.items) {
         const position = item.stack_position;
         if (item.topic_id === topicId && batch.includes(item.id) && position?.root_id === item.id && !item.withheld) {
-          titles.set(item.id, position.name?.text || dossierPreview(item));
+          titles.set(item.id, position.name?.text || dossierPreview(item, { viewer: bootstrap.actor }));
         }
       }
     } catch { /* A moved or unavailable root cannot supply its title. */ }
@@ -8061,7 +8164,7 @@ async function isolateChatReply(id, card, opener) {
   return p;
 }
 
-async function replyInCard(id, card, timing = beginTiming('reply_open'), opener = null) {
+async function replyInCard(id, card, timing = beginTiming('reply_open'), opener = null, canOpen) {
   if (isDismissOnlyMessage(feedMessages().get(id), bootstrap.actor)) { timingCall(timing, 'retire'); return; }
   const center = stackFeed?.singleDossierWorkflow?.view;
   const docked = center?.enabled && center.root === id;
@@ -8076,13 +8179,18 @@ async function replyInCard(id, card, timing = beginTiming('reply_open'), opener 
   const act = marks.capture(id);
   clearVisitNew(id);
   let p;
-  try { p = await (timing || opener ? cardReplies.open(id, card, { timing, opener }) : cardReplies.open(id, card)); }
+  try {
+    p = await (timing || opener || canOpen ? cardReplies.open(id, card, { timing, opener, canOpen }) : cardReplies.open(id, card));
+  }
   catch {
     // The Reader can show a source refusal alongside authorized kept writing.
     // An old failed click must not replace a newer card or Reader opening.
-    if (request !== cardReplyRequest || readerRequest !== opening || retired || !card.isConnected || registry.disposed) return;
+    if (request !== cardReplyRequest || readerRequest !== opening || retired || !card.isConnected || registry.disposed || canOpen?.() === false) {
+      timingCall(timing, 'retire');
+      return;
+    }
     timingCall(timing, 'finish', 'failed', 'unknown');
-    return openSource({ kind: 'message', id }, card, act);
+    return openSource({ kind: 'message', id }, card, act, 'reply', null, { still: canOpen });
   }
   if (p && docked && opener && request === cardReplyRequest && center.root === id &&
       inline?.hostedReplyField === document.activeElement && cardReplies.surface(p)?.field === document.activeElement) {
@@ -8580,7 +8688,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const inReader = Boolean(presentation), phone = Boolean(window.matchMedia?.('(max-width: 760px)').matches);
   const available = remote ? Boolean(item.stack_position) : !topicUnavailable, ended = remote ? false : outcomeReached;
   const rights = remote ? { ...editRights(), unavailable: !available, reached: false } : editRights();
-  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { messageOnly, phone: phone && !dossier, single: dossier && singleDossier?.enabled, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
+  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { messageOnly, phone: dossier ? touchMenuSheet(window) : phone, single: dossier && singleDossier?.enabled, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
   const move = [];
   if (!messageOnly && !personPage && available && !ended && (remote || !topic?.archived) && (item.stack_position?.can_move || item.dossier?.can_move)) {
@@ -8836,7 +8944,7 @@ function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }
   dossierTags?.close();
   dossierTags = openDossierTagPicker({
     anchor, trigger, focusTarget, ...lifecycle, isCurrent: current, outcomeName: here?.title || 'this outcome',
-    dossierName: feed.dossierName(item.id) || dossierPreview(item) || 'Dossier',
+    dossierName: feed.dossierName(item.id) || dossierPreview(item, { viewer: bootstrap.actor }) || 'Dossier',
     async loadTags() {
       const answer = await read('topic_messages', { topic_id: item.topic_id, message_ids: [item.id] });
       const chosen = answer.items?.[0];
@@ -8845,7 +8953,7 @@ function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }
         throw Error('This dossier is unavailable or has moved.');
       }
       return { tags: chosen.acts?.tags ?? [],
-        name: chosen.stack_position.name?.text || dossierPreview(chosen) || 'Dossier' };
+        name: chosen.stack_position.name?.text || dossierPreview(chosen, { viewer: bootstrap.actor }) || 'Dossier' };
     },
     readNames: prefix => readDossierTagNames(openedTopic.workspace_id, item.id, prefix),
     writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),
@@ -9530,6 +9638,19 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
     learnWithdrawal(source, withdrawal); reader.paintOrigin(source);
   }
+  // The open Reader may be showing a reply even when its root is off-page.
+  const p = registry.current;
+  const pending = p?.pendingDossierOpening;
+  if (pending?.root === message_id && pending.lookup === dossierRead && withdrawal.by === bootstrap.actor)
+    pending.withdrawn = true;
+  if ((p?.dossierPosition?.root_id ?? source?.dossier?.root_id) === message_id && withdrawal.by === bootstrap.actor) {
+    if (source.dossier?.root_id === message_id && source.dossier.first) source.dossier.first.own_withdrawn = true;
+    if (p.dossierPosition && !p.dossierPosition.name) {
+      p.dossierTitleFrom = null;
+      p.dossierName = p.dossierPosition.has_other_messages || message_id !== source.source_ref.id ? 'Dossier' : null;
+    }
+    paintReaderTitle();
+  }
 }
 function learnMessageRemoval({ message_id, removal }) {
   desktopJump?.removed(message_id);
@@ -10070,7 +10191,7 @@ async function messageEdited(key, version, read, current) {
     const position = p.dossierPosition;
     const root = position?.root_id ?? p.source.dossier?.root_id;
     const currentRoot = latest.stack_position?.root_id ?? latest.dossier?.root_id ?? root;
-    const refreshTitle = root === id && currentRoot === id && (attachments?.length || p.source.attachments?.length);
+    const refreshTitle = root === id && currentRoot === id && !ownWithdrawnQuestion(latest, bootstrap.actor) && (attachments?.length || p.source.attachments?.length);
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
       struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
       question: latest.question, added_edit_asks: latest.added_edit_asks, attachments });
@@ -10478,7 +10599,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, keptCard = null, chatLimit = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, keptCard = null, windowReply = null, chatLimit = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
@@ -10527,6 +10648,12 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
           (!background || !wanted || keptCard) && item.stack_position?.root_id !== root ||
           keptCard && wantedIds.includes(item.id) && (item.withheld || !keptCard(item))))) return false;
+    // A saved window can name a mix of still-addressed and stale replies.
+    // Validate the complete response above, then admit only current matches.
+    if (windowReply) for (const row of pages) {
+      row.page = { ...row.page, items: row.page.items.filter(item =>
+        item.id === root ? item.stack_position?.root_id === root : windowReply(item)) };
+    }
     // A restored dossier stops at the saved older boundary even if the server page extends past it.
     const admittedPages = pages.map(({ page }) => Number.isSafeInteger(stopAt) && page.items[0]?.seq < stopAt
       ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
@@ -12335,7 +12462,10 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (key.startsWith('withdrawal:')) {
         const id = key.slice('withdrawal:'.length);
         const source = registry.current?.source;
-        if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id) {
+        const readerRoot = registry.current?.dossierPosition?.root_id ?? source?.dossier?.root_id;
+        const pending = registry.current?.pendingDossierOpening;
+        if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id &&
+            readerRoot !== id && !(pending?.root === id && pending.lookup === dossierRead)) {
           // An off-page reply can still supply a picture to a loaded cover.
           const messages = feedMessages();
           const fromSource = cover => cover?.hero?.message_id === id || cover?.payload?.message_id === id;
@@ -14102,12 +14232,12 @@ async function initialize() {
         if (!stackFeed?.actsOf(id)?.folded) stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
-      load: ({ id, dossier, cursor, named, namedIds, stopAt, keepPage, batch, current: stillOpen }) => {
+      load: ({ id, dossier, cursor, named, namedIds, stopAt, keepPage, batch, windowReply, current: stillOpen }) => {
         if (!current() || !stillOpen()) return;
         const before = cursor ?? windowViews.dossierPaging.replies.get(dossier);
         if (!named && before === null) return;
         return loadDossierMembers(dossier, before ?? null, named ? namedIds ?? id : null, stillOpen,
-          { background: true, pin: id, stopAt, keepPage, batch });
+          { background: true, pin: id, stopAt, keepPage, batch, windowReply });
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
@@ -14570,6 +14700,9 @@ async function initialize() {
     // previous unscrolled selection returns to the top of the page.
     const top = !anchored && !pageAnchor && !route.act && !atUnread && !atLatest && !atWaiting &&
       !hasSavedPlace && (single ? place?.single && place.atTop : place?.atTop || !messageAnswer.oldest_unread);
+    const unreadFeed = !anchored && !pageAnchor && !route.act && !atLatest && !atWaiting &&
+      (atUnread || !hasSavedPlace && Boolean(messageAnswer.oldest_unread));
+    const summaryKind = topic.coordinator_id ? 'coordinator' : 'plain';
     // The opening counts can predict the compact, caught-up Feed before
     // the deferred headline, Dock and schedule arrive. A measured visit wins.
     const counts = messageAnswer.counts;
@@ -14581,8 +14714,9 @@ async function initialize() {
     // opening can only reveal the real button once that response arrives.
     const pendingNote = shell.inPlaceRun && (opening || memoryAnswer?.reader_may_write === true) &&
       !partner && !outcomeReached ? headerNote : null;
-    shell.topicPanels?.open(bootstrap, topic.id, { single, top, session: shell.peopleMoveEpoch,
-      quietFeed: caughtUp && (topic.coordinator_id ? 'coordinator' : 'plain'), pendingNote,
+    shell.topicPanels?.open(bootstrap, topic.id, { single, top, unreadFeed, session: shell.peopleMoveEpoch,
+      summaryEstimate: !here.conversation && topic.kind === 'topic' && summaryKind,
+      quietFeed: caughtUp && summaryKind, pendingNote,
       noteIntent: pendingNote && shell.topicPreview?.noteFor?.(bootstrap, topic.id, api.token),
       captureNote: () => {
         const gesture = readingGesture, landing = landingSerial;

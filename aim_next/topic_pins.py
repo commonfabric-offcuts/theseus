@@ -94,7 +94,8 @@ def _targets(db, actor, topic, ids, *, identity_only=False):
         return {}
     fields = "m.id,m.topic_id" if identity_only else (
         "m.id,m.topic_id,m.author_id,r.kind AS removal,x.message_id IS NOT NULL AS withdrawn,"
-        "CASE WHEN m.topic_id=:topic AND r.kind IS NULL AND x.message_id IS NULL THEN "
+        "m.author_id=:actor AS own,"
+        "CASE WHEN m.topic_id=:topic AND r.kind IS NULL AND (x.message_id IS NULL OR m.author_id<>:actor) THEN "
         + words(chars=512, plain=True) + " END AS excerpt,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.title END AS destination,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.workspace_id END AS destination_workspace,"
@@ -116,10 +117,12 @@ def _targets(db, actor, topic, ids, *, identity_only=False):
 def _pin_title(source, kind):
     if source["removal"]:
         return "Retracted message"
-    if source["withdrawn"]:
+    if kind == "message" and source["withdrawn"]:
         return "Withdrawn message"
     if kind != "message" and source["name"]:
         return source["name"]
+    if source["withdrawn"] and source["own"]:
+        return "Dossier"
     title = opening(source["excerpt"] or "", first_line=True)[0]
     return title or ("Message" if kind == "message" else "Untitled dossier")
 

@@ -52,9 +52,15 @@ export function movingDossiers(rows) {
   return { moving: arrivals.concat(working), more };
 }
 
-export function movingList(section, { node, link, current, openDock, more, visit, expand, failed }) {
-  let signature, expandedAt;
-  return function paint(rows) {
+const expansionRequests = new WeakMap();
+
+export function movingList(section, { node, link, current, openDock, more, visit, expand, failed, actions, body }) {
+  const compact = Boolean(actions);
+  const summaryToggle = compact ? actions.querySelector('.wh-show-all') ?? node('button', 'wh-show-all') : null;
+  // A fresh section takes over the mounted button without waiting for an old read.
+  if (summaryToggle && expansionRequests.delete(summaryToggle)) summaryToggle.disabled = false;
+  let signature, expandedAt, boundedRows;
+  const paint = rows => {
     // The Dock timer can finish after Show all, for the very commit whose
     // titles the reader just expanded. Only a newer snapshot replaces them.
     if (expandedAt != null && rows.commit_seq === expandedAt) return;
@@ -65,10 +71,12 @@ export function movingList(section, { node, link, current, openDock, more, visit
     if (signature === next) return;
     signature = next;
     const doc = section.ownerDocument;
-    const focus = section.contains(doc.activeElement) && doc.activeElement?.dataset.whFocus;
+    const focus = (section.contains(doc.activeElement) || actions?.contains(doc.activeElement)) &&
+      doc.activeElement?.dataset.whFocus;
     const children = [];
-    if (moving.length) children.push(node('h4', 'wh-label', 'Moving'));
-    for (const item of visit.showAll ? moving : moving.slice(0, 6)) {
+    const heading = moving.length ? node('h4', 'wh-label', 'Moving') : null;
+    if (heading) children.push(heading);
+    const entries = (visit.showAll ? moving : moving.slice(0, 6)).map(item => {
       const entry = link(item.id, item.title, 'wh-moving-row');
       entry.prepend(glyph('dossier', doc, 14));
       entry.dataset.whFocus = 'moving:' + item.id;
@@ -76,21 +84,41 @@ export function movingList(section, { node, link, current, openDock, more, visit
         entry.dataset.unread = '';
         entry.setAttribute('aria-label', item.title + ' · unread');
       }
-      children.push(entry);
-    }
-    if (paged || !visit.showAll && moving.length > 6) {
+      return entry;
+    });
+    children.push(...entries);
+    const canExpand = paged || !visit.showAll && moving.length > 6;
+    body?.toggleAttribute('data-summary-expanded', Boolean(visit.showAll));
+    let show;
+    if (canExpand || compact) {
       // A live update can replace an explicitly expanded list with a new
       // bounded snapshot. Keep its first page open and name the remainder.
-      const show = node('button', 'wh-show-all', visit.showAll ? '+ ' + (rows.total - moving.length) + ' more' : 'Show all');
+      const label = visit.showAll ? compact ? 'Show less' : '+ ' + (rows.total - moving.length) + ' more' : 'Show all';
+      show = summaryToggle ?? node('button', 'wh-show-all', label);
+      if (show.textContent !== label) show.textContent = label;
       show.type = 'button';
       show.dataset.whFocus = 'show-all';
+      if (compact) show.setAttribute('aria-expanded', String(Boolean(visit.showAll)));
       show.onclick = async () => {
         if (!current() || !show.isConnected || show.disabled) return;
-        const index = visit.showAll ? moving.length : 6;
+        if (compact && visit.showAll) {
+          const top = actions.getBoundingClientRect().top;
+          visit.showAll = false;
+          expandedAt = undefined;
+          paint(boundedRows);
+          actions.querySelector('.wh-show-all')?.focus({ preventScroll: true });
+          const delta = actions.getBoundingClientRect().top - top;
+          if (delta) doc.defaultView?.scrollBy({ top: delta, behavior: 'instant' });
+          return;
+        }
+        const index = compact ? 0 : entries.length;
         let all = rows;
         if (paged) {
           const version = visit.rowVersion;
-          const valid = () => current() && show.isConnected && version === visit.rowVersion && !visit.pending;
+          const request = {};
+          expansionRequests.set(show, request);
+          const ownsRequest = () => expansionRequests.get(show) === request;
+          const valid = () => ownsRequest() && current() && show.isConnected && version === visit.rowVersion && !visit.pending;
           show.disabled = true;
           try {
             all = await expand(valid, true);
@@ -99,33 +127,54 @@ export function movingList(section, { node, link, current, openDock, more, visit
             if (valid()) failed(error);
             return;
           } finally {
-            show.disabled = false;
+            if (ownsRequest()) {
+              expansionRequests.delete(show);
+              show.disabled = false;
+            }
           }
         }
         visit.showAll = true;
         paint(all);
         if (paged) expandedAt = rows.commit_seq;
-        section.querySelectorAll('.wh-moving-row')[index]?.focus({ preventScroll: true });
+        const firstNew = section.querySelectorAll('.wh-moving-row')[index] ??
+          body?.querySelector('.wh-wait:not([hidden]) :is(button:not([hidden]), a[href])') ??
+          body?.querySelector('.wh-depth');
+        firstNew?.focus({ preventScroll: true });
       };
-      children.push(show);
     }
+    let dock;
     if (count) {
       // The Dock holds this element for positioning and focus restoration.
       more ??= node('button', 'wh-more');
       more.type = 'button';
       more.dataset.whFocus = 'more-dossiers';
-      more.textContent = count + ' more in Dossiers ›';
+      const dockLabel = count + ' more in Dossiers ›';
+      if (more.textContent !== dockLabel) more.textContent = dockLabel;
       more.setAttribute('aria-haspopup', 'dialog');
       more.setAttribute('aria-controls', 'open-dossiers-popup');
       more.onclick = () => { if (current()) openDock(more); };
-      children.push(more);
+      dock = more;
+    }
+    if (actions) {
+      // Keep the compact toggle mounted when a Dock refill lands during a press.
+      if (!actions.contains(show)) actions.prepend(show);
+      if (dock && !actions.contains(dock)) actions.append(dock);
+      if (!dock) actions.querySelector('.wh-more')?.remove();
+    } else {
+      if (show) children.push(show);
+      if (dock) children.push(dock);
     }
     section.replaceChildren(...children);
     if (focus) {
-      const match = children.find(el => el.dataset.whFocus === focus);
-      const fallback = paged ? section.querySelector('.wh-show-all') : null;
+      const match = [...entries, show, dock].find(el => el?.dataset.whFocus === focus);
+      const fallback = compact || paged ? show : null;
       (match ?? fallback)?.focus({ preventScroll: true });
     }
+  };
+  return rows => {
+    // Live Dock refills are bounded even while Show all displays a full page.
+    boundedRows = rows;
+    paint(rows);
   };
 }
 
