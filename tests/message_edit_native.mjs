@@ -179,7 +179,10 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       open.onsuccess=()=>{const db=open.result,tx=db.transaction('writing','readwrite');tx.objectStore('writing').put(row,key);
         tx.oncomplete=()=>{db.close();done(row.pending?row.pending:true)};tx.onerror=()=>{db.close();failed(tx.error)}}})})()`);
   };
-  const notice = p => p.evaluate(`document.querySelector('#reader-notice')?.textContent ?? ''`);
+  const notice = p => p.evaluate(`(() => {
+    const line = document.querySelector('#reader[open] #reader-composer > #reader-notice[role=status]');
+    return line?.getClientRects().length ? line.textContent : '';
+  })()`);
   // A topic with an agent's message and the person's own message after it; answered: and an agent's reply to
   // the person's, which makes theirs the head of a stack, shown as one row (docs/reply-stacks.md).
   const edited = async (topic, answered = false) => seed(topic, [
@@ -478,39 +481,175 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await p.close();
   });
 
+  // Installed only in the retry cases, above EDIT_FAULTS so a held command
+  // can still commit before we hide its answer. Keep real physical attempts.
+  function trackEdits(id) {
+    const send = window.fetch, attempts = window.editAttempts = [], reads = window.editReads = [];
+    const unconfirmed = () => new Response(JSON.stringify({ error: { code: 'REQUEST_UNCONFIRMED',
+      message: 'The request could not be confirmed; reconcile its operation.' } }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = async function (input, init) {
+      const go = () => send.call(this, input, init);
+      let body;
+      try { body = JSON.parse(init?.body); } catch { return go(); }
+      const fault = window.editFault;
+      if (body?.name === 'operation' && body.args?.operation_id && attempts.some(a => a.sent.operation_id === body.args.operation_id)) {
+        reads.push(body.args);
+        if (!fault?.checking || body.args.operation_id !== fault.operation) return go();
+        return new Promise(resolve => {
+          window.releaseEditRead = recover => {
+            delete window.releaseEditRead;
+            if (recover || ++fault.failed === 2) fault.checking = false;
+            resolve(recover ? go() : unconfirmed());
+          };
+        });
+      }
+      if (body?.target?.message_id !== id || !['message.edit', 'message.edit_open', 'message.edit_close', 'message.edit_draft'].includes(body.kind)) return go();
+      const attempt = { sent: body };
+      attempts.push(attempt);
+      let drop = false;
+      if (fault?.kind === body.kind) {
+        fault.operation ??= body.operation_id;
+        if (fault.operation === body.operation_id) {
+          if (fault.busy > 0) { window.faultOf[body.kind] = 'busy'; fault.busy--; }
+          else if (fault.drop) { drop = true; fault.drop = false; }
+        }
+      }
+      const response = await go();
+      attempt.answer = await response.clone().json();
+      if (!drop) return response;
+      fault.checking = true;
+      return unconfirmed();
+    };
+  }
+  const faultPage = (topic, id) => open(topic, 'laptop', topic, id, `${EDIT_FAULTS};(${trackEdits})(${JSON.stringify(id)})`);
+  const arm = (p, kind, busy = 0) => p.evaluate(`window.editFault = ${JSON.stringify({ kind, busy, drop: !busy, failed: 0 })}`);
+  const attemptsOf = (p, kind) => p.evaluate(`window.editAttempts.filter(a=>a.sent.kind===${JSON.stringify(kind)})`);
+  const readCount = async (p, operation_id, count) => {
+    const reads = await p.evaluate(`window.editReads.filter(r=>r.operation_id===${JSON.stringify(operation_id)})`);
+    assert.deepEqual(reads, Array(count).fill({ operation_id }), 'only the expected reads of this receipt');
+  };
+  const committed = async ({ sent, answer }) => {
+    assert.deepEqual([answer.instance_id, answer.kind, answer.operation_id, answer.recorded, answer.status, answer.result?.message_id],
+      [sent.instance_id, sent.kind, sent.operation_id, true, 'committed', sent.target.message_id]);
+    assert.deepEqual(await view('operation', { operation_id: sent.operation_id }), answer, 'Core kept this exact receipt');
+  };
+  const busyAttempts = async (p, kind, count, offset = 0) => {
+    const attempts = (await attemptsOf(p, kind)).slice(offset, offset + count);
+    assert.equal(attempts.length, count);
+    const { sent } = attempts[0];
+    for (const a of attempts) {
+      assert.deepEqual(a.sent, sent, 'every busy retry uses the whole original request');
+      assert.deepEqual([a.answer.status, a.answer.recorded, a.answer.error.code], ['retryable', false, 'DATABASE_BUSY']);
+    }
+    return sent;
+  };
+  const unrecorded = async ({ operation_id, instance_id }) => {
+    assert.deepEqual(await view('operation', { operation_id }), { instance_id, operation_id, status: 'unknown', recorded: false });
+  };
+  const saveFeedback = async (p, state, text) => {
+    const feedback = await p.evaluate(`(() => {
+      const line = document.querySelector('#reader[open] #message-edit .message-edit-status[role=status]');
+      const duplicate = [...document.querySelectorAll('.command-check')].some(node =>
+        node.textContent.startsWith('Couldn’t confirm editing your message.'));
+      return [line?.dataset.state, line?.getClientRects().length ? line.textContent : '', duplicate];
+    })()`);
+    assert.deepEqual(feedback, [state, text, false], 'only the editor owns Save feedback');
+  };
+  // Refuse both bounded automatic checks to reach the original owner's
+  // fallback, or release the first one to Core. Never simulate a missing act.
+  const settleLookup = async (p, kind, action, recover) => {
+    // A journaled Save owns its feedback and retry beside the words.
+    // Open, Close and Draft use the ordinary command notice instead.
+    const writer = kind === 'message.edit';
+    const checkLine = text => p.evaluate(`(() => {
+      const host = document.querySelector('#reader:modal') ? '#reader-updates' : '#page-notices';
+      return [...document.querySelectorAll(host+' > .command-check')].some(line =>
+        line.getClientRects().length && line.firstChild.textContent.trim() === ${JSON.stringify('Couldn’t confirm ' + action + '. ' + text)});
+    })()`);
+    const held = () => until(() => p.evaluate('typeof window.releaseEditRead === "function"'), kind + ' receipt read held');
+    await held();
+    const attempt = (await attemptsOf(p, kind)).at(-1);
+    for (let i = 1; i <= (recover ? 1 : 2); i++) {
+      if (i > 1) await held();
+      await readCount(p, attempt.sent.operation_id, i);
+      if (writer) {
+        await saveFeedback(p, 'saving', 'Saving…');
+        assert.equal(await off(p, 'save'), true);
+        assert.equal(await off(p, 'retry'), true);
+      } else {
+        assert.ok(await checkLine('Theseus is checking whether it saved.'), 'the active surface owns the receipt check');
+      }
+      if (kind === 'message.edit_draft') {
+        assert.deepEqual(await attemptsOf(p, 'message.edit'), [], 'Save cannot leave during draft confirmation');
+      }
+      await p.evaluate(`window.releaseEditRead(${recover})`);
+    }
+    if (!recover && !writer) await until(() => checkLine('Check again to see whether it saved.'), kind + ' remains unconfirmed');
+    // Keep the separate Core read outside the page's bounded lookup.
+    await committed(attempt);
+    return attempt;
+  };
   await check('reading edit save with no answer is uncertain: Try again asks Core first and saves once', async () => {
-    const topic = 'edit-uncertain-laptop', ids = await edited(topic);
-    const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
-    await editInReader(p, 'laptop', ids.mine);
-    await editing(p, 'laptop', 'My own words, as I sent them.');
-    await replaceWords(p, 'Saved, though no answer came.');
-    await p.evaluate('window.dropEdit = true');
-    await p.key('Enter', 4);
-    await until(async () => await state(p) === 'uncertain', 'no answer: not known whether it was saved');
-    assert.equal(await status(p), 'Not known whether this was saved: Theseus did not confirm it.');
-    assert.equal(await off(p, 'retry'), false, 'Try again is offered'); assert.equal(await off(p, 'save'), true, 'Save is off');
-    await p.point(button('retry'));
-    await leaveReaderEdit(p, 'laptop');
-    assert.equal(await p.evaluate('window.edits'), 1, 'Try again read the operation and did not send it again');
-    assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved, though no answer came.', edited: true });
-    assert.deepEqual(p.errors, []);
-    await p.close();
+    for (const recover of [false, true]) {
+      const topic = recover ? 'edit-recovered-laptop' : 'edit-uncertain-laptop', ids = await edited(topic);
+      const p = await faultPage(topic, ids.mine);
+      await editInReader(p, 'laptop', ids.mine);
+      await editing(p, 'laptop', 'My own words, as I sent them.');
+      await replaceWords(p, 'Saved, though no answer came.');
+      await arm(p, 'message.edit');
+      await p.key('Enter', 4);
+      const { sent } = await settleLookup(p, 'message.edit', 'editing your message', recover);
+      if (!recover) {
+        await until(async () => await state(p) === 'uncertain', 'no answer: not known whether it was saved');
+        await saveFeedback(p, 'uncertain', 'Not known whether this was saved: Theseus did not confirm it.');
+        assert.equal(await off(p, 'retry'), false, 'Try again is offered'); assert.equal(await off(p, 'save'), true, 'Save is off');
+        const row = await deviceRow(p, ids.mine);
+        assert.deepEqual(row.pending, sent, 'the exact Save is still on this device');
+        assert.equal(row.holder, sent.args.holder);
+        assert.equal(row.value, 'Saved, though no answer came.');
+        await p.point(button('retry'));
+      }
+      await leaveReaderEdit(p, 'laptop');
+      await readCount(p, sent.operation_id, recover ? 1 : 3);
+      assert.equal((await attemptsOf(p, 'message.edit')).length, 1, 'confirmation reads never repeat the Save');
+      assert.equal(await p.evaluate('window.edits'), 1, 'one Save reached Core');
+      assert.equal(await deviceRow(p, ids.mine), null);
+      assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved, though no answer came.', edited: true });
+      assert.deepEqual(p.errors, []);
+      await p.close();
+    }
   });
 
   await check('reading edit save answered busy keeps the words and Try again saves them', async () => {
     const topic = 'edit-busy-laptop', ids = await edited(topic);
-    const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
+    const p = await faultPage(topic, ids.mine);
     await editInReader(p, 'laptop', ids.mine);
     await editing(p, 'laptop', 'My own words, as I sent them.');
     await replaceWords(p, 'Saved after a busy moment.');
-    await p.evaluate('window.busyEdit = true');
+    await arm(p, 'message.edit', 4);
     await p.key('Enter', 4);
     await until(async () => await state(p) === 'busy', 'busy');
-    assert.equal(await status(p), 'Not saved: Theseus was busy.');
+    assert.equal((await attemptsOf(p, 'message.edit')).length, 4);
+    const sent = await busyAttempts(p, 'message.edit', 4);
+    await unrecorded(sent);
+    assert.equal(await p.evaluate('window.edits'), 0);
+    await saveFeedback(p, 'busy', 'Not saved: Theseus was busy.');
+    assert.equal(await off(p, 'retry'), false);
     assert.equal(await valueOf(p, FIELD), 'Saved after a busy moment.', 'the words are kept');
+    const row = await deviceRow(p, ids.mine);
+    assert.deepEqual(row.pending, sent);
+    assert.equal(row.holder, sent.args.holder);
+    assert.equal(row.value, sent.args.body);
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 1, body: 'My own words, as I sent them.', edited: false }, 'Core took nothing');
     await p.point(button('retry'));
     await leaveReaderEdit(p, 'laptop');
+    const attempts = await attemptsOf(p, 'message.edit');
+    assert.equal(attempts.length, 5, 'only the explicit retry follows the fourth busy answer');
+    assert.deepEqual(attempts[4].sent, sent);
+    await committed(attempts[4]);
+    await readCount(p, sent.operation_id, 0);
+    assert.equal(await p.evaluate('window.edits'), 1);
+    assert.equal(await deviceRow(p, ids.mine), null);
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved after a busy moment.', edited: true });
     assert.deepEqual(p.errors, []);
     await p.close();
@@ -1060,30 +1199,37 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit hold kept close: a Cancel whose close gets no answer keeps it on the device; the next Edit sends it again first under the same operation, and not at all past a busy one', async () => {
     const topic = 'edit-kept-close-laptop', ids = await edited(topic);
-    const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
+    const p = await faultPage(topic, ids.mine);
     await editInReader(p, 'laptop', ids.mine);
     await editing(p, 'laptop', 'My own words, as I sent them.');
     await replaceWords(p, 'Words to let go.');
     // The close is slow: Save and Cancel go off at once, and then its answer is lost.
+    await arm(p, 'message.edit_close');
     await p.evaluate(`window.faultOf['message.edit_close'] = 'hold'`);
     await p.point(button('cancel'));
     await until(() => p.evaluate(`typeof window.letOf['message.edit_close'] === 'function'`), 'the close leaves');
     assert.deepEqual([await off(p, 'save'), await off(p, 'cancel')], [true, true], 'Save and Cancel are off while the close is out');
-    await p.evaluate(`window.letOf['message.edit_close'](true)`);
+    await p.evaluate(`window.letOf['message.edit_close']()`);
+    const first = await settleLookup(p, 'message.edit_close', 'closing your edit', false);
+    assert.equal(first.answer.result.closed, true);
     await leaveReaderEdit(p, 'laptop');
     const [, , holder] = (await sessionOf(p))[0], [kind, operation] = (await sessionOf(p)).at(-1);
     assert.equal(kind, 'edit_close');
+    assert.equal(operation, first.sent.operation_id);
+    assert.equal(holder, first.sent.args.holder);
+    assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'My own words, as I sent them.' });
     const row = await deviceRow(p, ids.mine);
     assert.deepEqual({ holder: row?.holder, closing: row?.closing, value: row?.value }, { holder, closing: operation, value: undefined },
       'the device keeps only the holder and the close\'s operation');
     // The next Edit sends the kept close first; busy, nothing opens and the row stays.
     let sent = (await sessionOf(p)).length;
-    await p.evaluate(`window.faultOf['message.edit_close'] = 'busy'`);
+    await arm(p, 'message.edit_close', 4);
     await editInReader(p, 'laptop', ids.mine);
     await until(async () => await notice(p) === 'Edit could not start: Theseus was busy', 'busy: Edit could not start, and says why');
-    assert.deepEqual((await sessionOf(p)).slice(sent).map(([k, op]) => [k, op]), [['edit_close', operation]], 'the kept close, and no edit_open');
+    assert.deepEqual((await sessionOf(p)).slice(sent), Array(4).fill(['edit_close', operation, holder]), 'only the kept close, no edit_open');
+    assert.deepEqual(await busyAttempts(p, 'message.edit_close', 4, 1), first.sent);
     assert.equal(await p.evaluate(`document.querySelector('#reader').dataset.editing ?? null`), null, 'nothing opens');
-    assert.equal((await deviceRow(p, ids.mine))?.closing, operation, 'the row stays');
+    assert.deepEqual(await deviceRow(p, ids.mine), row, 'busy leaves the close row intact');
     await closeReader(p, 'laptop');
     sent = (await sessionOf(p)).length;
     await editInReader(p, 'laptop', ids.mine);
@@ -1091,8 +1237,20 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const next = (await sessionOf(p)).slice(sent);
     assert.deepEqual(next.map(([k, op]) => [k, op === operation]), [['edit_close', true], ['edit_open', false]], 'the kept close again, under its operation, then edit_open');
     assert.notEqual(next[1][2], holder, 'a fresh row, with a new holder');
+    const closes = await attemptsOf(p, 'message.edit_close');
+    assert.equal(closes.length, 6);
+    assert.deepEqual(closes[5], first, 'the retained close replays its exact envelope and original committed receipt');
+    await readCount(p, operation, 2);
+    await arm(p, 'message.edit_close');
     await p.point(button('cancel'));
+    const recovered = await settleLookup(p, 'message.edit_close', 'closing your edit', true);
     await leaveReaderEdit(p, 'laptop');
+    await readCount(p, recovered.sent.operation_id, 1);
+    assert.equal(recovered.answer.result.closed, true);
+    assert.notEqual(recovered.sent.operation_id, operation);
+    assert.equal(recovered.sent.args.holder, next[1][2]);
+    assert.equal((await attemptsOf(p, 'message.edit_close')).length, 7, 'a recovered close is never replayed');
+    assert.equal(await deviceRow(p, ids.mine), null);
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'My own words, as I sent them.' });
     assert.deepEqual(p.errors, []);
     await p.close();
@@ -1151,24 +1309,46 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit timing lost and busy edit_open: Edit could not start and says why, nothing opens, and the next Edit opens with the same holder', async () => {
     const topic = 'edit-lost-open-laptop', ids = await edited(topic);
-    const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
-    await p.evaluate(`window.faultOf['message.edit_open'] = 'busy'`);
+    const p = await faultPage(topic, ids.mine);
+    await arm(p, 'message.edit_open', 4);
     await editInReader(p, 'laptop', ids.mine);
     await until(async () => await notice(p) === 'Edit could not start: Theseus was busy', 'busy: it says so');
+    assert.equal((await attemptsOf(p, 'message.edit_open')).length, 4);
+    const busy = await busyAttempts(p, 'message.edit_open', 4);
+    await unrecorded(busy);
+    await readCount(p, busy.operation_id, 0);
+    assert.equal((await deviceRow(p, ids.mine)).holder, busy.args.holder);
     assert.equal(await p.evaluate(`document.querySelector('#reader').dataset.editing ?? null`), null, 'busy: nothing opens');
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'My own words, as I sent them.' }, 'busy: Core took nothing');
     await closeReader(p, 'laptop');
     // Core takes it and the answer is lost: the message is held, though nothing opened here, until the next Edit's own.
-    await p.evaluate(`window.faultOf['message.edit_open'] = 'drop'`);
+    await arm(p, 'message.edit_open');
     await editInReader(p, 'laptop', ids.mine);
+    const lost = await settleLookup(p, 'message.edit_open', 'opening your edit', false);
+    assert.notEqual(lost.sent.operation_id, busy.operation_id);
+    assert.equal(lost.answer.result.session_revision, 1, 'only the lost Open reached Core');
     await until(async () => await notice(p) === 'Edit could not start: Theseus did not answer', 'no answer: it says so');
+    assert.equal((await deviceRow(p, ids.mine)).holder, busy.args.holder);
     assert.equal(await p.evaluate(`document.querySelector('#reader').dataset.editing ?? null`), null, 'no answer: nothing opens');
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: true, body: '' }, 'Core opened it');
     await closeReader(p, 'laptop');
+    // This new Open gets just one busy refusal. Its automatic retry must
+    // succeed with the same envelope, without another press or lookup.
+    await arm(p, 'message.edit_open', 1);
     await editInReader(p, 'laptop', ids.mine);
     await editing(p, 'laptop', 'My own words, as I sent them.');
     const opens = (await sessionOf(p)).filter(([kind]) => kind === 'edit_open');
-    assert.equal(opens.length, 3); assert.equal(new Set(opens.map(([, , h]) => h)).size, 1, 'every edit_open names the one holder the device keeps');
+    assert.equal(opens.length, 7);
+    assert.equal(new Set(opens.map(([, , h]) => h)).size, 1, 'every edit_open names the one holder the device keeps');
+    assert.equal(new Set(opens.map(([, op]) => op)).size, 3, 'one operation for each of the three gestures');
+    const transient = await busyAttempts(p, 'message.edit_open', 1, 5);
+    const last = (await attemptsOf(p, 'message.edit_open'))[6];
+    assert.deepEqual(last.sent, transient);
+    await committed(last);
+    assert.equal(last.answer.result.session_revision, 2);
+    assert.equal(last.answer.result.taken, false);
+    await readCount(p, transient.operation_id, 0);
+    await readCount(p, lost.sent.operation_id, 2);
     await p.point(button('cancel'));
     await leaveReaderEdit(p, 'laptop');
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'My own words, as I sent them.' }, 'its close lets the agent read again');
@@ -1196,7 +1376,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit timing the Reader closed while edit_open is out, with a Save kept on the device and its close lost: the Save stays beside the close, and the next Edit sends the close, then that Save, once', async () => {
     const topic = 'edit-moved-on-kept-save-laptop', ids = await edited(topic);
-    const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
+    const p = await faultPage(topic, ids.mine);
     // A Save journaled on this device whose request never reached Core.
     const operation = `${topic}-kept-save`;
     const save = await putRow(p, ids.mine, { v: 1, base: { revision: 1, body: 'My own words, as I sent them.' }, value: 'Saved after all.', conflict: null,
@@ -1207,23 +1387,43 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await editInReader(p, 'laptop', ids.mine);
     await until(() => p.evaluate(`typeof window.letOf['message.edit_open'] === 'function'`), 'edit_open is out');
     await closeReader(p, 'laptop');
+    await arm(p, 'message.edit_close');
     await p.evaluate(`window.faultOf['message.edit_close'] = 'hold'`);
     await p.evaluate(`window.letOf['message.edit_open']()`);
     await until(() => p.evaluate(`typeof window.letOf['message.edit_close'] === 'function'`), 'the abandoned session\'s close leaves');
-    await p.evaluate(`window.letOf['message.edit_close'](true)`);
+    await p.evaluate(`window.letOf['message.edit_close']()`);
+    const abandoned = await settleLookup(p, 'message.edit_close', 'closing your edit', false);
+    assert.equal(abandoned.answer.result.closed, true);
     const [, closing] = (await sessionOf(p)).at(-1);
+    assert.equal(closing, abandoned.sent.operation_id);
+    assert.equal(abandoned.sent.args.holder, 'h-earlier');
     await until(async () => (await deviceRow(p, ids.mine))?.closing === closing, 'the lost close is kept on the device');
     const row = await deviceRow(p, ids.mine);
     assert.deepEqual(row.pending, save, 'and the kept Save stays beside it');
+    assert.equal(row.holder, 'h-earlier');
     assert.equal(row.value, 'Saved after all.');
+    await unrecorded(save);
+    assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'My own words, as I sent them.' });
     // The next Edit: the kept close under its operation, edit_open, the kept Save under its own, then one close.
     const sent = (await sessionOf(p)).length;
     await editInReader(p, 'laptop', ids.mine);
-    await until(async () => (await kindsOf(p)).slice(sent).join() === 'edit_close,edit_open,edit,edit_close',
+    await until(async () => (await kindsOf(p)).slice(sent).join() === 'edit_close,edit_open,edit,edit_close' &&
+      await deviceRow(p, ids.mine) === null,
       'the kept close goes, then edit_open, the kept Save and one close, and the edit ends');
     await leaveReaderEdit(p, 'laptop');
+    await readCount(p, closing, 2);
     const after = (await sessionOf(p)).slice(sent);
     assert.deepEqual([after[0][1], after[2][1]], [closing, operation], 'the close and the Save each under their own operation');
+    const closed = await attemptsOf(p, 'message.edit_close');
+    assert.equal(closed.length, 3);
+    assert.deepEqual(closed[1], abandoned, 'the abandoned close replay returned the original receipt');
+    assert.notEqual(closed[2].sent.operation_id, closing);
+    assert.equal(closed[2].sent.args.holder, after[1][2]);
+    await committed(closed[2]);
+    const saves = await attemptsOf(p, 'message.edit');
+    assert.equal(saves.length, 1);
+    assert.deepEqual(saves[0].sent, save);
+    await committed(saves[0]);
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved after all.', edited: true }, 'the Save reached Core');
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'Saved after all.' });
     assert.equal(await deviceRow(p, ids.mine), null);
@@ -1233,29 +1433,54 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit timing slow and lost draft saves: a Save waits for the draft save out and goes once it returns; a lost one goes again under its operation, then the words typed since', async () => {
     const topic = 'edit-slow-draft-laptop', ids = await edited(topic);
-    const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
+    const p = await faultPage(topic, ids.mine);
     await editInReader(p, 'laptop', ids.mine);
     await editing(p, 'laptop', 'My own words, as I sent them.');
     // Lost: the next draft save goes again, the same, then one of the words typed since.
-    await p.evaluate(`window.faultOf['message.edit_draft'] = 'drop'`);
+    await arm(p, 'message.edit_draft');
     await replaceWords(p, 'A first draft.');
-    await until(async () => (await kindsOf(p)).includes('edit_draft'), 'a draft save goes, and its answer is lost');
-    const [, lost] = (await sessionOf(p)).find(([kind]) => kind === 'edit_draft');
+    const first = await settleLookup(p, 'message.edit_draft', 'saving your edit', false);
+    assert.equal(first.sent.args.body, 'A first draft.');
+    const local = await deviceRow(p, ids.mine);
+    assert.equal(local.value, first.sent.args.body, 'the device kept the actual words independently of the receipt');
+    assert.equal(local.holder, first.sent.args.holder);
+    assert.equal(local.kept, 'My own words, as I sent them.');
+    assert.equal(local.session_revision, first.sent.expected.session_revision);
     assert.equal(await status(p), 'Kept on this device', 'not confirmed');
+    assert.deepEqual(await attemptsOf(p, 'message.edit_draft'), [first], 'no replay until the next draft save');
     await p.send('Input.insertText', { text: ' More.' });
     await until(async () => await status(p) === 'Kept', 'the words typed since are confirmed');
-    const drafts = (await sessionOf(p)).filter(([kind]) => kind === 'edit_draft').map(([, op]) => op);
-    assert.equal(drafts[1], lost, 'the lost one went again under its operation');
-    assert.ok(drafts.length >= 3 && !drafts.slice(2).includes(lost), 'then the words typed since, as a new operation');
+    const drafts = await attemptsOf(p, 'message.edit_draft');
+    assert.equal(drafts.length, 3);
+    assert.deepEqual(drafts[1], first, 'the exact same draft went again and returned the original receipt');
+    await readCount(p, first.sent.operation_id, 2);
+    const newer = drafts[2];
+    assert.notEqual(newer.sent.operation_id, first.sent.operation_id);
+    assert.equal(newer.sent.args.holder, local.holder);
+    assert.equal(newer.sent.args.body, 'A first draft. More.');
+    assert.equal(newer.sent.expected.session_revision, first.answer.result.session_revision);
+    await committed(newer);
+    assert.equal(newer.answer.result.session_revision, first.answer.result.session_revision + 1);
+    await until(async () => (await deviceRow(p, ids.mine))?.kept === newer.sent.args.body, 'Core and device agree on the later words');
     // Slow: Save waits only for the draft save out.
+    await arm(p, 'message.edit_draft');
     await p.evaluate(`window.faultOf['message.edit_draft'] = 'hold'`);
     await replaceWords(p, 'Saved behind a slow draft.');
     await until(() => p.evaluate(`typeof window.letOf['message.edit_draft'] === 'function'`), 'a draft save is out');
     await p.key('Enter', 4);
     await until(async () => await state(p) === 'saving', 'Save waits');
     assert.equal((await kindsOf(p)).includes('edit'), false, 'the Save has not left while the draft save is out');
-    await p.evaluate(`window.letOf['message.edit_draft'](true)`);
+    await p.evaluate(`window.letOf['message.edit_draft']()`);
+    const slow = await settleLookup(p, 'message.edit_draft', 'saving your edit', true);
+    assert.equal(slow.sent.args.body, 'Saved behind a slow draft.');
     await leaveReaderEdit(p, 'laptop');
+    await readCount(p, slow.sent.operation_id, 1);
+    assert.equal((await attemptsOf(p, 'message.edit_draft')).length, 4);
+    const saves = await attemptsOf(p, 'message.edit');
+    assert.equal(saves.length, 1);
+    await committed(saves[0]);
+    assert.equal(saves[0].answer.result.session_closed, true);
+    assert.equal(await deviceRow(p, ids.mine), null);
     assert.equal((await kindsOf(p)).at(-1), 'edit', 'the holder\'s Save closes the session: no close after it');
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved behind a slow draft.', edited: true });
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'Saved behind a slow draft.' });
