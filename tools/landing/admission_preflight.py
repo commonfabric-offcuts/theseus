@@ -143,7 +143,12 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
         return report
 
     try:
-        guard.admit(config, candidate, read)
+        decision = guard.admit(config, candidate, read)
+        # This read has no authenticated producer. Any waiter it passed
+        # relied on approval order, which never applies to protected runs.
+        if protected_lookahead:
+            require(not decision['passed_waiters'], 'Protected lookahead cannot pass waiters by approval order')
+        report['passed_waiters'] = decision.get('passed_waiters', [])
         report['status'] = 'ready for early checks'
     except read_errors as error:
         report['refusal'] = str(error)
@@ -180,7 +185,7 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
         try:
             report['verified_sources'] = guard._sources(config, pieces, waiting, items, candidate,
                                                         read, git, parents[2])
-            if protected_lookahead:
+            if protected_lookahead and report['refusal'] is None:
                 require(items == set(planned), 'Protected lookahead ranges must match the planned items')
                 observed = guard.lookahead_facts(repo, config.release_branch, candidate, report['verified_sources'])
                 if check_lookahead:

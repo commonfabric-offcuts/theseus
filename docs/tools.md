@@ -1186,7 +1186,12 @@ A single judged item can pass ordinary work approved strictly after its
 own frozen source. The guard checks that the candidate lands that source
 and that the frozen files match its diff. Ties, earlier approvals, missing
 approval times, unclassified work and open ordinary releases still block.
-Bundles and protected lookahead keep their existing rules.
+After Combine, the release must name the same source and carry its exact
+freeze. The source version can advance when the piece leaves Wait.
+Bundles and protected lookahead keep their existing rules. Neither freezing
+nor verifying a protected lookahead can pass waiters by approval order.
+Plain preflight records the passed waiters alongside all observed waiters.
+The landing path lists only those still blocking the candidate.
 
 With producer evidence and at least one blocker, the guard can waive
 the success requirement only on Dev. Every blocker must qualify by

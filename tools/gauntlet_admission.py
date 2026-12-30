@@ -154,6 +154,26 @@ def _approval(piece):
     return value
 
 
+def _release_sources(piece):
+    """A one-item Combine exposes the same freeze twice, before and after the source leaves Wait."""
+    sources = piece.get('train_sources')
+    require(isinstance(sources, list), 'The open judged release has no source snapshot')
+    if len(piece['items']) == 1:
+        require(len(sources) == 1 and isinstance(sources[0], dict),
+                'The single judged release needs one frozen source')
+        source = sources[0]
+        # Core reads the current source version for the outer freeze. The
+        # train keeps the source version at Combine, before leaving Wait.
+        outer = dict(_freeze(piece) or {})
+        owner = outer.pop('source_piece_id', None)
+        version = outer.pop('source_piece_version', None)
+        require(owner == source.get('id') and type(version) is int and
+                type(source.get('version')) is int and version >= source['version'] and
+                outer == _freeze(source),
+                'The single judged release freeze differs from its recorded source')
+    return sources
+
+
 def _own_sources(pieces, waiting, items):
     """The approved frozen judged source(s) of the candidate's item, from the pipeline alone; None when unreadable.
 
@@ -166,10 +186,10 @@ def _own_sources(pieces, waiting, items):
             if not set(piece['items']) <= items:
                 return None
             if piece.get('release'):
-                if not isinstance(piece.get('train_sources'), list) or not isinstance(piece.get('train_candidate'), str):
+                if not isinstance(piece.get('train_candidate'), str):
                     return None
                 recorded = piece['train_candidate']
-                selected.extend(piece['train_sources'])
+                selected.extend(_release_sources(piece))
             elif not set(piece['items']) <= waiting:
                 return None
             else:
@@ -453,9 +473,9 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
             continue
         require(set(piece['items']) <= items, 'A judged bundle omits items of its frozen piece')
         if piece.get('release'):
-            require(piece.get('train_candidate') in (candidate, judged_head) and isinstance(piece.get('train_sources'), list),
+            require(piece.get('train_candidate') in (candidate, judged_head),
                     'The open judged bundle has no exact candidate/source snapshot')
-            selected.extend(piece['train_sources'])
+            selected.extend(_release_sources(piece))
         else:
             require(set(piece['items']) <= waiting, 'The judged bundle includes an unapproved source')
             selected.append(piece)

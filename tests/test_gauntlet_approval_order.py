@@ -135,6 +135,75 @@ class ApprovalOrder(base987.Admission987):
         self.assertEqual(answer['passed_waiters'], [
             {'piece_id': 'p-42', 'items': [42], 'approved_at_ms': OWN + 1, 'after_judged_approval_ms': OWN}])
 
+    def test_approval_order_single_release_requires_the_same_owner_and_freeze(self):
+        source = self.own()
+        # Leaving Wait advanced the current source version after the snapshot.
+        outer = dict(source['freeze'], source_piece_id=source['id'], source_piece_version=source['version'] + 1)
+        release = {'kind': 'release', 'id': 'r-8', 'items': [987], 'release_number': 8, 'version': 3,
+                   'stage': {'stage_id': 'checks'}, 'train_sources': [source], 'train_candidate': self.head}
+
+        def publish(**changes):
+            release['freeze'] = dict(outer, **changes)
+            self.pages({0: self.release_page([self.waiter(42, OWN + 1)], [42], release)})
+
+        publish()
+        self.assertEqual(deploy.admit(self.config, self.head)['passed_waiters'], self.PASSED)
+        self.assertEqual(self.admitted(self.with_producer(conclusion='failure'))['passed_waiters'], self.PASSED)
+        for key, value in [('source_piece_id', 'p-other'), ('source_piece_version', source['version'] - 1),
+                           ('head_commit', self.ordinary), ('base_commit', self.ordinary), ('piece_revision', 3),
+                           ('files', ['tools/train.py']), ('by', 'other'), ('at_ms', OWN - 1)]:
+            with self.subTest(field=key):
+                publish(**{key: value})
+                self.assertEqual(self.refused(), TODAY % 'p-42 (items 42)')
+                self.assertEqual(self.producer_refusal(self.with_producer(conclusion='failure')), self.RED)
+                self.assertIn('release freeze differs', self.producer_refusal(self.with_producer()))
+
+    def test_approval_order_protected_preflight_cannot_pass_an_existing_waiter(self):
+        from tools.landing import admission_preflight, landing_path_reading
+
+        # The same proposed merge can be read as a plain or a protected preflight.
+        files = {'aim_next/store.py': 'SCHEMA_VERSION = "83"\n', '.github/workflows/checks.yml': 'name: Checks\n',
+                 '.github/check-baseline.json': '{}\n', '.github/check-weights.json': '{}\n'}
+        for name, contents in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
+        self.git('add', *files)
+        self.git('commit', '-qm', 'Predicted predecessor')
+        live = self.git('rev-parse', 'HEAD')
+        carry = self.merge(self.head, live, 'Carry the approved source')
+        proposed = self.proposed_merge(live, carry, 987)
+        self.config.release_branch = train.DEV_RELEASE_BRANCH
+        freeze = dict(predecessor=live, predecessor_tree=self.git('rev-parse', 'HEAD^{tree}'), freeze_lookahead=True)
+
+        def read(**options):
+            return admission_preflight.preflight(deploy, self.config, self.repo, proposed, [987], **options)
+
+        self.publish([self.own()])
+        frozen = read(**freeze)
+        self.assertIsNone(frozen['refusal'], frozen)
+        verify = dict(frozen_lookahead=frozen['freeze'])
+        self.assertTrue(read(**verify)['freeze_matches'])
+        self.publish([self.own(), self.waiter(42, OWN + 1)])
+        for options in (freeze, verify):
+            with self.subTest(mode=next(iter(options))):
+                refused = read(**options)
+                self.assertEqual(refused['status'], 'refused')
+                self.assertIn('Protected lookahead', refused['refusal'])
+                self.assertEqual(refused['observed_waiters'][0]['piece_id'], 'p-42')
+                self.assertNotIn('freeze_input', refused)
+                self.assertNotIn('freeze_matches', refused)
+        plain = read()
+        self.assertEqual(plain['status'], 'ready for early checks')
+        self.assertEqual(plain['observed_waiters'][0]['piece_id'], 'p-42')
+        self.assertEqual(plain['passed_waiters'], self.PASSED)
+        self.assertEqual(landing_path_reading.reading(plain, live, proposed, {})['blocking_waiters'], [])
+        # Only a matching piece and item are cleared. Older reports retain every observed blocker.
+        plain['observed_waiters'].append({'piece_id': 'p-43', 'items': [43]})
+        self.assertEqual(landing_path_reading.reading(plain, live, proposed, {})['blocking_waiters'], [43])
+        del plain['passed_waiters']
+        self.assertEqual(landing_path_reading.reading(plain, live, proposed, {})['blocking_waiters'], [42, 43])
+
     # Binding of the candidate to the approved frozen source (review of the first draft, item 2167).
 
     def test_approval_order_other_head_with_the_same_trailer_refuses(self):
