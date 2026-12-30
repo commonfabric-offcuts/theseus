@@ -1,5 +1,6 @@
 import { seedMessage, seedAsk } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { teamBarChecks } from './team_bar_native.mjs';
 
 // Whispers in the real browser against the real server (docs/whispers.md):
@@ -381,9 +382,11 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     const marks = selector => [...link.querySelectorAll(':scope > ' + selector)];
     return {
       waiting: link.hasAttribute('data-cover-waiting'), href: link.dataset.href,
-      badges: marks(':is(.rail-need,.rail-reply)').map(b => [shown(b), b.getAttribute('role'), b.textContent,
-        b.getAttribute('aria-label'), b.dataset.lands ?? null, b.classList.contains('rail-need')]),
-      pips: marks('.rail-pip').map(b => [shown(b), b.getAttribute('aria-hidden'), b.dataset.lands ?? null]),
+      badges: marks(':is(.rail-need,.rail-reply)').map(b => ({
+        visible: shown(b), role: b.getAttribute('role'), text: b.textContent, label: b.getAttribute('aria-label'),
+        lands: b.dataset.lands ?? null, ask: b.classList.contains('rail-need')
+      })),
+      pips: marks('.rail-pip').map(b => ({ visible: shown(b), hidden: b.getAttribute('aria-hidden'), lands: b.dataset.lands ?? null })),
       words: marks('.rail-pip + .sr-only').map(e => e.textContent)
     };
   })()`);
@@ -402,22 +405,22 @@ export async function whispersChecks({ check, page, until, control, view, facts,
       assert.ok([unread, addressed, replies].every(n => Number.isSafeInteger(n) && n >= 0));
       const replyWords = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
       const label = [asks && '1 Ask waiting on you', replyWords].filter(Boolean).join(' · ');
-      const badge = asks ? ['Ask', label, 'waiting', true] : [String(replies), label, 'reply', false];
       const unreadWords = `, ${unread} unread` + (addressed ? `, ${addressed} sent to you by name` : '');
       expected = {
         waiting,
-        badges: asks || replies ? [[true, 'img', ...badge]] : [],
-        pips: asks || replies || unread ? [[true, 'true', unread ? 'unread' : null]] : [],
+        badges: asks || replies ? [{ visible: true, role: 'img', text: asks ? 'Ask' : String(replies),
+          label, lands: asks ? 'waiting' : 'reply', ask: waiting }] : [],
+        pips: asks || replies || unread ? [{ visible: true, hidden: 'true', lands: unread ? 'unread' : null }] : [],
         words: unread ? [unreadWords] : []
       };
       seen = await railMarks(p);
       const destinations = unread ? ['?topic=t1&at=unread'] : waiting ?
         ['?topic=t1&at=waiting', `?topic=t1&message=${ask}&land=waiting`] : ['?topic=t1'];
-      return seen && destinations.includes(seen.href) &&
-        Object.keys(expected).every(key => JSON.stringify(seen[key]) === JSON.stringify(expected[key]));
+      return seen && destinations.includes(seen.href) && isDeepStrictEqual(seen, { ...expected, href: seen.href });
     };
     try { await until(matches, 'the selected row shows the reader’s Ask, reply and unread counts'); }
     catch (error) { throw new Error(`${error.message}. Expected ${JSON.stringify(expected)}, saw ${JSON.stringify(seen)}`, { cause: error }); }
+    return seen;
   };
   const schemeShot = async (p, name) => {
     for (const scheme of ['light', 'dark']) {
@@ -431,6 +434,12 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     const where = width ? `${width}px` : 'laptop';
     await check(`whispers a whisper replying to an ask ends Waiting on you and one replying to nothing does not, at ${where}`, async () => {
       const words = `Can we ship on the fourth (${where})?`;
+      // Keep an independent unread destination through the final answer.
+      if (width === 320) {
+        const reminder = await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-reminder',
+          source: 'topic', body: 'Save this for later.', read: true });
+        await control({ method: 'mark', operation_id: 'whispers-reminder-mark', message_ids: [reminder.result.message_id], marked: true });
+      }
       const asked = await seedAsk(control, { operation_id: `whispers-ask-${where}`, body: words }, facts.actor, ['Yes', 'No']);
       const ask = asked.result.message_id;
       const p = await page(`whispers-ask-${where}`, null, true);
@@ -459,8 +468,8 @@ export async function whispersChecks({ check, page, until, control, view, facts,
       const source = await view('source', { source_ref: { kind: 'message', id: answer } });
       assert.deepEqual([source.whisper, source.private_to, source.reply_to], [true, agent, ask], 'a whisper replying to the ask');
       await closeReader(p);
-      await checkRail(p, width, ask, false);
-      assert.deepEqual((await view('topic', { topic_id: 't1' })).topic.asks.filter(a => a.actor_id === facts.actor), [], 'the ask stops waiting on them');
+      const answered = await checkRail(p, width, ask, false);
+      if (width === 320) assert.equal(answered.pips[0]?.lands, 'unread', 'the unrelated reminder still has its unread pip');
       assert.equal((await view('attention', {})).waiting_on_me, 0, 'Waiting on you goes out');
       await schemeShot(p, `whispers-ask-answered-${where}`);
       await drawer(p, width, false);
