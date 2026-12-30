@@ -121,7 +121,8 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
         window.chatUpdates = [];
         document.addEventListener('click', event => {
           const card = event.target.closest('.message-card[data-chat-bubble]');
-          if (card) window.chatClicks.push({ id: card.dataset.id, detail: event.detail, time: performance.now(),
+          if (card) window.chatClicks.push({ id: card.dataset.id, detail: event.detail,
+            time: event.timeStamp, heard: performance.now(), scroll: window.scrollY,
             type: event.pointerType, folded: card.dataset.folded === 'true', top: card.getBoundingClientRect().top });
         }, true);
         new MutationObserver(records => {
@@ -299,7 +300,6 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
           await center(card(id));
           await resetTrace();
           const count = writes.length, commands = sends.length, reads = sourceReads.length;
-          const start = await card(id).evaluate(el => ({ scroll: scrollY, top: el.getBoundingClientRect().top }));
           const { x, y } = await point(id, surface);
           if (held) {
             await page.mouse.click(x, y);
@@ -311,7 +311,10 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
           const detail = await trace();
           assert.deepEqual(detail.clicks.map(click => [click.id, click.detail, click.folded]),
             [[id, 1, folded], [id, 2, folded]], 'both native clicks hit the original bubble before a fold can move it');
-          assert.ok(Math.abs(detail.clicks[0].top - detail.clicks[1].top) <= 1, 'the bubble holds its place between clicks');
+          const [{ scroll, top }, second] = detail.clicks;
+          const start = { scroll, top };
+          assert.ok(Math.abs(top - second.top) <= 1 && Math.abs(scroll - second.scroll) <= 1,
+            'the bubble and scroll hold their place between clicks');
           await reader.waitFor();
           const expected = id === own ? 'I checked the train times.' : 'Our tickets arrived.';
           assert.ok((await reader.locator('#source-body').innerText()).includes(expected), 'Reader shows the original words');

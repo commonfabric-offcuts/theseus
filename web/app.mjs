@@ -2282,6 +2282,8 @@ function chatBubbleClick(id, card, event) {
     (card.dataset.folded === 'true') === folded && feed.actsOf(id).fold_revision === foldRevision &&
     !feed.actsOf(id).starred && !card.hasAttribute('data-card-edit') && !document.querySelector('dialog:modal');
   const press = { current, surface, time: event.timeStamp, timer: null };
+  // Time already spent dispatching the native click counts toward the wait.
+  const remaining = Math.max(0, Math.ceil(press.time + chatClickDelay - performance.now()));
   press.timer = window.setTimeout(async () => {
     // A newer press can be held over this bubble or its neighbor. Let the
     // browser deliver that click before a fold can move the target.
@@ -2294,10 +2296,10 @@ function chatBubbleClick(id, card, event) {
       (menu.lit === litAtPress || menu.lit === entry);
     if (folded) foldedClick(list, entry, event, { focus });
     else if (window.getSelection()?.isCollapsed !== false) {
-      if (focus) menu.light(entry);
+      if (focus && menu.lit !== entry) menu.light(entry);
       feed.foldId(id, { focus });
     }
-  }, chatClickDelay);
+  }, remaining);
   chatClicks.set(card, press);
   return true;
 }
