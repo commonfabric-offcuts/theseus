@@ -4012,7 +4012,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. The title, cover, editor and structured replies stay full width. */
-.message-author > .chat-for-you { display:none; }
+.message-author > .chat-for-you, .chat-star, .chat-pin { display:none; }
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
   --chat-gutter:2.25rem;
@@ -4245,67 +4245,45 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     align-items:baseline;
   }
   & .chat-pin {
-    display:inline-flex;
-    align-items:center;
-    gap:.12rem;
+    display:inline-block;
     order:-2;
     white-space:nowrap;
-    color:var(--stack-folder-ink);
-    font-weight:500;
+    color:var(--stack-meta-ink);
+    font-weight:600;
+    & > .glyph { vertical-align:-2px; margin-inline-end:.15rem; }
   }
-  /* A run hides repeated names, but each pin and star belongs to one
-     reply. Keep the original time beside a pin and the real star button. */
-  &:is([data-chat-run=middle],[data-chat-run=last]):is([data-chat-pinned],[data-starred=true]) > .message-author {
-    display:contents;
-    & > :not(.message-header-tail), & > .message-header-tail > :not(.card-star) { display:none; }
-    & > .message-header-tail { display:contents; }
-  }
+  /* A pin gets its own byline even inside a run. Keep its time and
+     original star control without repeating the speaker's name. */
   &:is([data-chat-run=middle],[data-chat-run=last])[data-chat-pinned] > .message-author {
     display:flex;
-    align-items:center;
-    & > .chat-pin { display:inline-flex; }
-    & > .message-time, & > .message-header-tail > .message-time { display:inline; }
+    & > :not(.chat-pin,.message-header-tail,.message-time,.card-star),
+    & > .message-header-tail > :not(.message-time,.card-star),
     & .message-time-separator { display:none; }
-    & .message-time { color:var(--stack-folder-ink); }
   }
   &[data-chat-bubble=own][data-chat-pinned] > .message-author { justify-content:flex-end; }
-  &[data-starred=true] > .message-author .card-star {
+  /* The badge is a mark. Only the byline star toggles the saved state. */
+  & > .chat-star {
     position:absolute;
     grid-column:2 / 5;
     grid-row:bubble / tools;
-    inset-block-start:0;
-    inset-inline-end:0;
-    transform:translate(50%,0);
+    top:-.55rem;
+    right:-.45rem;
     display:grid;
     place-items:center;
-    margin:0;
-    width:1.35rem;
-    height:1.35rem;
-    border-radius:50%;
-    background:var(--stack-folder);
+    box-sizing:border-box;
+    width:1.15rem;
+    height:1.15rem;
+    font-size:.72rem;
+    line-height:1;
     color:var(--stack-star);
-    font-size:1.1rem;
+    border:1.5px solid currentColor;
+    border-radius:50%;
+    background:var(--panel);
+    pointer-events:none;
+    user-select:none;
     z-index:1;
-    &:not([aria-disabled=true]):hover { color:var(--stack-folder-ink); background:var(--stack-folder-deep); }
   }
-  &[data-chat-bubble=own][data-starred=true] > .message-author .card-star {
-    inset-inline:0 auto;
-    transform:translate(-50%,0);
-  }
-  @media (pointer:coarse) {
-    /* Grow the touch target into the gutter, away from the message's
-       first or last letters and any link directly under the corner. */
-    &[data-starred=true] > .message-author .card-star::after {
-      content:'';
-      top:0;
-      left:0;
-      transform:none;
-    }
-    &[data-chat-bubble=own][data-starred=true] > .message-author .card-star::after {
-      left:auto;
-      right:0;
-    }
-  }
+  &[data-chat-bubble=own] > .chat-star { left:-.45rem; right:auto; }
   & > .message-reply-to {
     grid-row:context;
     margin:0 0 .2rem;

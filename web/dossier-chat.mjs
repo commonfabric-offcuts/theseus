@@ -10,6 +10,7 @@ import { messagePinned } from './stack-order.mjs';
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
 const pins = new WeakMap();
+const stars = new WeakMap();
 const plain = blocks => blocks.every(block => block.kind === 'paragraph' ||
   (block.kind === 'quote' && block.blocks && plain(block.blocks)));
 
@@ -121,29 +122,49 @@ function paintPin(card, pinned) {
   if (!label) {
     label = card.ownerDocument.createElement('span');
     label.className = 'chat-pin';
-    label.append(glyph('pin', card.ownerDocument, 16), 'Pinned ·');
+    label.append(glyph('pin', card.ownerDocument, 14), 'Pinned ·');
     pins.set(card, label);
     card.dataset.chatPinned = '';
   }
   if (!author.contains(label)) author.append(label);
 }
 
+// Keep both layers outside the words, actions and byline.
+function paintLayer(card, layers, active, className) {
+  let layer = layers.get(card);
+  if (!active) {
+    if (layer) {
+      layer.remove();
+      layers.delete(card);
+    }
+    return;
+  }
+  if (!layer || layer.parentElement !== card) {
+    layer = card.ownerDocument.createElement('span');
+    layer.className = className;
+    layer.setAttribute('aria-hidden', 'true');
+    if (layers === stars) {
+      layer.textContent = '★';
+      layer.setAttribute('role', 'img');
+      layer.setAttribute('aria-label', 'Starred');
+    }
+    card.append(layer);
+    layers.set(card, layer);
+  }
+  return layer;
+}
+
 function decorate(entry, item, run, nameOf, root, messagePins) {
   const card = cardIn(entry);
   if (!run && !card.dataset.chatBubble) return;
-  paintPin(card, run && messagePinned(item, messagePins));
-  // The row and its words stay in place. A grid layer behind the content
-  // supplies a tight box for the fill and the toolbar's one geometry read.
-  let surface = surfaces.get(card);
-  if (!run) {
-    surface?.remove();
-    surfaces.delete(card);
-  } else if (!surface || surface.parentElement !== card) {
-    surface = card.ownerDocument.createElement('span');
-    surface.className = 'chat-surface';
-    surface.setAttribute('aria-hidden', 'true');
-    card.append(surface);
-    surfaces.set(card, surface);
+  const pinned = run && messagePinned(item, messagePins);
+  paintPin(card, pinned);
+  paintLayer(card, surfaces, run, 'chat-surface');
+  const badge = paintLayer(card, stars, run && item.acts?.starred, 'chat-star');
+  // Announce the mark when the repeated byline and its toggle are hidden.
+  if (badge) {
+    const hidden = String(run.start || !!pinned);
+    if (badge.getAttribute('aria-hidden') !== hidden) badge.setAttribute('aria-hidden', hidden);
   }
   // Hide only the prefix supplied by Core for a reply to the opening.
   // Keep authored blockquotes and context for replies to other messages.

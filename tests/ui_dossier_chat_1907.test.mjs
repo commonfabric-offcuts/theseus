@@ -10,7 +10,8 @@ import { laterActs } from '../web/stack-order.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 test('2118 only live message pins label Chat bubbles, including the middle of a run', () => {
-  const doc = miniDocument();
+  const doc = miniDocument(), create = doc.createElement;
+  doc.createElement = tag => Object.defineProperty(create(tag), 'parentElement', { get() { return this.parent; } });
   const items = ['one', 'two', 'three'].map(id => ({ id, author_id: 'me', body: id, stack_position: { root_id: 'root' } }));
   const cards = items.map(({ id }) => {
     const card = doc.createElement('article');
@@ -23,24 +24,41 @@ test('2118 only live message pins label Chat bubbles, including the middle of a 
     messagePins: new Map([['one', 'old-root'], ['two', 'root']]) };
   const draw = (active = true) => paintChatReplies(cards, { state, messages: new Map(items.map(m => [m.id, m])) }, active, 'root');
   const pin = () => cards[1].querySelector('.chat-pin');
+  const badge = () => cards[1].querySelector('.chat-star');
+  items[1].acts = { starred: true };
   draw();
   assert.equal(cards[1].dataset.chatRun, 'middle');
   assert.equal(cards[0].querySelector('.chat-pin'), null);
   assert.equal(cards[2].querySelector('.chat-pin'), null);
   const label = pin();
+  const star = badge();
+  assert.equal(star.getAttribute('aria-hidden'), 'true');
+  assert.equal(star.textContent, '★');
+  assert.equal(cards[0].querySelector('.chat-star'), null);
   assert.ok(label);
   assert.match(label.text, /Pinned\s*·/);
   assert.equal(label.querySelector('svg').getAttribute('data-glyph'), 'pin');
   draw();
   assert.equal(pin(), label);
+  assert.equal(badge(), star);
+  items[1].acts.starred = false;
+  draw();
+  assert.equal(badge(), null);
+  assert.equal(pin(), label);
+  items[1].acts.starred = true;
   state.messagePins.clear();
   draw();
   assert.equal(pin(), null);
+  assert.equal(badge().getAttribute('aria-hidden'), 'false');
+  assert.equal(badge().getAttribute('role'), 'img');
+  assert.equal(badge().getAttribute('aria-label'), 'Starred');
   state.messagePins.set('two', 'root');
   draw();
   assert.ok(pin());
+  assert.equal(badge().getAttribute('aria-hidden'), 'true');
   draw(false);
   assert.equal(pin(), null);
+  assert.equal(badge(), null);
 });
 
 test('2118 an unloaded pinned reply follows the latest Chat view, excluding roots and full cards', () => {
