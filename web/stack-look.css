@@ -4137,7 +4137,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
      must never contribute to the width or position of the message. */
   --chat-content:fit-content(max(0px,var(--chat-max) - 1.6rem));
   grid-template-columns:var(--chat-gutter) .8rem var(--chat-content) .8rem minmax(0,1fr);
-  grid-template-rows:auto [context] auto [bubble] .5rem [words] auto var(--chat-extra-rows,) [reactions] auto .5rem
+  grid-template-rows:auto [context] auto [bubble] .5rem [words] auto var(--chat-extra-rows,[more] auto) [reactions] auto .5rem
     [tools] var(--chat-tools,0px) [waiting] auto [editor] auto [composer] auto;
   width:100%;
   min-width:0;
@@ -4362,6 +4362,26 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     & a { color:inherit; text-decoration:underline; }
   }
   & > .message-preview :is(strong,b,h1,h2,h3,h4,.md-heading) { color:var(--chat-ink); }
+  &[data-chat-cap]:not([data-chat-cap=open]) > .message-preview {
+    max-height:12lh;
+    overflow:clip;
+  }
+  &[data-chat-cap=closed] > .message-preview {
+    mask-image:linear-gradient(#000 calc(100% - 2.2lh),transparent);
+  }
+  & > .chat-more {
+    grid-column:3;
+    grid-row:more;
+    justify-self:start;
+    margin:.25rem 0 0;
+    padding:0;
+    border:0;
+    background:none;
+    color:var(--accent);
+    font:600 .82rem/1.4 system-ui,sans-serif;
+    cursor:pointer;
+  }
+  & > .chat-more:is(:hover,:focus-visible) { text-decoration:underline; }
   /* White code needs a darker Copy affordance on the green bubble in both looks. */
   &[data-chat-bubble=own] > .message-preview .md-code {
     --reading-code-fill:rgb(0 0 0 / .12);

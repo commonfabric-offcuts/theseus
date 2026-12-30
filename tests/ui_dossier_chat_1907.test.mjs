@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bubbleReply, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
+import { bubbleReply, chatParentQuote, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
@@ -9,19 +9,40 @@ import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
 
 test('1907 classify by the current words and content, never by pixel width', () => {
-  const item = { body: '🟢'.repeat(600) };
-  assert.ok(bubbleReply(item));
+  const item = { author_id: 'me', body: '🟢'.repeat(600) };
+  assert.ok(bubbleReply(item, 'me'));
   item.body += 'x';
+  assert.ok(bubbleReply(item, 'me'));
   assert.equal(bubbleReply(item), false);
+  assert.ok(bubbleReply(item, 'other'));
   item.body = '> **quoted**\n\nA [link](https://example.com) and a word.';
-  assert.ok(bubbleReply(item));
+  assert.ok(bubbleReply(item, 'me'));
   for (const body of ['# Title', '- bullet\n- another', '1. numbered\n2. list', '> - nested',
-    '~~~js\nlet a\n~~~', '| Key | Value |\n| --- | --- |\n| a | 1 |'])
-    assert.equal(bubbleReply({ body }), false, body);
-  for (const extra of [{ attachments: [{}] }, { record: {} }, { design: {} }, { preview: true },
-    { question: {} }, { removal: {} }, { withheld: true }])
-    assert.equal(bubbleReply({ ...item, ...extra }), false);
+    '~~~js\nlet a\n~~~', '| Key | Value |\n| --- | --- |\n| a | 1 |', 'Long text '.repeat(200)]) {
+    assert.equal(bubbleReply({ ...item, body }, 'me'), true, body);
+    assert.equal(bubbleReply({ ...item, body }), false, body);
+    assert.equal(bubbleReply({ ...item, body }, 'other'), true, body);
+  }
+  for (const extra of [{ attachments: [{}] }, { record: {} }, { record_card: true }, { design: {} },
+    { release: {} }, { preview: true }, { question: {} }, { options: ['Yes'] }, { withdrawal: {} },
+    { removal: {} }, { withheld: true }])
+    assert.equal(bubbleReply({ ...item, ...extra }, 'other'), false);
   assert.equal(bubbleReply(Object.assign(item, { attachments: [{}] })), false);
+});
+
+test('2113 rich bubbles do not need a cached quote, and edits recheck the cited words', () => {
+  const item = { author_id: 'peer', body: '# Title' }, parent = { body: 'Before and after' };
+  for (const body of ['# Title', 'x'.repeat(601), 'x'.repeat(1201)]) {
+    item.body = body;
+    assert.ok(bubbleReply(item, 'me'));
+    assert.equal(chatParentQuote(item, parent), null);
+  }
+  item.body = '> Before\n\nMy reply';
+  assert.equal(chatParentQuote(item, parent), 'Before');
+  item.body = '> Before\n\n# Heading';
+  assert.equal(chatParentQuote(item, parent), null);
+  item.body = '> Unrelated\n\nMy reply';
+  assert.equal(chatParentQuote(item, parent), null);
 });
 
 test('2112 own replies keep rich content, files and questions without exposing unavailable messages', () => {
@@ -141,6 +162,8 @@ test('2111 structured replies keep their card, take the owner’s side and clear
   item.attachments = [];
   check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
   item.body = 'x'.repeat(601);
+  check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
+  item.preview = true;
   check(peer);
   state.viewer = 'peer';
   item.writer_id = 'delegate';
@@ -202,7 +225,7 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
     if (open) for (const row of rows) {
       const item = messages.get(row.dataset.id);
       if (state.only && !item.fresh) continue;
-      if (state.folded.has(item.id) || (item.author_id !== state.viewer && item.body !== 'hello')) {
+      if (state.folded.has(item.id)) {
         flush();
         expected.set(item.id, item.author_id === state.viewer ? { chatCard: 'own' } :
           { chatCard: 'peer', chatFace: item.author_id.slice(0, 2).toUpperCase() });

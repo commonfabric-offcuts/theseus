@@ -4,6 +4,7 @@ import { drawnDisplayRules, parseBlocks, rangeOf, redrawMessageWords, sourcePosi
 import { cardIn, chatFold } from './fold.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { messageWriter } from './message-attribution.mjs';
+import { watchChatWords } from './chat-disclosure.mjs';
 
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
@@ -14,7 +15,11 @@ export function bubbleReply(item, viewer) {
   if (!item || item.record || item.record_card || item.removal || item.withdrawal || item.withheld) return false;
   if (viewer && item.author_id === viewer) return true;
   if (item.design || item.attachments?.length || item.preview || item.release ||
-      item.question || item.options?.length || !item.body || item.body.length > 1200) return false;
+      item.question || item.options?.length || !item.body) return false;
+  // Both sides can show rich words. Only the thread pointer calls without
+  // a viewer and needs the bounded plain-text parse and its matching quote.
+  if (viewer) return true;
+  if (item.body.length > 1200) return false;
   const cached = parsed.get(item);
   if (cached?.body === item.body) return cached.short;
   const blocks = Array.from(item.body).length <= 600 ? parseBlocks(item.body) : null;
@@ -176,6 +181,7 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
     if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
     else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
   }
+  watchChatWords(card, run && run.side !== 'own' ? item : null);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
   const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
   mark(card, 'chatFace', face ? initials(nameOf(item.author_id) || item.author_id) : null);
