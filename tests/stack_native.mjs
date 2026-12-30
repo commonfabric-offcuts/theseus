@@ -15,6 +15,15 @@ import { pngPixels } from './png-bands.mjs';
 import { dossierNew781Checks } from './dossier_new_781_native.mjs';
 import { ROWS, misdrawn, misglyphed, misplaced } from './menu_glyphs.mjs';
 
+// Page.navigate can return while the new document is still being parsed.
+// The app removes the message from the address bar when it consumes the link,
+// so check the original navigation URL alongside the open Reader.
+export function linkedReaderText(p, url) {
+  return p.evaluate(`performance.getEntriesByType('navigation')[0]?.name === ${JSON.stringify(url)}
+    && document.querySelector('#reader')?.open
+    ? document.querySelector('#source-body')?.textContent : null`);
+}
+
 // Screenshot qualification, independent of how quickly an engine opens a dialog.
 export function qualifyDialogCapture655(state) {
   const opacityTolerance655 = 0.001;
@@ -3956,7 +3965,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await becomes(order, [ids.b, ids.a, ids.c], 'reopening reads the saved order of both replies');
         const url = facts.origin + '/?' + new URLSearchParams({ topic, message: ids.b4 });
         await p.send('Page.navigate', { url });
-        await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens through its Reader link');
+        await until(async () => (await linkedReaderText(p, url))?.includes('Item 731 b4'), 'the latest reply opens through its Reader link');
         await until(() => p.evaluate("document.querySelector('#reader-star').getClientRects().length > 0"),
           'the Reader finishes loading the star control');
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');

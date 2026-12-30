@@ -8,7 +8,12 @@ const body785 = label => `${label}. The real words at this reading place stay ex
 
 export async function reading785Checks({check,until,control,view,facts,shot,observations,engine}, {seed,open,tap}) {
  const history = (event,data) => observations.push({name:'reading item 785',event,engine,hostEpoch:Date.now(),...data});
- const tracedOpen = async(name,device,topic,first,init='') => open(name,device,topic,first,traceInit785+';'+init,'/?topic='+topic,async p=>history('trace source bindings',{topic,...await installTrace785(p)}));
+ const chromiumTraces = new WeakMap();
+ const tracedOpen = async(name,device,topic,first,init='') => open(name,device,topic,first,traceInit785+';'+init,'/?topic='+topic,async p=>{
+  const trace=await installTrace785(p,facts.origin);
+  if(engine==='chrome')chromiumTraces.set(p,trace);
+  history('trace source bindings',{topic,...trace});
+ });
  const failureImage = async(p,label) => {try{await shot(p,label);history('failure image captured',{label});}catch(error){history('failure image failed',{label,error:String(error)});throw error;}};
  const rejected = (oracle,expected,phase) => {let failure;assert.throws(oracle,error=>{failure=error;return expected.test(String(error));});history('native oracle rejected applied source',{phase,error:failure.stack});};
  const settle = async p => {await p.evaluate(frames785);await p.evaluate(frames785);};
@@ -63,6 +68,12 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
  };
  const bind = async (p,receipt=null) => {
   const state=await p.evaluate(E.binding);
+  // The first module may be look.mjs. Check the actual app entry as well
+  // in case the fixture switched builds between probe setup and navigation.
+  if(chromiumTraces.has(p)){
+   state.appUrl=await p.evaluate(`document.querySelector('script[type="module"][src$="/app.mjs"]')?.src`);
+   assert.equal(state.appUrl,chromiumTraces.get(p).appUrl,'page loaded the exact module selected for the debugger probes');
+  }
   history('served source binding',{state,receipt});
   if(receipt) assert.ok(state.module.includes('/b/'+receipt.stamp+'/'),'page loads selected immutable Build');
   return state;
@@ -78,9 +89,14 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    await until(()=>p.evaluate(E.ready),'document top initial reads settle');await p.evaluate(traceBegin785('document top native scroll'));await wheel(p,-100000,true);const wheelY=await p.evaluate(E.y);history('document top wheel precondition',{topic,wheelY,trace:await p.evaluate(traceRead785)});assert.ok(Math.abs(wheelY)<=T785.anchorDriftPx,'document top within anchorDriftPx=1');
    await bind(p,await control({method:'reading_785_runtime',phase:'restored'}));const before=await p.evaluate(capture785),id=await arrival(p,topic,topic+'-new');
    await settle(p);const after=await p.evaluate(read785),frames=await p.evaluate(settlement785(id));
-   const rect=await p.evaluate(rect785(card785(id))),pill=await p.evaluate(pill785);history('document top arrival',{device,theme,before,after,rect,pill,frames,trace:await p.evaluate(traceRead785)});await shot(p,topic+'-arrival');
+   const rect=await p.evaluate(rect785(card785(id))),pill=await p.evaluate(pill785),trace=await p.evaluate(traceRead785);
+   history('document top arrival',{device,theme,before,after,rect,pill,frames,trace});await shot(p,topic+'-arrival');
    held785(before,after);
    assert.ok(rect.bottom<=T785.arrivalSightPx,'document-top arrival is above sight, arrivalSightPx=1');solid785(pill);await activate(p,device,id);assert.deepEqual(p.errors,[]);
+   if(engine==='chrome'){
+    for(const {event} of chromiumTraces.get(p).bindings)assert.ok(trace.events.some(e=>e.event===event),`served module probe fired: ${event}`);
+    assert.ok(trace.events.some(e=>e.event==='restore after scroll'&&e.saved),'the restore probe observed saved state in the served module');
+   }
   } catch(error){throw await withDiagnostics785(error,async()=>{if(p){history('document top failure trace',{topic,trace:await p.evaluate(traceRead785)});await failureImage(p,topic+'-failure');}history('matrix failure',{topic,error:error.stack});});} finally {if(p){await p.close();history('page closed',{topic});}}
  });
  for(const device of ['laptop','phone'])for(const theme of ['light','dark'])await check(`reading item 785 holds arrivals edits resize and native intent ${device} ${theme}`,async()=>{
