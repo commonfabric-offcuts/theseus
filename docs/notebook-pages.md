@@ -1,15 +1,19 @@
 # Notebook pages and what changed since you read them
 
-An outcome's Notebook pages are on the right rail of its topics and its
-Conversation, and first on its own page as a scrolling row of labeled document
-icons. An icon shows
-Cards or Text: the last view used for that page in this browser, per instance
-and person. New and never-opened pages default to Text. An explicit link view or
-a link to a specific card takes precedence.
-This preference changes no page revision or Draft mark. A page someone has read
-and that has been revised since is marked changed for them, the way a topic
-with unread messages carries a count, until they open it again, and opening
-it then shows what changed since the revision they last read.
+An outcome's Notebook pages appear on its own page and in its Conversation's
+Knowledge tab. On the outcome page, look beside Topics on wide screens or
+open the Notebook tab on narrower screens. An ordinary topic's Knowledge
+tab shows only that topic's Notebook pages.
+
+In the outcome's Notebook list, each page icon shows **Cards** or **Text**
+according to the last view you used for that page in this browser. The
+preference is specific to your account and instance. Pages you have never opened
+default to Text. A link to a specific view or card takes precedence. Changing views
+leaves the page revision and Draft mark alone.
+
+When you open a page revised since you last read it, you can see what
+changed. The outcome's Notebook list shows the number of new revisions.
+Knowledge tiles show a page excerpt without a revision count.
 
 ## Core
 
@@ -88,23 +92,33 @@ Command-Z from a selected Notebook row uses the feed's Undo when its next
 entry is a Notebook batch. With an unrelated feed entry pending, the key
 continues to the ordinary Notebook Undo handler.
 
+## On the outcome page
+
+Select a page title in the outcome's Notebook to open it. The list starts
+with up to 20 pages. A count of **20+** means there are more. Choose
+**More pages** to load up to 20 more at a time. When the button disappears,
+keyboard focus moves from it to the first new page. If you can write in
+the Notebook, **+ New page** is available even when the list is empty.
+
 ## On the right rail
 
-The side rail lists no Notebook (item 464): its outline holds the outcomes and
-their topics, nothing else. On a topic's page and on an outcome's
-Conversation, the right rail's Notebook section lists the pages
-([rails.md](rails.md#the-right-rail)): always that topic's own, the Conversation
-included. The outcome's Notebook pages are on the outcome's own page. One row
-per page, by title, opening the page in the composer over the
-feed ([decks.md](decks.md#where-it-opens)); on a phone, where the rail is a
-sheet from the bottom, each row is a full touch target. The section lists the
-first 20 pages, its count saying "20+" while there are more, and More pages
-brings 20 more each time; the rail reads that many again from then on, and
-More pressed from the keys hands the focus to the first page it brought. An
-empty Notebook keeps its heading and, for someone who may write it, its
-pencil, with the line No pages yet. A Notebook the reader cannot list shows no
-section; a read that fails says so under the sections and keeps what was
-shown. The rail reads again after every commit the live feed names.
+The side rail can show links to starred pages. It has no section listing
+the outcome's full Notebook. Knowledge uses the
+[right rail's space](rails.md#the-right-rail).
+On an ordinary topic it lists that topic's pages. On the Conversation it
+lists the outcome's Notebook pages. Files come from the current topic,
+including the Conversation. Links include addresses shared in that topic
+and links saved for the outcome.
+
+In **Knowledge**, look under **Notes, files and links**. The list initially
+shows up to 8 items at 760 px or narrower and 14 on wider screens.
+Pages, files and links count toward the same limit.
+Choose **Show all** to expand the list or **Show fewer** to
+collapse it.
+
+Press a page tile once to preview it. To open the page, choose **Open page ›**
+at the bottom of the preview or **Open in window** in its header. Choose
+**Fold** to close the preview.
 
 A Notebook page shown in the Reader on a topic's page that the topic's own
 changes do not cover (an outcome's page, or a page of the topic's not loaded)
@@ -113,10 +127,10 @@ offers a revision made since (Open revision N).
 
 ## The changed light
 
-A page the reader read before and that was revised since wears the number
-of its new revisions on the right rail and on the outcome's page, in the same badge a topic's unread
-count wears, and screen readers hear ", changed since you read it, N new
-revisions". A page never read, or read as it stands, wears nothing.
+On the outcome page, a badge beside a Notebook title counts the revisions
+since you last read the page. The accessible name includes that count.
+Pages you have never read and pages you have read at their current revision
+have no badge.
 
 Showing a page, in the composer over the feed or in the Reader, reads it once
 the person can see it, as a message counts as read only then: the page sends
@@ -134,18 +148,15 @@ page keeps its light until it is opened again.
 
 ## A topic's own Notebook
 
-A topic's own Notebook, in the topic beside its messages, wears the same
-light on each page's card, with the same words for screen readers. A
-revision reaches the card through the topic's own changes. A read is the
-reader's own change, not the topic's, so after every commit the live feed
-names the page reads the reader's read state of the loaded pages again
-(`memory_items` from the start of the Notebook through the last page
-loaded, never past it); a page read here or on another device loses its
-light. An answer older than the one shown, at the same revision, never
-relights a page read since. As with the person's marks, a topic they can
-no longer read is not read again, so its refusal never fills the page's
-status at each commit, and while the runtime has changed the read waits,
-owed, until the saved writing is reviewed.
+In a topic's Knowledge tab, opening a Notebook page uses the same read
+history. Its tile shows the page title and an excerpt. Open the page to
+see changes since your last read.
+
+The live feed refreshes read state for loaded pages with `memory_items`
+after a commit. A read belongs to the reader, so the refresh also picks
+up reads on another device. An older response cannot undo a newer read
+at the same revision. Refreshes stop if the reader loses access to the
+topic and pause for review of saved writing after a runtime change.
 
 ## What changed
 
@@ -210,17 +221,25 @@ Core: `tests/test_memory_reads.py` and the 19→20 step in
 `tests/test_migrations.py`. Page: `tests/ui_outcome_references.test.mjs`,
 `ui_page_reads`, `ui_page_changes`, `ui_page_here`, `ui_reader_changes`,
 `ui_topic_notebook_light` and the wiring cases in `ui_inline_wiring_topics` and
-`ui_inline_wiring_session`. In the browser: the `notebook` mode of
-`tests/reader_persistence_native.mjs` (`tests/notebook_pages_native.mjs`):
-the light coming on live and going out on opening, on the right rail and in
-the topic's own Notebook, the changes in the composer and none of them on the
-page opened next, 390 wide in light and dark with contrast measured, the outcome
-page, the right rail's Notebook in each of its states (twenty pages and More,
-every page, empty with its pencil and its title line) at 320, 375, 390 and a
-laptop in light and dark, and a page's link opening the page as it stands in the composer and at a
-revision in the Reader and in place, from the address and from a message, with
-the Reader's ⋯ copying both links and editing the page. The composer itself:
-`tests/notebook_sheet_native.mjs` ([decks.md](decks.md#where-it-opens)).
+`ui_inline_wiring_session`.
+
+The `notebook` mode of `tests/reader_persistence_native.mjs` runs
+`tests/notebook_pages_native.mjs`. It checks that the changed light comes on
+live and clears on opening, that changes appear only on the relevant page,
+and that text has enough contrast at 390 px in light and dark modes.
+
+On the outcome page, the same suite checks the first 20 pages with
+**More pages**, the full list and the empty Notebook. It selects **+ New page**
+and checks that the title field fits. It covers 320, 375, 390 and laptop
+widths in light and dark modes. In Knowledge,
+`tests/knowledge_shelf_1503_native.mjs` checks the shared list limits,
+expansion and page previews.
+
+The Notebook suite also opens links from the address bar and messages.
+It checks the current page in the composer, a revision in the Reader and
+in place, and the Reader's ⋯ menu for copying both links and editing the
+page. `tests/notebook_sheet_native.mjs` covers the
+[composer](decks.md#where-it-opens).
 
 Who writes and a draft page: `tests/test_memory_write_rule.py`,
 `tests/test_memory_drafts.py`, `tests/test_memory_team_edit.py` and the 37→38
