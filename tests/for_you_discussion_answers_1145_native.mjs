@@ -112,8 +112,11 @@ try {
   await card(dismissed).getByRole('button', { name: 'Dismiss answer from For you' }).click();
   await card(dismissed).waitFor({ state: 'detached' });
   await waitsOnly();
-  if (await panel.isVisible())
-    await panel.getByRole('button', { name: 'Close For you', exact: true }).click();
+  if (await panel.isVisible()) {
+    if (!phone) await panel.getByRole('button', { name: 'Minimize', exact: true }).click();
+    await panel.getByRole('button', { name: phone ? 'Close For you' : 'Close window', exact: true }).click();
+    await panel.waitFor({ state: 'hidden' });
+  }
   await knowledge.locator('.discussion-unread').getByText('1 new').waitFor();
   await openProject();
   const discuss = page.locator('.wiki-section-prose [data-subject="fact:' + setup.fact_id + '"]');
