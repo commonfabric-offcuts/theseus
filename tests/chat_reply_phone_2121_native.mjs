@@ -40,11 +40,18 @@ async function scene(facts, look, scheme, long = false) {
     operation_id: name + '-post-' + ++serial, post_args: { reply_to: root },
   });
   const replies = [];
+  // A full card breaks the run so the next bubble carries a byline.
+  const first = long && look === 'black';
   for (let n = 0; n < 10; n++) {
-    const body = n === 6 ? 'The 7:10 ferry is running on time.' +
+    const body = first && n === 5 ? '# Previous log' : n === 6 ? 'The 7:10 ferry is running on time.' +
       (long ? '\n\n' + 'The upper deck is open for boarding. '.repeat(14) : '') :
       'Harbor log ' + n + '.\n\nThe east pier was quiet overnight.';
     replies.push((await write(body)).message_id);
+  }
+  const reactions = long ? (scheme === 'light' ? ['🚀'] : ['🚀', '🎉', '✅']) : [];
+  for (const [index, emoji] of reactions.entries()) {
+    await committed({ method: 'agent_react', sender: facts.actor, message_id: replies[6],
+      operation_id: name + '-reaction-' + index, emoji });
   }
   await committed({ method: 'stack_act', sender: facts.actor, message_id: root, kind: 'stack.level',
     operation_id: name + '-open', args: { view: 'chat', level: 'open' } });
@@ -57,6 +64,12 @@ async function scene(facts, look, scheme, long = false) {
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
   const target = page.locator('#messages .message-card[data-id="' + replies[6] + '"]');
   const words = target.locator(':scope > .message-preview');
+  const chips = target.locator(':scope > .message-reactions .emoji-chip:visible');
+  const chipPositions = () => chips.evaluateAll(nodes => nodes.map(node => {
+    const bubble = node.closest('.message-card').querySelector('.chat-surface').getBoundingClientRect();
+    const chip = node.getBoundingClientRect();
+    return { emoji: node.dataset.emoji, x: Math.round(chip.left - bubble.left), y: Math.round(chip.top - bubble.top) };
+  }));
   const composer = target.locator(':scope > .card-reply-composer');
   const field = composer.locator('textarea[id$="-writing-body"]');
   const dim = page.locator('.chat-reply-dim');
@@ -83,13 +96,14 @@ async function scene(facts, look, scheme, long = false) {
       return { width: innerWidth, top: visualViewport.offsetTop, bottom: visualViewport.offsetTop + visualViewport.height,
         rows: getComputedStyle(card).gridTemplateRows, cardHeight: card.getBoundingClientRect().height,
         bubble: bounds(':scope > .chat-surface'), words: bounds(':scope > .message-preview'),
+        author: bounds(':scope > .message-author'),
         composer: bounds(':scope > .card-reply-composer'), field: bounds('.field-box textarea'),
         excerpt: bounds('.reply-target'), send: bounds('button.compose-send'), back: bounds('.chat-reply-back'),
         active: document.activeElement.id, y: scrollY, place: history.state?.aimPlace,
         filters: [...document.querySelectorAll('#messages .message-card')].filter(c =>
           getComputedStyle(c).filter !== 'none' || (getComputedStyle(c).backdropFilter || getComputedStyle(c).webkitBackdropFilter || 'none') !== 'none').length };
     });
-    result.layouts.push({ phase, ...info });
+    result.layouts.push({ phase, ...info, visibleChips: await chips.count() });
     if (before) return;
     for (const key of ['bubble', 'words', 'composer', 'field', 'excerpt', 'send', 'back']) {
       const box = info[key];
@@ -97,7 +111,8 @@ async function scene(facts, look, scheme, long = false) {
         box.left >= 0 && box.right <= info.width, phase + ' ' + key + ' ' + JSON.stringify(info));
     }
     for (const key of ['words', 'field', 'send', 'back']) assert.equal(info[key].hit, true, phase + ' ' + key);
-    if (info.bottom - info.top >= 265) assert.ok(info.words.height >= 20, 'at least one readable line of the source');
+    assert.ok(info.words.height >= 20, phase + ' needs a readable line of the source');
+    if (first) assert.equal(info.author.height > 0, info.bottom - info.top >= 360, phase + ' byline');
     assert.match(await composer.locator('.reply-target').textContent(), /The 7:10/);
     assert.ok(info.bubble.bottom <= info.composer.top);
     assert.equal(info.filters, 0);
@@ -111,6 +126,8 @@ async function scene(facts, look, scheme, long = false) {
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
     const initial = await page.evaluate(() => ({ url: location.href, place: history.state.aimPlace }));
+    result.chips = await chipPositions();
+    assert.deepEqual(result.chips.map(c => c.emoji).sort(), [...reactions].sort());
     const position = () => target.locator(':scope > .chat-surface').evaluate(el => el.getBoundingClientRect().top);
     let start;
     async function open() {
@@ -131,6 +148,8 @@ async function scene(facts, look, scheme, long = false) {
       await keyboard(844);
       await frames();
       assert.equal(await page.locator('[data-chat-reply-focus], [data-chat-reply-isolated], .chat-reply-back').count(), 0);
+      assert.deepEqual(await chipPositions(), result.chips, 'reaction chips return in place after ' + (sent ? 'Send' : 'Back'));
+      if (first) assert.equal(await target.locator(':scope > .message-author').isVisible(), true);
       if (!sent) {
         const end = await position();
         result.returns ??= [];
@@ -162,7 +181,7 @@ async function scene(facts, look, scheme, long = false) {
       await measure('long draft');
       if (long) {
         await page.setViewportSize({ width: 667, height: 375 });
-        for (const height of [265, 220, 185]) {
+        for (const height of [265, 252, 220, 185]) {
           await keyboard(height);
           await measure('landscape-' + height);
           await shot('landscape-' + height);
@@ -195,6 +214,7 @@ async function scene(facts, look, scheme, long = false) {
       assert.equal(await field.inputValue(), draft);
       await keyboard(346, 65);
       await measure('send');
+      for (const layout of result.layouts) assert.equal(layout.visibleChips, 0, layout.phase);
       await send.tap();
       await returned(true);
       // Sending follows the posted reply, even when the original scrolls out of the feed.

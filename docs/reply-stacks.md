@@ -33,11 +33,13 @@ the first mouse move only places the pointer. A further move or keyboard
 navigation restores the desktop tools even on the same bubble.
 
 Reply from the Chat message bar raises the bubble and its reply box over
-one dim layer. On a phone, both stay above the keyboard. You can scroll a
-long message while you write. Back on the phone, Escape or a click outside
-keeps the draft and returns you to the same reading line. Send posts the
-reply and returns you to the dossier. The new-message button shows replies
-that arrived while you were writing.
+one dim layer. On a phone, both stay above the keyboard. The bubble hides
+reactions while you write. When space is tight, it also hides the byline,
+reply context and waiting label to leave room for the message. They return
+when you close the reply. You can scroll a long message while you write.
+Back on the phone, Escape or a click outside keeps the draft and returns you
+to the same reading line. Send posts the reply and returns you to the dossier.
+The new-message button shows replies that arrived while you were writing.
 
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.

@@ -4327,7 +4327,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   #messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble][data-chat-reply-focus] {
     /* Reduce the gaps first when a landscape keyboard leaves little room. */
     --reply-height:var(--vv-height,100dvh);
-    --reply-space:clamp(.125rem,(var(--reply-height) - 12rem) / 5,.75rem);
+    --reply-reserve:12rem;
+    --reply-space:clamp(.125rem,(var(--reply-height) - var(--reply-reserve)) / 5,.75rem);
     --reply-inset:min(.5rem,var(--reply-space));
     position:fixed;
     inset-inline:.75rem;
@@ -4343,6 +4344,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     padding:var(--reply-space) .75rem;
     border-radius:var(--stack-r-sheet);
     background:var(--stack-folder);
+    /* A single touch-sized reaction can take the last line of the source. */
+    & > .message-reactions { display:none; }
+    :root[data-short-viewport] & > :is(.message-author,.message-reply-to,.reply-wait) { display:none; }
     & > .message-preview {
       min-height:0;
       overflow:auto;
@@ -4371,7 +4375,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
         border:none;
       }
       & textarea {
-        max-height:clamp(2.75rem,min(var(--reply-height) * .3,var(--reply-height) - 11rem),9rem);
+        /* Keep room for one line of source even as the gaps reach full size. */
+        max-height:clamp(2.75rem,min(var(--reply-height) * .3,var(--reply-height) - var(--reply-reserve)),9rem);
       }
     }
   }
