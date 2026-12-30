@@ -16,7 +16,7 @@
 // Theseus" (61); ⌥↑ and ⌥↓ (78); and #img, Paste image and a pasted image
 // (121), in the topic's composer and in the Reader; and what the keys select
 // coming fully into view, and a click or a tap scrolling nothing (379).
-import { seedMessage } from './posting_seed.mjs';
+import { fixtureCommand, seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { movedDossiers1170Checks } from './moved_dossiers_1170_native.mjs';
 import { dossierLevel858Checks } from './dossier_level_858_native.mjs';
@@ -1907,6 +1907,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await openCardReader(p, device, ids.fresh, 'A new message');
       await closeReader(p, device);
       if (device === 'laptop') await away(p);
+      assert.ok(!(await lit(p)).includes(ids.talk), device + ': the agent line is no longer lit');
+      await until(async () => (await talk()).strength === 1, device + ': agent talk remains awake when the light moves');
       await until(async () => (await look(ids.fresh)).read, device + ': opened, it reads as read');
       assert.equal((await look(ids.fresh)).fill, fresh.mixed, device + ': on the mixed read fill');
       assert.deepEqual(p.errors, []);
@@ -2149,11 +2151,27 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const p = await open('reading-saved-' + device, device, topic, ids.m);
       // The saved dot and its timestamp: live status, visible dot, and the words
       // the page should give that time now (the time alone today, "Yesterday" and the time if midnight has passed).
-      const beside = status => p.evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(status)}),t=s.parentElement.querySelector(':scope > time.save-time');
-        if(!t)return {status:s.textContent,time:null};const dot=getComputedStyle(s,'::before'),ms=Number(t.dataset.ms),at=new Date(ms),now=new Date(),day=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
-        const hours=at.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}),a=s.getBoundingClientRect(),b=t.getBoundingClientRect();
-        return {status:s.textContent,live:s.getAttribute('role'),dot:s.dataset.save==='saved'&&a.width>0&&a.height>0&&parseFloat(dot.width)>0&&parseFloat(dot.height)>0&&dot.backgroundColor!=='transparent'&&dot.backgroundColor!=='rgba(0, 0, 0, 0)',time:t.textContent,ms,expected:day(at)===day(now)?hours:'Yesterday '+hours,after:s.nextElementSibling===t,
-          line:b.width>0&&b.height>0&&b.top<a.bottom&&a.top<b.bottom&&b.left>=a.right-1,shown:getComputedStyle(t).display!=='none'&&getComputedStyle(t).visibility==='visible'}})()`);
+      const beside = status => p.evaluate(`(() => {
+        const s = document.querySelector(${JSON.stringify(status)});
+        const t = s.parentElement.querySelector(':scope > time.save-time');
+        if (!t) return { status: s.textContent, time: null };
+        const visible = style => style.display !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0;
+        const sign = getComputedStyle(s), dot = getComputedStyle(s, '::before');
+        const a = s.getBoundingClientRect(), b = t.getBoundingClientRect();
+        const ms = Number(t.dataset.ms), at = new Date(ms), now = new Date();
+        const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        const hours = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        return {
+          status: s.textContent, live: s.getAttribute('role'), after: s.nextElementSibling === t,
+          dot: s.dataset.save === 'saved' && a.width > 0 && a.height > 0 && visible(sign) && visible(dot) &&
+            !['none', 'normal'].includes(dot.content) && parseFloat(dot.width) > 0 && parseFloat(dot.height) > 0 &&
+            !['transparent', 'rgba(0, 0, 0, 0)'].includes(dot.backgroundColor),
+          quiet: sign.overflowX === 'hidden' && s.scrollWidth > s.clientWidth && a.width <= parseFloat(sign.fontSize) * 2,
+          time: t.textContent, ms, expected: day(at) === day(now) ? hours : 'Yesterday ' + hours,
+          line: b.width > 0 && b.height > 0 && b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 1,
+          shown: visible(getComputedStyle(t))
+        };
+      })()`);
       // Writes into a field, and returns the time shown once Theseus holds what was written.
       const write = async (where, field, status, text) => {
         const since = await p.evaluate('Date.now()');
@@ -2167,13 +2185,13 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         assert.ok(shown.ms >= since && shown.ms <= until_, `${device} ${where}: the time is when this save happened`);
         assert.equal(shown.time, shown.expected, `${device} ${where}: the time reads as the page's times do`);
         assert.match(shown.time, /^(Yesterday )?\d{1,2}:\d{2} [AP]M$/, `${device} ${where}: a readable time`);
-        assert.deepEqual([shown.live, shown.dot, shown.after, shown.shown], ['status', true, true, false],
+        assert.deepEqual([shown.live, shown.dot, shown.quiet, shown.after, shown.shown], ['status', true, true, true, false],
           `${device} ${where}: a visible saved dot has a live status and a quiet timestamp`);
         if (device === 'laptop') {
           await p.point(status, 'move');
           await until(async () => {
             const hover = await beside(status);
-            return hover.shown && hover.line && hover.ms === shown.ms;
+            return hover.shown && hover.line && hover.ms === shown.ms && hover.time === shown.time;
           }, `${device} ${where}: hover reveals the same timestamp beside the status`);
           await p.point(field, 'move');
           await until(async () => !(await beside(status)).shown, `${device} ${where}: leaving hides the time again`);
@@ -3809,13 +3827,18 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   await check('reading replies gather into a stack under the message they answer, oldest first, folded to the newest and any unread, and its line opens the rest', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-stack-' + device;
-      // The separate message comes first. A later reply does not reorder dossiers.
+      // An unrelated message and a nested reply exercise membership as well as order.
       const ids = await seed(topic, [['other', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'A message on its own.' }],
         ['root', { sender: 'aim-core', addressees: [facts.actor], body: 'The message the replies answer.' }],
         ['one', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply one.' }],
         ['two', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply two.', read: true }],
         ['three', { sender: 'aim-core', reply_to: 'two', addressees: [facts.actor], body: 'Reply three, to reply two.' }],
         ['four', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'Reply four, the newest.' }]]);
+      // Only the newest is read after reply two. Three must stay visible on its own merits.
+      const messages = async () => (await view('topic_messages', { topic_id: topic })).items;
+      const { seq } = (await messages()).find(m => m.id === ids.four);
+      await fixtureCommand(facts, topic + '-read-newest', 'topic.read_through', { topic_id: topic }, { from_seq: seq, seq });
+      assert.deepEqual((await messages()).filter(m => m.unread).map(m => m.id), [ids.three]);
       const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.root] })).items[0].stack_position;
       const choice = await control({ method: 'stack_act', sender: facts.actor, kind: 'stack.level',
         message_id: ids.root, operation_id: topic + '-fold', args: { level: 'folded' } });

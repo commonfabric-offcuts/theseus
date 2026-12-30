@@ -428,6 +428,11 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           message_id: ids.reply, sender: 'aim-core', kind: 'note', body: 'Other actor private note sentinel704' });
         if (state.includes('folded')) await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold', message_id: ids.reply,
           operation_id: topic + '-fold', args: { folded: true } });
+        if (state.includes('header')) {
+          const folded = await control({ method: 'stack_act', sender: facts.actor, kind: 'stack.level', message_id: ids.root,
+            operation_id: topic + '-fold-header', args: { level: 'folded' } });
+          assert.equal(folded.status, 'committed');
+        }
         const p = await h.open(topic, device, topic, ids.alone, '', '/?topic=' + topic,
           pg => pg.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }));
         try {
@@ -435,6 +440,8 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           const mobile = device !== 'laptop', selected = state.endsWith('selected');
           const root = `#messages .reply-stack[data-stack="${ids.root}"]`;
           const dossier = state.startsWith('dossier');
+          if (state.includes('header')) await until(() => p.evaluate(`document.querySelector(${q(root)})?.dataset.headOpen === 'false'`),
+            '704 the whisper dossier shows its closed header');
           if (dossier && !state.includes('header')) {
             const toggle = root + ' > .stack-toggle';
             await h.centre(p, toggle);
@@ -464,7 +471,7 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           const f = await p.evaluate(frameExpression(selector));
           const header = state.includes('header') ? await p.evaluate(frameExpression(card(id) + ' > .stack-head')) : null;
           await shot(p, `item-704-${state}-${device}-${theme}-${phase}`);
-          const tabShadow = header ? await p.evaluate(`getComputedStyle(document.querySelector(${q(card(id) + ' .stack-name')}),'::before').boxShadow`) : null;
+          const tabShadow = header ? await p.evaluate(`getComputedStyle(document.querySelector(${q(card(id) + ' > .stack-head')}),'::before').boxShadow`) : null;
           observations.push({ name: `item 704 ${state}`, phase, device, theme, frame: f, header, tabShadow });
           try {
             if (header) {
