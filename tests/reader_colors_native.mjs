@@ -26,6 +26,21 @@ function webKitSelectionPaint(image, x, rect, selected, hover) {
   return actual;
 }
 
+function selectionChangeBand(before, after, x, top, bottom) {
+  const columns = [0, -1, 1, -2, 2].map(offset => Math.floor(x) + offset);
+  const rows = [];
+  for (let y = Math.max(0, Math.floor(top)); y < Math.min(after.height, Math.ceil(bottom)); y++) {
+    for (const column of columns) {
+      const previous = before.pixel(column, y);
+      if (after.pixel(column, y).some((value, index) => value !== previous[index])) {
+        rows.push(y);
+        break;
+      }
+    }
+  }
+  return rows.length ? { top: rows[0], bottom: rows.at(-1) + 1, height: rows.at(-1) + 1 - rows[0] } : null;
+}
+
 export async function readingColorsCheck({ check, page, until, facts, view, control, field, shot, observations }) {
   await teamBarChecks({ check, page, until, facts, view, control, shot });
   await check('colors reading colors distinguish authors and preserve source geometry', async () => {
@@ -267,11 +282,15 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       await p.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
       const selection = await p.evaluate(`(() => {
         const selected = getSelection();
-        const rects = selected.rangeCount ? [...selected.getRangeAt(0).getClientRects()] : [];
-        const startOf = node => (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)
-          ?.closest('[data-start]')?.dataset.start;
-        return { text: selected.toString(), anchor: startOf(selected.anchorNode), focus: startOf(selected.focusNode),
-          rects: rects.map(box => ({ x: box.x, y: box.y, width: box.width, height: box.height })) };
+        const range = selected.rangeCount ? selected.getRangeAt(0) : null;
+        const passageOf = node => (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)
+          ?.closest('[data-start]');
+        const focus = passageOf(selected.focusNode);
+        const following = range?.cloneRange();
+        if (focus && following) following.setStart(focus, 0);
+        const boxes = part => part ? [...part.getClientRects()].map(box => ({ x: box.x, y: box.y, width: box.width, height: box.height })) : [];
+        return { text: selected.toString(), anchor: passageOf(selected.anchorNode)?.dataset.start,
+          focus: focus?.dataset.start, rects: boxes(range), following: boxes(following) };
       })()`);
       assert.ok(selection.text.length > 5, 'native drag selected source text: ' + JSON.stringify({ drag, selection }));
       assert.deepEqual([selection.anchor, selection.focus], [from.start, to.start], 'native selection spans the exact source passages');
@@ -290,16 +309,23 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         // because the scan clipped it to the desired selection height.
         const margin = 2 * lineHeight, top = rect.y - margin, bottom = rect.y + rect.height + margin;
         const hover = paintedBand(hoverPixels, x, top, bottom, hoverPaint);
-        let selectedPaint = nativePaint, selectedTop = top, selectedBottom = bottom;
+        let selectedPaint = nativePaint;
+        let selected;
         if (p.selectionWithinHover) {
+          // Compare only columns where the drag does not paint the following
+          // passage. Scan past both edges of the wrapped passage at these columns.
+          const column = Math.floor(x);
+          assert.ok(column >= 2 && column + 2 < selectionPixels.width, 'the paint samples are inside the screenshot');
+          assert.ok(selection.following.some(box => box.width > 0) && selection.following.every(box =>
+            box.x >= column + 3 || box.x + box.width <= column - 2),
+          'the paint samples miss the selected text in the following passage');
           selectedPaint = webKitSelectionPaint(selectionPixels, x, shared, nativePaint, hoverPaint);
-          // The drag also selects the next passage. Compare the native
-          // band on this line and still scan widely for any excess hover.
-          const center = rect.y + rect.height / 2;
-          selectedTop = Math.ceil(center - lineHeight / 2);
-          selectedBottom = Math.floor(center + lineHeight / 2);
+          // Any selection pixels outside the hover blend with a different
+          // background. Detect those changes without requiring the inside RGB.
+          selected = selectionChangeBand(hoverPixels, selectionPixels, x, top, bottom);
+        } else {
+          selected = paintedBand(selectionPixels, x, top, bottom, selectedPaint);
         }
-        const selected = paintedBand(selectionPixels, x, selectedTop, selectedBottom, selectedPaint);
         assert.ok(hover&&selected,'pixel instrument finds both native paint bands: '+
           JSON.stringify({x,rect,shared,hover,selected,hoverPaint:hoverBackground,selectedPaint}));
         assert.equal(paintedBand(selectionPixels,x,top,bottom,[255,0,255]),null,'wrong-color negative control is not a selection');
