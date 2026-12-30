@@ -311,7 +311,13 @@ export class AgentSetupHistory {
     const member = row();
     if (!member || access?.workspace_id !== page.workspace || access.actor_id !== actor ||
         access.can_edit_setup !== true || !Array.isArray(access.items)) return this.showRoster();
-    if (day) return openDay(member, () => still() && Boolean(row()), access);
+    if (day) {
+      const editor = await openDay(member, () => still() && Boolean(row()), access);
+      // Removal during the lazy import cancels either outcome. Forget
+      // only this entry's choice, even if the agent returns later.
+      if (still() && !row()) this.showRoster();
+      return editor;
+    }
     const card = page.cards.mounts.get(actor);
     this.changed = true;
     if (!card?.openSetup || !page.focusAgent(actor)) return this.showRoster();

@@ -164,3 +164,37 @@ test('2058 an individual page waiting for its module yields to a new card or a m
     assert.equal(still(), false);
   }
 });
+
+test('2058 an agent removed during the day import cannot reappear on a later Back', async () => {
+  for (const choice of ['none', 'new card', 'another entry']) {
+    const f = visit(), returning = f.entry();
+    f.entry().showDay('a');
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let started;
+    const loading = new Promise(resolve => { started = resolve; });
+    const result = returning.restore(f.page, async (member, current) => {
+      started();
+      await gate;
+      assert.equal(current(), false);
+    }, () => true);
+    await loading;
+    f.page.answer.items = [];
+    if (choice === 'new card') returning.card('b', true);
+    if (choice === 'another entry') {
+      f.shell.places.push('?topic=garden&view=agents');
+      f.entry().showDay('b');
+    }
+    const previous = structuredClone(f.history.state);
+    release();
+    await result;
+    if (choice !== 'none') {
+      assert.deepEqual(f.history.state, previous);
+      continue;
+    }
+    assert.equal(f.history.state.aimSetup, undefined);
+    f.page.answer.items = [f.member];
+    await f.restore();
+    assert.deepEqual(f.opens, []);
+  }
+});
