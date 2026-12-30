@@ -39,6 +39,10 @@ try {
     const url = new URL(origin);
     url.searchParams.set('topic', topic);
     if (message) url.searchParams.set('message', message);
+    else if (topic === 'ask-question-emphasis') {
+      url.searchParams.set('message', root);
+      url.searchParams.set('land', 'ask');
+    }
     await page.goto(url.href);
     await page.locator('body[data-ready=true]').waitFor();
     return page;
@@ -58,7 +62,10 @@ try {
   const feed = card.locator('.message-ask-choices');
   await cover.getByRole('button', { name: options[1], exact: true }).waitFor();
   if (!await feed.isVisible()) await card.locator('.stack-head .stack-who').click();
-  await check(feed, feed.locator('.ask-choice-question'), 'feed');
+  // The message already shows the complete question above the details.
+  await check(card, card.locator(':scope > .message-preview .md-p').first(), 'feed');
+  assert.equal(await feed.locator('.ask-choice-question').count(), 0);
+  assert.ok((await card.locator(':scope > .message-preview').innerText()).includes('Both rooms are available.'));
   await check(cover, cover.locator('.cover-wait-question'), 'cover');
   const reading = await open(topic, root);
   const reader = reading.locator('#reader[open] #reader-ask-choices');

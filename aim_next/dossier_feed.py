@@ -16,7 +16,7 @@ from .dossier_attachment_titles import NAME_BYTES, sender_label, sender_name, ti
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
-from .message_edit import held_ids, mark, revision, withheld, words
+from .message_edit import held_ids, mark, reading, revision, withheld, words
 from .outside_agents import records_for as outside_records
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import (
@@ -206,9 +206,10 @@ def _archived(db, actor, topic, root, through, context, *, pending=None):
     if pending is not None:
         pending[root] = through
         return None
-    latest, newest_other, _ = _dossier_totals(db, actor, root, return_after=through if human else None)
+    latest, newest_other, count = _dossier_totals(db, actor, root, return_after=through if human else None)
     if human:
         context.setdefault("dossiers", {})[root] = (latest, newest_other)
+        context.setdefault("dossier_member_counts", {})[root] = count
     return newest_other is None or newest_other <= through
 
 
@@ -420,7 +421,7 @@ def addressed_open_roots(db, actor, topic, recipient):
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
-               tag=None, binding=None, collect_open=None, collect_snoozed=None):
+               tag=None, binding=None, collect_open=None, collect_snoozed=None, cache_pass=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
     now = _now_ms()
@@ -431,6 +432,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         cached = _get_front_page(cache_key)
         if (cached is not None and (collect_open is None or cached[3] is not None)
                 and (not cached[4] or cached[4][0][0] > now)):
+            if cache_pass is not None:
+                cache_pass.front = "hit"
             open_rows, listed_rows, counts, open_ids, sleeping = cached
             if collect_snoozed is not None:
                 collect_snoozed.extend(sleeping)
@@ -441,6 +444,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 selected = ([dict(row, kept=kept) for row, kept in listed_rows[:limit + 1]]
                             if include_kept else list(open_rows[:limit + 1]))
             return selected, dict(counts), []
+        if cache_pass is not None:
+            cache_pass.front = "miss"
 
     rows = _topic_root_rows(db, actor, topic, tag, count_trashed=tag is None)
     context = {} if context is None else context
@@ -567,14 +572,36 @@ def _cover_waits_on(cover, actor):
     return any((wait.get("actor_id") or cover.get("owner")) == actor for wait in cover.get("waiting", []))
 
 
-def recent_members(db, actor, topic_id, roots):
-    """Read the newest replies, looking beyond the topic tip only where needed."""
+def chat_reply_totals(db, actor, dossiers):
+    """Count visible members once for Chat cursors, never by topic sequence gaps."""
+    roots = [d["root_id"] for d in dossiers if d["view"] == "chat" and d["message_cursor"] is not None]
+    if not roots:
+        return
+    totals = dict(db.execute(
+        NOTICE_MEMBERS + " SELECT root,count(*)-1 FROM members GROUP BY root",
+        {"roots": json.dumps(roots), "actor": actor}))
+    for dossier in dossiers:
+        if dossier["root_id"] in totals:
+            dossier["reply_total"] = totals[dossier["root_id"]]
+
+
+# The page skips removed, withdrawn and withheld writing when choosing the
+# reader's last reply. Keep those rows in the contiguous history window.
+_SENT_ELIGIBLE = (
+    "NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+    "AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)"
+)
+_MEMBER_COLUMNS = "m.id,m.seq,CASE WHEN m.author_id=:actor THEN " + _SENT_ELIGIBLE + " END AS own_reply"
+
+
+def recent_members(db, actor, topic_id, roots, *, sent=None):
+    """Read the contiguous tail and, separately, the reader's last reply."""
     replies = {root["id"]: [] for root in roots}
     if not replies:
         return replies
     probe = 64
     recent = db.execute(
-        "SELECT m.id,m.seq FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
+        "SELECT " + _MEMBER_COLUMNS + " FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
         " ORDER BY m.seq DESC LIMIT :probe", {"topic": topic_id, "actor": actor, "probe": probe}).fetchall()
     ancestry = StackRoots(db, actor)
     complete = len(recent) < probe
@@ -583,8 +610,11 @@ def recent_members(db, actor, topic_id, roots):
         for row in recent:
             root = ancestry.root(row["id"])
             found = replies.get(root)
-            if found is not None and row["id"] != root and len(found) <= REPLIES:
-                found.append(row)
+            if found is not None and row["id"] != root:
+                if len(found) <= REPLIES:
+                    found.append(row)
+                if sent is not None and row["own_reply"] and not withheld(row["id"]):
+                    sent.setdefault(root, row)
     except Refusal as error:
         if error.code != "STACK_CHANGED":
             raise
@@ -596,17 +626,32 @@ def recent_members(db, actor, topic_id, roots):
                 # Seek each member before sorting. A message-first plan can
                 # walk unrelated history backwards to satisfy ORDER BY.
                 replies[root] = db.execute(
-                    MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
+                    MEMBERS + " SELECT " + _MEMBER_COLUMNS + " FROM members p CROSS JOIN messages m ON m.id=p.id"
                     " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
                     {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
+            if sent is None or root in sent:
+                continue
+            own = next((row for row in replies[root] if row["own_reply"] and not withheld(row["id"])), None)
+            if own is None and len(replies[root]) > REPLIES:
+                # Limit the fallback to this visible dossier, including current
+                # joins. No unrelated writing or message bodies are needed.
+                edit = reading.get()
+                held = list(edit.held) if edit is not None and edit.agent else []
+                own = db.execute(
+                    MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
+                    " WHERE m.author_id=:actor AND m.id<>:root AND " + _SENT_ELIGIBLE +
+                    " AND m.id NOT IN (SELECT value FROM json_each(:held)) ORDER BY m.seq DESC LIMIT 1",
+                    {"actor": actor, "root": root, "held": json.dumps(held)}).fetchone()
+            if own is not None:
+                sent[root] = own
     return replies
 
 
-def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
+def collect_unread_preview(db, actor, topic_id, ancestry, known, preview, *, sent, followups):
     """Yield the rows used for counts while retaining a bounded preview for this page."""
     eligible = dossier_unread_rows(db, actor, topic_id, roots=ancestry)
     while batch := list(islice(eligible, 64)):
-        candidates = [row for row in batch if row["id"] not in known]
+        candidates = batch if sent else [row for row in batch if row["id"] not in known]
         ancestry.prefetch(row["id"] for row in candidates)
         for row in candidates:
             try:
@@ -616,8 +661,15 @@ def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
                     raise
                 continue
             replies = preview.get(root)
-            if replies is not None:
-                replies.add((row["seq"], row["id"]))
+            key = (row["seq"], row["id"])
+            if root in sent and row["seq"] > sent[root]["seq"]:
+                # Count through the same reader-scoped scan, even for replies
+                # already in the contiguous tail. The groups can arrive out
+                # of order. Keep just the landing target and newest three.
+                count, first, newest = followups.get(root, (0, key, []))
+                followups[root] = (count + 1, min(first, key), sorted([*newest, key])[-3:])
+            if replies is not None and row["id"] not in known:
+                replies.add(key)
                 if len(replies) > ATTENTION_REPLIES:
                     replies.remove(max(replies))
         yield from batch

@@ -202,6 +202,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| delegate OUTCOME AGENT [--off] | owner OUTCOME ACTOR | coordinator OUTCOME ACTOR|--none | participant TOPIC ACTOR "
          "| agent-prompt AGENT [--because MESSAGE_ID] [--version N] | agent-prompt AGENT --history [--before-version N] "
          "| agent-prompt-save AGENT --expected N [--because MESSAGE_ID] (TEXT|- | --notebook ITEM --notebook-revision R) [--operation ID] "
+         "| seat-refresh-delegate OUTCOME AGENT [--off] | seat-refresh OUTCOME AGENT... [--status | --operation ID] "
          "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] | seat-runtime OUTCOME SEAT_REQUEST [--model MODEL] [--effort LEVEL] [--operation ID] "
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| folder new|move|undo-move|alias|unalias|rename|delete OUTCOME ... "
@@ -359,6 +360,10 @@ def _parser(verbs_out=None):
     seat_end.add_argument("outcome")
     seat_end.add_argument("seat_request")
     seat_end.add_argument("--operation")
+    refresh_grant = verb("seat-refresh-delegate")
+    refresh_grant.add_argument("outcome")
+    refresh_grant.add_argument("agent")
+    refresh_grant.add_argument("--off", action="store_true")
     seat_refresh = verb("seat-refresh")
     seat_refresh.add_argument("outcome")
     seat_refresh.add_argument("seats", nargs="+")
@@ -1365,6 +1370,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         return self._seat_command(RUNTIME_KIND, {"workspace_id": options.outcome,
                                   "seat_request_id": options.seat_request}, args)
 
+    def do_seat_refresh_delegate(self):
+        opts = self.options
+        result = self.command('workspace.hosted_seat_refresh_delegate_set', {'workspace_id': opts.outcome},
+                              {'actor_id': opts.agent, 'present': not opts.off})
+        self.out.plain('%s seat refresh for %s in %s' % ('Granted' if result['present'] else 'Revoked',
+                       result['actor_id'], result['workspace_id']))
+
     def do_seat_refresh(self):
         options = self.options
         kind, target = 'workspace.hosted_seat_refresh', {'workspace_id': options.outcome}
@@ -1373,6 +1385,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             if options.operation is not None:
                 self.refuse('INVALID_ARGUMENT', 'Status is a read; omit --operation')
             state = self.view('hosted_seat_refresh', dict(target, actor_ids=actors))
+            self.out.plain('Seat refresh delegate: %s' % (state['delegate'] or 'none'))
             for seat in state['seats']:
                 intent = seat.get('intent')
                 if intent:
@@ -3326,6 +3339,20 @@ def _selected_profile(options):
     return profile
 
 
+def _open_refusal(error):
+    if error.code == "SCHEMA_MISMATCH":
+        return error.code, str(error)
+    # validated_store wraps this uncoded Store refusal in ProfileError. Allow
+    # only the fixed diagnostic, never arbitrary exception or profile text.
+    durability = "The selected durability settings are not active"
+    if (isinstance(error, ProfileError) and error.code is None
+            and isinstance(error.__cause__, StoreError) and error.args == (durability,)):
+        return "SQLITE_DURABILITY_MISMATCH", (
+            durability + ". Check the CLI SQLite runtime and the database journal mode. Keep the original binding.")
+    return error.code or "PROFILE_UNAVAILABLE", (
+        "The explicit profile or authority is unavailable; preserve the original binding.")
+
+
 def _agent_verb(options, stdin, stdout, stderr):
     lines = Lines(stdout, stderr, options.json or options.json_after)
     agent = None
@@ -3369,8 +3396,7 @@ def _agent_verb(options, stdin, stdout, stderr):
         except InvalidRequest:
             return attempt("INVALID_REQUEST", "Use bounded UTF-8 text, or a saved request with an exact binding.")
         except (ProfileError, AuthorityError, StoreOpenError) as error:
-            code = error.code or "PROFILE_UNAVAILABLE"
-            message = str(error) if code == "SCHEMA_MISMATCH" else "The explicit profile or authority is unavailable; preserve the original binding."
+            code, message = _open_refusal(error)
             return attempt(code, message, error.retryable)
     except Failed as failed:
         return failed.code
@@ -3434,8 +3460,7 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
             return 1
         return _output(stdout, stderr, _attempt(error.code, error.message, error.retryable), error.exit_code)
     except (ProfileError, AuthorityError, StoreOpenError) as error:
-        code = error.code or "PROFILE_UNAVAILABLE"
-        message = str(error) if code == "SCHEMA_MISMATCH" else "The explicit profile or authority is unavailable; preserve the original binding."
+        code, message = _open_refusal(error)
         return _output(stdout, stderr, _attempt(code, message, error.retryable),
                        75 if error.retryable else 2)
     except (StoreError, OSError):

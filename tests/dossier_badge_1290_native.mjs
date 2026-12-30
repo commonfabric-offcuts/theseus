@@ -27,6 +27,7 @@ function measure(stack) {
       .filter(b => b.getClientRects().length && getComputedStyle(b).opacity === '1');
     return {
       tab: tab?.getClientRects().length ? box(tab) : null, badge: badge && box(badge),
+      count: tab?.querySelector('.stack-count') ? box(tab.querySelector('.stack-count')) : null,
       words: badge?.textContent,
       tools: Object.fromEntries(tools.map(b => [b.dataset.tool, box(b)])),
     };
@@ -55,12 +56,15 @@ async function check(browser, engine, width, look, action, touch, origin, actor,
   })).message_id;
   const root = await post(agent, 'Meet in Maple.');
   const own = await post(actor, 'The signs arrive by courier.', root);
+  // Star replies so the edited opening stays behind the Record. Starring
+  // the opening itself exposes it and clears New as soon as it is read.
+  const first = await post(agent, 'Equipment list 0', root);
   if (action === 'reply') {
-    for (const id of [root, own]) await commit({ method: 'stack_act', sender: actor,
+    for (const id of [first, own]) await commit({ method: 'stack_act', sender: actor,
       kind: 'message.star', message_id: id, args: { starred: true } });
   }
   // A paged dossier shows the longer “replies shown” count next to the badge.
-  for (let i = 0; i < 16; i++) await post(agent, 'Equipment list ' + i, root);
+  for (let i = 1; i < 16; i++) await post(agent, 'Equipment list ' + i, root);
   await commit({ method: 'stack_act', sender: agent, kind: 'stack.cover', message_id: root,
     args: { nature: 'Tracking', stands: 'Workshop plans and notices.' } });
 
@@ -102,17 +106,27 @@ async function check(browser, engine, width, look, action, touch, origin, actor,
     const edit = await commit({ method: 'agent_edit', message_id: root, sender: agent, revision: 1, body: 'Meet in Birch.' });
     assert.equal(edit.unread_again, 1);
     await badge.waitFor();
+    const before = await measure(stack);
     await show(stack);
     const m = result.unread = await measure(stack);
     await page.screenshot({ path: join(out, key + '.png') });
     if (action === 'reply') assert.match(await stack.locator('.stack-tab-details .stack-star').innerText(), /2/);
-    await press(action === 'new' ? m.badge : m.tools.reply);
-    assert.ok(m.badge.hit, 'badge center intercepted by ' + m.badge.target);
-    assert.ok(m.badge.left >= m.tab.left && m.badge.right <= m.tab.right && m.tab.right <= m.tools.reply.left,
-      'the badge fits the tab and stays clear of Reply');
+    assert.ok(m.badge?.hit, 'badge center intercepted by ' + m.badge?.target);
+    assert.ok(m.badge.left >= m.tab.left && m.badge.right <= m.tab.right, 'the badge fits the tab');
+    if (touch && width === 320) {
+      assert.equal(m.tab.height, before.tab.height, 'revealing tools keeps the tab height');
+      assert.ok(m.count.hit && m.count.width >= 44 && m.count.height >= 44, 'the count has its own touch target');
+      assert.ok(m.count.bottom <= m.badge.top + 1, 'New sits below the count');
+      for (const tool of Object.values(m.tools)) {
+        assert.ok(tool.left >= m.tab.left && tool.right <= m.tab.right &&
+          tool.top >= m.badge.bottom - 1 && tool.bottom <= m.tab.bottom + 1,
+          'the tools have a separate row below New inside the tab');
+      }
+    } else assert.ok(m.tab.right <= m.tools.reply.left, 'the tab stays clear of Reply');
     if (touch) assert.ok(m.badge.width >= 44 && m.badge.height >= 44, 'badge touch area');
     assert.deepEqual(Object.keys(m.tools), ['reply', 'update', 'archive', 'menu', 'keep']);
     checkTools(m.tools);
+    await press(action === 'new' ? m.badge : m.tools.reply);
     if (action === 'new') {
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, root);
       await badge.waitFor({ state: 'hidden' });

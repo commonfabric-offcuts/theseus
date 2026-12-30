@@ -10,6 +10,107 @@ const remainingPage = rows.slice(40);
 const oldCursor = 'old cursor';
 const freshCursor = 'fresh cursor';
 
+function retiringDock() {
+  const doc = miniDocument(), events = [];
+  const record = name => () => events.push(name);
+  const view = () => {
+    const box = doc.createElement('div'), list = doc.createElement('ul');
+    const item = doc.createElement('li'), button = doc.createElement('button');
+    const note = doc.createElement('p'), more = doc.createElement('button');
+    box.append(list, note, more);
+    list.append(item);
+    item.append(button);
+    return { box, list, note, more, rows: new Map([['old', { item, button }]]),
+      cancelSwipe: record('swipe'), cancelMenu: record('menu') };
+  };
+  const popList = view(), list = view();
+  doc.byId('things').append(list.box);
+  list.below = { schedule() {}, dispose: record('below') };
+  doc.removeEventListener = type => events.push(type);
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, popList, popup: { open: false }, button: doc.createElement('button'),
+    rail: { list, part: { sum: doc.createElement('span') } },
+    win: { clearTimeout() {}, removeEventListener: doc.removeEventListener },
+    media: { removeEventListener: doc.removeEventListener },
+    unfiltered: { address: { release: record('address') } }, epoch: 0, current: 'old',
+    archivedFromRail: new Set(), archiveFolds: new Map(), placements: new Map(),
+    pointerListeners: new AbortController(), firstWatch: record('first'),
+    observer: { disconnect: record('observer') }, said: { remove: record('said') },
+    undoNotices: new Map([['old', { dismiss: record('toast') }]]),
+    holdScroll: () => assert.fail('retirement measured the old rail'),
+  });
+  return { doc, dock, popList, list, events, record };
+}
+
+test('dispose empties the retained rail without a scroll measurement and finishes cleanup', () => {
+  const { dock, popList, list, events, record } = retiringDock();
+  dock.dispose();
+  assert.ok(list.box.isConnected);
+  for (const copy of [popList, list]) {
+    assert.equal(copy.rows.size, 0);
+    assert.equal(copy.list.childElementCount, 0);
+  }
+  assert.equal(dock.pointerListeners.signal.aborted, true);
+  assert.deepEqual(events, ['address', 'swipe', 'toast', 'first', 'observer', 'said', 'below', 'menu',
+    'pointerdown', 'keydown', 'keydown', 'keydown', 'pointermove', 'scroll', 'focusin', 'visibilitychange', 'resize', 'change']);
+
+  dock.holdScroll = () => ({ restore: record('restore') });
+  dock.clear();
+  assert.equal(events.at(-1), 'restore', 'clearing an open page still holds scroll');
+});
+
+test('1907 disposal batches both 40-row lists without replacing their surroundings', () => {
+  const { doc, dock, popList, list } = retiringDock();
+  const outside = doc.byId('editor');
+  outside.focus();
+  for (const view of [popList, list]) {
+    for (let i = 1; i < 40; i++) {
+      const item = doc.createElement('li'), button = doc.createElement('button');
+      item.append(button);
+      view.list.append(item);
+      view.rows.set('row-' + i, { item, button });
+    }
+    const heading = doc.createElement('li');
+    view.calendarHeadings = new Map([['Today', heading]]);
+    view.list.prepend(heading);
+    for (const { item } of view.rows.values()) item.remove = () => assert.fail('removed rows individually');
+    const replace = view.list.replaceChildren.bind(view.list);
+    view.batches = 0;
+    view.list.replaceChildren = (...nodes) => { view.batches++; replace(...nodes); };
+  }
+  dock.dispose();
+  for (const view of [popList, list]) {
+    assert.equal(view.batches, 1);
+    assert.equal(view.rows.size, 0);
+    assert.equal(view.calendarHeadings.size, 0);
+    assert.equal(view.list.childElementCount, 0);
+    assert.deepEqual(view.box.children, [view.list, view.note, view.more]);
+  }
+  assert.equal(doc.activeElement, outside);
+});
+
+test('1907 disposal transfers row focus and an ordinary clear still reconciles both lists', () => {
+  const { doc, dock, list } = retiringDock();
+  const { item, button } = list.rows.get('old');
+  button.ownerDocument = doc;
+  button.parentElement = item;
+  item.parentElement = list.list;
+  list.list.matches = selector => matches(list.list, selector);
+  button.focus();
+  list.list.replaceChildren = () => assert.fail('bypassed focus transfer');
+  dock.dispose();
+  assert.equal(doc.activeElement, list.list);
+  assert.equal(list.list.childElementCount, 0);
+  assert.equal(list.rows.size, 0);
+
+  const live = retiringDock();
+  for (const view of [live.list, live.popList])
+    view.list.replaceChildren = () => assert.fail('batched a live clear');
+  live.dock.clear({ restore: live.record('restore') });
+  assert.equal(live.events.at(-1), 'restore');
+  assert.equal(live.list.rows.size + live.popList.rows.size, 0);
+});
+
 test('Hide quiet starts hidden and only a confirmed Feed reveals it in both Docks', () => {
   const doc = miniDocument(), details = doc.createElement('details');
   const popupControls = doc.createElement('span'), railControls = doc.createElement('span');

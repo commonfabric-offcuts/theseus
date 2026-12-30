@@ -1,5 +1,5 @@
 import { pinTile } from './pin-tile.mjs';
-import { pinPanel, pinPagePreview } from './pin-panel.mjs';
+import { pinPanel, pinPagePreview, pinSheetExcerpt } from './pin-panel.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { bindImageTile } from './image-window-links.mjs';
@@ -249,7 +249,11 @@ export class KnowledgeShelf {
     const rows = new Map();
     for (const tile of visible) {
       const prior = this.rows.get(tile.key);
-      const signature = JSON.stringify([tile.item, tile.kind === 'link' && this.rail.links.mayWrite]);
+      // Opening the sheet records a read. The shelf does not display that
+      // marker. Replacing an open preview with “Opening…” for this alone
+      // clamps scrollY behind the sheet and can cost WebKit the Menu click.
+      const item = tile.kind === 'page' ? { ...tile.item, read_revision: undefined } : tile.item;
+      const signature = JSON.stringify([item, tile.kind === 'link' && this.rail.links.mayWrite]);
       const row = prior?.signature === signature ? prior : this.tile(tile, pictures);
       if (row.anchor.imageWindowSource) row.anchor.imageWindowSource.pictures = pictures;
       row.signature = signature;
@@ -374,7 +378,7 @@ export class KnowledgeShelf {
     title.textContent = name;
     if (page) {
       const sheet = this.node('span', 'topic-pin-sheet');
-      sheet.append(this.node('b', '', name), this.node('span', '', item.body?.slice(0, 160) ?? ''));
+      sheet.append(this.node('b', '', name), this.node('span', '', pinSheetExcerpt(item)));
       icon.append(sheet);
     } else if (image) {
       const thumb = this.node('span', 'topic-pin-thumbnail');

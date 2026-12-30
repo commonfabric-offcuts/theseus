@@ -69,7 +69,7 @@ try {
 
   const start = async (width = 1440, colorScheme = 'light') => {
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme, reducedMotion: 'reduce' });
-    await context.addInitScript(({ key, foreignId }) => localStorage.setItem(key,
+    await context.addInitScript(({ key, foreignId }) => sessionStorage.setItem(key,
       JSON.stringify({ w1: false, w2: true, [foreignId]: false })), {
       key: `aim-next.outline-open.${JSON.stringify([instance_id, actor])}`, foreignId: foreign.workspace_id,
     });

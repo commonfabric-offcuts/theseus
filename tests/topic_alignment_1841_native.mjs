@@ -83,7 +83,7 @@ async function exercise(width, view, look) {
     await page.addInitScript(({ look, editorial, actor, instance_id }) => {
       localStorage.setItem('theseus-type', editorial ? 'editorial' : '');
       localStorage.setItem('theseus-look', look);
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
     }, { look, editorial, actor, instance_id });
     if (nested) await page.addInitScript(key => localStorage.setItem(key, 'open'),
       'aim-next-pin-open:' + JSON.stringify([instance_id, actor, other.id, 'message', root]));

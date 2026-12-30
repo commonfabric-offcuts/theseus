@@ -57,7 +57,7 @@ try{
     // independent cell its own unread badge through Core, before arrival.
     assert.equal((await control({method:'agent_message',operation_id:`981-unread-cell-${++serial}`,topic_id:'q981',sender:facts.agent,reply_to:created[0].result.message_id,body:`Unread badge for cell${serial}.`,reply_without_quote:'981 isolated per-cell badge control.'})).status,'committed');
     const context=await browser.newContext({viewport:{width:1280,height:1000},colorScheme});
-    await context.addInitScript(({look,density,instance,actor})=>{if(look)localStorage.setItem('theseus-look',look);localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w981other:true,w981fold:false}));},{look,density,instance:facts.instance_id,actor:facts.actor});
+    await context.addInitScript(({look,density,instance,actor})=>{if(look)localStorage.setItem('theseus-look',look);localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w981other:true,w981fold:false}));},{look,density,instance:facts.instance_id,actor:facts.actor});
     const page=await context.newPage(),pageErrors=[],reads=[];page.setDefaultTimeout(5000);page.on('pageerror',e=>pageErrors.push(e.message));
     page.on('request',r=>{if(r.url().endsWith('/api/view')){const p=r.postDataJSON();reads.push({name:p?.name,args:p?.args});}});
     await page.goto(`${origin}/?topic=t1`);await page.locator('body[data-ready=true]').waitFor();
@@ -111,7 +111,7 @@ try{
   }
   if(!baseline){
     const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
-    await context.addInitScript(({instance,actor})=>localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w981other:true,w981fold:false})),{instance:facts.instance_id,actor:facts.actor});
+    await context.addInitScript(({instance,actor})=>sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w981other:true,w981fold:false})),{instance:facts.instance_id,actor:facts.actor});
     const page=await context.newPage();page.setDefaultTimeout(5000);let error,before,after;
     try{
       await page.goto(`${origin}/?topic=t1`);await page.locator('body[data-ready=true]').waitFor();await page.waitForFunction(()=>document.querySelector('#outline-only-waiting .n')?.textContent==='2');await page.locator('#rail-open').tap();

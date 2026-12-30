@@ -376,8 +376,12 @@ For a guarded wait on an individual check run, use its ID and add
 cover update or an artifact comparison alone does not register a watch.
 For a new workflow attempt under the same ID, pass `--attempt N` with its
 GitHub attempt number after the previous wake. Each distinct conclusion
-for that run wakes the seat once. The runner needs read access to the
-repository through its GitHub CLI.
+for that run wakes the seat once. A single wake can list up to 16 completed
+runs, including alongside a restart notice. Verify each listed run, attempt,
+head and conclusion. Core frees only the slots in the confirmed handoff.
+An interrupted start retains its results for retry or reconciliation. Later
+results and pending watches keep their own slots and deadlines. The runner
+needs read access to the repository through its GitHub CLI.
 It retries incomplete and failed reads after 30 seconds and keeps the
 original deadline across restarts. Repeating the same registration is safe.
 When the coordinator changes, the new coordinator must register the same

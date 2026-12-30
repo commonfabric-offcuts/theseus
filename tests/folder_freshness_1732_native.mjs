@@ -63,8 +63,8 @@ try {
       await context.addInitScript(({ instance, actor, folder, look }) => {
         localStorage.setItem('theseus-look', look);
         const key = JSON.stringify([instance, actor]);
-        localStorage.setItem('aim-next.outline-open.' + key, JSON.stringify({ w1: true }));
-        localStorage.setItem('aim-next.folder-open.' + key, JSON.stringify({ [folder.id]: true }));
+        sessionStorage.setItem('aim-next.outline-open.' + key, JSON.stringify({ w1: true }));
+        sessionStorage.setItem('aim-next.folder-open.' + key, JSON.stringify({ [folder.id]: true }));
       }, { instance, actor, folder, look });
       await page.goto(origin + '/?topic=away');
       await page.locator('body[data-ready=true]').waitFor();
@@ -92,9 +92,9 @@ try {
           const row = link(id);
           await row.waitFor();
           await row.locator('.rail-pip[data-lands=unread]').waitFor({ state: expected ? 'attached' : 'detached' });
-          await page.waitForFunction(({ row, n }) => Number(row.querySelector('.rail-need')?.textContent ?? 0) === n,
-            { row: await row.elementHandle(), n: item.needs_you });
-          steps.push({ cycle, action, id, unread: item.unread, badge: item.needs_you });
+          assert.equal(item.rail_badges.asks, 0, 'named Tells only light the pip');
+          assert.equal(await row.locator('.rail-need,.rail-reply').count(), 0);
+          steps.push({ cycle, action, id, unread: item.unread, badge: item.rail_badges.asks });
         }
         assert.ok(await link('harbor').evaluate((node, original) => node === original, initial));
         if (cycle === 1) await page.screenshot({ path: join(out, label + '-' + action + '.png') });

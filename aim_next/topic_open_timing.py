@@ -3,6 +3,9 @@ from __future__ import annotations
 """Bounded observations from the authenticated reader's browser."""
 
 import json
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from statistics import median
 
 from .contract import Refusal, _json
@@ -28,9 +31,38 @@ WAIT_LABELS = {
 SPEED_TARGETS = {slug: target for slug, _, _, target in METRICS}
 
 
-def validate_transport(transport, number, require):
+_cache_passes = ContextVar("opening_cache_passes", default=None)
+
+
+@contextmanager
+def observe_caches():
+    """Only the HTTP owner records the feed walks, including an exposure reread."""
+    passes = []
+    token = _cache_passes.set(passes)
+    try:
+        yield passes
+    finally:
+        _cache_passes.reset(token)
+
+
+class CachePass:
+    front = exchange = "bypass"
+
+    def lookup_exchange(self, result):
+        self.exchange = result if self.exchange in ("bypass", result) else "mixed"
+
+
+def begin_cache_pass():
+    passes = _cache_passes.get()
+    if passes is not None:
+        current = CachePass()
+        passes.append(current)
+        return current
+
+
+def validate_transport(transport, number, require, *, opening):
     fields = set(TRANSPORT_COUNTS) | set(TRANSPORT_TIMES) | {"busy"}
-    require(type(transport) is dict and fields <= transport.keys() <= fields | {"display_retry_ms"})
+    require(type(transport) is dict and fields <= transport.keys() <= fields | {"display_retry_ms", "cache_passes"})
     require(all(type(transport[k]) is int and 0 <= transport[k] <= 10000000 for k in TRANSPORT_COUNTS))
     tries, busy = transport["tries"], transport["busy"]
     require(type(busy) is dict and busy.keys() <= set(BUSY_CODES) and
@@ -42,6 +74,33 @@ def validate_transport(transport, number, require):
     for duration, samples in (("aim_admission_ms", "admission_samples"), ("aim_store_ms", "store_samples")):
         require(transport[samples] <= tries and number(transport[duration], optional=True) and
                 (transport[duration] is None) == (transport[samples] == 0))
+    if "cache_passes" in transport:
+        passes = transport["cache_passes"]
+        require(opening and tries == transport["store_samples"] == 1 and not busy
+                and not transport["failed"] and not transport["refused"] and not transport["busy_waits"])
+        require(type(passes) is list and 1 <= len(passes) <= 2)
+        for entry in passes:
+            require(type(entry) is dict and entry.keys() == {"front", "exchange"}
+                    and entry["front"] in ("hit", "miss", "bypass")
+                    and entry["exchange"] in ("hit", "miss", "mixed", "bypass"))
+
+
+def validate_startup(startup, build, elapsed, number, require):
+    require(type(startup) is dict and startup.keys() ==
+            {"build", "prefetch", "app", "startup_app", "dependencies_end_ms"})
+    require(startup["build"] == build and re.fullmatch("[0-9a-f]{20}", build) is not None)
+    require(startup["prefetch"] in (None, "completed", "timed-out", "skipped", "failed", "pending"))
+    finish = startup["dependencies_end_ms"]
+    require(number(finish, elapsed, optional=True))
+    for key in ("app", "startup_app"):
+        part = startup[key]
+        require(type(part) is dict and part.keys() == {"transfer_bytes", "encoded_bytes", "response_end_ms"})
+        for field in ("transfer_bytes", "encoded_bytes"):
+            size = part[field]
+            require(size is None or type(size) is int and 0 <= size < 2 ** 53)
+        end = part["response_end_ms"]
+        require(number(end, elapsed, optional=True))
+        require(finish is None or end is not None and end <= finish)
 
 
 def validate(row):
@@ -50,7 +109,7 @@ def validate(row):
 
     fields = {"v", "kind", "opening", "id", "topic_id", "messages", "build", "browser", "device",
               "started_ms", "elapsed_ms", "reads", "dropped_reads", "tasks"} | MILESTONES
-    optional = {"waits_ms", "star_reads", "busy_fallbacks", "outcome"}
+    optional = {"waits_ms", "star_reads", "busy_fallbacks", "outcome", "startup"}
     require(type(row) is dict and fields <= row.keys() <= fields | DOCUMENT_PHASES | optional)
     require(type(row["v"]) is int and row["v"] == 1 and row["kind"] == "topic_open")
     require(row["opening"] in ("cold", "switch") and identity(row["id"]))
@@ -66,6 +125,9 @@ def validate(row):
     require(type(row["started_ms"]) is int and 0 <= row["started_ms"] < 100000000000000)
     elapsed = row["elapsed_ms"]
     require(number(elapsed) and all(number(row[k], elapsed, optional=True) for k in MILESTONES))
+    if "startup" in row:
+        require(row["opening"] == "cold")
+        validate_startup(row["startup"], row["build"], elapsed, number, require)
     phases = DOCUMENT_PHASES.intersection(row)
     require(not phases or row["opening"] == "cold")
     require(all(number(row[k], elapsed, optional=True) for k in phases))
@@ -94,7 +156,8 @@ def validate(row):
         require(number(read["start_ms"], elapsed) and number(read["end_ms"], optional=True))
         require(read["end_ms"] is None or read["end_ms"] >= read["start_ms"])
         if "transport" in read:
-            validate_transport(read["transport"], number, require)
+            validate_transport(read["transport"], number, require,
+                               opening=not terminal and read["view"] == "topic_opening" and read["end_ms"] is not None)
     if terminal:
         require(any(read.get("transport", {}).get("tries", 0) for read in reads))
     task = row["tasks"]

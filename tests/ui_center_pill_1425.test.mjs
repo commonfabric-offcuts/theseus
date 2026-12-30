@@ -11,26 +11,32 @@ function fixture() {
   const card = doc.createElement('article');
   card.dataset.id = 'sent';
   section.append(card);
-  const calls = [], item = { id: 'sent', author_id: 'me' };
+  const calls = [], openers = [], item = { id: 'sent', author_id: 'me' };
+  const reply = doc.createElement('button');
   const menu = Object.assign(Object.create(MessageMenu.prototype), {
-    doc, lit: card, host: section, item: () => item, acted() {},
+    doc, lit: card, host: section, item: () => item, acted() {}, buttons: { reply },
     editChoice: () => ({ act: () => calls.push('edit') }),
-    inlineReply: (id, anchor) => { assert.equal(anchor, card); calls.push('reply ' + id); },
+    inlineReply: (id, anchor, opener) => {
+      assert.equal(anchor, card);
+      openers.push(opener);
+      calls.push('reply ' + id);
+    },
   });
-  return { menu, calls, card, section, doc };
+  return { menu, calls, openers, reply, card, section, doc };
 }
 
 test('1425 Edit on the sent card rechecks the shared choice. R and a stale pencil reply', () => {
-  const { menu, calls } = fixture();
+  const { menu, calls, openers, reply } = fixture();
   menu.act('edit-pill');
   menu.act('reply');
   menu.editChoice = () => null;
   menu.act('edit-pill');
   assert.deepEqual(calls, ['edit', 'reply sent', 'reply sent']);
+  assert.deepEqual(openers, [reply, undefined]);
 });
 
 test('1425 a centered opening can still reach its reply during a refresh gap, never a detached or different card', () => {
-  const { menu, calls, card, section } = fixture();
+  const { menu, calls, openers, card, section } = fixture();
   menu.item = () => null;
   menu.act('edit-pill');
   menu.act('reply');
@@ -40,6 +46,7 @@ test('1425 a centered opening can still reach its reply during a refresh gap, ne
   card.remove();
   menu.act('edit-pill');
   assert.deepEqual(calls, ['reply sent', 'reply sent']);
+  assert.deepEqual(openers, [undefined, undefined]);
 });
 
 test('1425 the pill holds its action under the pointer and restores the draft and R semantics on leave', () => {
@@ -50,6 +57,7 @@ test('1425 the pill holds its action under the pointer and restores the draft an
   slot.className = 'message-reply-slot';
   slot.firstElementChild = pill;
   card.append(foot); foot.append(slot); slot.append(pill);
+  pill.parentElement = slot;
   card.hasAttribute = key => card.getAttribute(key) !== null;
   const label = doc.createElement('span'), key = doc.createElement('kbd');
   label.className = 'message-reply-label';
@@ -76,4 +84,14 @@ test('1425 the pill holds its action under the pointer and restores the draft an
   assert.equal(key.hidden, false);
   assert.equal(pill.getAttribute('aria-keyshortcuts'), 'R');
   assert.equal(pill.getAttribute('aria-label'), 'Draft reply to Me');
+  paintReplyPill(card, 'beside');
+  const companion = slot.querySelector(':scope > [data-card-tool="edit"]');
+  assert.deepEqual(slot.children, [pill, companion]);
+  assert.equal(pill.getAttribute('aria-label'), 'Draft reply to Me');
+  assert.equal(companion.getAttribute('aria-label'), 'Edit');
+  paintReplyPill(card);
+  assert.deepEqual(slot.children, [pill, companion], 'draft updates retain the separate action');
+  paintReplyPill(card, true);
+  assert.deepEqual(slot.children, [pill], 'an earlier editable card returns to its single Edit action');
+  assert.equal(pill.getAttribute('aria-label'), 'Edit');
 });

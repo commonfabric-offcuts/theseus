@@ -117,6 +117,12 @@
    Keep larger inherited type and the Paper note size. The cover question
    uses a hidden copy to measure the height of the same wrapped text. */
 @media (pointer: coarse), (max-width: 760px) {
+  /* Done keeps card body lines in place. Use the same writing minimum
+     at rest, retaining Paper's larger size unless Editorial sets the type. */
+  :root[data-look=paper]:not([data-type=editorial]) :is(dialog.notebook-sheet-dialog, .wiki-notes-editor)
+    .deck-card > :is(.deck-words, .deck-editor) { --writing-size: 1.04rem; }
+
+  :root body .deck-card:not(.deck-asking) > .deck-words,
   :root body :is(
     input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=hidden], [type=button], [type=submit], [type=reset]),
     textarea, select, [contenteditable]:not([contenteditable=false i]), .cover-ask-size

@@ -47,8 +47,8 @@ try {
         expanded[folder.id] = true;
       }
       await context.addInitScript(({ actor, instance, expanded }) => {
-        localStorage.setItem('aim-next.folder-open.' + JSON.stringify([instance, actor]), JSON.stringify(expanded));
-        localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+        sessionStorage.setItem('aim-next.folder-open.' + JSON.stringify([instance, actor]), JSON.stringify(expanded));
+        sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
         localStorage.setItem('theseus-look', 'paper');
       }, { actor, instance, expanded });
       const open = async tab => {

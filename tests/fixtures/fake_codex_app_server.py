@@ -299,7 +299,8 @@ class Fake:
     def on_mcpServerStatus_list(self, request, params):
         name = params['serverName']
         server = self.mcp_servers[params['threadId']].get(name)
-        replies = self.script.get('mcp_status_replies', {})
+        replies = self.script.get('mcp_status_by_thread', {}).get(params['threadId'],
+                                                               self.script.get('mcp_status_replies', {}))
         if server is not None and name in replies:
             self.send({'id': request['id'], 'result': replies[name]})
             return
@@ -537,7 +538,7 @@ class Fake:
                                               'Scripted scratch deploy fixture tests execution.', '-'], reply,
                              here_document=behaviour.get('reply_here_document', False))
                 else:
-                    self.cli(thread_id, turn, ["post", topic, "-"], reply)
+                    self.cli(thread_id, turn, ["post", topic, "--divergence-reason", "Standalone scripted fixture result.", "-"], reply)
             if turn["deliveries"] and not behaviour.get('no_cli'):
                 self.cli(thread_id, turn, ["ack"] + [item["delivery"] for item in turn["deliveries"]])
             record["history"].append(reply)

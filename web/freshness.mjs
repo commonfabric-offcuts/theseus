@@ -94,6 +94,60 @@ export function scopedChangesPage(answer, bootstrap, scope, input = null) {
 }
 export const changesPage = (answer, bootstrap, topicId, input = null) => scopedChangesPage(answer, bootstrap, { kind: 'topic', id: topicId }, input);
 
+// Collect the first pages owed by listeners in this turn. The batch is closed
+// before the request starts. A subsequent invalidation always gets a new read.
+// Each listener still owns its own continuation, checkpoint and dirty state.
+export function changeWindows(live, bootstrap, read, defer = f => setTimeout(f, 0)) {
+  let collecting;
+  async function dispatch(batch) {
+    if (collecting === batch) collecting = null;
+    const windows = [...batch.windows.values()];
+    if (!live.connected || live.opened !== batch.opened || !windows.length || windows.length > 100) return null;
+    let answer;
+    try {
+      answer = checkedView(await read({ windows, limit: 50 }), bootstrap.instance_id);
+    } catch (error) {
+      // A stale or denied auxiliary scope must not retire a different topic.
+      // Older servers can also refuse the optional per-window fields.
+      const code = readFailure(error).code;
+      if (['INVALID_ARGUMENT', 'RESYNC_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'VIEW_TOO_LARGE'].includes(code)) return null;
+      throw error;
+    }
+    if (!live.connected || live.opened !== batch.opened) return null;
+    if (!Array.isArray(answer.windows) || answer.windows.length !== windows.length)
+      throw diagnostic('The server returned an incomplete set of change windows.');
+    const pages = new Map();
+    for (const [i, { scope, cursor }] of windows.entries()) {
+      const page = scopedChangesPage(answer.windows[i], bootstrap, scope, cursor);
+      pages.set(JSON.stringify(cursor), page);
+    }
+    return cursor => pages.get(JSON.stringify(cursor));
+  }
+  return requests => {
+    if (!live.connected || !requests.length) return null;
+    if (!collecting || collecting.seq !== live.seq || collecting.opened !== live.opened) {
+      const batch = collecting = { seq: live.seq, opened: live.opened, windows: new Map() };
+      batch.answer = new Promise(resolve => defer(() => resolve(dispatch(batch))));
+    }
+    for (const { scope, cursor, topic_knowledge, include_wakes, pin_topic } of requests) {
+      if (!cursor || cursor.kind !== 'checkpoint' || !equal(cursor.scope, scope)) continue;
+      const key = JSON.stringify(scope);
+      let window = collecting.windows.get(key);
+      // Never synthesize a new cursor or borrow one from a different reader.
+      // A listener behind or ahead of the group reads its own original window.
+      if (!window) {
+        window = { scope, cursor, ...(scope.kind === 'actor' && { delivery_topics: true }) };
+        collecting.windows.set(key, window);
+      }
+      if (!equal(window.cursor, cursor)) continue;
+      if (topic_knowledge) window.topic_knowledge = true;
+      if (include_wakes) window.include_wakes = true;
+      if (pin_topic) window.pin_topic = pin_topic;
+    }
+    return collecting.answer;
+  };
+}
+
 export async function initialViews({ api, bootstrap, topicId, load }) {
   let checkpoint = null;
   if (supportsAdmission(bootstrap)) {
@@ -137,13 +191,13 @@ const timers = { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => cl
 const LAG_NOTICE_MS = 20_000;
 export class Freshness {
   constructor({ api, bootstrap, topicId, checkpoint, actorCheckpoint = null, read, keys, refresh, binding = () => bootstrap,
-    status = () => {}, lagStatus = null, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
+    status = () => {}, contentPending = () => {}, lagStatus = null, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
     refreshKeys = () => [], timers: clock = timers, random = Math.random, yieldRead = () => new Promise(resolve => setTimeout(resolve, 0)),
     live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {}, tagChange = () => {},
-    actorRead = () => {}, actorChanges = () => {}, changeGap = () => {}, topicKnowledge = false }) {
-    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, lagStatus, authorityLost, denied, rebuild,
+    actorRead = () => {}, actorChanges = () => {}, changeGap = () => {}, watchPins = () => false, topicKnowledge = false }) {
+    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, contentPending, lagStatus, authorityLost, denied, rebuild,
       refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, actorChanges, changeGap,
-      topicKnowledge });
+      watchPins, topicKnowledge });
     // settled: the last pass ran to its end and found nothing left to read.
     this.settled = false;
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
@@ -170,6 +224,7 @@ export class Freshness {
       this.reads.delete(old);
       this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial,
         ...(!old && !force && actsVersion && { actsVersion }) });
+      if (!old && !this.hasUnclassifiedContent()) this.contentPending();
     }
   }
   // Live announces a commit before the scoped reads can say what changed.
@@ -208,7 +263,13 @@ export class Freshness {
     // other ending (a failure, a retry, an interrupted or superseded pass, work
     // left over) keeps the timer.
     if (this.live?.connected && this.settled && !this.requested && !this.dirty.size && !this.continuation) return;
-    if (this.enabled && this.visible && !this.stopped && !this.disposed) this.timer = this.timers.setTimeout(() => { this.timer = null; this.request(); }, delay);
+    if (this.enabled && this.visible && !this.stopped && !this.disposed) this.timer = this.timers.setTimeout(() => {
+      this.timer = null;
+      // A slow drain can outlive the fallback poll. While connected, a real
+      // commit already requests another pass. The drain's finally rearms
+      // polling on failure, interruption or disconnect, even without a commit.
+      if (!this.running || !this.live?.connected) this.request();
+    }, delay);
   }
   start() { if (this.visible) return this.request(); }
   setVisible(visible, options) {
@@ -245,16 +306,20 @@ export class Freshness {
     }
     this.stopped = true; this.status(result);
   }
+  actorWindow(cursor) {
+    return { scope: actorScope(this.bootstrap), cursor, ...(this.watchPins() && { pin_topic: this.topicId }) };
+  }
+
   // A whisper in the open topic, from the reader's own scope: its key loads
   // the topic's newest messages down to it (TopicViews.refresh). A checkpoint
   // stands at the newest commit anywhere when it was read, so while the
   // topic's is no further on than the reader's own, nothing can have been
   // whispered since, and an idle page reads one scope a pass, as before.
-  async readWhispers(read, current) {
+  async readWhispers(read, current, pages) {
     let input = this.actorCheckpoint;
     if (!input || this.continuation || Math.max(this.checkpoint.after_seq, this.actorTarget) <= input.after_seq) return;
     while (input && current()) {
-      const answer = actorPage(await read('changes', { scope: actorScope(this.bootstrap), limit: 50, cursor: input }), this.bootstrap, input);
+      const answer = actorPage(pages?.(input) ?? await read('changes', { ...this.actorWindow(input), limit: 50 }), this.bootstrap, input);
       if (!current()) return;
       this.actorChanges(answer.items);
       const files = new Map(), fileWorkspaces = new Map(), taggedTopics = new Set(), taggedWorkspaces = new Set();
@@ -328,7 +393,11 @@ export class Freshness {
     return checkedView(answer, this.bootstrap.instance_id);
   }
   request({ refresh = false, retry = false, changes = true, contentChanged = false } = {}) {
-    if (contentChanged) ++this.announcedContent;
+    // A visible total can lose its proof before even the first read returns.
+    if (contentChanged) {
+      ++this.announcedContent;
+      if (!this.disposed) this.contentPending();
+    }
     if (!this.enabled || !this.visible || this.disposed || this.stopped && !retry) return Promise.resolve();
     if (retry) { this.stopped = false; this.failures = 0; }
     if (refresh) for (const { key, version } of this.refreshKeys()) this.invalidate(key, version, true);
@@ -342,6 +411,7 @@ export class Freshness {
   }
   retryLater(failure) {
     this.delay = failure.kind !== 'retry' ? 500 : Math.min(5000, 500 * 2 ** Math.min(this.failures++, 4) + Math.floor(this.random() * 100));
+    if (failure.kind === 'retry' && this.failures === 1) this.contentPending();
     // Initial attempt plus two automatic retries precede a visible delay.
     if (failure.kind === 'defer' || failure.kind === 'retry' && this.failures >= 3) this.status(failure);
   }
@@ -385,14 +455,20 @@ export class Freshness {
           const input = this.continuation ?? this.checkpoint;
           const args = { scope: { kind: 'topic', id: this.topicId }, limit: 50, cursor: input };
           if (this.topicKnowledge) args.topic_knowledge = true;
-          const answer = changesPage(await read('changes', args), this.bootstrap, this.topicId, input);
+          const pages = !this.continuation && this.live?.changePages
+            ? await this.live.changePages([args, this.actorWindow(this.actorCheckpoint)]) : null;
+          if (!current()) return;
+          const answer = changesPage(pages?.(input) ?? await read('changes', args), this.bootstrap, this.topicId, input);
           for (const item of answer.items) for (const entry of this.keys(item)) this.invalidate(entry.key, entry.version);
           // Recording every invalidation precedes checkpoint progress; resource
           // success is independent and failures remain in the dirty map.
+          const unclassified = this.hasUnclassifiedContent();
           if (answer.has_more) this.continuation = copy(answer.continuation);
           else { this.checkpoint = copy(answer.checkpoint); this.continuation = null; }
+          // A poll can advance ahead of the actor cursor without a Live announcement.
+          if (!unclassified && this.hasUnclassifiedContent()) this.contentPending();
           readingActor = true;
-          await this.readWhispers(read, current);
+          await this.readWhispers(read, current, pages);
           readingActor = false;
           if (!this.continuation && current() && this.actorCheckpoint?.after_seq >= this.checkpoint.after_seq) {
             this.classifiedContent = this.classifyingContent;

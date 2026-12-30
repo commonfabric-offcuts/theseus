@@ -71,7 +71,7 @@ test('1862 the non-rendering host preserves read, write and cancellation without
   assert.deepEqual(calls, ['read', 'write']);
 });
 
-function opening({ place = null, loaded = true, visible = true } = {}) {
+function opening({ place = null, loaded = true, visible = true, atWaiting = false } = {}) {
   const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
   const source = app.slice(app.indexOf('  const initialLanding ='), app.indexOf('  const firstReading ='));
   const { doc, win, frame, layout, frames } = clock(), calls = [];
@@ -80,7 +80,7 @@ function opening({ place = null, loaded = true, visible = true } = {}) {
     singleDossier: { enabled: false }, views: { messages: new Map(loaded ? [['root', {}], ['saved', {}]] : []) },
     messageAnswer: { unread_dossier_id: 'root', oldest_unread: { id: 'reply' } },
     place, hasSavedPlace: Boolean(place?.root), document: doc, window: win,
-    dossierPaging: {}, route: {}, anchored: null, pageAnchor: null, atUnread: false, atLatest: false,
+    dossierPaging: {}, route: {}, anchored: null, pageAnchor: null, atUnread: false, atLatest: false, atWaiting,
     notebookReturning: () => false, readingGesture: 0, landingSerial: 0, retired: false, topicUnavailable: false,
     openingBackground: { waiting: Promise.resolve() }, onLayout: paint.onLayout,
     landAtDossierHeader(root, offset, wanted, options) {
@@ -91,6 +91,15 @@ function opening({ place = null, loaded = true, visible = true } = {}) {
   const done = runInNewContext(source + '\ninitialLanding()', scope);
   return { scope, calls, frame, layout, frames, done };
 }
+
+test('1869 a waiting badge without a message skips the saved and unread positions', async () => {
+  for (const place of [null, { root: 'saved', offset: -37 }]) {
+    const { calls, done, frames } = opening({ atWaiting: true, place });
+    assert.equal(frames.size, 0);
+    await done;
+    assert.deepEqual(calls, []);
+  }
+});
 
 test('1862 an automatic feed landing measures the incoming header at layout and keeps saved places ahead of unread', async () => {
   for (const place of [null, { root: 'saved', offset: -37 }]) {
@@ -172,6 +181,57 @@ test('1862 repeated inline and fenced Copy controls share clip reads and never m
   assert.ok(anchors.every(anchor => feedControl(anchor).hidden));
   assert.ok(!calls.includes('anchor'));
   inert = false; calls.length = 0; listeners.get('mutation')(); check();
+  listeners.get('pagehide')({ persisted: false });
+});
+
+test('2113 fenced and linked Copy controls reuse the Chat cut on scroll and refresh on layout', () => {
+  const { doc, win, listeners, frame, layout } = clock();
+  let top = 100, height = 75, reads = 0, resized;
+  const rect = (left, y, width, height) => ({ left, top: y, width, height, right: left + width, bottom: y + height });
+  const card = { dataset: { id: 'chat', chatCap: 'closed' }, closest: () => card,
+    getBoundingClientRect: () => rect(0, top, 400, 300) };
+  const preview = { closest: () => card, getBoundingClientRect() { reads++; return rect(0, top + 20, 160, height); } };
+  win.ResizeObserver = class extends win.ResizeObserver {
+    observe(node) {
+      super.observe(node);
+      if (node === preview) resized = () => this.callback([{ target: preview }]);
+    }
+  };
+  doc.createElement = () => ({ append() {}, addEventListener() {}, remove() {} });
+  win.getComputedStyle = node => node === preview ? { overflowY: 'clip' } :
+    { width: '30px', height: '20px', direction: 'ltr' };
+  const anchors = [10, 10, 60].map((left, index) => {
+    const linked = index > 0;
+    const bounds = () => rect(left, top + 90, 100, 20);
+    const anchor = { ownerDocument: doc, classList: { add() {}, contains: () => linked },
+      closest: selector => selector === '.message-card' ? card :
+        selector === '.message-preview' || selector.includes('.formatted') ? preview : null,
+      getClientRects: () => [bounds()], getBoundingClientRect: bounds };
+    pairFeedFence(anchor, { dataset: linked ? { linkedCode: '' } : {}, classList: { add() {} }, setAttribute() {}, style: {} });
+    return anchor;
+  });
+  mountFeedFences({ ownerDocument: doc, after() {}, addEventListener() {}, querySelectorAll: () => anchors });
+  const [fence, link, atEdge] = anchors.map(feedControl);
+  frame(); layout();
+  assert.equal(fence.hidden, true);
+  assert.equal(link.style.top, '175px');
+  assert.equal(atEdge.style.left, '130px', 'a link at the preview edge keeps Copy above it inside the bubble');
+  assert.equal(atEdge.style.top, '170px');
+  top -= 60;
+  listeners.get('scroll')(); frame(); layout();
+  assert.equal(reads, 1, 'the three controls share one preview read across both frames');
+  assert.equal(fence.hidden, true);
+  assert.equal(link.style.top, '115px');
+  assert.equal(atEdge.style.left, '130px');
+  assert.equal(atEdge.style.top, '110px');
+  height = 120;
+  resized(); frame(); layout();
+  assert.equal(reads, 2);
+  assert.equal(fence.hidden, false);
+  assert.equal(link.style.top, '130px');
+  height = 50;
+  resized(); frame(); layout();
+  assert.equal(link.hidden, true, 'a link entirely below the cut must not leave a floating Copy button');
   listeners.get('pagehide')({ persisted: false });
 });
 
