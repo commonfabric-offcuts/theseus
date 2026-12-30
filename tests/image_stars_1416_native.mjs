@@ -42,7 +42,7 @@ try {
       if (window.top !== window || location.origin !== origin) return;
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('theseus-rail-spacing', density);
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
     }, { actor, instance_id, look, density, origin });
     context.on('page', tab => {
       tab.setDefaultTimeout(10000);

@@ -35,6 +35,21 @@ class WikiPagePinsCase(ReaderCase):
             "attachments": [{"id": photo}] if photo else [], "photo_ref": photo,
         }, {"wiki_id": wiki}))
 
+    def test_pin_window_recovers_a_retired_wiki_page_without_a_visible_tile(self):
+        page = self.page()
+        self.committed(self.wiki_pin(page))
+        scope = {"kind": "actor", "id": "owner"}
+        cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+        retired = self.committed(self.command("knowledge.page_retire", {}, {"page_id": page}, op="retire-pin"))
+        self.assertEqual(self.pins(), [])
+        self.committed(self.command("knowledge.page_restore", {}, {"page_id": page, "operation_id": "retire-pin"},
+                                    {"page_revision": retired["page_revision"]}))
+        self.assertEqual([row["id"] for row in self.pins()], [page])
+        answer = self.store.view("owner", "changes", {"windows": [
+            {"scope": scope, "cursor": cursor, "pin_topic": "t1", "delivery_topics": True}]})
+        keys = answer["windows"][0]["items"]
+        self.assertEqual([i["resource_id"] for i in keys if i["resource_kind"] == "pin_workspace"], ["t1", "t1"])
+
     def test_pages_from_two_wikis_and_notebook_notes_on_both_feed_types(self):
         self.member(True)
         self.ready("photo", "one.png")

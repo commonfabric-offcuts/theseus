@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from . import builder_wake
+from . import builder_wake, checks_watch
 from .contract import _json
 from .route_pins import RoutePinError
 from .runner import CLIENT_PREFIX, MAX_SEQ, RunnerError, _bounded, _text, _thread
@@ -110,10 +110,16 @@ class HostedPrompts:
                     return {'status': 'unconfirmed'}, False
                 del state['pending']
                 repaired = True
+            superseded = recovered and wake and builder_wake.supersede_recovered_checks(db, wake, pending)
             if wake and builder_wake.was_delivered(db, actor, wake['source']):
                 if repaired:
                     _write(db, actor, thread, state)
                 return {'status': 'wake_recorded', **recovered}, repaired
+            if superseded:
+                # A different result now leads the batch. Discard the stale
+                # plan without claiming that the new lead was delivered.
+                _write(db, actor, thread, state)
+                return {'status': 'stale', **recovered}, True
             version = latest['version'] if latest and latest['version'] > state.get('applied_version', 0) else None
             if observation['active'] or (version is None and not wake):
                 if repaired:
@@ -129,6 +135,10 @@ class HostedPrompts:
                     raise RunnerError('INVALID_ARGUMENT', 'A wake can only announce captured deliveries')
                 state['pending'].update(wake_source=wake['source'], wake_kind=wake['notice']['kind'], announced_seq=announced,
                                         apply_prompt=version is not None)
+                # Recovery can run under a different claim with a different batch.
+                checks = checks_watch.results(wake["notice"])
+                if checks:
+                    state['pending']['wake_checks'] = checks
             _write(db, actor, thread, state)
             if version is None:
                 return {'status': 'reserved', **recovered}, True
@@ -147,7 +157,7 @@ class HostedPrompts:
             pending = state.get('pending')
             if pending is None or pending['client_id'] != client_id or pending['child'] != child_id or pending.get('replied'):
                 return {'status': 'unchanged'}, False
-            if unsent is True and pending.get('wake_kind') == 'checks':
+            if unsent is True and (pending.get('wake_kind') == 'checks' or pending.get('wake_checks')):
                 # A coordinator change may have invalidated this reservation.
                 # No turn/start was sent, so a successor can take over now.
                 del state['pending']

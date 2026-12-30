@@ -296,6 +296,15 @@ export function earlierOf(stack, level, { held = null } = {}) {
   return all.length > RECENT ? all.slice(0, all.length - RECENT) : [];
 }
 
+// In an open feed dossier protect incoming messages naming the reader and
+// the reader's own replies. An own root alone must not keep a dossier open.
+// A personal fold (including Fold through) ends protection on the next draw.
+export function staysForReader(item, viewer) {
+  return viewer !== null && viewer !== undefined &&
+    (item.author_id === viewer ? Boolean(item.reply_to) : item.addressees?.includes(viewer) === true) &&
+    actsOf(item).folded !== true && !item.withdrawal && !item.removal && !item.withheld;
+}
+
 // Item 556: retain the first message and the useful points in the loaded
 // conversation. An answer whose parent is off the page stands on its own.
 export function importantOpenMessages(stack, { viewer = null, unread = () => false } = {}) {
@@ -319,15 +328,24 @@ export function importantOpenMessages(stack, { viewer = null, unread = () => fal
 
 // An arrival takes one snapshot of the visible conversation. Read receipts
 // between arrivals can release a card for the next snapshot, never this one.
-export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false, waiting = () => false }) {
+export function foldReadOnArrival(stack, arrivals, options) {
+  return arrivalSnapshot(stack, arrivals, options)?.archive ?? null;
+}
+
+export function arrivalSnapshot(stack, arrivals, options) {
   const recent = [stack.head, ...stack.replies];
   if (!recent.some(item => arrivals.has(item.id))) return null;
+  return classifyArrival(recent, options);
+}
+
+function classifyArrival(recent, { viewer, unread, inUse = () => false, waiting = () => false }) {
   recent.sort((a, b) => b.seq - a.seq);
-  const newest = recent[0];
+  const newest = recent[0], unreadAtArrival = new Set();
   const own = recent.find(item => item.author_id === viewer);
   const authors = new Set(), newestRead = new Set(), keep = new Set([newest.id]);
   for (const item of recent) {
     const fresh = unread(item);
+    if (fresh) unreadAtArrival.add(item.id);
     // A pending question is lifted from the archive only while it waits.
     // It still counts as unread when picking the author's newest read row.
     if (fresh && !waiting(item) || inUse(item)) keep.add(item.id);
@@ -339,13 +357,60 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
     }
   }
   if (own && recent.some(item => keep.has(item.id) && item.reply_to === own.id)) keep.add(own.id);
-  return new Set(recent.filter(item => !keep.has(item.id)).map(item => item.id));
+  const archive = new Set(recent.filter(item => !keep.has(item.id)).map(item => item.id));
+  return { archive, outside: keep, unreadAtArrival, through: newest.seq };
 }
 
-// Keep active cards in place, followed by the remaining stars oldest first.
+// A named read can supply a pinned reply missing from the arrival snapshot.
+// Classify just those additions against the original cutoff and read state.
+// Never refile a known card, even one that has since left the Record.
+export function includeLatePins(stack, fold, pins, options) {
+  if (!fold?.outside || !pins.size) return;
+  const late = stack.replies.filter(item => item.seq <= fold.through && messagePinned(item, pins) &&
+    !fold.archive.has(item.id) && !fold.outside.has(item.id));
+  if (!late.length) return;
+  const known = item => fold.archive.has(item.id) || fold.outside.has(item.id);
+  const recent = [stack.head, ...stack.replies.filter(known), ...late];
+  const snapshot = classifyArrival(recent, {
+    ...options, unread: item => known(item) ? fold.unreadAtArrival.has(item.id) : options.unread(item),
+  });
+  for (const { id } of late) {
+    if (snapshot.unreadAtArrival.has(id)) fold.unreadAtArrival.add(id);
+    if (snapshot.archive.has(id)) fold.archive.add(id);
+    else fold.outside.add(id);
+  }
+}
+
+// A topic pin shares a star's placement only. It never changes the reader's
+// star count, their personal fold or the dossier's position in the archive.
+export function messagePinned(item, pins) {
+  const root = pins?.get(item.id);
+  return !!root && (!item.stack_position || item.stack_position.root_id === root) &&
+    !item.withdrawal && !item.removal && !item.withheld && !actsOf(item).trashed;
+}
+export const starredOrPinned = (item, pins) => actsOf(item).starred === true || messagePinned(item, pins);
+
+// A loaded history page may be reversed and an edit can move a card.
+// Only send order determines which reply was the reader's last one.
+export function lastSentBeforeReplies(stack, viewer) {
+  // Hiding the reader's withdrawn opening Ask promotes a real reply to
+  // head. A partial page whose root is simply absent cannot prove this.
+  const promoted = stack.id !== stack.dossier;
+  if (promoted && (stack.sourceStack?.id !== stack.dossier ||
+      !ownWithdrawnQuestion(stack.sourceStack.head, viewer))) return null;
+  let sent = null, latest = 0;
+  for (const item of promoted ? [stack.head, ...stack.replies] : stack.replies) {
+    if (item.removal || item.withdrawal || item.withheld) continue;
+    if (item.author_id === viewer && item.seq > (sent?.seq ?? 0)) sent = item;
+    latest = Math.max(latest, item.seq);
+  }
+  return sent && sent.seq < latest ? sent : null;
+}
+
+// Keep active cards in place, followed by stars and pins oldest first.
 // Older pages can arrive newest first. Never reorder the underlying history.
-export function closedStarOrder(stack, active) {
-  const star = item => actsOf(item).starred && !active(item);
+export function closedStarOrder(stack, active, pins) {
+  const star = item => starredOrPinned(item, pins) && !active(item);
   const stars = stack.replies.filter(star);
   if (!stars.length) return stack;
   const replies = stack.replies.filter(item => !star(item));
@@ -363,12 +428,12 @@ export function closedStarOrder(stack, active) {
 function replySelection(stack, options) {
   const { level = 'folded', kept = () => false, writing = () => false, newReply = () => false,
     revealed = () => true, earlier = false, held = null, reading = () => false,
-    record = null, peeked = () => false, landed = () => false, openKeep = null } = options;
+    record = null, peeked = () => false, landed = () => false, openKeep = null, pins } = options;
   const all = stack.replies, latest = newestReply(stack);
   const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
   const selected = new Set(), context = new Set();
   for (const item of all) {
-    const heldReply = actsOf(item).starred === true || writing(item) || item.yours?.note === true;
+    const heldReply = starredOrPinned(item, pins) || writing(item) || item.yours?.note === true;
     const openReply = record !== null
       ? record || newReply(item) || reading(item) || peeked(item)
       : stack.filled?.has(item.id) && revealed(item) ||
@@ -399,12 +464,11 @@ export function shown(stack, item, options = {}) {
 }
 
 // Whether a message reads as its one-line row: the reader folded it (their
-// own act, kept in Core), it is not starred (a star keeps a message in view),
+// own act, kept in Core), no star or message pin keeps it in view,
 // and it was not opened for this view by a link, search or Starred
 // (peeked(item)), which shows it whole without unfolding it.
-export function rowFolded(item, { peeked = () => false } = {}) {
-  const acts = actsOf(item);
-  return acts.folded === true && acts.starred !== true && item.yours?.note !== true && !peeked(item);
+export function rowFolded(item, { peeked = () => false, pins } = {}) {
+  return actsOf(item).folded === true && !starredOrPinned(item, pins) && item.yours?.note !== true && !peeked(item);
 }
 export function newestReply(stack) {
   const newest = stack.replies.reduce((most, item) =>
@@ -427,11 +491,11 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 // earlier: true } in its place. A first message shown whole by a landing
 // (headWhole, 875) is omitted from that row's count and press target, without
 // moving the held boundary for the newest seven.
-export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
-  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep });
+export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null, pins } = {}) {
+  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep, pins });
   const rows = [], all = stack.replies;
   // Keep the seven-message boundary, but count and focus only what the line hides.
-  const hiddenEarlier = earliest.filter(item => actsOf(item).starred !== true &&
+  const hiddenEarlier = earliest.filter(item => !starredOrPinned(item, pins) &&
     !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });
   let run = [], before = true;
@@ -448,8 +512,8 @@ export function rowsOf(stack, { level = 'folded', kept, writing = () => false, u
     if (stack.joins.has(item.id)) rows.push({ kind: 'join', item, join: stack.joins.get(item.id) });
     const whole = level === 'folded' && newReply(item);
     const recordRow = record === true && !whole && !writing(item) && item.yours?.note !== true &&
-      actsOf(item).starred !== true && !reading(item) && !peeked(item);
-    const folded = !whole && (recordRow || !writing(item) && rowFolded(item, { peeked }) || context.has(item.id) && !peeked(item));
+      !starredOrPinned(item, pins) && !reading(item) && !peeked(item);
+    const folded = !whole && (recordRow || !writing(item) && rowFolded(item, { peeked, pins }) || context.has(item.id) && !peeked(item));
     rows.push({ kind: 'reply', item, folded, context: context.has(item.id),
       ...(recordRow && { record: true }), ...(earlierIds.has(item.id) && { earlier: true }) });
   }

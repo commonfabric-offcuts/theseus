@@ -538,7 +538,7 @@ class Fake:
                                               'Scripted scratch deploy fixture tests execution.', '-'], reply,
                              here_document=behaviour.get('reply_here_document', False))
                 else:
-                    self.cli(thread_id, turn, ["post", topic, "-"], reply)
+                    self.cli(thread_id, turn, ["post", topic, "--divergence-reason", "Standalone scripted fixture result.", "-"], reply)
             if turn["deliveries"] and not behaviour.get('no_cli'):
                 self.cli(thread_id, turn, ["ack"] + [item["delivery"] for item in turn["deliveries"]])
             record["history"].append(reply)

@@ -39,7 +39,8 @@ def post(store, db, context, state, now):
                                        record_only=True, addressed_only=True, fold_answered=False,
                                        action_confirmation=True)
     ask = receipt["message_id"]
-    stamp = dict(root=root["id"], action=action["id"], slot_ms=state.get("slot_ms", state["next_due_ms"]))
+    stamp = dict(root=root["id"], action=action["id"], tz=state["tz"],
+                 slot_ms=state.get("slot_ms", state["next_due_ms"]))
     db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (CONFIRM + ask, _json(stamp)))
     state["confirmation"] = dict(ask_id=ask, set_by=setter, definition=action_definition(action),
                                  tell_when_done=state["tell_when_done"], slot_ms=stamp["slot_ms"])

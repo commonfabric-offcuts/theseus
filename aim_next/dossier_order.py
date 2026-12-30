@@ -20,6 +20,11 @@ STEADY_ORDER = "steady_dossier_order"
 _STEADY_KEY = STEADY_ORDER + ":"
 
 
+def dossier_rail_view(db, actor):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", ("dossier-rail-view:" + actor,)).fetchone()
+    return json.loads(row[0]) if row else {"view": "automatic", "revision": 0}
+
+
 def steady_order(db, actor):
     row = db.execute("SELECT json_extract(value,'$.enabled'),json_extract(value,'$.revision') "
                      "FROM metadata WHERE key=?", (_STEADY_KEY + actor,)).fetchone()

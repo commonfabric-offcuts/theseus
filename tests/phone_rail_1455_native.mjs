@@ -64,7 +64,7 @@ try {
     const context = await browser.newContext({ hasTouch: touch, isMobile: touch, reducedMotion: 'reduce',
       viewport: { width, height: width > 760 && touch ? 1024 : 844 }, colorScheme: look === 'paper' ? 'light' : 'dark' });
     await context.addInitScript(({ look, spacing, instance_id, actor }) => {
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), '{"park-21":true}');
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), '{"park-21":true}');
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('theseus-rail-spacing', spacing);
     }, { look, spacing, instance_id, actor });

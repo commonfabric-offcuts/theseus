@@ -228,6 +228,90 @@ test('a reused Notebook source catches up to commits received before its first p
   assert.equal(deckBody(page.deck), f.source.body);
 });
 
+for(const revision of [2,3])
+test('2032 a successful retry after a failed prepared refresh releases the preview at revision '+revision, async t => {
+  const f = await fixture(t), w = f.owner.writing;
+  w.edit({body:'## First\n\nRetained words\n'}, w.capture());
+  await w.flush();
+  const sent = structuredClone(w.pending);
+  f.owner.close();
+  await f.disk.lifetimes[0];
+
+  const page = f.create('cards'), view = page.api.view, source = structuredClone(f.source);
+  Object.assign(f.source, sent.args, { source_ref:{kind:'memory',id:'page',revision:2},
+    commit_seq:10, relevant_versions:{notebook:2} });
+  let reads = 0;
+  page.api = { ...page.api, view: async (name,args) => {
+    if (name === 'operation') return { instance_id:sent.instance_id, operation_id:sent.operation_id,
+      kind:sent.kind, status:'committed', recorded:true,
+      result:{item_id:'page',revision:2,source_ref:structuredClone(f.source.source_ref)} };
+    if (name === 'memory_current' && [2,3].includes(++reads)) throw Error('Catch-up interrupted');
+    return view(name,args);
+  } };
+  assert.equal(await page.load({ source, currentCommit:()=>11, currentAt:seq=>seq===11,
+    confirmedThrough:10 }), false);
+  assert.equal(reads, 2);
+  assert.equal(page.writing.pending, null);
+  assert.equal(page.readOnly, true);
+  if (revision === 2) {
+    Object.assign(f.source, {star_revision:1, starred:true});
+    assert.equal(await page.observeStarVersion(1), true);
+    assert.equal(reads, 2);
+  }
+  assert.equal(await page.status.querySelector('button').onclick(), false);
+  assert.equal(page.text.readOnly, true);
+  // A status-only update from another window redraws the retry control.
+  if (revision === 3) {
+    Object.assign(f.source, {star_revision:1, starred:true});
+    assert.equal(await page.observeStarVersion(1), true);
+    assert.equal(page.writing.pageState.starred, true);
+    assert.equal(reads, 3);
+  }
+  const retry = page.status.querySelector('button');
+  assert.equal(retry?.textContent, 'Try again');
+  f.source.source_ref.revision = revision;
+  f.source.relevant_versions.notebook = revision;
+  f.source.commit_seq = 11;
+  assert.equal(await retry.onclick(), true);
+  assert.equal(reads, 4, 'Try again must read the current page even after a status repaint');
+  assert.equal(page.writing.base.revision, revision);
+  assert.equal(page.writing.error, null);
+  assert.deepEqual(f.commands, [sent]);
+  assert.equal(deckBody(page.deck), sent.args.body);
+  assert.equal(page.readOnly, false);
+  assert.equal(page.text.readOnly, false);
+});
+
+for(const prepared of [true,false])
+test('2032 recovery draws later local typing before the first read and throughout saving, prepared link: '+prepared, async t => {
+  const f = await fixture(t), w = f.owner.writing;
+  w.edit({body:'## First\n\nRetained words\n'},w.capture());
+  await w.flush();
+  w.edit({body:'## First\n\nLater typing\n'},w.capture());await w.serial;
+  f.owner.close();await f.disk.lifetimes[0];
+  const page = f.create(prepared?'cards':'text'), api = page.api;
+  let saving, checking, sending;
+  const visible=()=>[deckBody(page.deck),page.text.value.includes('Later typing'),page.readOnly,page.text.readOnly];
+  page.api = { ...api, view: async (name,args) => name === 'operation'
+    ? (checking=visible(), { instance_id:f.source.instance_id, operation_id:args.operation_id, recorded:false, status:'unknown' })
+    : api.view(name,args),
+    command: async envelope => {
+      saving = page.status.children[0]?.dataset.save;
+      sending=visible();
+      f.commands.push(envelope);
+      throw Object.assign(Error('Busy'),{checkedUnknown:true});
+    } };
+  const loaded = await page.load(prepared ? { source:structuredClone(f.source), currentCommit:()=>11,
+    currentAt:()=>false, confirmedThrough:10 } : undefined);
+  assert.equal(loaded,true);assert.equal(saving,'saving');
+  assert.deepEqual(checking,[w.value.body,true,true,true]);assert.deepEqual(sending,checking);
+  assert.equal(page.readOnly,false);assert.equal(page.text.readOnly,false);
+  assert.notEqual(w.pending.args.body,w.value.body);
+  assert.deepEqual(f.commands,[w.pending,w.pending]);
+  assert.equal(deckBody(page.deck),w.value.body);
+  assert.equal(page.status.querySelector('button').textContent,'Try again');
+});
+
 test('returning to a Notebook sheet during its first open uses the same writer',async t=>{
   const f=await fixture(t);
   f.owner.close();await f.disk.lifetimes[0];

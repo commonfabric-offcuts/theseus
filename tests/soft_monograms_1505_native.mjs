@@ -108,8 +108,8 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     await frames(page);
   };
   const top = () => page.locator('#rail').evaluate(el => { el.scrollTop = 0; });
-  const saved = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('aim-next.outline-open.'))
-    .map(k => [k, localStorage.getItem(k)]));
+  const saved = () => page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('aim-next.outline-open.'))
+    .map(k => [k, sessionStorage.getItem(k)]));
   const toggle = async value => {
     await page.locator('#settings-open').click();
     await page.locator('[data-section="Side rail"]').click();
