@@ -7,6 +7,7 @@ import { outline1163, press1163, star1163 } from './fixtures/starred_unread_1163
 
 async function onAgents(t) {
   const cards = defer(), f = fixture(undefined, { loadTeamCardViews: () => cards.promise });
+  Object.assign(f.fresh, { dirty: new Map(), hasUnclassifiedContent: () => false });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
@@ -34,6 +35,7 @@ async function onAgents(t) {
   agents();
   t.after(() => { f.runObservation('closeTopicAgents(false, { force: true })'); cards.resolve({}); });
   let opening;
+  row.subject.outline.loadedTopic = () => ({ wait_counts: { questions: 0, to_accept: 0 } });
   row.subject.outline.open = (target, title) => { opening = shell.open(target, title); };
   const click = (topic = 't1', unread = false) => {
     row.state.id = topic;
@@ -70,7 +72,11 @@ test('2039 a local dossier takes precedence over an earlier move still saving, t
     assert.equal(await pending, false);
     assert.deepEqual(moves, []);
   }
-  assert.deepEqual(structuredClone(starts), [['root', true, true, true], ['oldest', false, true, true]]);
+  // Both the title and badge now choose the oldest unread. The explicit
+  // dossier address still selects the root through the same Agents guard.
+  agents();
+  await shell.open({ kind: 'topic', id: 't1', message: 'root', land: 'dossier' }, 'Orchard plan');
+  assert.deepEqual(structuredClone(starts), [['oldest', false, true, true], ['oldest', false, true, true], ['root', true, true, true]]);
 });
 
 test('2039 a refused Agents switch keeps focus, selection and history for local and other-topic dossiers', async t => {
@@ -89,7 +95,7 @@ test('2039 a refused Agents switch keeps focus, selection and history for local 
   }
   pane.cards = null;
   await click('other');
-  assert.deepEqual(moves, [{ kind: 'topic', id: 'other', message: 'root', land: 'dossier' }]);
+  assert.deepEqual(moves, [{ kind: 'topic', id: 'other', message: 'oldest', land: true, starRoot: 'root' }]);
   assert.equal(shell.places.index, index, 'no intermediate Feed entry on another topic');
 });
 
@@ -130,7 +136,7 @@ test('2039 Setup can start saving during editor persistence or the final build r
   shell.go = go;
   assert.equal(await click('other'), true);
   assert.equal(moves.length, 1);
-  assert.equal(moves[0].message, 'root');
+  assert.equal(moves[0].message, 'oldest');
 });
 
 test('2039 the grid Setup save can veto a move during local editor persistence', async t => {

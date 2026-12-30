@@ -32757,8 +32757,8 @@
    "break": [
     [
      "web/cover-refresh.mjs",
-     "control.className = 'cover-refresh-glyph';",
-     "control.tabIndex=-1; control.className = 'cover-refresh-glyph';"
+     "if (!header) control.className = isCover ? 'cover-refresh-glyph'",
+     "if (legacy && isCover) control.tabIndex = -1; if (!header) control.className = isCover ? 'cover-refresh-glyph'"
     ]
    ],
    "check": {

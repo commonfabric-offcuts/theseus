@@ -2586,10 +2586,26 @@ body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end
   .cover-window-new-label{--highlight-text:var(--highlight-text-light);--highlight-soft:var(--highlight-soft-light)}
 }
 .cover-window-message-footer{padding:.24rem .4rem}
+/* Card controls sit on the card tint, unlike the single-message window's
+   black footer. Grey agent cards keep their dark surface on light Paper. */
+@media(prefers-color-scheme:light){
+  :root:not([data-look=black]) .message-window .cover-window-message-footer{
+    .reaction-ungiven-emoji:not([data-agent-cards=grey] .agent-card *){filter:grayscale(1) brightness(.6)}
+    :is(.message-window-reply,.reaction-first[data-thumb-chip]){border-color:var(--muted)}
+    :is(.message-window-reply,.reaction-first[data-thumb-chip],.emoji-add):is(:hover,:active){
+      background:color-mix(in srgb,currentColor 10%,transparent)
+    }
+  }
+}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
   >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
+/* Keep the card ink even in Terminal, which normally mutes reaction counts. */
+.message-window:is([data-window-cover],[data-window-dossier]) .cover-window-message-footer button.reaction-count:is([data-thumb-chip],.emoji-chip){
+  color:var(--ink);
+  &:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-jump.cover-window-popped-out{
   padding:.15rem .4rem;border-color:#5f6e72;
@@ -4012,6 +4028,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }
 
+/* WebKit preserves a trailing link after the clamp ellipsis, even when the
+   link is just a period. End the preview with an empty inline instead. */
+.wh-question :is(.ask-opening, .ask-excerpt)::after {content:""}
+
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. Only the replies take sides in Chat. */
 .message-author > .chat-for-you, .chat-star, .chat-pin { display:none; }
@@ -4488,6 +4508,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     margin:.5rem 0 0;
     & .sent-file-tile { --muted:var(--sent-file-ink); }
   }
+  /* A toolbar placed below a marked bubble must leave Unstar reachable.
+     Only the visible refusal needs this space. Touch has its own track. */
+  &.lit > .starred-fold-feedback { padding-block-start:var(--chat-feedback-space,0px); }
   & > .message-reactions {
     grid-row:reactions;
     margin:0;
