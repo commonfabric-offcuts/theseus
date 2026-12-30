@@ -7,6 +7,7 @@ import { outline1163, press1163, star1163 } from './fixtures/starred_unread_1163
 
 async function onAgents(t) {
   const cards = defer(), f = fixture(undefined, { loadTeamCardViews: () => cards.promise });
+  Object.assign(f.fresh, { dirty: new Map(), hasUnclassifiedContent: () => false });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
