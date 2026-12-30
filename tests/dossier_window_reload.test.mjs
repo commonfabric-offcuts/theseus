@@ -88,3 +88,23 @@ test('HTTP denials fail independently and failed requests can be traced without 
   assert.ok(failed.ms >= failure.ms);
   assert.ok(!JSON.stringify(report).includes('private text'));
 });
+
+test('a failed API request stays fatal even if the application catches it', async () => {
+  const { page, report, reload } = setup();
+  const fail = reason => {
+    const request = { url: () => origin + '/api/view', failure: () => ({ errorText: reason }),
+      postDataJSON: () => ({ name: 'topic' }) };
+    page.emit('request', request);
+    page.emit('requestfailed', request);
+  };
+  page.reload = async () => {
+    fail('cancelled');
+    fail('net::ERR_CONNECTION_RESET');
+    page.emit('framenavigated', page.mainFrame());
+    fail('cancelled');
+  };
+  page.waitForLoadState = async () => {};
+  await reload('restore', { waitFor: async () => fail('net::ERR_CONNECTION_RESET') });
+  assert.deepEqual(report.errors, ['Request 2 failed: net::ERR_CONNECTION_RESET',
+    'Request 3 failed: cancelled', 'Request 4 failed: net::ERR_CONNECTION_RESET']);
+});

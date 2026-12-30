@@ -37,8 +37,12 @@ export function watchWindowReloads(page, { engine, origin, report }) {
   for (const event of ['requestfinished', 'requestfailed']) {
     page.on(event, req => {
       const request = pending.get(req);
-      if (event === 'requestfailed') mark(event, { request, reason: req.failure()?.errorText });
-      else if (request) mark(event, { request });
+      if (event === 'requestfailed') {
+        const reason = req.failure()?.errorText;
+        mark(event, { request, reason });
+        const cancelled = departing && (reason === 'cancelled' || reason === 'net::ERR_ABORTED');
+        if (request && !cancelled) report.errors.push('Request ' + request + ' failed: ' + reason);
+      } else if (request) mark(event, { request });
       pending.delete(req);
     });
   }

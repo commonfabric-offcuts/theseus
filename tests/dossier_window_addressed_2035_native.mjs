@@ -181,13 +181,15 @@ try {
         if (!before) await entry.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
         await panel.screenshot({ path: join(out, key + '-reloaded.png') });
         assert.deepEqual(report.errors, []);
-        report.passed = true;
-        console.log(key, 'passed');
       } catch (error) {
         await page.screenshot({ path: join(out, key + '-error.png') });
         report.failure = error.message;
         throw error;
       } finally { await page.close(); }
+      // A response or page error can still arrive while close is pending.
+      assert.deepEqual(report.errors, []);
+      report.passed = true;
+      console.log(key, 'passed');
     }
   }
 } finally {
