@@ -228,7 +228,7 @@ test('879 source layout gives the rail space back and fits four or more cards at
   const outcomeLayout = ['.workspace-layout', '[data-rails] .workspace-layout', '[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards)'];
   assert.equal(styles(outcomeLayout)['grid-template-columns'], '18rem minmax(0,1fr)', 'no empty right-rail column on an outcome');
   assert.equal(topicTracks(), '18rem minmax(0,1fr) 20.2rem', 'topics keep both rails');
-  assert.equal(styles(['main', '[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards) #main'])['max-width'], 'none');
+  assert.equal(styles(['main', '[data-rails] .workspace-layout #main:has(#outcome-page:not([hidden]) .outcome-topic-cards)'])['max-width'], 'none');
   assert.equal(styles(['.selection-page', '[data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards)'])['max-width'], 'none');
   const grid = styles(['.outcome-topic-grid']), pattern = /^repeat\(auto-fit,minmax\(min\(100%,([\d.]+)rem\),1fr\)\)$/;
   assert.match(grid['grid-template-columns'], pattern, 'columns fit the available width');
@@ -277,7 +277,7 @@ test('879 width rules require the visible cards host created only by the outcome
   const overrides = rules(source('rails.css')).filter(rule => (rule.selector.includes('.workspace-layout:has(') || rule.selector.includes('#outcome-page')) &&
     (rule.props['grid-template-columns'] === '18rem minmax(0,1fr)' || rule.props['max-width'] === 'none'));
   const key = '[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards)';
-  assert.deepEqual(overrides.map(rule => rule.selector), [key, key + ' #main', '[data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards)']);
+  assert.deepEqual(overrides.map(rule => rule.selector), [key, '[data-rails] .workspace-layout #main:has(#outcome-page:not([hidden]) .outcome-topic-cards)', '[data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards)']);
   assert.equal(topicTracks(), '18rem minmax(0,1fr) 20.2rem');
   assert.equal(styles(['main'])['max-width'], '75rem');
   assert.equal(styles(['.selection-page'])['max-width'], '50rem');

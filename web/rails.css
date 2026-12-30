@@ -20,8 +20,11 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 @media (max-width: 760px), (pointer: coarse) {
   body:not([data-ready]) #rail > #outcomes-home,
   .topic-header:not([data-topic-header-layout]) :where(#rail-open, #things-open, #topic-team-link, #new-message) { visibility: hidden; }
-  .topic-header:has(#topic-people[hidden]) :where(#rail-open, #new-message),
-  .workspace-layout:has(#start-reload) #rail-open { visibility: visible; }
+  .topic-header:has(#topic-people[hidden]) :where(#rail-open, #new-message) { visibility:visible; }
+  .workspace-layout:has(#start-reload) { --start-failed: yes; }
+  @container style(--start-failed: yes) {
+    .workspace-layout #rail-open { visibility: visible; }
+  }
 }
 /* The rail keeps its scroll from page to page, so the page's notices (a start that failed, with
    Reload this page; an act not settled; why a move stayed) stay pinned at the top of it rather than
@@ -382,7 +385,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   .things-close{display:none}
 }
 /* The outcome grid fills the space returned by its absent right rail. */
-[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards) #main{max-width:none}
+[data-rails] .workspace-layout #main:has(#outcome-page:not([hidden]) .outcome-topic-cards){max-width:none}
 [data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards){max-width:none}
 [data-rails] body[data-topic-knowledge] #main{max-width:none}
 [data-rails] body[data-topic-knowledge] :is(#things,#things-open,#things-backdrop){display:none}
@@ -423,7 +426,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   /* After "☰ Outcomes" the name's place costs nothing beyond the one gap between the pills: it reaches back over the gap
      before it and starts its words that far in, so at no width it adds no second gap, and "Pipeline & pages" stays on
      the line whenever the two pills fit with one gap between them. */
-  [data-rails] .workspace-layout:not(:has(>.rail[hidden])) #rail-open+.eyebrow{margin-left:-.6rem;text-indent:.6rem}
+  [data-rails] .workspace-layout>:where(main):not(.rail[hidden]~*) #rail-open+.eyebrow{margin-left:-.6rem;text-indent:.6rem}
   [data-rails] #outline-elsewhere:not([hidden]){display:flex;align-items:center;gap:.4rem;width:100%;min-height:2.75rem;margin:-.4rem 0 .8rem;padding:.3rem .7rem;border-color:var(--line);border-radius:.6rem;background:var(--panel);color:var(--ink);font-size:.85rem;text-align:left;white-space:normal}
   [data-rails] #outline-elsewhere .outcome-light[hidden]{display:none}
   [data-rails] #outline-elsewhere .ol-go{margin-left:auto;color:var(--muted)}
@@ -469,7 +472,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .rail-hotkey-guide{font-size:.75rem;line-height:1.5}
 @media(pointer:coarse){.message-menu-list .rail-hotkey-chips>button{min-height:44px}}
 
-.open-dossiers-count{position:relative;display:inline-flex;align-items:center;vertical-align:baseline;margin-inline:10px;
+.open-dossiers-count{position:relative;display:var(--dossiers-count-display,inline-flex);align-items:center;vertical-align:baseline;margin-inline:10px;
   min-height:0;padding:.05rem .35rem;border:1px solid transparent;border-radius:.35rem;background:transparent;color:var(--muted);
   font-size:.82rem;font-weight:550;line-height:1.3}
 .open-dossiers-count::after{content:"";position:absolute;z-index:1;inset:50% auto auto 50%;transform:translate(-50%,-50%);
@@ -979,7 +982,7 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   white-space:nowrap;
 }
 
-.new-dossier-action{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;min-height:0;
+.new-dossier-action{display:var(--new-dossier-display,inline-grid);place-items:center;flex:none;width:28px;height:28px;min-height:0;
   margin-inline-start:auto;padding:0;border:0;border-radius:.45rem;background:transparent;color:var(--muted)}
 .new-dossier-action>[data-pencil-glyph]{display:none}
 .new-dossier-action>[data-folder-plus-glyph]{width:18px;height:18px}
@@ -1047,17 +1050,16 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 [data-single-dossier-dock] .open-dossiers-list{max-height:none;overflow:visible;mask-image:none}
 [data-single-dossier-dock] .open-dossiers-below,[data-single-dossier-dock] .open-dossiers-hide{display:none}
 .open-dossiers-popup[data-single-dossier-dock]{overflow:auto;overscroll-behavior:contain}
-.pinned-dock-button{margin-inline-start:auto}
+.pinned-dock-button{margin-inline-start:auto;display:var(--pinned-dock-display,inline-grid)}
 .pinned-dock-button[data-new]::before{content:"";position:absolute;inset-block-start:11px;inset-inline-end:9px;
   inline-size:7px;block-size:7px;border-radius:50%;background:var(--highlight)}
-.pinned-dock-button[hidden],
-body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pinned-dock-button{display:none}
+.pinned-dock-button[hidden]{display:none}
+body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])){--pinned-dock-display:none}
 @media(min-width:1181px){
-  body:has(#things:not([hidden]) [data-key=dossiers]:not([hidden])) .pinned-dock-button{display:none}
+  body:has(#things:not([hidden]) [data-key=dossiers]:not([hidden])){--pinned-dock-display:none}
 }
 @media(max-width:1180px){
-  body:not([data-topic-agents],[data-topic-knowledge]):has(#messages:not([hidden])):has(.topic-header-bar:not([hidden]) .pinned-dock-button:not([hidden]))
-    .open-dossiers-count{display:none}
+  body:not([data-topic-agents],[data-topic-knowledge]):has(#messages:not([hidden])):has(.topic-header-bar:not([hidden]) .pinned-dock-button:not([hidden])){--dossiers-count-display:none}
 }
 .open-notices-row { border-top: 1px solid var(--line); margin-top: .35rem; padding-top: .35rem; }
 

@@ -398,7 +398,8 @@
   min-block-size: var(--restored-summary-height, auto);
 }
 #feed-wheelhouse:empty,
-body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden], [data-notices-page], [data-single-dossier-view]))) #feed-wheelhouse { display: none; }
+body:is([data-topic-agents], [data-topic-knowledge]) #feed-wheelhouse,
+#feed-wheelhouse:has(~ #messages:is([hidden], [data-notices-page], [data-single-dossier-view])) { display: none; }
 
 .wheelhouse .wh-depth {
   flex: none;

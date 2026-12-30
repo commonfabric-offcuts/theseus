@@ -1298,8 +1298,10 @@ export class MessageWindows {
     return held.length ? () => held.forEach(restore => restore()) : null;
   }
 
+  get needsConnectedEntries() { return this.windows.size > 0 || this.unrestored.size > 0; }
+
   sync(arrivals = null) {
-    if (!this.windows.size && !this.unrestored.size) return;
+    if (!this.needsConnectedEntries) return;
     if (this.current() && this.desktop.matches && !this.restoring && this.windows.size < LIMIT) {
       for (const saved of this.unrestored.values()) {
         if (saved.cover) {

@@ -3309,9 +3309,10 @@ function paintStack(section, stack, byId, context) {
   // run of whole cards a sheet gap apart, below the faces it showed: none
   // overlaps another or covers the face above it, so nothing above moves
   // and each card follows the one before as the first follows the last.
-  for (const entry of [head, answerPeek, ...desired]) if (entry?.dataset.id) {
-    entry.dataset.stackOverlap = 'false'; entry.dataset.stackCovered = 'false';
-    entry.dataset.stackFilled = String(Boolean(stack.filled?.has(entry.dataset.id)));
+  const faces = [head, answerPeek, ...desired];
+  for (const entry of faces) if (entry?.dataset.id) {
+    const filled = String(Boolean(stack.filled?.has(entry.dataset.id)));
+    if (entry.dataset.stackFilled !== filled) entry.dataset.stackFilled = filled;
   }
   // The cover is first in the folder under its tab, before any message face.
   // A reply-headed or singleton folder takes the same cover from its dossier.
@@ -3332,15 +3333,25 @@ function paintStack(section, stack, byId, context) {
     rootId, section, name: shown.name, cover, head: stack.head, replies: stack.replies,
   }) ?? p.cover);
   // The cover precedes every message; adjacent message faces overlap as usual.
+  // Derive both edges before writing them. Clearing and restoring an
+  // unchanged edge makes the browser restyle that card on every arrival.
+  const overlappingFaces = new Set(), coveredFaces = new Set();
   let previousFace = whole && (!headRevision || headRevision.hidden) ? head : null;
   for (const entry of withEchoes) {
     if (entry.hidden) continue;
     if (record) continue;
     if (chat) continue;
     if (!entry.dataset.id || entry.dataset.stackFilled === 'true') { previousFace = null; continue; }
-    entry.dataset.stackOverlap = String(Boolean(previousFace));
-    if (previousFace) previousFace.dataset.stackCovered = 'true';
+    if (previousFace) {
+      overlappingFaces.add(entry);
+      coveredFaces.add(previousFace);
+    }
     previousFace = entry;
+  }
+  for (const entry of faces) if (entry?.dataset.id) {
+    const overlap = String(overlappingFaces.has(entry)), isCovered = String(coveredFaces.has(entry));
+    if (entry.dataset.stackOverlap !== overlap) entry.dataset.stackOverlap = overlap;
+    if (entry.dataset.stackCovered !== isCovered) entry.dataset.stackCovered = isCovered;
   }
   if (stack.placed !== null && !p.placed) {
     p.placed = element(doc, 'p', 'stack-placed-line');
@@ -3735,7 +3746,7 @@ export function arrangeStacks(list, messages, options = {}) {
   const restoreFocus = keepArrangementFocus(doc, active);
   try {
   const byId = new Map(entries(list).map(entry => [entry.dataset.id, entry]));
-  for (const entry of options.firstEntries ?? []) byId.set(entry.dataset.id, entry);
+  for (const entry of options.detachedEntries ?? []) byId.set(entry.dataset.id, entry);
   const admitted = [...byId.keys()].map(id => messages.get(id)).filter(Boolean);
   state.trashedRoots = trashedDossiers(admitted);
   state.trashed = new Set(admitted.filter(item => state.trashedRoots.has(item.stack_position?.root_id)).map(item => item.id));

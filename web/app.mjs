@@ -3386,8 +3386,12 @@ function setNewArrivalRoom(room) {
     newBelowTail = tail;
   }
   if (room !== newBelowRoom) {
-    if (room) main.style.setProperty('--arrival-room', `${room}px`);
-    else main.style.removeProperty('--arrival-room');
+    // The main tail and the composer share this gap. Keep the intervening
+    // feed out of the inheritance path when it changes.
+    for (const host of [main, $('new-message-sheet')]) {
+      if (room) host.style.setProperty('--arrival-room', `${room}px`);
+      else host.style.removeProperty('--arrival-room');
+    }
     newBelowRoom = room;
   }
 }
@@ -4048,6 +4052,7 @@ function watchListAnchor() {
       main.removeAttribute('data-arrivals-merged');
       newAboveButton?.removeAttribute('data-arrival-dock');
       for (const name of ['--arrival-room', '--arrival-tail', '--arrival-inset', '--arrival-above-left']) main.style.removeProperty(name);
+      $('new-message-sheet').style.removeProperty('--arrival-room');
       newBelowRoom = newBelowTail = 0;
     }
     roomy?.(); roomy = null;
@@ -4972,10 +4977,14 @@ function paintViews(kind, reactionId = null) {
     dropCardDocuments(entry); dropCardImages(entry); forgetReadEntry(entry); entry.remove(); messageEntries.delete(id);
   }
   const list = $('messages');
-  // The first dossier page can build its new stacks offscreen. A feed with
-  // existing cards or local sends still uses the ordinary connected repaint.
-  const firstEntries = kind === 'messages' && dossierPaging && stackFeed?.newestSeen == null &&
-    !messageEntries.size && !hasPendingSendCards(list) ? [] : null;
+  // Let the stack painter place each new reply once. Attaching it to the
+  // list and moving it into the dossier restyles the entire feed twice.
+  // Pop-outs and local sends need connected entries before arrangement.
+  const firstPage = kind === 'messages' && dossierPaging && stackFeed?.newestSeen == null &&
+    !messageEntries.size && !hasPendingSendCards(list);
+  const stageReplies = arrivals?.size && dossierPaging && !singleDossier?.enabled &&
+    !messageWindows?.needsConnectedEntries && !hasPendingSendCards(list);
+  const detached = [];
   let following = list.firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
@@ -4984,7 +4993,9 @@ function paintViews(kind, reactionId = null) {
       const defer = (item.dossier_layout_extra || item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor) &&
         !item.yours?.note && !item.yours?.reply && !item.removal;
       const entry = defer ? exchangePlaceholder(item) : messageCards.create(item);
-      if (firstEntries && !entry.isConnected) firstEntries.push(entry);
+      const liveReply = stageReplies && arrivals.has(item.id) && item.reply_to && !item.removal &&
+        item.author_id !== bootstrap.actor && messageEntries.get(item.stack_position?.root_id ?? item.reply_to)?.isConnected;
+      if ((firstPage || liveReply) && !entry.isConnected) detached.push(entry);
       else {
         if (singleDossier?.enabled && item.stack_position?.root_id !== singleDossier.root) entry.hidden = true;
         // Insert before the composer, retaining the message's ordinary sequence.
@@ -5016,7 +5027,7 @@ function paintViews(kind, reactionId = null) {
     arrivalsForFeed = delayedArrivals.length ? new Set(delayedArrivals) : null;
     const items = [...views.messages.values()];
     feedOf().arrived(delayedReplies.size ? items.filter(item => !delayedReplies.has(item.id)) : items,
-      reading, firstEntries, arrivals);
+      reading, detached.length ? detached.filter(entry => messageEntries.get(entry.dataset.id) === entry) : null, arrivals);
     if (recordArrival) deferRecordFolds(recordArrival);
   }
   if (kind === 'messages') {

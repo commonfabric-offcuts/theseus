@@ -652,10 +652,11 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --dock-highlight: rgb(255 255 255 / .9);
     }
   }
+  body:has(> .workspace-layout > #things:not([hidden])) { --things-present: yes; }
+  @container workspace style(--things-present: yes) and (not style(--notebook-split: yes)) {
   :root[data-rails]:is([data-look=black], [data-look=paper])
-  body:not([data-topic-knowledge], [data-topic-wiki], [data-people-session="other-person"],
-           .notebook-docked, :has(> .notebook-draft-sheet.notebook-docked[open]))
-  .workspace-layout:has(> #things:not([hidden])) {
+  body:not([data-topic-knowledge], [data-topic-wiki], [data-people-session="other-person"])
+  .workspace-layout {
     &::before, &::after {
       content: "";
       grid-area: 1 / 2 / 2 / -1;
@@ -666,7 +667,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     }
     &::before { background: var(--dock-bench); }
     &::after { box-shadow: var(--dock-edge); z-index: 1; }
-    > #main {
+    > #main:has(~ #things:not([hidden])) {
       grid-area: 1 / 2;
       max-width: none;
       border-radius: 1.1rem 0 0 1.1rem;
@@ -695,7 +696,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --rail-hover: var(--row-hover);
       --row-current: color-mix(in srgb, var(--ink) 12%, var(--dock-bench));
     }
-    > #things .things-sec {
+    > #things:not([hidden]) .things-sec {
       margin: 0 .3rem .5rem;
       --shelf-wall: .25rem;
       padding: .1rem var(--shelf-wall) .3rem;
@@ -706,10 +707,11 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     }
     /* Paper's light Notebook pages keep their own ink inside the shelf.
        The heading above them sits on the same surface as the other headings. */
-    > #things .things-sec[data-key=notebook] > summary {
+    > #things:not([hidden]) .things-sec[data-key=notebook] > summary {
       --things-quiet: var(--dock-heading);
       --ink: var(--dock-ink);
     }
+  }
   }
 }
 

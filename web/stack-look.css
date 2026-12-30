@@ -3454,7 +3454,7 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
   margin-block-start: var(--stack-tab-h);
 }
 #messages[data-notices-page] > :is(.topic-window-gaps, .topic-dossier-gap, .stack-controls, .moved-dossiers, .one-dossier-caught-up),
-main:has(#messages[data-notices-page]) .new-above,
+main > #messages[data-notices-page] ~ .new-above,
 #messages[data-notices-page] > .reply-stack[data-notice-card] > :is(.stack-frame-head, .dossier-cover, .stack-placed-line),
 #messages[data-notices-page] > .reply-stack[data-notice-card]::after { display: none; }
 #messages[data-notices-page] > .reply-stack[data-notice-card] {
@@ -3553,10 +3553,10 @@ main:has(#messages[data-notices-page]) .new-above,
 
 /* Sticky positioning can precede the observer setting data-pinned. Keep
    the desktop tabs opaque during that frame, just as the phone tabs are. */
-#main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+#main > .topic-header-bar:not([data-phone], [data-pinned]):has(~ .topic-pins:not([hidden])) {
   background-color: var(--look-bench, var(--panel));
 }
-:root[data-look=paper] #main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+:root[data-look=paper] #main > .topic-header-bar:not([data-phone], [data-pinned]):has(~ .topic-pins:not([hidden])) {
   background-color: var(--look-floor);
 }
 :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
@@ -3576,14 +3576,16 @@ main:has(#messages[data-notices-page]) .new-above,
   min-block-size: var(--restored-pin-height, auto);
 }
 #topic-pins:not([hidden]) + .topic-pins-space,
-body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins-space { display: none; }
+body:is([data-topic-agents], [data-topic-knowledge]) .topic-pins-space,
+.topic-pins-space:has(~ #messages[hidden]) { display: none; }
 :root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
   --pin-ground: var(--look-floor);
   --pin-fill: color-mix(in srgb, var(--pin-ground) 93%, #6b6250);
   box-shadow: inset 0 2px 4px rgb(60 50 30 / .18), inset 0 1px 1px rgb(60 50 30 / .14), inset 0 -1px 0 rgb(255 255 255 / .9);
 }
 .topic-pins[hidden],
-body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins {
+body:is([data-topic-agents], [data-topic-knowledge]) .topic-pins,
+.topic-pins:has(~ #messages[hidden]) {
   display: none;
 }
 .topic-pins-lead { position: absolute; top: 2.35rem; display: flex; color: var(--muted); }

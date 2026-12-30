@@ -446,13 +446,13 @@ export class StackFeed {
       return { message_id: id, placed: acts.placed ?? null, place_revision: acts.place_revision ?? 0, at_ms: latest + making.length - index };
     }), ...listed];
   }
-  arrange(reading, quietMotion, firstEntries, { keepAnchor = true } = {}) {
+  arrange(reading, quietMotion, detachedEntries, { keepAnchor = true } = {}) {
     const arrivals = this.arrivalIds;
     this.arrivalIds = null;
     const before = this.arrangeMessages;
     this.arrangeMessages = this.messages();
     try {
-      const paint = () => this.paintArrangement(reading, firstEntries, arrivals, keepAnchor);
+      const paint = () => this.paintArrangement(reading, detachedEntries, arrivals, keepAnchor);
       const detected = keepAnchor ? this.quietDossierChanges() : null;
       const motion = quietMotion ?? detected;
       return motion ? quietDossierMotion(this.list, paint, motion) : paint();
@@ -496,7 +496,7 @@ export class StackFeed {
 
   // Only the synchronous pass shares this map. Nested passes take their own,
   // and deferred gestures use the ordinary current provider after it returns.
-  paintArrangement(reading, firstEntries, arrivals, keepAnchor = true) {
+  paintArrangement(reading, detachedEntries, arrivals, keepAnchor = true) {
     const messages = this.arrangeMessages ?? this.messages();
     const arrangement = this.arrangement = {};
     this.centerFramePending = null;
@@ -511,7 +511,7 @@ export class StackFeed {
     const preview = outgoing ? this.singleDossierRoot : workflow?.pendingPreview;
     // Only the initial selection skips the anchor. A slow clear can still
     // own pendingPreview when the full arrangement runs at landing.
-    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries &&
+    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !detachedEntries &&
         (!this.pending.size || outgoing && this.pending.size === 1 && this.pending.has(outgoing)) &&
         this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
@@ -537,7 +537,7 @@ export class StackFeed {
     const preparedRoot = this.preparedDossier?.dataset.dossier;
     this.prepareDossierLayout(null);
     const paint = () => arrangeStacks(this.list, this.shownMessages(), { singleDossierRoot: this.singleDossierRoot,
-      noticePage: this.noticePage, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
+      noticePage: this.noticePage, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, detachedEntries, arrivals, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
       coordinationCount: (count, news) => this.paintCoordination(count, news),
@@ -1517,14 +1517,9 @@ export class StackFeed {
   // Such a reply also stays in view beside what answers it (it is never
   // unread, so nothing else keeps it), from the first draw it is in, until a
   // change of the stack's state or coming back lets go of it.
-  arrived(items, reading, firstEntries, arrivals) {
+  arrived(items, reading, detachedEntries, arrivals) {
     const newest = items.reduce((most, item) => Math.max(most, item.seq), 0);
     this.arrivalIds = arrivals;
-    if (firstEntries) {
-      this.arrange(reading, null, firstEntries);
-      this.newestSeen = newest;
-      return;
-    }
     // An addressed archive can contain the viewer’s earlier answer, newer
     // than any loaded neighbor. Reading it is not a new reply to deal with.
     const view = this.singleDossierWorkflow?.view;
@@ -1534,7 +1529,7 @@ export class StackFeed {
           !(view?.pendingJump && view.placement(item.stack_position?.root_id) === 'closed')) &&
         (item.reply_to || this.actsOf(item.id).joined));
     for (const item of mine) this.state.kept.add(item.id);
-    this.arrange(reading);
+    this.arrange(reading, null, detachedEntries);
     this.newestSeen = Math.max(this.newestSeen ?? newest, newest);
     for (const item of mine) this.deal(item);
   }
