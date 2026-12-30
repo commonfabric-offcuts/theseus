@@ -6,60 +6,63 @@ export function missingReplies(replies, cursor, count, earlier) {
   return Math.max(0, Math.min(earlier ?? count, count - recent));
 }
 
-export const CHECK_UNREAD = Symbol('all preview slots taken by Asks');
+export const CHECK_UNREAD = Symbol('check the closed Chat unread boundary');
 
-// Core can send just the first and newest unread replies after a send.
-// The six extra preview slots go to waiting Asks, then oldest unread rows.
-// Fill only toward that gap, in ordinary earlier-page increments. A lone
-// older star or marked reply must not trigger a walk through the archive.
-function unreadFloor(replies, cursor, snapshot, fresh, waiting = []) {
-  const asks = new Set(waiting.map(([id]) => id));
-  const sparse = replies.filter(item => item.seq < cursor && (fresh(item) || asks.has(item.id)));
-  const oldestNew = sparse.filter(item => fresh(item) && !asks.has(item.id));
-  if (sparse.length >= 6 && !oldestNew.length) return CHECK_UNREAD;
-  let floor = sparse.length >= 6 && oldestNew.length ? Math.max(...oldestNew.map(item => item.seq)) : cursor;
-  if (snapshot) {
-    const first = replies.find(item => item.id === snapshot.first_id);
-    if (first && first.seq < cursor && replies.filter(item =>
-        item.seq >= first.seq && item.seq <= snapshot.through && fresh(item)).length < snapshot.count)
-      floor = Math.min(floor, first.seq);
-  }
-  return floor;
-}
-
-// A waiting Ask may move inside the contiguous tail on the next page.
-// Remember the opening boundary until the cursor reaches it, even if
-// reading or paging changes which of the six preview rows still look new.
-export function rememberUnreadPreviews(paging, page, fresh) {
-  const groups = new Map();
-  for (const row of page.dossiers) {
-    if (row.message_cursor && paging.replies.has(row.root_id)) groups.set(row.root_id, []);
-  }
+// The preview can omit any number of new replies, even all of them.
+// Core shares slots across roots and reserves bytes for saved drafts.
+// If the topic totals are accounted for, no further lookup is needed.
+function missingUnread(page, fresh) {
+  const totals = page.counts?.unread_by_author;
+  if (!totals) return true;
+  const remaining = new Map(Object.entries(totals));
   for (const item of page.items) {
-    const root = item.stack_position.root_id;
-    if (item.id !== root) groups.get(root)?.push(item);
+    if (fresh(item) && remaining.has(item.author_id))
+      remaining.set(item.author_id, remaining.get(item.author_id) - 1);
   }
-  for (const row of page.dossiers) {
-    const replies = groups.get(row.root_id);
-    if (!replies) continue;
-    const floor = unreadFloor(replies, row.message_cursor, row.new_after_sent, fresh, paging.waitingAsks?.get(row.root_id));
-    if (floor === CHECK_UNREAD || floor < row.message_cursor) (paging.unreadFloors ??= new Map()).set(row.root_id, floor);
-    else paging.unreadFloors?.delete(row.root_id);
-  }
+  return [...remaining.values()].some(count => count > 0);
 }
 
+// Share a lazy count read among the visible, closed Chats on this page.
+// The queue starts it after the first card. Keep only IDs, no card bodies.
+export function rememberUnreadPreviews(paging, page, fresh, readCounts) {
+  const needed = missingUnread(page, fresh);
+  let counts;
+  const check = async root => readCounts && (await (counts ??= readCounts())).get(root);
+  const probes = new Map();
+  for (const { root_id: root, message_cursor: cursor } of page.dossiers) {
+    if (!cursor || !paging.replies.has(root)) continue;
+    if (!needed) {
+      paging.unreadFloors?.delete(root);
+      continue;
+    }
+    const oldest = page.unread_dossier_id === root ? page.oldest_unread : null;
+    const probe = { check, oldest, ids: new Set() };
+    probes.set(root, probe);
+    (paging.unreadFloors ??= new Map()).set(root, probe);
+  }
+  for (const item of page.items) probes.get(item.stack_position.root_id)?.ids.add(item.id);
+}
+
+// Once found, keep the opening boundary across pages, even when a
+// waiting Ask joins the contiguous tail or a visible reply becomes read.
 export function unreadGap(paging, root, cursor) {
   const floor = paging.unreadFloors?.get(root);
-  if (floor === CHECK_UNREAD) return floor;
+  if (floor?.check) return CHECK_UNREAD;
   return floor && cursor > floor ? Math.min(12, cursor - floor) : 0;
 }
 
-// Ask the same reader-scoped view as the unread badge only when the
-// preview gives us no unread boundary. Ignore late results after a switch.
-export async function resolveUnreadFloor(paging, root, current, read) {
-  const oldest = await read(paging.topicId, root, current);
-  if (!current() || paging.unreadFloors?.get(root) !== CHECK_UNREAD) return false;
-  if (oldest) paging.unreadFloors.set(root, oldest.seq);
+export async function resolveUnreadFloor(paging, root, current, read, stillNew) {
+  const probe = paging.unreadFloors?.get(root);
+  const valid = () => current() && paging.unreadFloors?.get(root) === probe;
+  if (!probe?.check || !valid()) return false;
+  const count = await probe.check(root);
+  if (!valid()) return false;
+  // A kept dossier may push this root off the list page. Missing is
+  // unknown, never zero. A lone old mark already present needs no walk.
+  const shown = stillNew ? [...probe.ids].filter(stillNew).length : 0;
+  const oldest = count != null && count <= shown ? null : probe.oldest ?? await read(paging.topicId, root, valid);
+  if (!valid()) return false;
+  if (oldest && !(count === 1 && probe.ids.has(oldest.id))) paging.unreadFloors.set(root, oldest.seq);
   else paging.unreadFloors.delete(root);
   return true;
 }

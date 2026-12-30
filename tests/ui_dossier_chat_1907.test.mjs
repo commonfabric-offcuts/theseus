@@ -187,24 +187,71 @@ test('1907 a named older ask does not shrink the contiguous tail or inflate its 
   assert.equal(missingReplies(rows, null, 7, 0), 0);
 });
 
-test('2119 a closed Chat keeps the unread boundary as a sparse Ask enters the loaded tail', () => {
-  const paging = { replies: new Map([['root', 29]]), waitingAsks: new Map([['root', [['m23', 1]]]]) };
-  const preview = (seqs, snapshot, readAsk = false) => rememberUnreadPreviews(paging, {
-    dossiers: [{ root_id: 'root', message_cursor: 29, new_after_sent: snapshot }],
-    items: seqs.map(seq => ({ seq, id: 'm' + seq, stack_position: { root_id: 'root' }, unread: seq !== 23 || !readAsk })),
-  }, item => item.unread);
-  const gap = cursor => unreadGap(paging, 'root', cursor);
-  const snapshot = { count: 18, through: 30, first_id: 'm13' };
-  preview([13, 28, 29, 30], snapshot);
-  assert.deepEqual([gap(29), gap(17), gap(13), gap(null)], [12, 4, 0, 0]);
-  preview([13, 28, 29, 30], { ...snapshot, count: 4 });
-  assert.equal(gap(29), 0);
-  preview([1, 29, 30]);
-  assert.equal(gap(29), 0);
-  for (const readAsk of [true, false]) {
-    preview([2, 3, 4, 5, 6, 23, 29, 30], null, readAsk);
-    assert.deepEqual([gap(29), gap(17), gap(6)], [12, 11, 0]);
+function chatOpening(roots, count, preview) {
+  const paging = { topicId: 'topic', replies: new Map(roots.map(root => [root, 29])) };
+  const page = { counts: { unread_by_author: { agent: count } },
+    dossiers: roots.map(root_id => ({ root_id, message_cursor: 29 })),
+    items: roots.flatMap(root_id => [1, ...preview, 29, 30].map(seq => ({
+      id: root_id + seq, seq, author_id: 'agent', stack_position: { root_id }, unread: preview.includes(seq),
+    }))) };
+  return { paging, page };
+}
+
+test('2119 a sliced opening keeps its unread boundary with zero through six previews and no Asks', async () => {
+  for (let n = 0; n <= 6; n++) {
+    const { paging, page } = chatOpening(['m'], 7, Array.from({ length: n }, (_, i) => i + 2));
+    const first = { id: 'm2', seq: 2 };
+    const gap = cursor => unreadGap(paging, 'm', cursor);
+    rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 7]]));
+    assert.equal(gap(29), CHECK_UNREAD);
+    assert.ok(await resolveUnreadFloor(paging, 'm', () => true, async () => first, id => page.items.some(i => i.id === id && i.unread)));
+    assert.deepEqual([gap(29), gap(17), gap(5), gap(2)], [12, 12, 3, 0]);
   }
+});
+
+test('2119 eight roots share one background list read, including a root displaced by a kept dossier', async () => {
+  const roots = [...'abcdefgh'];
+  const { paging, page } = chatOpening(roots, 56, [2]);
+  page.oldest_unread = { id: 'a2', seq: 2 };
+  page.unread_dossier_id = 'a';
+  let counts = 0, reads = 0;
+  rememberUnreadPreviews(paging, page, item => item.unread, async () => {
+    counts++;
+    return new Map(roots.slice(0, 7).map(root => [root, 7]));
+  });
+  assert.equal(counts, 0);
+  await Promise.all(roots.map(root => resolveUnreadFloor(paging, root, () => true, async (topic, id) => {
+    reads++;
+    return { id: id + 2, seq: 2 };
+  })));
+  assert.equal(counts, 1);
+  assert.equal(reads, 7);
+  for (const root of roots) assert.equal(unreadGap(paging, root, 24), 12);
+});
+
+test('2119 no extra reads for a quiet topic or complete preview, no archive walk for a lone loaded mark', async () => {
+  for (const preview of [[], [2], [2, 3, 4, 5, 6, 7]]) {
+    const { paging, page } = chatOpening(['m'], preview.length, preview);
+    rememberUnreadPreviews(paging, page, item => item.unread, assert.fail);
+    assert.equal(unreadGap(paging, 'm', 29), 0);
+  }
+  const { paging, page } = chatOpening(['m'], 7, [2]);
+  rememberUnreadPreviews(paging, page, () => false, async () => new Map([['m', 1]]));
+  await resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm2', seq: 2 }));
+  assert.equal(unreadGap(paging, 'm', 29), 0);
+});
+
+test('2119 a newer opening supersedes a late count and a waiting Ask cannot end recovery early', async () => {
+  const { paging, page } = chatOpening(['m'], 7, [2, 3, 4, 5, 6]);
+  page.items.push({ id: 'm23', seq: 23, unread: false, stack_position: { root_id: 'm' } });
+  paging.waitingAsks = new Map([['m', [['m23', 1]]]]);
+  const prepare = () => rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 7]]));
+  prepare();
+  const pending = resolveUnreadFloor(paging, 'm', () => true, assert.fail);
+  prepare();
+  assert.equal(await pending, false);
+  await resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm2', seq: 2 }));
+  assert.equal(unreadGap(paging, 'm', 17), 12);
 });
 
 test('2119 six waiting Asks can displace every new preview, including the first new reply', async () => {

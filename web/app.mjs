@@ -10257,7 +10257,7 @@ function chatCandidates(paging) {
 function dossierCursor(value) {
   return value === null || Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 }
-function admitDossierPage(page, paging, initial = false, windowReadStart = views.windowKnowledge, recovering = false) {
+function admitDossierPage(page, paging, initial = false, windowReadStart = views.windowKnowledge, recovering = false, before = null) {
   const { dossiers, next_cursor: cursor, newest_seq: newest } = page;
   if (!Array.isArray(dossiers) || !Array.isArray(page.items) || !Number.isSafeInteger(newest) || newest < 0 ||
       !dossierCursor(cursor))
@@ -10285,7 +10285,12 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   }
   if (!recovering) paging.cursor = cursor;
   paintDossierCounts(page, paging, initial);
-  rememberUnreadPreviews(paging, page, item => item.unread || dossierForYou(item));
+  const limit = dossiers.length, access = listAccessEpoch;
+  const current = () => openDossierPage(paging, access);
+  rememberUnreadPreviews(paging, page, item => item.unread || dossierForYou(item), async () => {
+    const answer = await readOpenDossiers({ limit, ...(before && { cursor: before }) }, current);
+    return new Map(answer.items.map(row => [row.root_id, row.unread]));
+  });
   paintViews('messages');
   if (paging.hasEvicted) refreshDossierCounts(true);
   return true;
@@ -10316,7 +10321,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   try {
     const page = checkedView(await paging.flight, bootstrap.instance_id);
     await pressHold.over();
-    if (!openDossierPage(paging, access) || !admitDossierPage(page, paging, false, windowReadStart, Boolean(gap))) return;
+    if (!openDossierPage(paging, access) || !admitDossierPage(page, paging, false, windowReadStart, Boolean(gap), cursor)) return;
     if (focus && window.scrollY === y) {
       const added = page.dossiers.find(row => !loaded.has(row.root_id) && dossierSection(row.root_id));
       dossierSection(added?.root_id)?.querySelector('.stack-toggle, .message-card')?.focus({ preventScroll: true });
@@ -13181,7 +13186,8 @@ async function initialize() {
         const current = () => valid() && dossierPaging.replies.get(root) === cursor;
         if (limit !== CHECK_UNREAD) return loadDossierMembers(root, cursor, null, current,
           { background: true, keepEarlier: true, chatLimit: limit });
-        if (!await resolveUnreadFloor(dossierPaging, root, current, readDossierUnread)) return false;
+        const stillNew = id => views.messages.has(id) && dossierForYou(views.messages.get(id));
+        if (!await resolveUnreadFloor(dossierPaging, root, current, readDossierUnread, stillNew)) return false;
         await dossierPaging.chatFill.repaint(() => keepListAnchor(() => paintViews('messages'), null, { chatChange: true }));
         return true;
       },

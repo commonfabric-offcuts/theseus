@@ -1,4 +1,4 @@
-// From either checkout, run this driver with chromium|webkit OUT [--before] [--smoke] [--long-run].
+// From either checkout, run this driver with chromium|webkit OUT [--before] [--smoke] [--long-run|--marked-run|--empty-run|--quiet-run].
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -9,7 +9,9 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [engine, out, ...flags] = process.argv.slice(2);
 const before = flags.includes('--before'), smoke = flags.includes('--smoke');
-const longRun = flags.includes('--long-run');
+const longRun = flags.includes('--long-run'), quietRun = flags.includes('--quiet-run');
+const emptyRun = flags.includes('--empty-run'), markedRun = emptyRun || flags.includes('--marked-run');
+const archiveRun = markedRun || quietRun;
 const pw = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['reply-stacks.mjs', 'dossier-chat.mjs', 'dossier-fill.mjs', 'stack-look.css']);
 await mkdir(out, { recursive: true });
@@ -31,7 +33,9 @@ async function seed({ actor, agent }, topic_id, view) {
   // Twenty synthetic messages with alternating speakers, an older star, a
   // second star among three unread replies and an older history page.
   // Append eighteen unread updates to exceed the six-slot attention preview.
-  const authors = 'PAPPABBBPAPPAPPPAPAA' + (longRun ? 'A'.repeat(18) : '');
+  // The marked variant puts seven explicit marks before one remaining
+  // Ask. The byte budget trims this opening even with a single dossier.
+  const authors = archiveRun ? 'P' + 'A'.repeat(29) : 'PAPPABBBPAPPAPPPAPAA' + (longRun ? 'A'.repeat(18) : '');
   const answering = new Map([[4, 2], [9, 8], [10, 6], [12, 11], [16, 15], [19, 17]]);
   for (const [n, author] of [...authors].entries()) {
     const sender = { P: actor, A: agent, B: helper }[author];
@@ -39,7 +43,7 @@ async function seed({ actor, agent }, topic_id, view) {
       sender === actor ? 'Can we check stop ' + n + '?' :
       n % 3 ? 'I checked stop ' + n + '. The path is open.' :
         '**The path at stop ' + n + ' is clear.**\n\n- Check the crossing by the gate.\n- Bring the maps and a spare flashlight.';
-    const parent = ids[answering.get(n) ?? 0];
+    const parent = ids[archiveRun ? 0 : answering.get(n) ?? 0];
     const post_args = n ? { reply_to: parent } : { divergence_reason: 'A separate survey.' };
     if (sender === actor && [2, 8, 11, 15, 17].includes(n)) {
       Object.assign(post_args, { addressees: [agent], intent: 'ask' });
@@ -47,17 +51,20 @@ async function seed({ actor, agent }, topic_id, view) {
       Object.assign(post_args, { addressees: [actor], intent: 'tell' }, n % 3 ?
         { reply_without_quote: 'Survey update.' } :
         { reply_passage: { source: { kind: 'message', id: parent, revision: 1 }, start: 0, end: 16 } });
-      if (n === 6 || n === 18) {
+      if (archiveRun ? !quietRun && !emptyRun && n === 22 : n === 6 || n === 18) {
         const { cover_revision } = await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: ids[0] } });
         Object.assign(post_args, { intent: 'ask', go_ahead: false, ask_wait: { root_id: ids[0], cover_revision,
           questions: [{ actor_id: actor, text: 'Should we bring the maps?', options: ['Yes', 'No'], default: 'Yes', reason: null }] } });
       }
     }
-    ids.push(await send({ method: 'agent_message', sender, topic_id, body, post_args, read: n < 16, whole_topic: true }));
+    ids.push(await send({ method: 'agent_message', sender, topic_id, body, post_args, read: archiveRun || n < 16, whole_topic: true }));
     if (n === 1) await act('stack.birth', ids[0], { nature: 'Question', reply_id: ids[1],
       stands: 'We are surveying the harbor.', done_when: 'We have a safe route.' }, agent);
   }
-  for (const n of [4, 18]) await act('message.star', ids[n], { starred: true });
+  if (markedRun) {
+    const marks = await control({ method: 'mark', operation_id: crypto.randomUUID(), message_ids: ids.slice(1, 8), marked: true });
+    assert.equal(marks.filter(row => row.marked && row.changed).length, 7);
+  } else if (!quietRun) for (const n of [4, 18]) await act('message.star', ids[n], { starred: true });
   await act('stack.level', ids[0], { level: 'folded', view });
   return ids;
 }
@@ -95,6 +102,26 @@ async function scene(facts, width, look, colorScheme, view) {
         if (label && label !== window.chatLabels.at(-1)) window.chatLabels.push(label);
       }).observe(document, { childList: true, subtree: true, characterData: true });
     });
+    if (archiveRun) {
+      result.historyLimits = [];
+      result.oldestReads = 0;
+      await page.route('**/api/view', async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name === 'topic_messages' && args.dossier_id === ids[0]) result.historyLimits.push(args.limit);
+        if (name === 'dossier_oldest_unread' && args.root_id === ids[0]) result.oldestReads++;
+        if (!['topic_opening', 'topic_dossiers'].includes(name)) return route.continue();
+        const response = await route.fetch(), payload = await response.json();
+        const feed = name === 'topic_opening' ? payload.feed : payload;
+        if (feed?.items?.some(item => item.id === ids[0])) {
+          const optional = item => ids.slice(1, 8).includes(item.id);
+          // Model the opening editor consuming the entire extra preview
+          // budget. Preserve Core's cursor, counts and every history page.
+          if (emptyRun) feed.items = feed.items.filter(item => !optional(item));
+          result.preview ??= feed.items.filter(optional).map(item => ids.indexOf(item.id));
+        }
+        await route.fulfill({ response, json: payload });
+      });
+    }
     await page.goto(facts.origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     await stack.waitFor();
@@ -102,21 +129,29 @@ async function scene(facts, width, look, colorScheme, view) {
     report.served ??= await verifyPencilBuild(page, build);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), colorScheme === 'dark');
-    await stack.locator('.message-card[data-id="' + ids[4] + '"]').waitFor();
+    const firstNew = markedRun ? 1 : 16;
+    if (!quietRun) await stack.locator('.message-card[data-id="' + ids[markedRun ? 7 : 4] + '"]').waitFor();
     if (!before && view === 'chat') {
       await stack.locator('.stack-chat-more').waitFor();
       if (longRun) await stack.locator('.message-card[data-id="' + ids[23] + '"]').waitFor();
     }
     result.closed = await inspectNow();
     await shot('closed');
+    if (emptyRun || quietRun) assert.deepEqual(result.preview, []);
+    else if (markedRun) assert.ok(result.preview.length > 0 && result.preview.length < 7);
+    if (quietRun) {
+      assert.deepEqual(result.closed.rows, []);
+      assert.deepEqual(result.historyLimits, [5]);
+      assert.equal(result.oldestReads, 0);
+    }
     if (view === 'chat' && !before) {
       const button = stack.locator('.stack-chat-more');
       await button.scrollIntoViewIfNeeded();
       if (phone) await button.tap();
       else await button.click();
       await page.locator('.reply-stack[data-fold=open][data-stack="' + ids[0] + '"]').waitFor();
-      await page.waitForFunction(id => document.activeElement?.closest('.message-card')?.dataset.id === id, ids[16]);
-      await page.waitForFunction(root => [...document.querySelectorAll('.reply-stack[data-stack="' + root + '"] .message-card')]
+      if (!quietRun) await page.waitForFunction(id => document.activeElement?.closest('.message-card')?.dataset.id === id, ids[firstNew]);
+      if (!quietRun) await page.waitForFunction(root => [...document.querySelectorAll('.reply-stack[data-stack="' + root + '"] .message-card')]
         .filter(el => el.getClientRects().length).length >= 9, ids[0]);
       result.open = await inspectNow();
       await shot('open');
@@ -124,13 +159,13 @@ async function scene(facts, width, look, colorScheme, view) {
       assert.equal(result.open.width, 0);
       assert.equal(result.closed.cover, true);
       assert.equal(result.closed.record, false);
-      assert.deepEqual(result.closed.rows, [4, 16, ...ids.slice(18).map((_, i) => i + 18)]);
+      if (!quietRun) assert.deepEqual(result.closed.rows, markedRun ? [1, 2, 3, 4, 5, 6, 7] : [4, 16, ...ids.slice(18).map((_, i) => i + 18)]);
       assert.deepEqual(result.closed.whole, result.closed.rows);
       const added = result.open.rows.filter(i => !result.closed.rows.includes(i));
       assert.equal(result.closed.label, added.length + ' more in this chat · Open');
       assert.deepEqual(await page.evaluate(() => window.chatLabels), [result.closed.label]);
       assert.equal(result.open.label, null);
-      assert.equal(result.open.focused, 16);
+      if (!quietRun) assert.equal(result.open.focused, firstNew);
       assert.ok(result.closed.rows.every(i => result.open.rows.includes(i)));
     } else assert.equal(result.closed.label, null);
     assert.deepEqual(result.errors, []);
@@ -148,7 +183,7 @@ try {
   report.version = browser.version();
   for (const width of smoke ? [390] : [390, 1280]) for (const look of smoke ? ['paper'] : ['paper', 'black'])
     for (const scheme of smoke ? ['light'] : ['light', 'dark'])
-      for (const view of longRun ? ['chat'] : ['chat', 'cards']) await scene(facts, width, look, scheme, view);
+      for (const view of longRun || archiveRun ? ['chat'] : ['chat', 'cards']) await scene(facts, width, look, scheme, view);
   console.log(engine, report.version, report.cases.length, 'cases passed');
 } finally {
   await browser?.close();
