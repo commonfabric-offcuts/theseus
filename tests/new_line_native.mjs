@@ -18,6 +18,43 @@
 import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
+// Match both the source request made by this gesture and the actual Reader.
+export async function expectReaderMessage(p, until, firstCall, id, words) {
+  await until(() => p.calls.slice(firstCall).some(({ payload }) =>
+    payload?.name === 'source' && payload.args?.kind === 'message' && payload.args.id === id),
+  'the Reader requests message ' + id);
+  await until(() => p.evaluate(`document.querySelector('#reader').open &&
+    document.querySelector('#source-body').textContent.includes(${JSON.stringify(words)})`),
+  'the Reader shows the words of ' + id);
+}
+
+// A card press may fold the head or start a reply. Open this message’s own
+// menu. Keep the card in place when measuring the room below the New line.
+export async function readAgentMessage(p, until, id, words, { inPlace = false } = {}) {
+  const card = `#messages .message-card[data-id="${id}"]`, preview = card + ' > .message-preview';
+  const shown = selector => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+  const center = selector => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
+  if (!await shown(preview)) {
+    const toggle = `#messages .reply-stack[data-stack="${id}"] > .stack-toggle[aria-expanded="false"]`;
+    if (await shown(toggle)) {
+      if (!inPlace) await center(toggle);
+      await p.point(toggle);
+    } else await p.unfold(card);
+  }
+  await until(() => shown(preview), 'the exact agent message is visible');
+  if (!inPlace) await center(preview);
+  await p.point(preview, 'move');
+  const more = '.message-bar:not([hidden]) [data-act="more"]';
+  await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card)})?.classList.contains('lit') &&
+    Boolean(document.querySelector(${JSON.stringify(more)})?.getClientRects().length)`), 'More belongs to the lit message');
+  await p.point(more);
+  const open = '.message-menu-list button[data-menu-key="open-reader"][data-menu-label="Open in Reader"]:enabled:not([aria-disabled=true])';
+  await until(() => shown(open), 'the message offers Open in Reader');
+  const firstCall = p.calls.length;
+  await p.point(open);
+  await expectReaderMessage(p, until, firstCall, id, words);
+}
+
 const luminance = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => v / 255)
   .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
 // The line's time, for a message sent moments ago (or, in a run that crosses
@@ -73,6 +110,31 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
   const line = p => p.evaluate(`(()=>{const lines=[...document.querySelectorAll('#messages .new-line')],l=lines[0],c=l&&getComputedStyle(l);
     return {count:lines.length,kind:l?.dataset.line??null,read:l?.classList.contains('new-line-read')??null,opacity:c?.opacity??null,inert:l?.inert??null,
       after:l?.previousElementSibling?.dataset?.id??null}})()`);
+  // These fixtures post independent roots. Bind the actual message and its
+  // sequence to Core before inspecting the line’s immediate top-level neighbor.
+  const seededLine = async (p, topic, ids) => {
+    const { items } = await view('topic_messages', { topic_id: topic, message_ids: ids });
+    const seeds = ids.map(id => {
+      const item = items.find(item => item.id === id);
+      assert.ok(Number.isSafeInteger(item?.seq) && item.seq > 0, 'Core sequence for ' + id);
+      assert.equal(item.stack_position?.root_id ?? id, id, 'seed starts its own dossier');
+      return { id, seq: String(item.seq) };
+    });
+    return () => p.evaluate(`((seeds) => {
+      const list = document.querySelector('#messages'), lines = list.querySelectorAll('.new-line'), line = lines[0];
+      const before = line?.parentElement === list && line.previousElementSibling;
+      const match = before && seeds.find(({ id, seq }) => {
+        if (before.dataset.seq !== seq) return false;
+        const hits = list.querySelectorAll('.message-card[data-id="' + CSS.escape(id) + '"]');
+        if (hits.length !== 1 || hits[0].dataset.seq !== seq) return false;
+        if (before === hits[0]) return true;
+        return before.matches('.reply-stack') && before.dataset.stack === id && before.dataset.dossier === id &&
+          hits[0].closest('.reply-stack') === before;
+      });
+      return { count: lines.length, kind: line?.dataset.line ?? null, read: line?.classList.contains('new-line-read') ?? null,
+        opacity: line ? getComputedStyle(line).opacity : null, inert: line?.inert ?? null, after: match?.id ?? null };
+    })(${JSON.stringify(seeds)})`);
+  };
   // Where what the page holds ends, in the window: main's last box with main's padding below it.
   const END = `(()=>{const m=document.querySelector('main'),last=[...m.children].filter(e=>e.getClientRects().length&&!['absolute','fixed'].includes(getComputedStyle(e).position)).at(-1);
     return last.getBoundingClientRect().bottom+parseFloat(getComputedStyle(last).marginBottom)+parseFloat(getComputedStyle(m).paddingBottom)})()`;
@@ -158,22 +220,23 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
         const { topic, ids, url } = await place(id, route, 2);
         assert.equal((await unread(topic))?.id, ids[0], label + ': both agent messages are unread, the older one first');
         const p = await open(url, metrics, id);
+        const inspectLine = await seededLine(p, topic, ids);
         await readOnScreen(p, topic, label);
-        const held = await line(p);
+        const held = await inspectLine();
         assert.deepEqual(held, { count: 1, kind: 'new', read: false, opacity: '1', inert: false, after: ids[0] },
           label + ': read on screen, the line stays under the oldest unread message, showing');
         const room = await blankBelow(p);
         assert.ok(room > 0, label + ': the line showing, the page keeps room to scroll it to the top: ' + room);
         await shot(p, `new-line-stays-${engine}-${route}-${size}`);
         await p.evaluate(`document.querySelector(${JSON.stringify(card(ids[1]))}).scrollIntoView({block:'center'})`);
-        await p.point(card(ids[1]));
+        await readAgentMessage(p, until, ids[1], `Agent message 1 in ${id}.`);
         await until(() => p.evaluate("document.querySelector('#reader').open"), label + ': the Reader is open on the newest message');
-        const faded = await until(async () => { const now = await line(p); return now.read && now.opacity === '0' && now; }, label + ': opened, the line fades');
+        const faded = await until(async () => { const now = await inspectLine(); return now.read && now.opacity === '0' && now; }, label + ': opened, the line fades');
         assert.deepEqual([faded.count, faded.after, faded.inert], [1, ids[0], true], label + ': where it was, inert');
         await p.point('#reader-close');
         await until(() => p.evaluate("!document.querySelector('#reader').open"), label + ': the Reader closed');
         await still(p, label + ': closed');
-        assert.deepEqual(await line(p), faded, label + ': closing the Reader leaves the line faded');
+        assert.deepEqual(await inspectLine(), faded, label + ': closing the Reader leaves the line faded');
         const kept = await placeOf(p, ids[0]);
         assert.ok(kept.blank <= 1, label + ': faded, the line keeps no room past what the view reaches: ' + JSON.stringify(kept));
         await scrollPage(p, 'top');
@@ -199,16 +262,17 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       const label = `${engine} room ${size}`, id = `new-line-room-${engine}-${size}`;
       const { topic, ids, url } = await place(id, 'topic', 2);
       const p = await open(url, metrics, id);
+      const inspectLine = await seededLine(p, topic, ids);
       await readOnScreen(p, topic, label);
-      assert.deepEqual(await line(p), { count: 1, kind: 'new', read: false, opacity: '1', inert: false, after: ids[0] }, label + ': the line shows under the oldest message');
+      assert.deepEqual(await inspectLine(), { count: 1, kind: 'new', read: false, opacity: '1', inert: false, after: ids[0] }, label + ': the line shows under the oldest message');
       await pushesLeaveRoom(p, label + ' the line showing');
       await p.evaluate(`document.querySelector(${JSON.stringify(card(ids[0]))}).scrollIntoView({block:'start'})`);
       await frames(p);
       const opened = await placeOf(p, ids[0]);
       assert.ok(opened.reach > 0 && opened.scroll > 0, label + ': the oldest card at the top, the view reaches into the room: ' + JSON.stringify(opened));
-      await p.point(card(ids[0]));
+      await readAgentMessage(p, until, ids[0], `Agent message 0 in ${id}.`, { inPlace: true });
       await until(() => p.evaluate("document.querySelector('#reader').open"), label + ': the Reader is open on the oldest message');
-      await until(async () => { const now = await line(p); return now.read && now.opacity === '0'; }, label + ': opened, the line fades');
+      await until(async () => { const now = await inspectLine(); return now.count === 1 && now.kind === 'new' && now.after === ids[0] && now.inert && now.read && now.opacity === '0'; }, label + ': opened, the line fades');
       await p.point('#reader-close');
       await until(() => p.evaluate("!document.querySelector('#reader').open"), label + ': the Reader closed');
       await still(p, label + ': closed');
@@ -232,7 +296,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       // newer one, above, holds the line; Mark unread and then Mark read there place the line afresh, up under the
       // newer one, which now needs less room than the view reaches.
       await control({ method: 'mark', operation_id: id + '-mark', message_ids: [ids[0], ids[1]], marked: true });
-      await until(async () => { const now = await line(p); return !now.read && now.opacity === '1' && now.after === ids[0]; }, label + ': the line comes back under the older message, marked unread');
+      await until(async () => { const now = await inspectLine(); return !now.read && now.opacity === '1' && now.after === ids[0]; }, label + ': the line comes back under the older message, marked unread');
       await p.evaluate(`document.querySelector(${JSON.stringify(card(ids[0]))}).scrollIntoView({block:'start'})`);
       await frames(p);
       const reading = await placeOf(p, ids[0]);
@@ -242,13 +306,13 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
         const note=what=>t.push([what,Math.round(scrollY),Math.round(c().getBoundingClientRect().top),m.style.getPropertyValue('--line-room'),document.scrollingElement.scrollHeight]);
         addEventListener('scroll',()=>note('scroll'));new MutationObserver(()=>note('room')).observe(m,{attributes:true,attributeFilter:['style']});
         new MutationObserver(()=>note('list')).observe(document.querySelector('#messages'),{childList:true,subtree:true,attributes:true,attributeFilter:['class']});note('start')})()`);
-      await p.point(card(ids[0]));
+      await readAgentMessage(p, until, ids[0], `Agent message 0 in ${id}.`, { inPlace: true });
       await until(() => p.evaluate("document.querySelector('#reader').open && !document.querySelector('#mark-unread').hidden"), label + ': the Reader is open on the older message with its mark button');
       await until(async () => (await unread(topic))?.id === ids[1], label + ': opening it read it; the newer one is still unread');
       await p.point('#mark-unread');
       await until(async () => (await unread(topic))?.id === ids[0], label + ': marked unread here');
       await p.point('#mark-unread');
-      await until(async () => { const now = await line(p); return !now.read && now.after === ids[1]; }, label + ': Mark read here places the line afresh, up under the newer message');
+      await until(async () => { const now = await inspectLine(); return !now.read && now.after === ids[1]; }, label + ': Mark read here places the line afresh, up under the newer message');
       await p.point('#reader-close');
       await until(() => p.evaluate("!document.querySelector('#reader').open"), label + ': the Reader closed again');
       await still(p, label + ': moved');
@@ -310,24 +374,28 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
   await check(`colors ${engine}: a message that arrives while the Reader is open brings the line back, and showing it in the Reader fades it`, async () => {
     const id = `new-line-arrives-${engine}`, label = `${engine} arrives`, { topic, ids, url } = await place(id, 'topic', 2);
     const p = await open(url, SIZES.desk, id);
+    let inspectLine = await seededLine(p, topic, ids);
     await readOnScreen(p, topic, label);
-    await p.point(card(ids[1]));
+    await readAgentMessage(p, until, ids[1], `Agent message 1 in ${id}.`);
     await until(() => p.evaluate("document.querySelector('#reader').open"), label + ': the Reader is open on the newest message');
-    await until(async () => { const now = await line(p); return now.read && now.opacity === '0'; }, label + ': opened, the line fades');
+    await until(async () => { const now = await inspectLine(); return now.count === 1 && now.kind === 'new' && now.after === ids[0] && now.inert && now.read && now.opacity === '0'; }, label + ': opened, the line fades');
     const arrived = (await seedMessage(control, { method: 'agent_message', operation_id: id + '-arrives', topic_id: topic, body: `Agent message arrives in ${id}.` })).result.message_id;
-    const back = await until(async () => { const now = await line(p); return !now.read && now.opacity === '1' && now.after === arrived && now; }, label + ': the line comes back under the message that arrived');
+    inspectLine = await seededLine(p, topic, [arrived]);
+    const back = await until(async () => { const now = await inspectLine(); return !now.read && now.opacity === '1' && now.after === arrived && now; }, label + ': the line comes back under the message that arrived');
     assert.deepEqual([back.count, back.inert], [1, false], label + ': one line, showing');
     await until(() => p.evaluate("!document.querySelector('#next-message').disabled"), label + ': the Reader can step to the newer message');
+    const beforeNext = p.calls.length;
     await p.point('#next-message');
+    await expectReaderMessage(p, until, beforeNext, arrived, `Agent message arrives in ${id}.`);
     await until(() => p.evaluate(`document.querySelector('#source-body').textContent.includes(${JSON.stringify(`Agent message arrives in ${id}.`)})`), label + ': the Reader shows it');
     await until(async () => await unread(topic) === null, label + ': it is read');
-    const faded = await until(async () => { const now = await line(p); return now.read && now.opacity === '0' && now; }, label + ': shown in the Reader, the line fades')
-      .catch(async error => { throw Error(`${label}: the message that arrived was opened in the Reader, yet the line: ${JSON.stringify(await line(p))} reports ${JSON.stringify(p.reports())}`, { cause: error }); });
+    const faded = await until(async () => { const now = await inspectLine(); return now.read && now.opacity === '0' && now; }, label + ': shown in the Reader, the line fades')
+      .catch(async error => { throw Error(`${label}: the message that arrived was opened in the Reader, yet the line: ${JSON.stringify(await inspectLine())} reports ${JSON.stringify(p.reports())}`, { cause: error }); });
     assert.deepEqual([faded.count, faded.after, faded.inert], [1, arrived, true], label + ': where it was, inert');
     await p.point('#reader-close');
     await until(() => p.evaluate("!document.querySelector('#reader').open"), label + ': the Reader closed');
     await still(p, label + ': closed');
-    assert.deepEqual(await line(p), faded, label + ': closing the Reader leaves the line faded');
+    assert.deepEqual(await inspectLine(), faded, label + ': closing the Reader leaves the line faded');
     observations.push({ name: 'new line fades when a message that arrived is shown in the Reader', engine, back, faded, reports: p.reports() });
     assert.deepEqual(p.errors, [], label + ': no page errors');
     await p.close();
@@ -339,11 +407,13 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
   await check(`colors ${engine}: a message's link opens it in the Reader, and the line under it fades`, async () => {
     const id = `new-line-link-${engine}`, label = `${engine} link`, { topic, ids } = await place(id, 'topic', 1);
     const p = await open(`/?topic=${encodeURIComponent(topic)}&message=${encodeURIComponent(ids[0])}`, SIZES.desk, id);
+    const inspectLine = await seededLine(p, topic, ids);
+    await expectReaderMessage(p, until, 0, ids[0], `Agent message 0 in ${id}.`);
     await until(() => p.evaluate(`document.querySelector('#reader').open && document.querySelector('#source-body').textContent.includes(${JSON.stringify(`Agent message 0 in ${id}.`)})`), label + ': the Reader shows the linked message');
     await until(async () => await unread(topic) === null, label + ': it is read');
     await until(() => p.answered('topic_unread', body => body?.topic_id === topic && body.oldest_unread === null), label + ': the page heard that nothing is unread');
-    const faded = await until(async () => { const now = await line(p); return now.read && now.opacity === '0' && now; }, label + ': opened from its link, the line fades')
-      .catch(async error => { throw Error(`${label}: the linked message was opened in the Reader, yet the line: ${JSON.stringify(await line(p))} reports ${JSON.stringify(p.reports())}`, { cause: error }); });
+    const faded = await until(async () => { const now = await inspectLine(); return now.read && now.opacity === '0' && now; }, label + ': opened from its link, the line fades')
+      .catch(async error => { throw Error(`${label}: the linked message was opened in the Reader, yet the line: ${JSON.stringify(await inspectLine())} reports ${JSON.stringify(p.reports())}`, { cause: error }); });
     assert.deepEqual([faded.count, faded.after, faded.inert], [1, ids[0], true], label + ': under it, inert');
     observations.push({ name: 'new line fades when a linked message opens in the Reader', engine, faded, reports: p.reports() });
     assert.deepEqual(p.errors, [], label + ': no page errors');

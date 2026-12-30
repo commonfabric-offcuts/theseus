@@ -1,6 +1,7 @@
 import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { teamBarChecks } from './team_bar_native.mjs';
+import { expectReaderMessage, readAgentMessage } from './new_line_native.mjs';
 import { pngPixels, paintedBand } from './png-bands.mjs';
 
 export async function readingColorsCheck({ check, page, until, facts, view, control, field, shot, observations }) {
@@ -24,6 +25,25 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         return {background:c.backgroundColor,color:c.color,border:c.borderColor,outline:c.outlineStyle,stacked,shadow:c.boxShadow,
           edge:stacked?(c.boxShadow.match(/rgba?\\([^)]*\\)/)||[c.borderColor])[0]:c.borderColor}})()`);
       const own=`#messages [data-id="${facts.sources[1].id}"]`;
+      const readOwn = async () => {
+        const card = `#messages .message-card[data-id="${facts.sources[1].id}"]`;
+        await p.unfold(own);
+        const press = async selector => {
+          await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`), 'visible ' + selector);
+          await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
+          await p.point(selector);
+        };
+        if (await p.evaluate(`document.querySelector(${JSON.stringify(card)})?.dataset.folded === 'true'`)) {
+          await press(card + ' > .message-folded > .folded-words');
+          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card)})?.dataset.folded !== 'true'`), 'Source 1 unfolds');
+          await p.unfold(own);
+        }
+        const firstCall = p.calls.length;
+        await press(card + ' > .message-preview-cue');
+        await expectReaderMessage(p, until, firstCall, facts.sources[1].id, 'Source 1 exact passage.');
+        assert.equal(await p.evaluate("document.querySelector('#source-body').textContent.startsWith('Source 1 exact passage.')"), true, 'full Source 1');
+        await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')"), 'settled Reader');
+      };
       // The person's own long card answers their first message, so it sits in that message's reply stack, folded away under the agents' later replies.
       await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(own)}))`),'own card drawn');
       await p.unfold(own);
@@ -105,7 +125,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       const painted=(sample,background)=>sample.pixel.length===3&&sample.pixel.every((v,i)=>v===rgb(background)[i]);
       // An agent's message is read on its card's color under the pointer: the
       // card just pressed. Every other source is read on the neutral page.
-      await p.point(other);
+      await readAgentMessage(p, until, incoming.result.message_id, 'Other author for reading colors ' + theme + '.');
       await until(()=>p.evaluate(`document.querySelector('#reader').open&&document.querySelector('#source-body').textContent.includes('Other author for reading colors')`),'the agent message is open');
       await until(()=>p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(animation=>animation.playState!=='running')"),'settled reader');
       const agentSource=await style('.reading-pane'),agentSample=await behindWords();
@@ -116,7 +136,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       await shot(p,'reading-colors-'+theme+'-agent-source');
       await p.point('#reader-close');
       await until(()=>p.evaluate('!document.querySelector("#reader").open'),'agent message Reader closed');
-      await p.open(1);
+      await readOwn();
       const hint=await endHint(),hintContrast=contrast(hint.color,hint.background);
       expect(hintContrast>=4.5,theme+': the end line\'s contrast is at least 4.5:1');
       const geometry=()=>p.evaluate(`['#source-body','#writing-body'].map(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return {s,x:r.x,y:r.y,width:r.width,height:r.height,scrollHeight:e.scrollHeight,text:e.value??e.textContent}})`);
@@ -187,7 +207,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       expect((await style(own)).background==='rgb(0, 0, 0)'&&(await style(other)).background!=='rgb(0, 0, 0)',theme+': phone cards distinguish authors');
       assert.equal(await p.evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'phone cards do not overflow horizontally');
       await shot(p,'reading-colors-'+theme+'-phone-cards');
-      await p.open(1);
+      await readOwn();
       expect((await style('.reading-pane')).background===neutral[theme],theme+': phone Reader keeps the neutral page for the person\'s own message');
       // The laptop steps above usually leave an unsent copy of this reply on this
       // device (unless its idle save went through before the page moved on).
