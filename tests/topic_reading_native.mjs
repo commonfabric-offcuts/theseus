@@ -2716,10 +2716,23 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     await p.close(); await q.close();
   });
 
+  // On touch, tapping prose can already start a reply. Tap the blank footer
+  // to light the intended card without activating either the body or a control.
+  const lightReadingCard = async (p, device, id) => {
+    if (device === 'laptop') return light(p, device, id, true);
+    const footer = card(id) + ' > .message-reactions';
+    await centre(p, card(id));
+    await tap(p, footer, 'centre', null, async ({ x, y }) => {
+      assert.ok(await p.evaluate(`document.elementFromPoint(${x}, ${y}) === document.querySelector(${JSON.stringify(footer)})`),
+        'the first tap lands on the blank footer');
+    });
+    await until(async () => (await lit(p)).includes(id) && await bar(p), 'the intended card lights with its bar');
+  };
+
   // These cases need the Reader's controls. Return and pressing the body can
   // instead start an inline reply, so use the intended message's own menu.
   const openReadingTools = async (p, device, id, starts) => {
-    await light(p, device, id, true);
+    await lightReadingCard(p, device, id);
     await press(p, device, BAR + ':not([hidden]) [data-act=more]');
     const action = '.message-menu-list[role=menu][aria-label="This message"] button[data-menu-key="open-reader"]:enabled:not([aria-disabled="true"])';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(action)})?.getClientRects().length)`),
@@ -3527,9 +3540,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       expected: { authority: { authority_id: b.authority.authority_id, authority_epoch: b.authority.authority_epoch }, message_revision: from }, args: { body } }) })).json();
     assert.equal(receipt.status, 'committed', 'the edit elsewhere commits: ' + JSON.stringify(receipt.error ?? null));
   };
-  // The words a card shows drawn again as they were keep its light on them (item 527): a reply's card is drawn again
-  // with its own unchanged words when the message it answers is edited (its "Replying to" line reads the new words).
-  // The light stays on the same words of the words drawn anew, and Return quotes them.
+  // A parent edit redraws the context line and can reuse the unchanged reply
+  // nodes. Also exercise a same-source redraw through the page's formatter
+  // (item 527). The rebuilt highlight must still own the words Return quotes.
   await check('reading a reply\'s card drawn again with its own words, as the message it answers is edited, keeps its lit passage', async () => {
     const topic = 'reading-passage-same';
     const said = ['Words before the passage.', 'The lit passage is these words.', 'Words after the passage.'];
@@ -3538,13 +3551,21 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       ['reply', { sender: 'aim-ux', join: true, addressees: [facts.actor], reply_to: 'mine', reply_without_quote: reason, body: said.join(' ') }]]);
     const p = await open(topic, 'laptop', topic, ids.reply);
     const on = card(ids.reply);
-    await centre(p, on);
+    await light(p, 'laptop', ids.reply, true);
     await moveTo(p, ids.reply, 'lit passage');
-    await becomes(() => shiningOn(p), said[1] + ' ', 'the passage under the pointer lights on the reply\'s card');
-    await p.evaluate(`window.wordsBefore = [...document.querySelector(${JSON.stringify(words(ids.reply))}).childNodes]`);
+    await becomes(() => shiningOn(p), said[1] + ' ', "the passage under the pointer lights on the reply's card");
     await editElsewhere(ids.mine, 1, 'The message the reply answers, edited elsewhere.', topic + '-elsewhere');
-    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(on + ' > .message-reply-to')})?.textContent.includes('edited elsewhere')`), 'the reply\'s line reads the edited words');
-    assert.equal(await p.evaluate('window.wordsBefore.every(node => !node.isConnected)'), true, 'the reply\'s own words were drawn again');
+    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(on + ' > .message-reply-to')})?.textContent.includes('edited elsewhere')`), "the reply's line reads the edited words");
+    assert.equal(await shiningOn(p), said[1] + ' ', 'the parent edit preserves the lit passage');
+    const replaced = await p.evaluate(`(async () => {
+      const url = document.querySelector('script[type=module][src$="/app.mjs"]').src;
+      const { redrawMessageWords, drawnDisplayRules } = await import(new URL('message-format.mjs', url));
+      const preview = document.querySelector(${JSON.stringify(words(ids.reply))});
+      const before = [...preview.childNodes];
+      redrawMessageWords(preview, drawnDisplayRules(preview));
+      return before.length > 0 && before.every(node => !node.isConnected);
+    })()`);
+    assert.ok(replaced, "the formatter replaced the reply's word nodes");
     const redrawn = await p.evaluate(`(() => {
       const preview = document.querySelector(${JSON.stringify(words(ids.reply))});
       const mark = preview.querySelector(':scope > .reply-basis-mark');
@@ -3782,7 +3803,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const ids = await seed(topic, [['a', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Message A, to reply to.' }],
         ['b', { sender: 'aim-core', addressees: [facts.actor], body: 'Message B, newer.' }]]);
       const p = await open(topic, device, topic, ids.a);
-      await light(p, device, ids.a);
+      await lightReadingCard(p, device, ids.a);
+      assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.a) + ' .card-reply-composer')})?.getClientRects().length)`),
+        false, device + ': lighting the card has not already opened a reply');
       const reply = card(ids.a) + ' > .message-reactions button.message-card-reply';
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(reply)})?.getClientRects().length)`),
         device + ': the lit card offers a visible Reply');
