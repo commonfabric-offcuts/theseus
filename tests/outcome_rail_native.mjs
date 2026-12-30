@@ -421,13 +421,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const id = (await view('conversation', { workspace_id: 'w1' })).conversation.topic_id;
       const recorded = (await view('topic', { topic_id: id })).topic;
       assert.equal(recorded.kind, 'conversation');
+      // Earlier rail cases may have moved t1 beyond the first page.
+      const [ordinary] = (await view('workspace_topics', { workspace_id: 'w1', limit: 1 })).items;
+      assert.equal(ordinary.kind, 'topic');
+      const neighbor = `#topics a[data-topic-id="${ordinary.id}"]`;
       const selector = `#topics a[data-topic-id="${id}"]`;
       for (const [size, theme] of COMBOS) for (const action of ['press', 'Return']) {
         const at = `${size} ${theme} ${action}`;
         const label = `rail-pipeline-${size}-${theme}-${action}`;
         const p = await open(label, '/?pipeline=w1', size, theme);
         await until(() => p.evaluate(`document.body.dataset.ready === 'true' &&
-          Boolean(document.querySelector('#topics a[data-topic-id=t1]') && document.querySelector('${selector}') &&
+          Boolean(document.querySelector('${neighbor}') && document.querySelector('${selector}') &&
             document.querySelector('#pipeline-links a[aria-current=page]'))`), at + ': the rail is drawn');
         if (SIZES[size].mobile) {
           // On a phone the pipeline comes first, as a topic does: the rail is folded behind "☰ Topics".
@@ -448,7 +452,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
           return { count: matches.length, name: (a.querySelector('.topic-rail-title') || a).firstChild.textContent,
             topic: new URL(a.dataset.href, location.href).searchParams.get('topic'), current: a.getAttribute('aria-current'),
             pipeline: document.querySelector('#pipeline-links a[aria-current=page]').dataset.href,
-            other: document.querySelector('#topics a[data-topic-id=t1]').checkVisibility(),
+            other: document.querySelector('${neighbor}').checkVisibility(),
             outline: Boolean(document.getElementById('outline')?.checkVisibility()) };
         })()`), at + ': the Conversation can be reached');
         assert.deepEqual(row, { count: 1, name: recorded.title, topic: id, current: null,

@@ -102,8 +102,9 @@ the Notebook, **+ New page** is available even when the list is empty.
 
 ## On the right rail
 
-The side rail's outline lists outcomes and topics and leaves out Notebook
-pages (item 464). Knowledge uses the [right rail's space](rails.md#the-right-rail).
+The side rail can show links to starred pages. It has no section listing
+the outcome's full Notebook. Knowledge uses the
+[right rail's space](rails.md#the-right-rail).
 On an ordinary topic it lists that topic's pages. On the Conversation it
 lists the outcome's Notebook pages. Files come from the current topic,
 including the Conversation. Links include addresses shared in that topic
