@@ -1369,8 +1369,14 @@ export class OutlineRail {
           this.setOpen(outcome, true);
           return this.open(target, outcome.item.title);
         }
+        if (!this.isOpen(outcome.id)) {
+          // This link expanded in place: the drawer must stay open.
+          event.stopPropagation();
+          this.setOpen(outcome, true);
+          return;
+        }
         event.stopPropagation();
-        this.setOpen(outcome, !this.isOpen(id));
+        this.setOpen(outcome, false);
         return;
       }
       const rail = this.handles ? this.ownRail(outcome) : outcome.rail;
