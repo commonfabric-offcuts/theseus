@@ -32,9 +32,11 @@ function nearBottom(withWindow = false) {
   };
   const style = () => {
     const values = new Map();
-    return { getPropertyValue: key => values.get(key) ?? '', setProperty: (key, value) => values.set(key, value) };
+    return { getPropertyValue: key => values.get(key) ?? '', setProperty: (key, value) => values.set(key, value),
+      removeProperty: key => values.delete(key) };
   };
   const main = { append() {}, hasAttribute: () => false, querySelector: () => null, style: style() };
+  const sheet = { style: style() };
   const context = vm.createContext({
     isolatedChatReply: null, preparedDossierOf, singleDossier: null,
     window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledgeHost: null, views: { messages: new Map([[id, item]]) },
@@ -46,7 +48,7 @@ function nearBottom(withWindow = false) {
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
     stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null, holdVisibleReplyPlaces() {},
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
-    $: name => ({ messages: list, main,
+    $: name => ({ messages: list, main, 'new-message-sheet': sheet,
       'inline-composer': { getBoundingClientRect: () => ({ top: 1100 }) } })[name],
     button: () => ({
       hidden: false, setAttribute() {},
@@ -102,6 +104,12 @@ test('672 wheeling away before the first near-bottom glide keeps the arrival in 
   assert.deepEqual(page.scrolls, []);
   assert.equal(page.pill(), '↓ 1 new');
   assert.ok(page.placements() > 0, 'the live jump updates the dock boundary');
+  const { $, views, paintNewBelow } = page.context;
+  const gaps = () => ['main', 'new-message-sheet'].map(id => $(id).style.getPropertyValue('--arrival-room'));
+  assert.deepEqual(gaps(), ['48px', '48px'], 'the page and composer both reserve space for the pill');
+  views.messages.delete('arrival');
+  paintNewBelow();
+  assert.deepEqual(gaps(), ['', ''], 'both gaps close when the arrival goes away');
 });
 
 test('672 interrupted following does not count a card now exposed in the feed', () => {
