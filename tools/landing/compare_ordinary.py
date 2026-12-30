@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -20,6 +21,33 @@ def _head(repo):
     if status:
         raise Refused(f"The Node comparison needs a clean checkout at {repo}")
     return subprocess.check_output(("git", "-C", str(repo), "rev-parse", "HEAD"), text=True).strip()
+
+
+def _node_invocation(receipts):
+    # The two checkout lines and the date vary across sources. The Node path,
+    # version and normalized suite command must match across the entire group.
+    lines = (receipts / "binding.txt").read_bytes().splitlines()
+    if len(lines) != 5 or not lines[2].startswith(b"node ") or not lines[3].startswith(b"suite "):
+        raise Refused("Missing Node invocation in comparison binding")
+    return hashlib.sha256(b"\n".join(lines[2:4])).hexdigest()
+
+
+def _recorded_invocation(folder, piece, comparison):
+    # Core's ordinary comparison includes its author, time and expiry, but
+    # does not include the command. Only reuse proof for that exact record.
+    if not comparison or comparison.get("status") != "passed":
+        return None
+    try:
+        proof = json.loads((folder / "NODE-INVOCATION.json").read_bytes())
+    except (FileNotFoundError, ValueError):
+        return None
+    if isinstance(proof, dict) and proof.get("piece_id") == piece and proof.get("comparison") == comparison:
+        return proof.get("node_invocation_sha256")
+
+
+def _save_invocation(folder, piece, reading, invocation):
+    proof = dict(piece_id=piece, comparison=reading["node_comparison"], node_invocation_sha256=invocation)
+    _atomic_write(folder / "NODE-INVOCATION.json", _json_bytes(proof))
 
 
 def _result(code, output):
@@ -76,11 +104,16 @@ def compare(folder, receipts, early):
     evidence = {"base_commit": spec["base"], "carry_commit": spec["source"], "candidate_commit": proposal["candidate"],
                 "piece_id": spec["piece"], "observation": observation, "exit": output.returncode,
                 "started_ms": started_ms, "finished_ms": finished_ms, **result}
+    if result["status"] == "passed":
+        evidence["node_invocation_sha256"] = _node_invocation(receipts)
     _atomic_write(receipt, _json_bytes(evidence))
     saved = reading.get("node_comparison") or {}
     same_result = all(saved.get(key) == evidence[key] for key in ("base_commit", "carry_commit", "status", "reason"))
-    if approved and (not same_result or result["status"] == "failed" or saved["expires_ms"] <= int(time.time() * 1000)):
-        recorder.compare(spec["piece"], state, result, receipt)
+    if approved and (not same_result or result["status"] == "failed" or saved["expires_ms"] <= int(time.time() * 1000)
+                     or _recorded_invocation(folder, spec["piece"], saved) != evidence["node_invocation_sha256"]):
+        recorded = recorder.compare(spec["piece"], state, result, receipt)
+        if result["status"] == "passed":
+            _save_invocation(folder, spec["piece"], recorded, evidence["node_invocation_sha256"])
     if approved and result["status"] == "passed":
         argv = ["/usr/bin/python3", "-I", str(KIT / "land_detached.py"), str(folder)]
         offer = recorder.offer(spec["piece"], spec["base"], spec["source"], argv)

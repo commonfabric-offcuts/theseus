@@ -49,6 +49,17 @@
    exact turn, and a late steer leaves it closed.
    A dispatch from an older runner whose log cannot identify its seat
    still counts toward the wait.
+   Each Node comparison runs at most four test files at once on each side.
+   The carry and Live run in sequence, with the complete `tests/*.test.mjs`
+   list. Three admitted source comparisons can run up to twelve files at once.
+   The limit is part of the command in `binding.txt` and the cache key.
+   Results from the old default or another limit require a fresh run.
+   When a group includes individual comparison receipts, their Node path,
+   version and normalized command must match each other and the combined
+   pass. The group records their shared digest in `node_invocation_sha256`.
+   If an unmerged offer has a missing or different digest at the final
+   recheck, compare the group again. Recovery after a merge keeps the
+   original premerge proof and runs the complete suite again.
    The Node comparison can reuse a complete result for each side when its
    clean source tree, Node executable path and version, and suite command
    match. It records the source of each reused result and runs a fresh suite
@@ -129,6 +140,12 @@ combined failure for those two items.
 
 When the individual comparisons were already recorded, `compare` without
 `--with-sources` checks only the group and runs through lane admission.
+The kit matches each recorded pass to `NODE-INVOCATION.json` in the item’s
+landing folder. Missing proof, a different recorded pass or a different
+command requires a new `--with-sources` comparison. Members prepared for
+batch comparison without an individual pass have no prior result to match.
+Before attributing a failure, the kit checks the command on the failed run,
+each subset probe and any repeat on a previously prepared carry.
 In either case the approved sources must still be current to record a group.
 The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to

@@ -1104,7 +1104,7 @@ class Carry(Seat):
             settings = {'work': str(folder.parent), 'live': str(live)}
             receipts = folder / 'comparison'
             receipts.mkdir()
-            passed = dict(status='passed', reason=None, started_ms=100, finished_ms=200)
+            passed = dict(status='passed', reason=None, started_ms=100, finished_ms=200, node_invocation_sha256='a' * 64)
             with patch.object(release_group.config, 'load', return_value=settings), \
                     patch.object(release_group, 'Recorder') as recorder, \
                     patch.object(release_group, 'current_options', return_value={'revision': 1}), \
@@ -1299,6 +1299,28 @@ class NodeSuite(Seat):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn('every case that passed on live runs on the carry', out.stdout)
 
+    def test_only_a_changed_cause_can_trigger_bisection_from_the_cause_check(self):
+        suite = self.SUITE + "test('shared failure', () => { throw Error(String(ready)) });\n"
+        carry, live = self.trees('false', suite)
+        (live / 'tests' / 'a.test.mjs').write_text(suite)
+        git(live, 'commit', '-qam', 'fail the same case with a different cause')
+        changed = self.check(carry, live)
+        self.assertEqual(changed.returncode, 4, changed.stdout + changed.stderr)
+        self.assertIn('CHANGED CAUSE on the carry', changed.stdout)
+
+        # Simulate losing access to the TAP after the shell validated both summaries.
+        reader = self.kit / 'cause_compare.py'
+        reader.write_text("import sys\nsys.argv[1] += '.missing'\n" + reader.read_text())
+        missing = self.check(carry, live)
+        self.assertIn('cannot read the TAP', missing.stdout)
+        self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)
+        for unexpected in (3, 5):
+            reader.write_text(f'raise SystemExit({unexpected})\n')
+            self.assertEqual(self.check(carry, live).returncode, 2)
+        reader.write_text('raise SystemExit(0)\n')
+        (self.kit / 'execution_compare.py').write_text('raise SystemExit(4)\n')
+        self.assertEqual(self.check(carry, live).returncode, 2)
+
     def test_comparison_uses_the_temp_root_for_the_instance_from_landing_config(self):
         self.assertNotIn('THESEUS_INSTANCE', self.env)
         carry, live = self.trees('true')
@@ -1328,14 +1350,46 @@ class NodeSuite(Seat):
         bin_dir.mkdir()
         node = bin_dir / 'node'
         self.calls = self.root / 'node-calls'
+        self.arguments = self.root / 'node-arguments'
         self.node_version = bin_dir / 'version'
         self.node_version.write_text('v22.17.1\n')
         node.write_text('#!/bin/sh\nif [ "$1" = --version ]; then\n'
                         f'  cat {shlex.quote(str(self.node_version))}\n  exit 0\nfi\n'
                         f'echo run >> {shlex.quote(str(self.calls))}\n'
+                        f'printf "%s\\0" "$@" >> {shlex.quote(str(self.arguments))}\n'
                         f'exec {real} "$@"\n')
         node.chmod(0o700)
         self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'])
+
+    def test_four_file_limit_on_both_sides_still_runs_every_file_and_finds_a_late_failure(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        # More files than workers. A limit on the glob instead would lose the last case.
+        files = [f'tests/extra {index}.test.mjs' for index in range(5)]
+        for tree in (carry, live):
+            for name in files:
+                (tree / name).write_text(f"import test from 'node:test'; test('{name}', () => {{}});\n")
+            git(tree, 'add', 'tests')
+            git(tree, 'commit', '-q', '-m', 'more files than workers')
+        out = self.check(carry, live)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(out.stdout.count('tests 1006 pass 1006'), 2)
+        args = self.arguments.read_text().split('\0')[:-1]
+        self.assertEqual(args.count('--test'), 2)
+        split = args.index('--test', 1)
+        for invocation in (args[:split], args[split:]):
+            self.assertEqual([arg for arg in invocation if arg.startswith('--test-concurrency')],
+                             ['--test-concurrency=4'])
+            self.assertCountEqual([arg for arg in invocation if arg.startswith('tests/')], ['tests/a.test.mjs', *files])
+        binding = (self.root / 'out' / 'binding.txt').read_text()
+        self.assertEqual(binding.count('--test-concurrency=4'), 1)
+        self.assertEqual(self.check(carry, live).stdout.count('reused from head'), 2)
+        (carry / files[-1]).write_text("import test from 'node:test'; test('late failure', () => { throw Error('red') });\n")
+        git(carry, 'commit', '-qam', 'fail in the last file')
+        red = self.check(carry, live)
+        self.assertEqual(red.returncode, 3, red.stdout + red.stderr)
+        self.assertIn('NEW FAILURES on the carry (not on live):\nlate failure', red.stdout)
+        self.assertRegex(red.stdout, r'live:.*reused from head')
 
     def test_reuses_by_tree_and_runs_only_the_side_with_a_changed_tree(self):
         carry, live = self.trees('true')
@@ -1369,12 +1423,40 @@ class NodeSuite(Seat):
         self.assertEqual(path.returncode, 0, path.stdout + path.stderr)
         self.assertEqual(path.stdout.count('ran fresh'), 2)
         script = self.kit / 'node_suite_check.sh'
-        script.write_text(script.read_text().replace('--test --test-reporter=tap', '--test --test-concurrency=1 --test-reporter=tap'))
+        script.write_text(script.read_text().replace('--test-concurrency=4', '--test-concurrency=1'))
         command = self.check(*trees)
         self.assertEqual(command.returncode, 0, command.stdout + command.stderr)
         self.assertEqual(command.stdout.count('ran fresh'), 2)
         self.assertIn('--test-concurrency=1', (self.root / 'out' / 'binding.txt').read_text())
         self.assertEqual(len(self.calls.read_text().splitlines()), 8)
+
+    def test_default_concurrency_receipt_is_rejected_even_under_the_capped_cache_key(self):
+        trees = self.trees('true')
+        cache = Path(self.settings['scratch']) / 'node-suite-results'
+        script = self.kit / 'node_suite_check.sh'
+        capped = script.read_text()
+        script.write_text(capped.replace(' --test-concurrency=4', ''))
+        self.assertEqual(self.check(*trees).returncode, 0)
+        self.assertNotIn('--test-concurrency', (self.root / 'out' / 'binding.txt').read_text())
+        old = set(cache.glob('*.zip'))
+        script.write_text(capped)
+        fresh = self.check(*trees)
+        self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
+        self.assertEqual(fresh.stdout.count('ran fresh'), 2)
+
+        def carry_receipt(entries):
+            for entry in entries:
+                with zipfile.ZipFile(entry) as saved:
+                    if json.loads(saved.read('source.json'))['tag'] == 'carry':
+                        return entry
+            self.fail('missing carry receipt')
+
+        shutil.copyfile(carry_receipt(old), carry_receipt(set(cache.glob('*.zip')) - old))
+        repaired = self.check(*trees)
+        self.assertEqual(repaired.returncode, 0, repaired.stdout + repaired.stderr)
+        self.assertRegex(repaired.stdout, r'carry:.*ran fresh \(saved binding differs\)')
+        self.assertRegex(repaired.stdout, r'live:.*reused from head')
+        self.assertEqual(self.check(*trees).stdout.count('reused from head'), 2)
 
     def test_a_runner_restart_reuses_full_results_until_the_node_version_changes(self):
         trees = self.trees('true')

@@ -1488,7 +1488,8 @@ class CompareAutoBisectTest(unittest.TestCase):
                 has_culprit = (Path(probe_wt) / "culprit-102.txt").exists()
                 status = "failed" if has_culprit else "passed"
                 reason = "culprit 102 failed" if has_culprit else None
-                return {"status": status, "reason": reason, "started_ms": 100, "finished_ms": 200}, f"digest-{status}"
+                return dict(status=status, reason=reason, started_ms=100, finished_ms=200,
+                            node_invocation_sha256="a" * 64), f"digest-{status}"
 
             env_patch = {
                 "PATH": env["PATH"],
@@ -1709,13 +1710,14 @@ class CompareAutoBisectTest(unittest.TestCase):
             }
             recorder = Mock()
             recorder.path_state.side_effect = states.__getitem__
-            recorder.compare.return_value = {"status": "passed"}
+            recorder.compare.return_value = {"node_comparison": {"status": "passed", "at_ms": 300}}
             recorder.offer.return_value = {"changed": True, "message_id": "m-solo-201"}
 
             def fake_suite(probe_folder, probe_receipts, probe_wt, live):
                 bad = (Path(probe_wt) / "notes" / "bad202.txt").exists() or (Path(probe_wt) / "notes" / "bad203.txt").exists()
                 status = "failed" if bad else "passed"
-                return {"status": status, "reason": "bad item" if bad else None, "started_ms": 100, "finished_ms": 200}, f"d-{status}"
+                return dict(status=status, reason="bad item" if bad else None, started_ms=100, finished_ms=200,
+                            node_invocation_sha256="a" * 64), f"d-{status}"
 
             with patch.dict(os.environ, {"PATH": env["PATH"], "THESEUS_LANDING_CONFIG": str(config_path)}), \
                     patch.object(release_group.config, "load", return_value=settings), \
@@ -1737,6 +1739,9 @@ class CompareAutoBisectTest(unittest.TestCase):
             offer_piece, offer_base, offer_carry, offer_argv = recorder.offer.call_args.args
             self.assertEqual((offer_piece, offer_base, offer_carry), ("p-201", base, solo["carry"]))
             self.assertEqual(offer_argv[-1], str(work / "201-land"))
+            proof = json.loads((work / "201-land" / "NODE-INVOCATION.json").read_bytes())
+            self.assertEqual(proof["comparison"], recorder.compare.return_value["node_comparison"])
+            self.assertEqual(proof["node_invocation_sha256"], "a" * 64)
 
     def test_compare_3_item_all_failing_raises_refused_with_bisect_receipt_and_no_offer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1756,7 +1761,8 @@ class CompareAutoBisectTest(unittest.TestCase):
             recorder.path_state.side_effect = states.__getitem__
 
             def all_fail(probe_folder, probe_receipts, probe_wt, live):
-                return {"status": "failed", "reason": "broken", "started_ms": 100, "finished_ms": 200}, "d-fail"
+                return dict(status="failed", reason="broken", started_ms=100, finished_ms=200,
+                            node_invocation_sha256="a" * 64), "d-fail"
 
             with patch.dict(os.environ, {"PATH": env["PATH"], "THESEUS_LANDING_CONFIG": str(config_path)}), \
                     patch.object(release_group.config, "load", return_value=settings), \
@@ -1799,7 +1805,8 @@ class CompareAutoBisectTest(unittest.TestCase):
                 bad = (Path(probe_wt) / "notes" / "bad102.txt").exists()
                 status = "failed" if bad else "passed"
                 return (
-                    {"status": status, "reason": "bad 102" if bad else None, "started_ms": 100, "finished_ms": 200},
+                    dict(status=status, reason="bad 102" if bad else None, started_ms=100, finished_ms=200,
+                         node_invocation_sha256="a" * 64),
                     f"d-{status}-{head}",
                 )
 
@@ -1947,6 +1954,7 @@ class CompareAutoBisectTest(unittest.TestCase):
                 "tree": existing_tree,
                 "sources": [sources[0], sources[2]],
                 "node_output_sha256": f"d-passed-{existing_commit}",
+                "node_invocation_sha256": "a" * 64,
                 "status": "passed",
                 "reason": None,
             }
@@ -1971,7 +1979,8 @@ class CompareAutoBisectTest(unittest.TestCase):
             def fail_on_reused(probe_folder, probe_receipts, probe_wt, live):
                 if Path(probe_wt) == sub_wt:
                     return (
-                        {"status": "failed", "reason": "reused survivor check failed", "started_ms": 100, "finished_ms": 200},
+                        dict(status="failed", reason="reused survivor check failed", started_ms=100, finished_ms=200,
+                             node_invocation_sha256="a" * 64),
                         f"d-failed-{existing_commit}",
                     )
                 return fake_suite(probe_folder, probe_receipts, probe_wt, live)
@@ -1986,6 +1995,23 @@ class CompareAutoBisectTest(unittest.TestCase):
                     patch.object(release_group, "run_suite", side_effect=fail_on_reused):
                 with self.assertRaisesRegex(release_group.Refused, "Matched comparison failed on reused survivor"):
                     release_group.compare(folder, receipts6, 9000)
+            for change_on_retry in (False, True):
+                def changed_command(probe_folder, probe_receipts, probe_wt, live):
+                    result, digest = fake_suite(probe_folder, probe_receipts, probe_wt, live)
+                    if Path(probe_folder) != folder and (Path(probe_wt) == sub_wt) == change_on_retry:
+                        result["node_invocation_sha256"] = "b" * 64
+                    return result, digest
+
+                attempt = Path(tempfile.mkdtemp(dir=root))
+                with patch.dict(os.environ, reuse_env), \
+                        patch.object(release_group.config, "load", return_value=settings), \
+                        patch.object(release_group, "Recorder", return_value=recorder), \
+                        patch.object(release_group, "current_options", return_value={"revision": 46}), \
+                        patch.object(release_group, "inside_admission", return_value=True), \
+                        patch.object(release_group, "run_suite", side_effect=changed_command):
+                    with self.assertRaisesRegex(release_group.Refused, "invocation"):
+                        release_group.compare(folder, attempt, 9000)
+                self.assertFalse((attempt / "bisect.json").exists())
             recorder.group.assert_not_called()
             self.assertEqual(file_sig(sub_wt), wt_sig)
             for name, sig in fresh_sigs.items():
