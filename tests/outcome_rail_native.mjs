@@ -378,6 +378,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // a message (message:ID), or the element's id or tag.
   const keyedAt = p => p.evaluate(`(()=>{const e=document.activeElement;if(!e||e===document.body)return 'body';const li=e.closest('.ol-outcome');
     if(e.closest('#outline')){if(e.dataset.topicId)return 'topic:'+e.dataset.topicId;if(e.classList.contains('ol-name'))return 'name:'+li.dataset.workspaceId;
+      if(e.matches('button.ol-disclosure'))return 'outline:disclosure:'+li.dataset.workspaceId;
       if(e.classList.contains('ol-fold'))return 'fold:'+li.dataset.workspaceId;return 'outline:'+(e.id||e.textContent.trim())}
     if(e.closest('#things')){const s=e.closest('.things-sec');return 'things:'+(s?.dataset.key??'')+(e.tagName==='SUMMARY'?'':':'+(e.getAttribute('href')??e.textContent.trim()))}
     const m=e.closest('#messages [data-id]');return m?'message:'+m.dataset.id:e.id||e.tagName.toLowerCase()})()`);
@@ -392,7 +393,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const stops=[...owned,...t.querySelectorAll('a[href],button,summary,input,textarea,[tabindex]')].filter(e=>shown(e)&&e.tabIndex>=0);
     const disclosures=[...t.querySelectorAll('.ol-outcome > .ol-row > button.ol-disclosure')].filter(shown);
     return {role:t.getAttribute('role'),stops:stops.filter(e=>!disclosures.includes(e)).length,
-      disclosures:disclosures.filter(e=>stops.includes(e)&&!e.disabled).map(e=>e.closest('.ol-outcome').dataset.workspaceId),
+      disclosures:disclosures.filter(e=>stops.includes(e)&&e.matches(':enabled')&&!e.closest('[inert]')
+        &&e.checkVisibility({visibilityProperty:true,opacityProperty:true})).map(e=>e.closest('.ol-outcome').dataset.workspaceId),
       folds:t.querySelectorAll('.ol-fold').length===0,
       named:items.length>0&&items.every(e=>['aria-level','aria-setsize','aria-posinset'].every(a=>e.hasAttribute(a))),
       names:[...t.querySelectorAll('.ol-name')].filter(shown).every(e=>['true','false'].includes(e.getAttribute('aria-expanded'))),
@@ -504,6 +506,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (let n = 0; n < outcomes.length + 6 && on.at(-1) !== 'settings-open'; ++n) { await p.key('Tab'); on.push(await keyedAt(p)); }
     assert.equal(on.at(-1), 'settings-open', 'Tab reaches Settings in the rail foot: ' + on.join(' '));
     assert.ok(on.slice(0, -1).every(at => at.startsWith('outline:')), 'nothing from the page comes first: ' + on.join(' '));
+    // The two forward walks meet at the selected topic. Count each disclosure
+    // actually reached, omitting the extra Tab and Shift-Tab round trip.
+    assert.deepEqual([...order, ...on].filter(at => at.startsWith('outline:disclosure:')),
+      outcomes.map(id => 'outline:disclosure:' + id), 'Tab visits every disclosure once in outcome order');
     await p.key('Enter');
     await until(() => p.evaluate('document.querySelector("#settings-dialog").open'), 'Return opens Settings');
     const stops = [];
@@ -971,7 +977,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
           guide:Boolean(panel?.querySelector('nav [data-section=Help]')),last:button?.parentElement===last,
           visible:button?.checkVisibility({visibilityProperty:true,opacityProperty:true}),tail:tail.className})};
       look();new MutationObserver(look).observe(rail,{childList:true,subtree:true,characterData:true,attributes:true,
-        attributeFilter:['hidden','aria-label','aria-controls']});return true})()`);
+        attributeFilter:['hidden','style','class','aria-label','aria-controls']});return true})()`);
     await p.point(link);
     await until(() => p.evaluate(`location.search==='?topic=rail-move-t' && document.querySelector(${JSON.stringify(link)})?.matches('[aria-current=page]')`), 'the topic opens in place, its own list under its outcome');
     await settled(p, 'the selected topic and both rails are ready');
