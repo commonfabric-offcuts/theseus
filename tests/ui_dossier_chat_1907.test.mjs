@@ -1,12 +1,80 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bubbleReply, chatItem, chatParentQuote, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
+import { bubbleReply, chatItem, chatParentQuote, chatPinTarget, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+test('2118 only live message pins label Chat bubbles, including the middle of a run', () => {
+  const doc = miniDocument(), create = doc.createElement;
+  doc.createElement = tag => Object.defineProperty(create(tag), 'parentElement', { get() { return this.parent; } });
+  const items = ['one', 'two', 'three'].map(id => ({ id, author_id: 'me', body: id, stack_position: { root_id: 'root' } }));
+  const cards = items.map(({ id }) => {
+    const card = doc.createElement('article');
+    card.ownerDocument = doc;
+    card.dataset.id = id;
+    card.append(Object.assign(doc.createElement('header'), { className: 'message-author' }));
+    return card;
+  });
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set(),
+    messagePins: new Map([['one', 'old-root'], ['two', 'root']]) };
+  const draw = (active = true) => paintChatReplies(cards, { state, messages: new Map(items.map(m => [m.id, m])) }, active, 'root');
+  const pin = () => cards[1].querySelector('.chat-pin');
+  const badge = () => cards[1].querySelector('.chat-star');
+  items[1].acts = { starred: true };
+  draw();
+  assert.equal(cards[1].dataset.chatRun, 'middle');
+  assert.equal(cards[0].querySelector('.chat-pin'), null);
+  assert.equal(cards[2].querySelector('.chat-pin'), null);
+  const label = pin();
+  const star = badge();
+  assert.equal(star.getAttribute('aria-hidden'), 'true');
+  assert.equal(star.textContent, '★');
+  assert.equal(cards[0].querySelector('.chat-star'), null);
+  assert.ok(label);
+  assert.match(label.text, /Pinned\s*·/);
+  assert.equal(label.querySelector('svg').getAttribute('data-glyph'), 'pin');
+  draw();
+  assert.equal(pin(), label);
+  assert.equal(badge(), star);
+  items[1].acts.starred = false;
+  draw();
+  assert.equal(badge(), null);
+  assert.equal(pin(), label);
+  items[1].acts.starred = true;
+  state.messagePins.clear();
+  draw();
+  assert.equal(pin(), null);
+  assert.equal(badge().getAttribute('aria-hidden'), 'false');
+  assert.equal(badge().getAttribute('role'), 'img');
+  assert.equal(badge().getAttribute('aria-label'), 'Starred');
+  state.messagePins.set('two', 'root');
+  draw();
+  assert.ok(pin());
+  assert.equal(badge().getAttribute('aria-hidden'), 'true');
+  draw(false);
+  assert.equal(pin(), null);
+  assert.equal(badge(), null);
+});
+
+test('2118 an unloaded pinned reply follows the latest Chat view, excluding roots and full cards', () => {
+  const position = { root_id: 'root', view: 'chat', level_revision: 2 };
+  const item = { id: 'one', body: 'Overnight', stack_position: position };
+  const saved = new Map();
+  assert.equal(chatPinTarget(item, undefined, saved), true);
+  assert.equal(chatPinTarget({ ...item, body: '# Heading' }, null, saved, 'reader'), true);
+  assert.equal(chatPinTarget({ ...item, author_id: 'reader', question: {} }, null, saved, 'reader'), true);
+  assert.equal(chatPinTarget({ ...item, id: 'root' }, null, saved), false);
+  assert.equal(chatPinTarget({ ...item, record: {} }, null, saved), false);
+  saved.set('root', { view: 'cards', revision: 3 });
+  assert.equal(chatPinTarget(item, undefined, saved), false);
+  position.level_revision = 4;
+  assert.equal(chatPinTarget(item, undefined, saved), true);
+});
 
 test('1907 classify by the current words and content, never by pixel width', () => {
   const item = { author_id: 'me', body: '🟢'.repeat(600) };
@@ -23,11 +91,26 @@ test('1907 classify by the current words and content, never by pixel width', () 
     assert.equal(bubbleReply({ ...item, body }), false, body);
     assert.equal(bubbleReply({ ...item, body }, 'other'), true, body);
   }
-  for (const extra of [{ attachments: [{}] }, { record: {} }, { record_card: true }, { design: {} },
+  for (const extra of [{ record: {} }, { record_card: true }, { design: {} },
     { release: {} }, { preview: true }, { question: {} }, { options: ['Yes'] }, { withdrawal: {} },
     { removal: {} }, { withheld: true }])
     assert.equal(bubbleReply({ ...item, ...extra }, 'other'), false);
-  assert.equal(bubbleReply(Object.assign(item, { attachments: [{}] })), false);
+  assert.equal(bubbleReply({ ...item, body: '', attachments: [] }, 'other'), false);
+});
+
+test('2114 pictures and files stay with Chat replies, including a reply with no words', () => {
+  const photo = { name: 'map.png', content_type: 'image/png' };
+  const file = { name: 'notes.txt', content_type: 'text/plain' };
+  for (const attachments of [[photo], [file], [photo, file]]) {
+    for (const body of ['Meet here.', '']) {
+      const row = { author_id: 'me', body, attachments };
+      assert.ok(bubbleReply(row, 'me'));
+      assert.ok(bubbleReply(row, 'other'));
+      assert.equal(chatParentQuote(row, { body: 'Meet here.' }), null);
+      for (const extra of [{ design: {} }, { withdrawal: {} }, { options: ['Yes'] }, { record: {} }])
+        assert.equal(bubbleReply({ ...row, ...extra }, 'other'), false);
+    }
+  }
 });
 
 test('2115 a fold never promotes a record, earlier row or unavailable reply into Chat', () => {
@@ -168,7 +251,10 @@ test('2111 structured replies keep their card, take the owner’s side and clear
     assert.equal(Boolean(card.surface), Boolean(expected.chatBubble));
   }
   const peer = { chatCard: 'peer', chatFace: 'ME' };
+  check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
+  item.preview = true;
   check(peer);
+  item.preview = false;
   item.attachments = [];
   check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
   item.body = 'x'.repeat(601);

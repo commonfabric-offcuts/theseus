@@ -4014,7 +4014,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. Only the replies take sides in Chat. */
-.message-author > .chat-for-you { display:none; }
+.message-author > .chat-for-you, .chat-star, .chat-pin { display:none; }
 #messages .reply-stack[data-chat-reply-isolated] { z-index:70; }
 #messages .reply-stack[data-chat-reply-isolated] .message-card[data-chat-reply-focus] {
   z-index:71;
@@ -4137,7 +4137,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
      must never contribute to the width or position of the message. */
   --chat-content:fit-content(max(0px,var(--chat-max) - 1.6rem));
   grid-template-columns:var(--chat-gutter) .8rem var(--chat-content) .8rem minmax(0,1fr);
-  grid-template-rows:auto [context] auto [bubble] var(--chat-padding-y,.5rem) [words] auto var(--chat-extra-rows,[more] auto) [reactions] auto var(--chat-padding-y,.5rem)
+  grid-template-rows:auto [context] auto [bubble] var(--chat-padding-y,.5rem) [words] auto var(--chat-extra-rows,[more] auto [pictures] auto [files] auto) [reactions] auto var(--chat-padding-y,.5rem)
     [tools] var(--chat-tools,0px) [waiting] auto [editor] auto [composer] auto;
   width:100%;
   min-width:0;
@@ -4287,7 +4287,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   &.lit > .chat-surface {
     background-color:var(--chat-hover-fill,color-mix(in srgb,var(--chat-ink) 4%,var(--message-card-surface)));
   }
-  & > :is(.message-author,.message-reply-to,.message-preview,.message-reactions) { grid-column:3; min-width:0; }
+  & > :is(.message-author,.message-reply-to,.message-preview,.card-images,.card-documents,.message-reactions) {
+    grid-column:3;
+    min-width:0;
+  }
   & > .message-author {
     grid-row:1;
     gap:.4rem;
@@ -4355,6 +4358,51 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     }
   }
   & > .message-author .message-time { color:inherit; }
+  &[data-chat-pinned] > .message-author {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+  }
+  & .chat-pin {
+    display:inline-block;
+    order:-2;
+    white-space:nowrap;
+    color:var(--stack-meta-ink);
+    font-weight:600;
+    & > .glyph { vertical-align:-2px; margin-inline-end:.15rem; }
+  }
+  /* A pin gets its own byline even inside a run. Keep its time and
+     original star control without repeating the speaker's name. */
+  &:is([data-chat-run=middle],[data-chat-run=last])[data-chat-pinned] > .message-author {
+    display:flex;
+    & > :not(.chat-pin,.message-header-tail,.message-time,.card-star),
+    & > .message-header-tail > :not(.message-time,.card-star),
+    & .message-time-separator { display:none; }
+  }
+  &[data-chat-bubble=own][data-chat-pinned] > .message-author { justify-content:flex-end; }
+  /* The badge is a mark. Only the byline star toggles the saved state. */
+  & > .chat-star {
+    position:absolute;
+    grid-column:2 / 5;
+    grid-row:bubble / tools;
+    top:-.55rem;
+    right:-.45rem;
+    display:grid;
+    place-items:center;
+    box-sizing:border-box;
+    width:1.15rem;
+    height:1.15rem;
+    font-size:.72rem;
+    line-height:1;
+    color:var(--stack-star);
+    border:1.5px solid currentColor;
+    border-radius:50%;
+    background:var(--panel);
+    pointer-events:none;
+    user-select:none;
+    z-index:1;
+  }
+  &[data-chat-bubble=own] > .chat-star { left:-.45rem; right:auto; }
   & > .message-reply-to {
     grid-row:context;
     margin:0 0 .2rem;
@@ -4423,6 +4471,18 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     &.inline-code-editable { background:rgb(0 0 0 / .08); }
   }
   & > .message-preview a { color:inherit; text-decoration:underline; }
+  /* Keep both sets of controls outside the text cap, on the same surface. */
+  & > .card-images {
+    grid-row:pictures;
+    & > .card-image { max-width:100%; }
+    /* Size the strip independently of the tiles that measure it. */
+    &[data-whole-pictures] { contain:inline-size; contain-intrinsic-inline-size:26rem; }
+  }
+  & > .card-documents {
+    grid-row:files;
+    margin:.5rem 0 0;
+    & .sent-file-tile { --muted:var(--sent-file-ink); }
+  }
   & > .message-reactions {
     grid-row:reactions;
     margin:0;

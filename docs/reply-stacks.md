@@ -37,6 +37,15 @@ label without a thumbnail. Notes between agents keep their outline and
 dim initials. Tap or click the folded bubble to open the reply in place.
 The same saved fold appears as an ordinary folded row in Cards.
 
+Your star sits on the corner of its Chat bubble, even in the middle
+of a run. Use the star in the byline to change it. If the byline is
+hidden, choose Unstar from the message’s ⋯ menu. Starred replies stay
+open. A topic pin puts the board’s pin and “Pinned ·” above that reply.
+Open the pin in the strip and tap its
+message to jump to the bubble. The Open in topic link works by keyboard
+as well. Selecting text or following a link in the copy keeps its usual
+meaning.
+
 In Chat, a reply to an earlier message can have a recessed, italic pointer
 above it. Select the pointer to return to the parent. A slim thread joins
 the pointer to the reply inside the bubble column, clear of names and faces.
@@ -57,6 +66,11 @@ When more words follow, the bottom fades into Show more. Show less returns
 to the same preview. The choice belongs to that view. Cards and separate
 message windows show their normal content. Questions with choices, designs,
 releases, records, partial previews and the opening card keep their own layouts.
+
+Pictures and files stay inside a Chat reply, below the words and Show more
+when present. They remain available when the words are shortened. A reply
+can contain just an attachment. Pictures and files use the same controls
+as Cards, including the picture viewer and the separate file tab.
 
 The renderer chooses bubbles from message data alone. CSS limits the words
 to twelve line heights. A shared ResizeObserver reads overflow for a batch of
