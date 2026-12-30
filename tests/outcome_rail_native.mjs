@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native.mjs';
 import { desktopOutcomeDisclosure944Checks } from './desktop_outcome_disclosure_944_native.mjs';
 import { fileURLToPath } from 'node:url';
+import { sheet as notebookDialog, sheetPage as notebookHost, showSheetCards, pageAction as notebookAction } from './notebook_view_native.mjs';
 import { withPageCleanup } from './native-page-cleanup.mjs';
 
 import { item715Checks } from './outline_stars_native.mjs';
@@ -4336,10 +4337,12 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   };
   // Presses the arrow up to n times, until the focus stays at the end of what
   // can scroll, or stop; the places the focus was.
-  const walk = async (p, key, n = 30, stop = () => false) => {
+  const walk = async (p, key, n = 30, stop = () => false, observe = null) => {
     const seen = [await focusAt(p)];
+    if (observe) await observe();
     for (let step = 0; step < n; step++) {
       const { at, scrolled: on } = await arrowPress(p, key);
+      if (observe) await observe();
       if (on && at === seen.at(-1)) continue;
       if (at === seen.at(-1) || stop(at)) { if (at !== seen.at(-1)) seen.push(at); break; }
       seen.push(at);
@@ -4775,7 +4778,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await control({ method: 'pipeline', kind: 'pipeline.configure', operation_id: 'rail-arrows-pipeline', target: { workspace_id: 'w1' }, args: { enabled: true } });
     try {
       for (const size of ['laptop', '390', '375', '320']) for (const [name, url, reaches] of [
-        ['home', '/', /^main:w1$|Isolated wiring|outcome\d|topic/i], ['outcome', '/?workspace=w1', /topic|t1|New topic/i], ['pipeline', '/?pipeline=w1', /./], ['conversation', '/?conversation=w1', /./]]) {
+        ['home', '/', /^main:w1$|Isolated wiring|outcome\d|topic/i], ['outcome', '/?workspace=w1', null], ['pipeline', '/?pipeline=w1', /./], ['conversation', '/?conversation=w1', /./]]) {
         const p = await arrowsAt(`rail-arrows-${name}-${size}`, url, size, size === '390' ? 'dark' : 'light');
         await until(() => p.evaluate('document.body?.dataset.ready==="true"').catch(() => false), `${size} ${name}: the page is up`);
         await p.evaluate("document.activeElement?.blur()");
@@ -4783,14 +4786,35 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         const first = await focusAt(p);
         assert.notEqual(first, 'page', `${size} ${name}: ↓ with nothing focused lands on a control`);
         assert.equal(await focusInView(p), true, `${size} ${name}: one in view (${first})`);
-        const down = await walk(p, 'ArrowDown', 25);
+        let reachedCard = false;
+        const observe = async () => {
+          if (reachedCard) return;
+          const card = await p.evaluate(`(() => {
+            const row = document.activeElement;
+            if (!row.matches('#outcome-page .outcome-topic-cards a.outcome-topic-card[data-topic-id][href]')) return null;
+            const href = new URL(row.href);
+            return { id: row.dataset.topicId, target: href.origin === location.origin && href.searchParams.get('topic'),
+              visible: row.checkVisibility({ visibilityProperty: true }) && !row.closest('[inert], [aria-hidden=true]') };
+          })()`);
+          if (!card) return;
+          assert.ok(card.id && card.target === card.id && card.visible && await focusInView(p), size + ': focused topic and link agree in view');
+          assert.equal((await view('topic', { topic_id: card.id })).topic.workspace_id, 'w1', size + ': the focused card belongs to this outcome');
+          reachedCard = true;
+        };
+        const down = await walk(p, 'ArrowDown', 25, undefined, name === 'outcome' ? observe : null);
         assert.ok(!down.includes('page'), `${size} ${name}: ↓ never loses the focus: ${down.join(' → ')}`);
         assert.ok(down.length > 1, `${size} ${name}: ↓ goes on from the first control: ${down.join(' → ')}`);
-        if (!down.some(at => reaches.test(at))) assert.fail(`${size} ${name}: ↓ reaches what the page lists: ${down.join(' → ')}; it stopped on ${await p.evaluate(`(e=>{const r=e.getBoundingClientRect(),near=[...document.querySelectorAll('#main a[href],#main button')].filter(x=>x!==e&&x.checkVisibility()).map(x=>{const b=x.getBoundingClientRect();return [x.textContent.trim().slice(0,20),Math.round(b.top),Math.round(b.bottom),Math.round(b.left),Math.round(b.right),Boolean(x.closest('[inert]'))]}).filter(b=>b[2]>r.top-10);return JSON.stringify({html:e.outerHTML.slice(0,240),box:[Math.round(r.top),Math.round(r.bottom),Math.round(r.left),Math.round(r.right)],scrollY,inner:innerHeight,doc:document.documentElement.scrollHeight,below:near.slice(0,12)})})(document.activeElement)`)}`);
-        if (size === 'laptop' || size === '320') {
+        if (!(reaches ? down.some(at => reaches.test(at)) : reachedCard)) assert.fail(`${size} ${name}: ↓ reaches what the page lists: ${down.join(' → ')}; it stopped on ${await p.evaluate(`(e=>{const r=e.getBoundingClientRect(),near=[...document.querySelectorAll('#main a[href],#main button')].filter(x=>x!==e&&x.checkVisibility()).map(x=>{const b=x.getBoundingClientRect();return [x.textContent.trim().slice(0,20),Math.round(b.top),Math.round(b.bottom),Math.round(b.left),Math.round(b.right),Boolean(x.closest('[inert]'))]}).filter(b=>b[2]>r.top-10);return JSON.stringify({html:e.outerHTML.slice(0,240),box:[Math.round(r.top),Math.round(r.bottom),Math.round(r.left),Math.round(r.right)],scrollY,inner:innerHeight,doc:document.documentElement.scrollHeight,below:near.slice(0,12)})})(document.activeElement)`)}`);
+        // More may be off the vertical path in a grid. Test its reachability with all four arrows independently.
+        const more = name === 'outcome' && await p.evaluate("[...document.querySelectorAll('#outcome-page .outcome-topic-more')].some(b => b.checkVisibility() && !b.disabled)");
+        if (more || size === 'laptop' || size === '320') {
           // From the first control ↓ lands on with nothing focused, the arrows reach every control on the page.
           const first = async () => { await p.evaluate("document.activeElement?.blur()"); await p.key('ArrowDown'); return p.evaluate("document.activeElement?.dataset?.arrowNode ?? 'none'"); };
-          const { missing, lost, dead, count } = await arrowClosure(p, 'body', first);
+          const { missing, lost, dead, count, marked, gone } = await arrowClosure(p, 'body', first);
+          if (more) {
+            assert.ok(marked.includes('More topics'), size + ': More topics is a separate keyboard stop');
+            assert.ok(!gone.includes('More topics'), size + ': More topics did not disappear before the arrows reached it');
+          }
           assert.ok(count > 2, `${size} ${name}: the page has its controls (${count})`);
           assert.deepEqual(missing, [], `${size} ${name}: the arrows reach every control on the page from the first`);
           assert.deepEqual(lost, [], `${size} ${name}: and no arrow loses the focus to the page`);
@@ -4863,6 +4887,37 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     }
   });
 
+  // A fresh Notebook opens in Text. The full page exposes its view buttons,
+  // while the sheet offers the same switch in its Notebook menu.
+  const showArrowCards = async (p, size, item, title, sheet = false) => {
+    const host = sheet ? notebookHost : '#deck-page';
+    const cards = host + ' .notebook-views button:nth-child(2)';
+    await until(() => p.evaluate(`(() => {
+      const page = document.querySelector(${JSON.stringify(host)});
+      if (document.body?.dataset.ready !== 'true' || !page?.checkVisibility()) return false;
+      return ${sheet ? `document.querySelector('${notebookDialog} .notebook-sheet-title')?.textContent.trim() === 'Arrow deck'`
+        : `new URL(location.href).searchParams.get('cards') === ${JSON.stringify(item)}`}
+        && Boolean(page.querySelector('.notebook-views button[aria-pressed=true]'));
+    })()`).catch(() => false), size + ': the seeded Notebook page is ready');
+    const choose = async selector => {
+      await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`);
+      if (size === 'laptop') await p.point(selector); else await tap(p, selector);
+    };
+    if (await p.evaluate(`document.querySelector(${JSON.stringify(cards)}).getAttribute('aria-pressed') !== 'true'`)) {
+      if (sheet) await showSheetCards(p, until, choose);
+      else {
+        assert.equal(await p.evaluate(`(b => b.checkVisibility() && b.textContent.trim() === 'Cards')(document.querySelector(${JSON.stringify(cards)}))`), true);
+        await choose(cards);
+      }
+    }
+    await until(() => p.evaluate(`(() => {
+      const page = document.querySelector(${JSON.stringify(host)});
+      return document.querySelector(${JSON.stringify(cards)})?.getAttribute('aria-pressed') === 'true'
+        && [...page.querySelectorAll('.deck-card')].some(row => row.checkVisibility()
+          && row.dataset.index === '0' && row.querySelector('.deck-title')?.textContent.trim() === ${JSON.stringify(title)});
+    })()`), size + ': Cards shows the seeded card ' + title);
+  };
+
   await check('rail arrows on a Notebook page\'s cards ↑ above the first card goes on to the page\'s controls, ↓ comes back to the cards, and the arrows reach every control on the page, at 1280, 390, 375 and 320 and in the composer\'s sheet', async () => {
     await control({ method: 'outcome_reference', operation_id: 'rail-arrows-deck', item_id: 'rail-arrows-deck', title: 'Arrow deck', body: '## A card\n\nWords.\n\n## Another card\n\nMore words.\n' });
     const inDeck = p => p.evaluate("Boolean(document.activeElement?.closest?.('.deck-card'))");
@@ -4872,7 +4927,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const [size, url] of [['laptop', '/?cards=rail-arrows-deck'], ['390', '/?cards=rail-arrows-deck'], ['375', '/?cards=rail-arrows-deck'], ['320', '/?cards=rail-arrows-deck'], ['laptop', '/?topic=t1&page=rail-arrows-deck']]) {
       const where = `${size} ${url}`;
       const p = await arrowsAt('rail-arrows-deck-' + size, url, size, size === '390' ? 'dark' : 'light');
-      await until(() => p.evaluate("document.body?.dataset.ready==='true' && [...document.querySelectorAll('.deck-card')].some(e=>e.checkVisibility())").catch(() => false), where + ': the cards are up');
+      await showArrowCards(p, size, 'rail-arrows-deck', 'A card', url.includes('page='));
       // At a laptop on a card, as the page puts the keys there (or ↓ from nothing picks it); on a phone, with
       // nothing focused, the card in view is the one picked.
       if (size === 'laptop') {
@@ -4889,7 +4944,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.equal(await inDeck(p), true, `${where}: ↓ from ${above} comes back to the cards`);
       if (size === 'laptop' || size === '390') await shot(p, `rail-arrows-deck-${size}${url.includes('page=') ? '-sheet' : ''}`);
       // Every control on the page (in the sheet, the sheet's) is reached from the one above the cards.
-      const scope = url.includes('page=') ? '#new-message-sheet' : 'body';
+      const scope = url.includes('page=') ? notebookDialog : 'body';
       const first = async () => { await p.evaluate("document.querySelector('.deck-card[tabindex=\"0\"]').focus()"); await outOfDeck(p); return p.evaluate("document.activeElement?.dataset?.arrowNode ?? 'none'"); };
       const { missing, lost, dead, count } = await arrowClosure(p, scope, first, '.deck-cards', '.deck-card[tabindex="0"]');
       assert.ok(count > 2, `${where}: the page has its controls (${count})`);
@@ -5064,12 +5119,24 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(revised.status, 'committed', JSON.stringify(revised));
     for (const size of ['laptop', '390']) {
       const p = await arrowsAt('rail-arrows-ask-' + size, '/?cards=' + item, size, size === '390' ? 'dark' : 'light');
-      await until(() => p.evaluate("document.body?.dataset.ready==='true' && Boolean(document.querySelector('#deck-page .deck-ask'))").catch(() => false), size + ': the card has its speech bubble, to ask an agent about it')
-        .catch(async error => { throw Error(error.message + ': ' + await p.evaluate("JSON.stringify({ready:document.body?.dataset.ready,cards:[...document.querySelectorAll('#deck-page .deck-card')].map(c=>c.textContent.trim().slice(0,40)),bubbles:document.querySelectorAll('#deck-page .deck-bubble').length,status:document.querySelector('#deck-page [role=status]')?.textContent,deck:document.getElementById('deck-page')?.innerHTML.slice(0,600)})")); });
-      // The bubble is the card's own: Return on it asks, as a press does.
-      await p.evaluate("document.querySelector('#deck-page .deck-ask').focus()");
+      await showArrowCards(p, size, item, 'A card to ask about');
+      // The card now offers Chat about this… in its own menu. Exercise Return on both controls.
+      const focusAction = async selector => {
+        await until(() => p.evaluate(`(() => {
+          const button = document.querySelector(${JSON.stringify(selector)});
+          if (!button?.checkVisibility() || button.disabled || button.matches('[aria-disabled=true]')) return false;
+          button.focus();
+          return document.activeElement === button;
+        })()`), size + ': focus ' + selector);
+        assert.equal(await focusInView(p), true, size + ': the action is in view');
+      };
+      await focusAction('#deck-page .deck-card[data-index="0"] .deck-menu[aria-label="This card"]');
+      await p.key('Enter');
+      await focusAction(notebookAction('chat'));
       await p.key('Enter');
       await until(() => p.evaluate("Boolean(document.querySelector('#deck-page .deck-ask-to')?.checkVisibility())"), size + ': the ask opens with the agent it goes to, of two, as a select');
+      const recipients = await p.evaluate("[...document.querySelector('#deck-page .deck-ask-to').options].map(option => option.value)");
+      assert.deepEqual(recipients.sort(), ['fixture-notebook-agent', 'fixture-planning-agent'], size + ': both seeded agents are available');
       const at = () => p.evaluate("(e=>e.matches('.deck-ask-to')?'select':e.textContent.trim()||e.tagName)(document.activeElement)");
       await p.evaluate("document.querySelector('#deck-page .deck-ask-to').focus()");
       await p.key('ArrowRight');
