@@ -244,10 +244,17 @@ class LaneLockTest(unittest.TestCase):
         clock = self.locks / 'run-last-admission'
         stamp = b'00000000000000000001\n'
         clock.write_bytes(stamp)
+        # A separate group probe calls admit directly. Fail its second sample
+        # after all slots were occupied on the first eligible attempt.
         with patch.object(lane_lock.subprocess, 'check_output',
-                          side_effect=subprocess.TimeoutExpired('/bin/ps', 2)):
+                          side_effect=[b'R\n', subprocess.TimeoutExpired('/bin/ps', 2)]), \
+                patch.object(lane_lock, 'available_slot', return_value=None), \
+                patch.object(lane_lock.time, 'sleep') as sleep:
             with self.assertRaises(subprocess.TimeoutExpired):
                 lane_lock.admit(self.locks, 'unavailable sample', 3, [])
+            sleep.assert_called_once()
+        receipt = json.loads((self.locks / 'run-slot-waits.jsonl').read_text())
+        self.assertTrue(receipt['abandoned'])
         self.assertEqual(clock.read_bytes(), stamp)
         self.assert_free('run-last-admission', 'landing-pending', 'landing-running',
                          'run-slot-0', 'run-slot-1', 'run-slot-2')

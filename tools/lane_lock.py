@@ -286,6 +286,16 @@ def claim_run(directory, label, slot, clock):
 
 
 def admit(directory, label, slots, waits, *, boot=False):
+    # Bisect probes also enter here directly, without the CLI signal handler.
+    try:
+        return _wait_for_run(directory, label, slots, waits, boot)
+    except Exception:
+        # A policy or sampler error can follow one or more full-slot waits.
+        record_slot_wait(directory, waits, abandoned=True)
+        raise
+
+
+def _wait_for_run(directory, label, slots, waits, boot):
     """Check again after any wait. Only time with all slots busy is a slot wait."""
     full = False
     while True:
@@ -347,10 +357,6 @@ def run(label, command, slots=SLOTS, *, background=False):
         signal.signal(error.signum, signal.SIG_DFL)
         signal.raise_signal(error.signum)
         return 128 + error.signum
-    except Exception:
-        # A policy or sampler error can follow one or more full-slot waits.
-        record_slot_wait(directory, waits, abandoned=True)
-        raise
     try:
         record_slot_wait(directory, waits, abandoned=False)
         with test_environment() as (env, descriptors):
