@@ -960,10 +960,16 @@ def take_backup(config, destination, verify, candidate=None, *, database=None):
     if database is not None:
         copy += ("if str(p.db_path) != %r:\n"
                  "    raise ProfileError('the server profile database changed after backup admission')\n" % str(database))
+    # An older deployed checkout still owns its own backup/inspection pair.
+    if verify:
+        bounded_copy += ", **({'release_copy': True} if hasattr(recovery, 'inspect_release') else {})"
     copy += ("r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r%s)\n"
              % (str(destination), bounded_copy))
     if verify:
-        copy += "recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+        copy += ("if r.get('streamed'):\n"
+                 "    recovery.inspect_release(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+                 "else:\n"
+                 "    recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n")
     if candidate is None:
         script += copy
     else:

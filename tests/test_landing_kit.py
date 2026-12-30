@@ -1967,6 +1967,10 @@ class BackupAndRehearsal(Seat):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         pre_receipt = read_json(folder / 'BACKUP-VERIFIED.json')
         deploy_receipt = json.loads(result.stdout)
+        from aim_next import journal
+        if journal.preferred() == 'wal' and sys.platform == 'darwin' and shutil.disk_usage(database).free > 51_000_000_000:
+            self.assertTrue(read_json(folder / 'PRE-MERGE-BACKUP.json')['streamed'])
+            self.assertTrue(deploy_receipt['streamed'])
         self.assertEqual(pre_receipt['bundle_path'], premerge)
         self.assertEqual(deploy_receipt['bundle_path'], str(destination))
         for receipt in (pre_receipt, deploy_receipt):

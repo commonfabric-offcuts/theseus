@@ -46,15 +46,36 @@ oversize fails rather than truncating. Inspection checks hashes and actual DB
 metadata/media rows. Its SHA256 is a caller-pinned content identity, not a
 signature against a malicious operator. Pending media bytes are not ready bytes.
 A serving WAL can hold committed rows that have not reached the main file.
-Use SQLite's online backup API for both online and stopped backups. Copy only
+Use the backup writer for both online and stopped backups. Copy only
 the verified, self-contained bundle. Inspection opens sealed snapshots with
 `mode=ro&immutable=1` and rejects journal sidecars. Original availability and
 live backup observations use ordinary read-only connections that see the WAL.
 Candidate staging checkpoints before hashing and flushing the database.
 A checkpoint blocked by a reader fails staging. Never remove a sidecar by hand.
 
-Snapshot uses SQLite backup in 64-page steps. Deploy passes `bounded_copy=True`
-while serving, giving the SQLite copy a 20-second deadline even when writes
+The pre-merge and verified deploy writers request `release_copy=True` when
+Live supports it. On Darwin the writer brackets the WAL read pin with private
+clones of the published [WAL index](https://sqlite.org/walformat.html).
+Both copies of the header must agree across the pin. Under that reader it
+clones the database and WAL alongside the source. It bounds the private WAL
+to the published commit frame, checks the generation and final frame, and
+requires SQLite to recover and checkpoint exactly that many frames. A
+writer can commit after the pin, even between the two clones. If the
+index moves across the pin, cloning is unavailable or the frame boundary
+cannot be established, the original read transaction supplies the online
+copy. A DELETE source always uses the online API.
+
+The reader releases its pin before streaming the sealed private image.
+The writer checks the metadata and ready media there, hashes the bytes
+as it copies, and removes its temporary directory on success or failure.
+The stream and the release verifier's independent read of the destination
+use `F_NOCACHE`. A `streamed` receipt selects `inspect_release` with the
+exact manifest digest. It checks database and media hashes and rejects
+sidecars without reopening the destination in SQLite. Recovery, restore
+and general inspection retain the full SQLite checks.
+
+The online API uses SQLite backup in 64-page steps. Deploy passes `bounded_copy=True`
+while serving, giving either copy a 20-second deadline even when writes
 restart it. Pre-merge and stopped backups can take longer while progressing.
 All three allow 5 seconds of continuous contention and 20 seconds of
 contention across the copy. A busy or locked callback, or a successful step
@@ -62,11 +83,12 @@ with a flat or rising remaining page count, starts a wait. A decrease from
 the previous successful step ends the continuous wait. After a restart, time
 spent re-copying pages still counts toward the cumulative limit until fewer
 pages remain than on any previous pass. Each interval counts only once.
-SQLite callbacks enforce these limits. A completed copy needs no further
+SQLite callbacks enforce these limits. The stream checks its deadline after
+each write and sync. A completed copy needs no further
 contention retries, but the online deadline still applies on the final step.
 
 For a WAL source, all three paths read the commit identity in one read
-transaction and keep that snapshot through the last SQLite step. Writers
+transaction and keep that snapshot through capture or the last SQLite step. Writers
 can commit during the copy without restarting it. Later commits stay on
 the source. The reader releases its snapshot on success or failure. For
 DELETE sources, writers can still commit between steps and restart the copy.
@@ -78,9 +100,9 @@ single SQLite file.
 A completed backup reports its bundle directory identity and the last
 included `commit_seq` and `commit_id` as strings from the verified copy.
 Compare both with the inspected manifest's `metadata` to confirm the restore
-boundary. `snapshot_at_ms` records when SQLite finished copying, which can
+boundary. `snapshot_at_ms` records when the database copy finished, which can
 be later than the last included commit. The result also includes `copy_seconds`
-for SQLite alone, `busy_callbacks` and `busy_seconds` for busy or locked steps,
+for the database copy, `busy_callbacks` and `busy_seconds` for busy or locked steps,
 and `stalled_steps` and `stall_seconds` for steps without new progress.
 These measures stay outside the manifest. A timeout or busy error returns
 retryable `DATABASE_BUSY` with the same measures and `bundle_path` in its
