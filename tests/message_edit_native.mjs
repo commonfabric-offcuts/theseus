@@ -715,15 +715,53 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       ['mine', { sender: 'person', body: 'The fix is [First try](https://github.com/acme/field/pull/1); see http://bench.example.ts.net:5192/preview/one.', divergence_reason: 'A separate fixture message with links.' }],
     ]);
     const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
-    const things = () => p.evaluate(`(()=>{const t=document.getElementById('things');return {prs:[...t.querySelectorAll('[data-key=prs] a.row')].map(a=>a.getAttribute('href')),
-      previews:[...t.querySelectorAll('[data-key=previews] a.row')].map(a=>a.getAttribute('href'))}})()`);
-    await until(async () => (await things()).prs.length === 1, 'the right rail lists the pull request in the person\'s message');
-    assert.deepEqual(await things(), { prs: ['https://github.com/acme/field/pull/1'], previews: ['http://bench.example.ts.net:5192/preview/one'] });
     const loaded = await p.evaluate('(window.documentOrigin??=performance.timeOrigin)');
+    // Ordinary topics expose shared resources in Knowledge. Group them as the person does.
+    const tab = '[role=tab][aria-controls=topic-knowledge]';
+    const byKind = '#topic-knowledge .knowledge-materials-head .shelf-view:last-child';
+    const shelf = '#topic-knowledge .knowledge-shelf #knowledge-grid';
+    await until(() => p.evaluate(`document.querySelector('${tab}')?.getClientRects().length`), 'the Knowledge tab is available');
+    await p.point(tab);
+    await until(() => p.evaluate(`document.querySelector('${shelf}')?.getClientRects().length
+      && document.querySelector('${byKind}')?.textContent === 'By kind'`), 'Knowledge offers By kind on the loaded shelf');
+    await centre(p, byKind);
+    await p.point(byKind);
+
+    const expectLinks = async (pr, preview, description) => {
+      const expected = [['PR', pr], ['PREVIEW', preview]];
+      const page = await view('topic_links', { topic_id: topic });
+      assert.equal(page.topic_id, topic);
+      assert.equal(page.next_cursor, null);
+      assert.deepEqual(page.items.map(row => [row.kind, row.url, row.message_id]),
+        expected.map(([kind, url]) => [kind, url, ids.mine]), 'Core lists just this message’s two links in the topic');
+      // Compare the entire Links group, including stale or duplicate entries. A saved workspace
+      // link with the same address cannot stand in for a resource shared by this message.
+      await until(() => p.evaluate(`(()=>{
+        const params=new URLSearchParams(location.search);
+        if(params.get('topic')!==${JSON.stringify(topic)}||params.get('view')!=='knowledge'
+          ||document.querySelector('${tab}')?.getAttribute('aria-selected')!=='true'
+          ||document.querySelector('${byKind}')?.getAttribute('aria-pressed')!=='true')return false;
+        const grid=document.querySelector('${shelf}');
+        if(!grid||grid.getAnimations({subtree:true}).length)return false;
+        const groups=[...grid.querySelectorAll('.knowledge-resource-group')].filter(g=>g.querySelector('h3')?.textContent==='Links');
+        if(groups.length!==1||!groups[0].getClientRects().length)return false;
+        const anchors=[...groups[0].querySelectorAll('a')];
+        return anchors.length===2&&${JSON.stringify(expected)}.every(([kind,url])=>anchors.some(a=>{
+          const source=a.linkRecord?.shared;
+          return a.getClientRects().length>0&&a.getAttribute('href')===url&&a.dataset.outcomeLink===url
+            &&source?.topic_first===true&&source.kind===kind&&source.url===url&&source.message_id===${JSON.stringify(ids.mine)};
+        }));
+      })()`), description);
+    };
+    await expectLinks('https://github.com/acme/field/pull/1', 'http://bench.example.ts.net:5192/preview/one',
+      'Knowledge lists the original pull request and preview from the person’s message');
+    await centre(p, `${shelf} a[data-outcome-link]`);
+    await shot(p, 'edit-knowledge-links-before');
     await editElsewhere(ids.mine, 1, 'The fix is [Second try](https://github.com/acme/field/pull/2); see http://bench.example.ts.net:5192/preview/two.', `${topic}-elsewhere`);
-    await until(async () => JSON.stringify(await things()) === JSON.stringify({ prs: ['https://github.com/acme/field/pull/2'], previews: ['http://bench.example.ts.net:5192/preview/two'] }),
-      'the right rail shows the edited message\'s links, and not the old ones');
-    assert.equal(await p.evaluate('(window.documentOrigin??=performance.timeOrigin)'), loaded, 'without a reload');
+    await expectLinks('https://github.com/acme/field/pull/2', 'http://bench.example.ts.net:5192/preview/two',
+      'the open Links group replaces both old addresses with the same message’s new pair');
+    await shot(p, 'edit-knowledge-links-after');
+    assert.equal(await p.evaluate('window.documentOrigin'), loaded, 'without a reload');
     assert.deepEqual(p.errors, []);
     await p.close();
   });
