@@ -239,16 +239,46 @@ class LaneLockTest(unittest.TestCase):
                 slot.release()
                 running.release()
 
+    def test_failed_runnable_sample_does_not_reserve_or_advance_the_clock(self):
+        self.configure(spacing_ms=0, max_runnable=2)
+        clock = self.locks / 'run-last-admission'
+        stamp = b'00000000000000000001\n'
+        clock.write_bytes(stamp)
+        with patch.object(lane_lock.subprocess, 'check_output',
+                          side_effect=subprocess.TimeoutExpired('/bin/ps', 2)):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                lane_lock.admit(self.locks, 'unavailable sample', 3, [])
+        self.assertEqual(clock.read_bytes(), stamp)
+        self.assert_free('run-last-admission', 'landing-pending', 'landing-running',
+                         'run-slot-0', 'run-slot-1', 'run-slot-2')
+
     def test_shared_policy_defaults_and_invalid_settings(self):
         (self.locks / 'run-admission.json').unlink()
         self.assertEqual(lane_lock.admission_policy(self.locks), (25_000, None))
         for settings in ({'spacing_ms': -1}, {'spacing_ms': True}, {'max_runnable': 0},
-                         {'max_runnable': '4'}, {'interval': 12}):
+                         {'max_runnable': '4'}, {'max_runnable': None}, {'interval': 12}):
             with self.subTest(settings=settings):
                 self.configure(**settings)
                 with self.assertRaises(ValueError):
                     lane_lock.admit(self.locks, 'invalid', 3, [])
                 self.assert_free('run-last-admission', 'landing-pending', 'landing-running', 'run-slot-0')
+
+    def test_policy_error_after_a_capacity_wait_records_abandonment(self):
+        with ExitStack() as stack:
+            for index in range(3):
+                slot = stack.enter_context((self.locks / f'run-slot-{index}').open('a+'))
+                fcntl.flock(slot, fcntl.LOCK_EX)
+            waiting, marker, _ = self.start('run', 'policy change', 'policy')
+            self.until(lambda: 'all 3 run slots' in self.stderr_so_far(waiting), 'all slots are busy')
+            self.configure(max_runnable=0)
+            self.assertNotEqual(waiting.wait(WAIT), 0)
+            self.assertIn('max_runnable must be a positive integer', self.stderr_so_far(waiting))
+        self.assertFalse(marker.exists())
+        receipt = json.loads((self.locks / 'run-slot-waits.jsonl').read_text())
+        self.assertTrue(receipt['abandoned'])
+        self.assertGreater(receipt['duration_ms'], 0)
+        self.assertFalse((self.locks / 'run-last-admission').read_bytes())
+        self.assert_free('run-last-admission', 'landing-pending', 'landing-running', 'run-slot-0')
 
     def test_a_run_returns_its_command_exit_code_and_shows_in_status_while_it_runs(self):
         proc, marker, release = self.start('run', '1174 green', 'one', code=3)
@@ -303,6 +333,7 @@ class LaneLockTest(unittest.TestCase):
         self.assertIn('unrecognized arguments: --background', result.stderr)
 
     def test_closed_priority_log_keeps_supervising_the_child(self):
+        self.configure(spacing_ms=1000)  # The second silent command also waits for spacing.
         for background in (False, True):
             with self.subTest(background=background):
                 label = 'closed priority log {}'.format(background)
@@ -348,6 +379,7 @@ class LaneLockTest(unittest.TestCase):
                     self.assertNotIn(label, self.status())
 
     def test_full_stderr_does_not_hold_the_slot_after_the_child_exits(self):
+        self.configure(spacing_ms=1000)  # The second silent command also waits for spacing.
         for background in (False, True):
             with self.subTest(background=background):
                 reader, writer = os.pipe()

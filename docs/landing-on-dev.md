@@ -142,7 +142,7 @@ pinned bundler and bind the digest of the committed archive. A source
 conflict or mismatched packed contents stops the group. Prepare one release dossier for
 the group, one card per item, and a merge body with both Pipeline numbers.
 
-Run the group command directly.
+Run the group command directly with `--with-sources`. It takes its own slots.
 
 ```sh
 /usr/bin/python3 -I tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME --with-sources
@@ -157,8 +157,15 @@ and stops the group before the combined comparison. A failure that appears
 only in the combined tree keeps the two passing source receipts and the
 combined failure for those two items.
 
-When the individual comparisons were already recorded, `compare` without
-`--with-sources` checks only the group and runs through lane admission.
+When the individual comparisons were already recorded, run only the
+combined check. Without `--with-sources`, the caller must take the slot.
+Use the helper next to the same kit.
+
+```sh
+/usr/bin/python3 -I tools/lane_lock.py run --label "Group comparison" -- \
+  /usr/bin/python3 -I tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME
+```
+
 In either case the approved sources must still be current to record a group.
 The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to

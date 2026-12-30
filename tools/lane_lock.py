@@ -31,6 +31,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -122,6 +123,16 @@ def say(text):
     print('lane-lock: ' + text, file=sys.stderr, flush=True)
 
 
+def wait_notice(text):
+    # An undrained pipe must not stop a silent command from being admitted.
+    # Changing O_NONBLOCK would also change the parent's and child's stderr.
+    try:
+        if sys.stderr is not None and select.select([], [sys.stderr], [], 0)[1]:
+            os.write(sys.stderr.fileno(), ('lane-lock: ' + text[:100] + '\n').encode())
+    except (OSError, ValueError):
+        pass
+
+
 def run_seat():
     explicit = os.environ.get('THESEUS_LANE_SEAT')
     if explicit:
@@ -182,7 +193,7 @@ def admission_policy(directory):
     limit = settings.get('max_runnable')
     if type(spacing) is not int or spacing < 0:
         raise ValueError('spacing_ms must be a nonnegative integer')
-    if limit is not None and (type(limit) is not int or limit < 1):
+    if 'max_runnable' in settings and (type(limit) is not int or limit < 1):
         raise ValueError('max_runnable must be a positive integer')
     return spacing, limit
 
@@ -223,7 +234,7 @@ def admission_window(directory):
         finally:
             clock.release()
         if reason != reported:
-            say(reason)
+            wait_notice(reason)
             reported = reason
         time.sleep(delay)
 
@@ -288,7 +299,7 @@ def admit(directory, label, slots, waits, *, boot=False):
             started_ms, started_ns = time.time_ns() // 1_000_000, time.monotonic_ns()
             try:
                 if not full:
-                    say('all {} run slots are in use; waiting'.format(slots))
+                    wait_notice('all {} run slots are in use; waiting'.format(slots))
                 time.sleep(1.0)
             finally:
                 waits.append((started_ms, time.monotonic_ns() - started_ns))
@@ -296,7 +307,7 @@ def admit(directory, label, slots, waits, *, boot=False):
         else:
             full = False
             pending = holder(directory / 'landing-pending')
-            say('a landing is pending ({}); waiting for it to end'.format((pending or {}).get('label')))
+            wait_notice('a landing is pending ({}); waiting for it to end'.format((pending or {}).get('label')))
             Held(directory / 'landing-pending', fcntl.LOCK_SH).release()
 
 
@@ -336,6 +347,10 @@ def run(label, command, slots=SLOTS, *, background=False):
         signal.signal(error.signum, signal.SIG_DFL)
         signal.raise_signal(error.signum)
         return 128 + error.signum
+    except Exception:
+        # A policy or sampler error can follow one or more full-slot waits.
+        record_slot_wait(directory, waits, abandoned=True)
+        raise
     try:
         record_slot_wait(directory, waits, abandoned=False)
         with test_environment() as (env, descriptors):
