@@ -143,6 +143,20 @@ test('2047 a live change revokes a painted zero Ask count and an old unread dest
   ]);
 });
 
+test('2047 a pending sidebar refresh invalidates Ask and unread even with a settled feed', async t => {
+  const { row, app, reads, press, paint } = stars(t);
+  row.subject.outline.loadedTopic = () => ({ wait_counts: { questions: 0 } });
+  const sidebar = row.subject.outline.sidebarChanges = { pendingChange: { kind: 'commit' } };
+  paint(0);
+  await press('.ol-dossier-words');
+  paint(1);
+  await press('.unread-count');
+  sidebar.pendingChange = null;
+  await press('.unread-count');
+  assert.deepEqual(reads.map(([name]) => name), ['topic_dossier_counts', 'topic_dossier_counts']);
+  assert.deepEqual(structuredClone(app.log), [['mine', 'root'], ['mine', 'root'], ['oldest', 'root']]);
+});
+
 test('2047 incomplete or stale stars confirm the tail and a later gesture cancels that read', async t => {
   const { f, app, target, reads, data, jump } = residentStar(t);
   const paging = f.views.dossierPaging;

@@ -1,5 +1,6 @@
 // Read-only sidebar invalidation. Every scope/page is still authorized by Core.
 import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
+import { refreshesContent, refreshesReading } from './live.mjs';
 
 const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
 
@@ -109,10 +110,16 @@ export class SidebarChanges {
     this.actorCheckpoint = this.workspaceCheckpoint = null;
     return true;
   }
-  observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
+  observe(event) {
+    if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
+    // An announcement can change a star in another topic before its row
+    // knows it needs a reload. Keep it pending through the projection read.
+    if (this.enabled && (refreshesContent(event) || refreshesReading(event))) this.pendingChange = event;
+  }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
   async next() {
     if (!this.enabled) return { dirty: null, accept() {} };
+    const pendingChange = this.pendingChange;
     const context = this.context(), scopes = [{ kind: 'actor', id: this.bootstrap.actor }, ...context.scopes];
     const unique = [...new Map(scopes.map(scope => [JSON.stringify(scope), scope])).values()];
     const checkpoints = new Map(), windows = [], newScopes = [];
@@ -169,6 +176,7 @@ export class SidebarChanges {
     if (dirty && outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => {
       if (this.current()) {
+        if (this.pendingChange === pendingChange) this.pendingChange = null;
         this.cursors = checkpoints; this.readOutcomesKey = outcomesKey; this.actorCheckpoint = this.workspaceCheckpoint = null;
       }
     } };

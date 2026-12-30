@@ -198,7 +198,7 @@ try {
             try {
               if (name === 'changes' && rail.hold) {
                 const { args } = JSON.parse(init.body);
-                if ((args.windows ?? [args]).some(({ scope }) => scope?.kind === 'topic' && scope.id === rail.hold)) {
+                if (rail.hold === 'all' || (args.windows ?? [args]).some(({ scope }) => scope?.kind === 'topic' && scope.id === rail.hold)) {
                   rail.gate ??= new Promise(resolve => { rail.release = resolve; });
                   await rail.gate;
                 }
@@ -258,6 +258,38 @@ try {
         }
         await landed(added);
         report.stale.destination = await destination();
+
+        // From a different topic only the sidebar can tell that its zero
+        // is out of date. Keep its change window closed until the press.
+        await visit('t1');
+        await star.waitFor();
+        await settled();
+        await page.evaluate(() => { window.railReads.hold = 'all'; });
+        try {
+          const { cover_revision } = await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } });
+          const post = async (body, args) => (await commit({ method: 'agent_message', sender: agent, topic_id: id,
+            read: true, whole_topic: true, body, post_args: { reply_to: root, reply_without_quote: 'The entire plan.', ...args } })).message_id;
+          const text = 'Shall we plant late pears?';
+          const waiting = await post(text, { intent: 'ask', addressees: [actor],
+            ask_wait: { root_id: root, cover_revision, questions: [
+              { text, actor_id: actor, options: ['Yes', 'No'], default: 'Yes', reason: null }] } });
+          const later = await post('A newer ordinary reply.');
+          await page.waitForFunction(() => !!window.railReads.release);
+          report.cross = { waiting, later, link: await topic.getAttribute('data-href') };
+          assert.equal(report.cross.link, '?topic=' + id + '&at=latest');
+          const first = page.waitForRequest(request => {
+            if (!request.url().endsWith('/api/view')) return false;
+            const { name, args } = request.postDataJSON();
+            return args?.topic_id === id && (name === 'topic_dossier_counts' || name === 'topic_messages');
+          });
+          const [request] = await Promise.all([first, shortcut()]);
+          report.cross.first = request.postDataJSON().name;
+          assert.equal(report.cross.first, 'topic_dossier_counts');
+        } finally {
+          await page.evaluate(() => { window.railReads.hold = null; window.railReads.release?.(); });
+        }
+        await landed(report.cross.waiting);
+        report.cross.destination = await destination();
       }
       if (hasUnread) {
         // Leave the feed before clearing its mark. The card coming into

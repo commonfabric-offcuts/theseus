@@ -46,6 +46,29 @@ function railFixture() {
     holdNextLoad(){let finish;heldLoad=new Promise(resolve=>{finish=resolve;});return finish;}};
 }
 
+test('2047 a star cannot trust the sidebar until it accepts the latest live change', async () => {
+  const f = railFixture();
+  await flush();
+  const sidebar = f.subject.sidebarChanges;
+  f.emit({ kind: 'commit', seq: 1, contentChanged: false });
+  assert.ok(!sidebar.pendingChange, 'unrelated writing does not invalidate the rail');
+  const finish = f.holdNextLoad();
+  f.set([{ scope: 'actor', ...key('acts', 't', 2) }], 2);
+  f.emit({ kind: 'commit', seq: 2 });
+  assert.ok(sidebar.pendingChange, 'invalidated synchronously before reading changes');
+  await flush();
+  assert.ok(sidebar.pendingChange, 'reading the changes alone does not refresh the row');
+  f.set([{ scope: 'actor', ...key('mark', 't', 3) }], 3);
+  f.emit({ kind: 'commit', seq: 3, contentChanged: false, readingChanged: true });
+  const second = f.holdNextLoad();
+  finish(true);
+  await flush();
+  assert.ok(sidebar.pendingChange, 'the first refresh cannot clear a later reading change');
+  second(true);
+  await flush();
+  assert.ok(!sidebar.pendingChange);
+});
+
 for (const fallbackSucceeded of [true, false]) {
   test(`reconnecting before an outage refresh settles ${fallbackSucceeded ? 'accepts success' : 'retries failure'}`, async () => {
     const f = railFixture();
