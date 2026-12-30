@@ -1532,6 +1532,33 @@ function closedChat2119(count, extra, fresh, hooks = {}, header = fresh) {
   return { ...page, control, visible, landings, saved };
 }
 
+test('2119 a redraw leaves the Open label alone until the hidden count changes', () => {
+  const fresh = new Set();
+  const page = closedChat2119(4, {}, fresh);
+  const button = page.control();
+  let label = button.textContent;
+  assert.equal(label, '4 more in this chat · Open');
+  // This DOM stores text as a string. Even an identical write would replace
+  // the real text node while WebKit is tracking a press.
+  const writes = [];
+  Object.defineProperty(button, 'textContent', {
+    get() { return label; },
+    set(value) { writes.push(value); label = value; },
+  });
+  page.draw();
+  page.draw();
+  assert.equal(page.control(), button);
+  assert.deepEqual(writes, []);
+  fresh.add('m4');
+  page.draw();
+  page.draw();
+  assert.equal(page.control(), button);
+  assert.deepEqual(writes, ['3 more in this chat · Open']);
+  button.onclick();
+  assert.deepEqual(page.landings, ['m4']);
+  assert.equal(page.control(), undefined);
+});
+
 test('2119 closed Chat keeps all new and starred replies whole and opens at the first new one', () => {
   const fresh = new Set(['m7', 'm4', 'm5', 'm6']);
   const page = closedChat2119(10, { 2: { acts: { starred: true } }, 4: { acts: { folded: true } },

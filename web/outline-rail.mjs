@@ -345,7 +345,7 @@ export class OutlineRail {
     });
     const scrollport = host.closest('.rail');
     if (scrollport) {
-      const ownScroll = () => { this.savedScrollTop = null; };
+      const ownScroll = () => { this.savedScrollTop = null; this.linkedOutcome = null; };
       for (const type of ['pointerdown', 'wheel', 'keydown']) {
         scrollport.addEventListener(type, ownScroll, { capture: true, passive: true });
       }
@@ -423,6 +423,7 @@ export class OutlineRail {
       this.topicRename?.closeIdle();
     }
     this.savedScrollTop = null;
+    this.linkedOutcome = null;
     this.menus.reset();
     this.handover?.close();
     this.handover = null;
@@ -533,8 +534,12 @@ export class OutlineRail {
       if (this.here) this.filter = null;
     } else {
       this.opened.read();
-      if (this.here && (this.phone || (firstLink && this.opened.every === null && !this.opened.marks.size)))
-        this.opened.set(this.here, true);
+      const fresh = firstLink && this.opened.every === null && !this.opened.marks.size;
+      if (this.here && (this.phone || fresh)) this.opened.set(this.here, true);
+      // The drawer and monogram strip already reveal their own selection.
+      // A retained tab's scroll belongs to its reader, even on a direct link.
+      if (fresh && this.here && handles.route.kind === 'topic' && !this.restored && !this.drawerMedia.matches)
+        this.linkedOutcome = this.here;
     }
     this.folderOpened.read();
     this.finishTopicArrival();
@@ -1124,6 +1129,14 @@ export class OutlineRail {
     this.listRead = true;
     this.restored = false;
     this.paint();
+    if (this.linkedOutcome && !this.linkedFrame) {
+      // The provisional row can be first until the ordered list arrives.
+      // A background tab may not get this frame until the reader opens it.
+      this.linkedFrame = this.doc.defaultView.requestAnimationFrame(() => {
+        this.linkedFrame = null;
+        this.revealLinkedOutcome();
+      });
+    }
     // Counts can remove the selected outcome from New. Its replacement
     // needs its own topics even if the change named only the old outcome.
     const newlyOpen = id => this.filter === 'new' && this.single?.open.has(id) && !openBefore?.has(id);
@@ -2693,6 +2706,19 @@ export class OutlineRail {
       trigger: () => this.single?.plus ?? this.newOutcome });
     this.outcomeNameLine = line;
     this.closeOutcomeLine = close;
+  }
+  revealLinkedOutcome() {
+    const id = this.linkedOutcome;
+    this.linkedOutcome = null;
+    if (!id || id !== this.here || this.oneOutcome || this.drawerMedia.matches) return;
+    const outcome = this.outcomes.get(id), rail = this.host.closest('.rail');
+    if (!rail || !outcome || outcome.li.hidden || outcome.topics.hidden || !outcome.row.isConnected) return;
+    // Scroll only the rail. Leave the feed, its keyboard focus and any
+    // message landing untouched, with room below the heading for topics.
+    const box = rail.getBoundingClientRect(), row = outcome.row.getBoundingClientRect();
+    const notices = this.doc.getElementById('page-notices');
+    const top = box.top + (notices?.offsetHeight ?? 0);
+    rail.scrollTop += row.top - top;
   }
   restoreSnapshotScroll(settled = false) {
     const saved = this.savedScrollTop;

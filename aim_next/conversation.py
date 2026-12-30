@@ -1158,12 +1158,10 @@ class Conversation:
             result["reply_basis"] = basis
         if private is not None:
             result["whisper"] = True
-        # A person's reply folds the message it answers for them (Stacks._fold_answered).
+        # A person's reply folds the other writer's message for the person replying.
         folded = []
         if fold_answered and not question_back and not health_recovery:
             folded = self._fold_answered(db, actor, snapshot["reply_to"]) if snapshot.get("reply_to") else []
-            if not record_only and snapshot.get("reply_to"):
-                folded += self._fold_author_answered(db, actor, snapshot["reply_to"])
         return result, [{"kind": "topic", "id": topic_id, "version": version}, {"kind": "message", "id": message_id, "version": 1}] + cover_affected + folded + covered
 
     def _message_access(self, db, actor, message_id, removal=False):

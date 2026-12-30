@@ -195,6 +195,7 @@ async function scene(facts, width, look, colorScheme, view) {
     } else assert.equal(result.closed.label, null);
     assert.deepEqual(result.errors, []);
   } catch (error) {
+    result.press = await page.evaluate(() => window.chatPress ?? null).catch(() => null);
     result.last = await inspectNow().catch(() => null);
     await shot('failure').catch(() => {});
     console.error(JSON.stringify(result));
