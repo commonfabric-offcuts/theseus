@@ -200,9 +200,15 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
-        !copyKey(event, mac) || !lit?.isConnected || lit.closest('[hidden], [inert], [data-new-thread]') ||
-        menus.open || doc.querySelector('dialog[open]') || selectedText() ||
-        event.target.closest?.('textarea, input, select, [contenteditable], [role="textbox"], .inline-code-copy, .fence-copy')) return;
+        !copyKey(event, mac) || selectedText() ||
+        event.target.closest?.('textarea, input, select, [contenteditable], [role="textbox"]')) return;
+    if (event.target === doc.activeElement && event.target.matches?.('button:is(.inline-code-copy, .fence-copy)')) {
+      event.preventDefault();
+      event.target.click();
+      return;
+    }
+    if (!lit?.isConnected || lit.closest('[hidden], [inert], [data-new-thread]') ||
+        menus.open || doc.querySelector('dialog[open]')) return;
     const item = items?.get(lit.dataset.id);
     if (!item || item.removal || item.withheld || item.withdrawal || item.acts?.trashed || item.stack_position?.trashed) return;
     const text = copyableWords(wordsOf(lit), item);
