@@ -55,7 +55,8 @@ async function exercise(browser, origin, engine, width, update) {
     json.header.topic.title = 'Today';
     feed.items = Array.from({ length: 22 }, (_, i) => ({
       ...first, seq: i + 1, id: i === 21 ? destination : 'm-' + (i + 1).toString().padStart(32, '0'),
-      author_id: i % 2 ? 'maple' : 'rowan', author_kind: 'agent', unread: i > 17,
+      // Keep enough unfolded rows for a timestamp to cross the desktop title.
+      author_id: i % 2 ? 'maple' : 'rowan', author_kind: 'agent', unread: i > 10,
       sent_ms: new Date().setHours(8, 20 + i, 0, 0), reply_to: i ? root : null,
       reply_basis: null, preview: false, body: (i % 2 ? 'The gate is ready for paint.' : 'Two more boards will fit by the garden wall.'),
       acts: { ...first.acts, ...(i ? {} : facts) },
@@ -203,6 +204,28 @@ async function exercise(browser, origin, engine, width, update) {
       assert.equal(await page.locator('.held-topic').evaluate(el => el.closest('button')), null);
     }
     await capture(8);
+    // Put a real timestamp under the sticky title, including its left gutter.
+    const prior = await page.evaluate(() => scrollY);
+    const covered = await page.evaluate(async () => {
+      const bar = document.querySelector('#clew > .held-header') || document.querySelector('.held-line');
+      const bounds = bar.getBoundingClientRect();
+      const y = bounds.top + bounds.height / 2;
+      const stamp = [...document.querySelectorAll('.message-card .message-link')].reverse().find(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.width && rect.bottom < 0 && rect.top + scrollY > bounds.bottom;
+      });
+      if (!stamp) return 'no timestamp';
+      const box = stamp.getBoundingClientRect();
+      scrollBy(0, box.top + box.height / 2 - y);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const after = stamp.getBoundingClientRect();
+      if (after.top > y || after.bottom < y) return 'timestamp missed the title';
+      return bar.contains(document.elementFromPoint(after.left + after.width / 2, y));
+    });
+    await capture('8-time');
+    assert.equal(covered, true, 'A message time must scroll behind the title');
+    await page.evaluate(y => scrollTo(0, y), prior);
+
     const drop = page.locator('#cover-drop');
     const side = page.locator('#cover-side');
     const keep = drop.locator('[data-keep]');

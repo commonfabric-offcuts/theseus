@@ -227,7 +227,15 @@ button:enabled, a[href] { cursor: pointer; }
 #thread-title { scroll-margin-top: var(--held-top, 0px); }
 #held-connector, #held-more { display: none; }
 @media (min-width: 1200px) and (min-height: 640px) {
-  #clew > .held-header { position: sticky; top: 0; z-index: 3; background: var(--room); }
+  #clew > .held-header {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--room);
+    /* Cover the timestamp gutter without shifting the title or side columns. */
+    margin-inline-start: calc(-1 * var(--start));
+    padding-inline-start: var(--start);
+  }
   #held .held-topic, #held .held-back { display: none; }
   /* Keep the original row in flow for measurement, but retire both of
      its controls when the desktop header takes over. */
