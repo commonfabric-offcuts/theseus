@@ -3,6 +3,7 @@ import { readFailure } from '../../web/freshness.mjs';
 import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
+import { mountFolds } from './folds.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply } from './reply.mjs';
 
@@ -98,11 +99,17 @@ async function open() {
     return;
   }
   const paint = mountCards(messages, signal);
+  const fold = mountFolds(messages, signal, session, topicId);
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
-    paint(views, initial && messageId);
-    window[inspection] = () => workingSet(views, messages.childElementCount);
+    paint(views);
+    fold(views, opening, initial && messageId);
+    if (initial && messageId) {
+      const card = messages.querySelector('[data-id="' + CSS.escape(messageId) + '"]');
+      card?.scrollIntoView({ block: 'center' });
+    }
+    window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';

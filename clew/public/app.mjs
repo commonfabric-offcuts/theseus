@@ -7520,6 +7520,16 @@ function row(doc, id, topic) {
   return { card, divider, day, wait, meta, link, time, face, name, words };
 }
 
+// A continuation loses its attribution when folding hides the previous
+// row. Restore its author and minute without redrawing the words.
+const runs = new WeakMap();
+function restoreByline(card, afterHidden) {
+  const run = runs.get(card);
+  if (!run || run.separate === afterHidden) return;
+  run.separate = afterHidden;
+  run.paint(afterHidden);
+}
+
 function paintRow(entry, item, reader, nameOf, gap) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
@@ -7603,19 +7613,453 @@ function mountCards(host, signal) {
       cards.delete(id);
     }
     const now = Date.now();
-    let before = host.firstElementChild, previous;
+    let before = host.querySelector('.message-card'), previous;
     for (const item of items) {
       let entry = cards.get(item.id);
       if (!entry) {
         entry = row(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
-      paintRow(entry, item, views.reader, nameOf, separation(item, previous, now));
+      const gap = separation(item, previous, now);
+      const paint = separate => paintRow(entry, item, views.reader, nameOf,
+        separate ? { ...gap, run: false, sameMinute: false, space: 12 } : gap);
+      if (gap.run) runs.set(entry.card, { paint, separate: false });
+      else runs.delete(entry.card);
+      paint(false);
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
+      if (before?.classList.contains('stack-run')) before = before.nextElementSibling;
       previous = item;
     }
     if (target) cards.get(target)?.card.scrollIntoView({ block: 'center' });
+  };
+}
+
+// Older history is independent of a single message's manual fold.
+// Counts refer to the reader's membership, including the opener.
+function protectedMessage(item, reader) {
+  return !!(item.acts?.starred || item.question?.waiting_on?.includes(reader) ||
+    item.unread && item.author_id !== reader);
+}
+
+function historyGroup(items, reader, total, pinned = new Set()) {
+  const firstNew = items.findIndex(item => item.unread && item.author_id !== reader && !item.removal);
+  const keepFrom = Math.max(0, (firstNew < 0 ? items.length : firstNew) - 3);
+  const hidden = new Set();
+  for (const item of items.slice(0, keepFrom)) {
+    if (!protectedMessage(item, reader) && !pinned.has(item.id)) hidden.add(item.id);
+  }
+  const count = total == null ? null : Math.max(total - items.length, 0) + hidden.size;
+  if (count !== null && count < 4) return { count: 0, hidden: new Set() };
+  return { count, hidden };
+}
+
+function foldLabel(count, expanded) {
+  if (count == null) return expanded ? 'Fold earlier messages' : 'Earlier messages';
+  return (expanded ? 'Fold ' : '') + count + ' earlier messages';
+}
+
+function knownTotal(thread, row) {
+  const position = thread.messages[0]?.stack_position;
+  if (Number.isSafeInteger(row?.reply_total)) return row.reply_total + 1;
+  if (position?.root_id === thread.id && Number.isSafeInteger(position.member_count)) return position.member_count;
+  return row?.message_cursor === null ? thread.messages.length : null;
+}
+
+// One optional count request per visible thread per visit. A late response
+// at an earlier commit must not remove a subsequently arrived reply.
+function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
+  let requested = false, pending = false, total = null, through = 0, confirmed = -1;
+  const arrivals = [];
+  return {
+    observe(thread, row, commit) {
+      const known = knownTotal(thread, row);
+      if (known != null) {
+        total = known;
+        confirmed = commit;
+      } else if (through) {
+        const arrived = thread.messages.filter(m => m.seq > through).length;
+        if (arrived && total != null) total += arrived;
+        else if (arrived && pending) arrivals.push({ arrived, commit });
+      }
+      through = Math.max(through, thread.newest);
+      return total;
+    },
+    async nearby() {
+      if (requested || total != null || signal.aborted) return;
+      requested = pending = true;
+      try {
+        const page = await api.view('topic_messages', {
+          topic_id: topicId, dossier_id: root, exchange_layout: true, limit: 1,
+        }, { readClass: 'background', signal });
+        if (signal.aborted || page.instance_id !== bootstrap.instance_id ||
+            page.items?.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== root) ||
+            !Number.isSafeInteger(page.reply_total) || page.reply_total < 0 ||
+            !Number.isSafeInteger(page.commit_seq) || page.commit_seq <= confirmed) return;
+        total = page.reply_total + 1;
+        for (const event of arrivals) if (event.commit > page.commit_seq) total += event.arrived;
+        update(total);
+      } catch {
+        // History can still be opened and paged after an optional read fails.
+      } finally {
+        pending = false;
+        arrivals.length = 0;
+      }
+    },
+  };
+}
+
+// Keep decisions within this reader's tab, never the words. A topic
+// refresh or a visit to another thread must not undo a manual choice.
+function choices(win, bootstrap, topicId) {
+  const key = JSON.stringify(['clew-fold', bootstrap.instance_id, bootstrap.actor, topicId]);
+  let saved = new Map();
+  try { saved = new Map(JSON.parse(win.sessionStorage.getItem(key))); } catch {}
+  return {
+    get: id => saved.get(id),
+    set(id, folded) {
+      saved.delete(id);
+      saved.set(id, folded);
+      if (saved.size > 300) saved.delete(saved.keys().next().value);
+      try { win.sessionStorage.setItem(key, JSON.stringify([...saved])); } catch {}
+    },
+  };
+}
+
+function mountSingleFolds(host, signal, bootstrap, topicId) {
+  const doc = host.ownerDocument, win = doc.defaultView;
+  const single = choices(win, bootstrap, topicId);
+  const menu = doc.createElement('div'), action = doc.createElement('button');
+  const note = doc.createElement('div'), reader = doc.createElement('dialog');
+  menu.className = 'fold-menu';
+  menu.hidden = true;
+  action.type = 'button';
+  menu.append(action);
+  note.className = 'fold-note';
+  note.setAttribute('role', 'status');
+  reader.className = 'fold-reader';
+  reader.setAttribute('aria-label', 'Reader');
+  const close = doc.createElement('button'), body = doc.createElement('div');
+  close.type = 'button';
+  close.textContent = 'Close';
+  body.className = 'message-words';
+  reader.append(close, body);
+  doc.body.append(note, menu, reader);
+  let items, target, reading, lit, hovered, selected, timer, scrollTimer, noteTimer, touch;
+  const selectedText = () => !doc.getSelection()?.isCollapsed;
+  const cardAt = node => node?.closest?.('.message-card');
+  const wordsOf = card => card.querySelector('.message-words');
+  const old = new WeakMap();
+  const tell = message => {
+    win.clearTimeout(noteTimer);
+    note.textContent = message;
+    noteTimer = win.setTimeout(() => { note.textContent = ''; }, 2600);
+  };
+  function light(card) {
+    lit?.classList.remove('lit');
+    lit = card;
+    lit?.classList.add('lit');
+  }
+  function setLines(card, lines) {
+    if (lines) card.dataset.foldLines = lines;
+    else delete card.dataset.foldLines;
+    card.querySelector('.message-actions').setAttribute('aria-label',
+      lines ? 'Message menu, folded' : 'Message menu');
+  }
+  function apply(card, item, idle = false) {
+    if (!item) return;
+    const words = wordsOf(card);
+    const manual = single.get(item.id);
+    if (item.acts?.starred || item.id === target || item.removal || item.withheld) {
+      setLines(card, 0);
+      return;
+    }
+    if (manual === false) return setLines(card, 0);
+    if (manual || item.acts?.folded) {
+      if (card.dataset.foldLines) return;
+      setLines(card, words.scrollHeight > 69 ? 2 : words.scrollHeight > 45 ? 1 : 0);
+      return;
+    }
+    if (protectedMessage(item, bootstrap.actor) || item.author_id === bootstrap.actor) {
+      setLines(card, 0);
+      return;
+    }
+    // Keep the first paragraph and omit its preceding quote. Leave the
+    // original source nodes in place for expansion and text selection.
+    if (old.get(card) === words.firstChild && !idle && card.dataset.foldLines === 'intro') return;
+    old.set(card, words.firstChild);
+    let after = false;
+    for (const span of words.children) {
+      span.classList.toggle('after-intro', after);
+      if (span.matches('.md-quote, .reply-basis-mark')) continue;
+      const tail = span.lastChild;
+      if (tail?.nodeType === 3 && /^\n\n$/.test(tail.data)) {
+        // Keep the mapped whitespace node intact for selection and Reader.
+        const gap = doc.createElement('span');
+        gap.className = 'intro-gap';
+        span.append(gap);
+        gap.append(tail);
+      }
+      if (span.querySelector('.intro-gap, .paragraph-break') || span.classList.contains('md-p')) after = true;
+    }
+    setLines(card, words.querySelector('.after-intro') ? 'intro' : 0);
+  }
+  function toggle(card) {
+    const item = items.get(card.dataset.id);
+    if (!item || !card.isConnected || card.hidden || item.removal || item.withheld) return;
+    if (item.acts?.starred) return tell('A starred message stays open');
+    if (item.id === target) return tell('Close the reply before folding this message');
+    const words = wordsOf(card), folding = !card.dataset.foldLines;
+    if (folding && words.scrollHeight <= 45) return;
+    const height = words.scrollHeight;
+    single.set(item.id, folding);
+    setLines(card, folding ? height > 69 ? 2 : 1 : 0);
+    if (folding && words.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
+  function hide() {
+    menu.hidden = true;
+    selected = null;
+  }
+  function show(card) {
+    const rect = card.querySelector('.message-actions').getBoundingClientRect();
+    selected = card;
+    action.textContent = card.dataset.foldLines ? 'Open message' : 'Fold';
+    menu.hidden = false;
+    menu.style.left = Math.max(8, Math.min(win.innerWidth - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px';
+    menu.style.top = Math.max(8, Math.min(win.innerHeight - menu.offsetHeight - 8, rect.bottom)) + 'px';
+    action.focus({ preventScroll: true });
+  }
+  function openReader(card) {
+    reading = { card, first: wordsOf(card).firstChild };
+    const copy = wordsOf(card).cloneNode(true);
+    for (const node of copy.querySelectorAll('button, .inline-code-badge')) node.remove();
+    body.replaceChildren(...copy.childNodes);
+    reader.showModal();
+  }
+  action.addEventListener('click', () => {
+    const card = selected;
+    hide();
+    if (card?.isConnected) {
+      toggle(card);
+      card.querySelector('.message-actions').focus({ preventScroll: true });
+    }
+  }, { signal });
+  close.addEventListener('click', () => reader.close(), { signal });
+  reader.addEventListener('close', () => { reading = null; body.replaceChildren(); }, { signal });
+  doc.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) hide();
+    touch = event.pointerType === 'touch';
+    if (!cardAt(event.target)) light(null);
+  }, { signal });
+  host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
+  host.addEventListener('pointerleave', () => { hovered = null; }, { signal });
+  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .md-code, .md-pre, .md-table-wrap');
+  host.addEventListener('click', event => {
+    const card = cardAt(event.target);
+    if (!card || event.defaultPrevented) return;
+    if (event.target.closest('.message-actions')) return show(card);
+    if (interactive(event.target) || !event.target.closest('.message-words') || selectedText()) return;
+    win.clearTimeout(timer);
+    if (touch) {
+      if (lit !== card) return light(card);
+      toggle(card);
+    } else if (event.detail < 2) {
+      timer = win.setTimeout(() => { if (!selectedText()) toggle(card); }, 260);
+    }
+  }, { signal });
+  host.addEventListener('dblclick', event => {
+    const card = cardAt(event.target);
+    if (!card || touch || interactive(event.target)) return;
+    win.clearTimeout(timer);
+    openReader(card);
+  }, { signal });
+  doc.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && selected) {
+      selected.querySelector('.message-actions')?.focus({ preventScroll: true });
+      hide();
+    }
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+        event.repeat || event.key.toLowerCase() !== 'x' || reader.open || selected ||
+        selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
+    const card = cardAt(doc.activeElement) ?? hovered ?? lit;
+    if (card?.isConnected) {
+      event.preventDefault();
+      toggle(card);
+    }
+  }, { signal });
+  function busy() {
+    return selectedText() || selected || reader.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+  }
+  win.addEventListener('scroll', () => {
+    win.clearTimeout(scrollTimer);
+    scrollTimer = win.setTimeout(() => {
+      if (busy()) return;
+      for (const card of host.querySelectorAll('.message-card:not([hidden])')) {
+        const rect = card.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > win.innerHeight) apply(card, items.get(card.dataset.id), true);
+      }
+    }, 250);
+  }, { passive: true, signal });
+  signal.addEventListener('abort', () => {
+    for (const id of [timer, scrollTimer, noteTimer]) win.clearTimeout(id);
+    reader.close();
+    menu.remove();
+    note.remove();
+    reader.remove();
+  }, { once: true });
+  return {
+    busy,
+    update(messages, active, cards) {
+      items = messages;
+      target = active;
+      if (selected && (!selected.isConnected || selected.hidden)) hide();
+      if (reading && (!reading.card.isConnected || wordsOf(reading.card).firstChild !== reading.first)) {
+        body.replaceChildren();
+        reader.close();
+      }
+      for (const card of cards) {
+        if (!card.querySelector('.message-actions')) {
+          const button = doc.createElement('button');
+          button.className = 'message-actions';
+          button.type = 'button';
+          button.setAttribute('aria-label', 'Message menu');
+          button.textContent = '⋯';
+          card.append(button);
+        }
+        const item = items.get(card.dataset.id);
+        if (item) apply(card, item);
+      }
+    },
+  };
+}
+
+const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+
+function mountFolds(host, signal, { api, bootstrap }, topicId) {
+  const doc = host.ownerDocument, win = doc.defaultView;
+  const single = mountSingleFolds(host, signal, bootstrap, topicId);
+  const reply = doc.getElementById('reply'), states = new Map();
+  let views, timer;
+  const near = new win.IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) {
+      near.unobserve(entry.target);
+      void states.get(entry.target.dataset.root)?.count.nearby();
+    }
+  }, { rootMargin: '300px' });
+
+  function create(root) {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'stack-run';
+    button.dataset.root = root;
+    button.append(doc.createElement('strong'), doc.createElement('span'));
+    const state = { button, expanded: false, root };
+    state.count = watchTotal({ api, bootstrap, signal, root, topicId, update(total) {
+      state.total = total;
+      if (state.thread) draw(state);
+    } });
+    button.addEventListener('click', () => {
+      state.expanded = !state.expanded;
+      draw(state);
+    });
+    states.set(root, state);
+    return state;
+  }
+
+  // The same row always precedes the revealed cards. Neither a live
+  // update nor a delayed count can replace the control under the pointer.
+  function draw(state) {
+    const { button, thread, cards, total } = state;
+    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id]);
+    const { count, hidden } = historyGroup(thread.messages, views.reader, total, pins);
+    state.hidden = hidden;
+    if (count === 0) {
+      near.unobserve(button);
+      button.remove();
+      state.expanded = false;
+    } else {
+      const first = cards.values().next().value;
+      if (first.previousElementSibling !== button) first.before(button);
+      button.setAttribute('aria-expanded', String(state.expanded));
+      text(button.firstChild, foldLabel(count, state.expanded));
+      const held = thread.messages.filter(item => hidden.has(item.id));
+      const range = count && held.length > 1 && count === held.length ?
+        time.format(held[0].sent_ms) + ' to ' + time.format(held.at(-1).sent_ms) : '';
+      text(button.lastChild, range);
+      if (count == null) near.observe(button);
+    }
+    let afterHidden = false;
+    for (const [id, card] of cards) {
+      const hide = !state.expanded && hidden.has(id);
+      if (card.hidden !== hide) card.hidden = hide;
+      if (!hide) restoreByline(card, afterHidden);
+      afterHidden = hide;
+    }
+    single.update(views.messages, reply.dataset.replyTarget, cards.values());
+  }
+
+  // Refold only on reaching the cover or the end from inside history.
+  // Restoring a place, or opening the row in a short viewport, is not a scroll.
+  win.addEventListener('scroll', () => {
+    win.clearTimeout(timer);
+    timer = win.setTimeout(() => {
+      if (single.busy()) return;
+      for (const state of states.values()) {
+        if (!state.thread || !state.expanded) continue;
+        const { cards, hidden, button } = state;
+        const inside = [...hidden].some(id => {
+          const box = cards.get(id).getBoundingClientRect();
+          return box.bottom > 0 && box.top < win.innerHeight;
+        });
+        if (inside) continue;
+        const last = cards.get(state.thread.messages.at(-1).id);
+        const atEnd = last.getBoundingClientRect().bottom <= win.innerHeight;
+        if (!atEnd && button.getBoundingClientRect().top < 0) continue;
+        const before = last.getBoundingClientRect().top;
+        state.expanded = false;
+        draw(state);
+        if (atEnd) win.scrollBy({ top: last.getBoundingClientRect().top - before, behavior: 'instant' });
+      }
+    }, 250);
+  }, { signal, passive: true });
+  const observer = new win.MutationObserver(() => {
+    for (const state of states.values()) if (state.thread) draw(state);
+  });
+  observer.observe(reply, { attributes: true, attributeFilter: ['data-reply-target'] });
+  signal.addEventListener('abort', () => {
+    win.clearTimeout(timer);
+    near.disconnect();
+    observer.disconnect();
+    states.clear();
+  }, { once: true });
+
+  return (current, opening, target) => {
+    views = current;
+    const groups = new Map();
+    for (const card of host.querySelectorAll('.message-card')) {
+      const item = views.messages.get(card.dataset.id);
+      const root = item.stack_position?.root_id || item.id;
+      if (!groups.has(root)) groups.set(root, new Map());
+      groups.get(root).set(item.id, card);
+    }
+    for (const state of states.values()) if (!groups.has(state.root)) {
+      near.unobserve(state.button);
+      state.button.remove();
+      state.thread = state.cards = null;
+    }
+    const rows = new Map(opening.feed.dossiers.map(row => [row.root_id, row]));
+    for (const [id, cards] of groups) {
+      const state = states.get(id) ?? create(id);
+      const messages = [...cards.keys()].map(key => views.messages.get(key));
+      state.thread = { id, messages, newest: Math.max(...messages.map(item => item.seq)) };
+      state.cards = cards;
+      state.total = state.count.observe(state.thread, rows.get(id) ?? { message_cursor: null }, opening.commit);
+      if (target && cards.has(target) && historyGroup(messages, views.reader, state.total).hidden.has(target)) {
+        state.expanded = true;
+      }
+      draw(state);
+    }
   };
 }
 
@@ -7726,11 +8170,17 @@ async function open() {
     return;
   }
   const paint = mountCards(messages, signal);
+  const fold = mountFolds(messages, signal, session, topicId);
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
-    paint(views, initial && messageId);
-    window[inspection] = () => workingSet(views, messages.childElementCount);
+    paint(views);
+    fold(views, opening, initial && messageId);
+    if (initial && messageId) {
+      const card = messages.querySelector('[data-id="' + CSS.escape(messageId) + '"]');
+      card?.scrollIntoView({ block: 'center' });
+    }
+    window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';

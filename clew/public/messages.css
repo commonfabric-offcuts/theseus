@@ -98,3 +98,74 @@
   font-size: 14px;
   line-height: 22px;
 }
+
+.stack-run {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  border-block: 1px solid var(--hair);
+  background: transparent;
+  color: var(--read);
+  font-size: 14px;
+  line-height: 21px;
+  text-align: left;
+  white-space: nowrap;
+  overflow-anchor: none;
+}
+.stack-run strong { color: var(--ink); font-size: 15px; line-height: 22.5px; font-weight: 650; }
+.stack-run span { overflow: hidden; text-overflow: ellipsis; }
+.stack-run:hover { background: var(--hover); }
+.message-card { position: relative; }
+.message-card.lit .message-words { outline: 1px solid var(--struct); }
+.message-card[data-fold-lines] .message-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-height: 69px;
+  overflow: hidden;
+}
+.message-card[data-fold-lines="1"] .message-words { -webkit-line-clamp: 1; max-height: 45px; }
+.message-card[data-fold-lines="intro"] .message-words :is(.md-quote, .reply-basis-mark, .after-intro, .paragraph-break, .intro-gap),
+.message-card[data-fold-lines] .message-more { display: none; }
+.message-actions {
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  color: var(--read);
+  background: var(--room);
+  border: 1px solid var(--hair);
+  border-radius: 50%;
+  font-weight: 650;
+  opacity: 0;
+  pointer-events: none;
+}
+.own .message-actions { left: 0; right: auto; }
+.message-actions:focus-visible, .message-card.lit .message-actions,
+.message-card:hover .message-actions { opacity: 1; pointer-events: auto; }
+.fold-menu, .fold-note:not(:empty), .fold-reader {
+  position: fixed;
+  z-index: 2;
+  background: var(--room);
+  color: var(--ink);
+  border: 1px solid var(--ownEdge);
+  border-radius: var(--bubble-radius);
+}
+.fold-menu button, .fold-reader button {
+  background: none;
+  border: 0;
+  padding: 10px 15px;
+  line-height: 24px;
+}
+.fold-note:not(:empty) { bottom: 24px; left: 50%; transform: translateX(-50%); padding: 10px 15px; }
+.fold-reader { max-width: min(660px, 90vw); max-height: 85dvh; padding: 12px; box-sizing: border-box; }
+.fold-reader::backdrop { background: var(--ground); opacity: .8; }
+.fold-reader .message-words { max-width: 100%; overflow-wrap: anywhere; }
+.fold-reader button { display: block; margin-inline-start: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .stack-run, .message-card, .message-words { animation: none; transition: none; scroll-behavior: auto; }
+}
