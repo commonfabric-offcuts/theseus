@@ -1626,13 +1626,20 @@ def _page_csp(build):
 
 def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.1", port=0,
                   token=None, max_json_bytes=2 * 1024 * 1024, max_reads=2,
-                  live=None, sign_in_folder=None, operator_name=None):
+                  live=None, sign_in_folder=None, operator_name=None, enable_clew=False):
     if host != "127.0.0.1":
         raise ValueError("The first instance binds explicit IPv4 loopback only")
     if not instance_id or not actor:
         raise ValueError("An explicit instance and established actor are required")
     if max_reads < 1 or max_json_bytes < 1:
         raise ValueError("Positive request bounds are required")
+    # Only the operator can opt both listeners in. A request header can
+    # select an existing snapshot, never cause one to be loaded.
+    clew_build = None
+    if enable_clew is True:
+        clew_build = web_build.load_clew(web_root)
+        if clew_build is None:
+            raise ValueError("Clew requires this checkout's web root and clew/public/index.html")
     server = AIMHTTPServer((host, port), Handler)
     server.read_pool = read_connections.Pool()
     server.owns_read_pool = True
@@ -1647,7 +1654,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.build = web_build.load(web_root)
     # The people listener shares this build. The outside-agent listener has no page.
     server.owns_index = "index.html" in server.build.files
-    server.clew_build = web_build.load_clew(web_root)
+    server.clew_build = clew_build
     server.csp = _page_csp(server.build)
     # Where an invited agent's sign-in file is written: beside the server's own profile (serve.py), or None to invite no one.
     server.sign_in_folder = None if sign_in_folder is None else Path(sign_in_folder)

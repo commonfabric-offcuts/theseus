@@ -4,7 +4,11 @@ import { createRequire } from 'node:module';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-const { rollup } = createRequire(new URL('../tools/web-bundle/package.json', import.meta.url))('rollup');
+const fromTools = createRequire(new URL('../tools/web-bundle/package.json', import.meta.url));
+const { rollup, VERSION } = fromTools('rollup');
+if (VERSION !== fromTools('./package.json').devDependencies.rollup) {
+  throw new Error('Install the pinned Rollup with npm ci --prefix tools/web-bundle --ignore-scripts');
+}
 const check = process.argv.includes('--check');
 const originalUI = /\/web\/(?:app|in-place-navigation|startup-app|inline-composer|stack-feed|pending-sends|reader|notebook(?:-[^/]*)?)\.mjs$/;
 // The formatter's code-copy controls only need two hooks on navigation.
@@ -33,7 +37,14 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
       throw new Error('Expected a standalone Clew bundle for ' + name);
     }
     if (check) {
-      if (await readFile(output, 'utf8') !== chunk.code) throw new Error('Rebuild ' + name + ' with node clew/bundle.mjs');
+      const committed = await readFile(output, 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      if (committed !== chunk.code) {
+        throw new Error('Missing or stale clew/public/' + name + '. When Clew or a shared module it imports changes, ' +
+          'run node clew/bundle.mjs and commit the rebuilt bundles in the same release.');
+      }
     } else {
       await writeFile(output, chunk.code);
     }

@@ -29,7 +29,7 @@ class PeopleHTTPCase(unittest.TestCase):
     request = TailnetHTTPTests.request
     stop = TailnetHTTPTests.stop
 
-    def setUp(self, *, with_live=False, web_root=None):
+    def setUp(self, *, with_live=False, web_root=None, enable_clew=False):
         StoreCase.setUp(self)
         web = web_root or self.path.parent / 'people-web'
         if web_root is None:
@@ -38,7 +38,8 @@ class PeopleHTTPCase(unittest.TestCase):
             (web / 'app.mjs').write_text('export const fixture = true;')
         live_config = (self.path, (self.binding['authority_path'],)) if with_live else None
         self.local = create_server(lambda: self.store, self.store.instance_id, 'owner', web,
-                                   token='fixture-session', live=live_config, operator_name='Fixture Owner')
+                                   token='fixture-session', live=live_config, operator_name='Fixture Owner',
+                                   enable_clew=enable_clew)
         self.addCleanup(self.local.server_close)
         self.people = create_people_listener(self.local, free_port(), ORIGIN)
         for server in (self.local, self.people):

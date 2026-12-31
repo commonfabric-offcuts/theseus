@@ -1,11 +1,21 @@
 # Clew entry on the isolated branch
 
-Open `/clew/?topic=trail` on the disposable fixture. Select a topic on the page to switch without reloading.
+Clew is off by default. The server does not read its files or offer its build
+to either listener until an operator starts `bin/aim-next-server` with
+`--enable-clew`. This switch applies to the process, with no change to
+ports, origins or sign-in. Omit it on the next start to turn Clew off.
+An explicit request to enable Clew requires the checkout's own web root
+and a companion page.
+
+On a disposable fixture, pass `enable_clew=True` to `create_server`, then
+open `/clew/?topic=trail`. Select a topic to switch without reloading.
 The server loads `clew/public/` into its own immutable snapshot beside `web/`.
 Only the two document addresses `/clew` and `/clew/` select that page. Its
 scripts and styles use `/b/<Clew stamp>/`. The default entry and `/api/build`
 keep the original page’s stamp. Both listeners use the same session checks and
 cache rules as the default entry.
+
+Use the authenticated bootstrap's `clew_build` for Clew measurements.
 
 ## Build
 
@@ -18,7 +28,14 @@ node clew/bundle.mjs --check
 ```
 
 Edit `clew/src/` for JavaScript and commit the generated entry files in
-`clew/public/` with the change. Import shared source modules directly from
+`clew/public/` with the change. Changes to shared modules included in Clew
+also require a rebuild in the same release. The Node unit suite checks both
+bundles on the release tree, even when the route is off.
+In a clean checkout the test installs the locked bundler in a temporary
+directory with lifecycle scripts disabled. To run offline, install the pinned
+tools above first or populate npm's cache.
+
+Import shared source modules directly from
 `../../web/` at build time. Put new files, styles and any adaptations under
 `clew/`. Adding modules to `web/` can invalidate the original startup archive.
 

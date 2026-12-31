@@ -66,6 +66,25 @@ class InstanceLauncherTests(unittest.TestCase):
         finally:
             server.server_close()
 
+    def test_clew_is_an_explicit_startup_choice(self):
+        originals = []
+        for flags, enabled in (([], False), (['--enable-clew'], True), ([], False)):
+            with self.subTest(flags=flags), patch('aim_next.server.AIMHTTPServer.serve_forever', autospec=True) as serve, \
+                    patch('aim_next.serve.signal.signal'), patch('sys.stdout', io.StringIO()):
+                self.assertEqual(main(['--profile', str(self.profile_path), '--port', '0', *flags]), 0)
+                server = serve.call_args.args[0]
+                self.assertEqual(server.clew_build is not None, enabled)
+                self.assertIsNone(server.people_listener)
+                self.assertIsNone(server.outside_listener)
+                originals.append((server.build.stamp, server.build.index, server.csp))
+        self.assertEqual(originals[0], originals[1])
+        self.assertEqual(originals[0], originals[2])
+
+    def test_explicit_clew_requires_the_checkout_page_before_binding(self):
+        with patch('aim_next.server.AIMHTTPServer') as listen, self.assertRaisesRegex(ValueError, 'Clew'):
+            server_for_profile(self.profile_path, 0, self.web, enable_clew=True)
+        listen.assert_not_called()
+
     def test_wrong_instance_profile_refuses_before_bind(self):
         profile = json.loads(self.profile_path.read_text())
         profile["instance_id"] = "old-instance"
@@ -197,7 +216,8 @@ class InstanceLauncherTests(unittest.TestCase):
                 patch('aim_next.serve.serve_pair', side_effect=pair), patch('aim_next.serve.signal.signal'), patch('sys.stdout', output):
             self.assertEqual(main(['--profile', str(self.profile_path), '--port', '5192',
                                    '--people-port', '5193', '--tailnet-origin', origin]), 0)
-        launch.assert_called_once_with(str(self.profile_path), 5192, tailnet_origin=origin, people_port=5193, agents_port=5295)
+        launch.assert_called_once_with(str(self.profile_path), 5192, tailnet_origin=origin, people_port=5193,
+                                       agents_port=5295, enable_clew=False)
         self.assertEqual(json.loads(output.getvalue()), {
             'status': 'ready', 'url': 'http://127.0.0.1:5192', 'tailnet_url': origin,
             'instance_id': 'launcher-test', 'actor': 'test-human', 'people_port': 5193, 'agents_port': 5295})

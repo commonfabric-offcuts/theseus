@@ -1,4 +1,6 @@
 """Two independently stamped pages, one authentication boundary per listener."""
+from __future__ import annotations
+
 import base64
 import gzip
 import hashlib
@@ -13,15 +15,15 @@ from aim_next.passkey_sign_in import HOUR
 import test_people_http_352 as people
 
 
-class ClewPages(unittest.TestCase):
+WEB = Path(web_build.__file__).resolve().parents[1] / 'web'
+
+
+class PageCase(unittest.TestCase):
     sql = people.PeopleHTTPCase.sql
     request = people.PeopleHTTPCase.request
     stop = people.PeopleHTTPCase.stop
     call = people.PeopleHTTPCase.call
     seed_session = people.PeopleHTTPCase.seed_session
-
-    def setUp(self):
-        people.PeopleHTTPCase.setUp(self, web_root=Path(web_build.__file__).resolve().parents[1] / 'web')
 
     def local_page(self, path):
         return self.request(self.local, path, host=self.local.authority, token=False)
@@ -41,6 +43,39 @@ class ClewPages(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", policy)
         self.assertNotIn("'unsafe-inline'", policy.split('script-src ')[1].split(';')[0])
         return body
+
+
+class ClewOff(PageCase):
+    def test_no_companion_load_or_route_even_with_a_page_hint(self):
+        stamp = web_build.load_clew(WEB).stamp
+        with patch.object(web_build, 'load_clew', side_effect=AssertionError('unexpected Clew load')):
+            people.PeopleHTTPCase.setUp(self, web_root=WEB)
+            self.assertIsNone(self.local.clew_build)
+            self.assertIsNone(self.people.clew_build)
+            cookie = self.seed_session('alice', 10)
+            token = people.bearer(self.people.people_bearer_key, cookie.split('.')[0])
+            hint = [('X-AIM-Page', 'clew')]
+            for path in ('/clew', '/%63lew/?topic=' + people.TOPIC, f'/b/{stamp}/app.mjs',
+                         f'/b/{stamp}/sign-in.mjs', f'/b/{stamp}/clew.css'):
+                with self.subTest(path=path):
+                    self.assertEqual(self.local_page(path)[0], 404)
+                    self.assertEqual(self.call(path, cookie=cookie, authorization=token, extra=hint)[0], 404)
+                    self.assertEqual(self.call(path, extra=hint)[0], 401)
+            for response in (self.request(self.local, '/api/bootstrap', self.local.authority, extra=hint),
+                             self.call('/api/bootstrap', cookie=cookie, authorization=token, extra=hint)):
+                self.assertEqual(response[0], 200)
+                data = json.loads(response[2])
+                self.assertEqual(data['build'], self.local.build.stamp)
+                self.assertNotIn('clew_build', data)
+            self.assertIsNotNone(self.local.build.index)
+            self.assertNotIn(stamp.encode(), self.check_page(self.local_page('/'), b'fixture-session'))
+            self.assertNotIn(stamp.encode(), self.check_page(self.call('/', cookie=cookie), token.encode()))
+            self.assertIn(b'Sign in with a passkey', self.call('/')[2])
+
+
+class ClewPages(PageCase):
+    def setUp(self):
+        people.PeopleHTTPCase.setUp(self, web_root=WEB, enable_clew=True)
 
     def test_distinct_stamps_assets_and_inline_hashes(self):
         # The first preload graph can take longer than the raw socket fixture timeout.
@@ -97,6 +132,18 @@ class ClewPages(unittest.TestCase):
         status, _, raw = self.call('/api/bootstrap', cookie=cookie, authorization=bearer, extra=[hint])
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw)['clew_build'], self.local.clew_build.stamp)
+
+    def test_clew_uses_the_existing_listener_origins(self):
+        self.assertIs(self.local.clew_build, self.people.clew_build)
+        cookie = self.seed_session('alice', 10)
+        extra = [('Cookie', people.COOKIE_NAME + '=' + cookie)]
+        for path in ('/clew/', f'/b/{self.local.clew_build.stamp}/app.mjs'):
+            for response in (self.request(self.local, path, host=people.HOST),
+                             self.request(self.people, path, host=self.local.authority, extra=extra),
+                             self.request(self.people, path, origin=self.local.origin, extra=extra),
+                             self.call(path, cookie=cookie, extra=[('Tailscale-Funnel-Request', '1')])):
+                self.assertEqual(response[0], 403)
+                self.assertNotIn(b'aim-next-session', response[2])
 
     def test_phone_sign_in_before_page_or_session_probe(self):
         self.people.csp += "; object-src 'none'"
