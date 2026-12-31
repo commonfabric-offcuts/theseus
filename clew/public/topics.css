@@ -20,7 +20,7 @@
 .brand { margin: -4px 16px 25px; font-size: 21px; font-weight: 650; letter-spacing: -.04em; }
 #outcomes {
   position: absolute;
-  inset: 72px auto 18px 0;
+  inset: 72px auto calc(62px + env(safe-area-inset-bottom)) 0;
   width: 62px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -385,3 +385,20 @@
 #outline a:focus-visible, #threads a:focus-visible { outline-offset: -2px; }
 /* Let the 44px hit area share the heading's existing vertical padding. */
 #thread-heading #new-thread { margin-block: -12px; }
+
+#you {
+  position: absolute;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: 9px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 6px solid transparent;
+  border-radius: 50%;
+  background: none;
+  color: var(--read);
+  font-size: 13px;
+  font-weight: 600;
+}
+#you:hover { color: var(--ink); }
+#you[aria-expanded=true] { background: var(--ink) padding-box; color: var(--ground); }

@@ -116,7 +116,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   function observe() {
     observer?.disconnect();
     const height = header.getBoundingClientRect().height;
-    const top = desktop.matches && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
+    const top = desktop.matches && !doc.documentElement.hasAttribute('data-shrink') && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
@@ -131,6 +131,9 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   }
   const resize = new ResizeObserver(observe);
   resize.observe(header);
+  doc.documentElement.addEventListener('readingchoice', event => {
+    if (event.detail === 'shrink') observe();
+  }, { signal });
   doc.defaultView.addEventListener('resize', observe, { signal });
   const topics = held.querySelector('.held-back');
   topics.onclick = () => {

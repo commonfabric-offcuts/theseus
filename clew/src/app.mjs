@@ -2,6 +2,8 @@ import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
+import { readingOptions } from './reading-options.mjs';
+import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
 import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
@@ -23,7 +25,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -138,7 +140,7 @@ function leave() {
   keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
-  dismissMenus = null;
+  dismissMenus = settings = null;
   reload = null;
   get('retry').hidden = true;
   visit = null;
@@ -209,6 +211,8 @@ async function open(timing, write, replyTo) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
+  settings = settingsPage(page, signal, session, outline, dismissMenus);
+  if (history.state?.clewSettings) settings();
   if (!topicId) { offerForYou(null, signal); menus.start(); return; }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
@@ -393,6 +397,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;
+  session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   outline = mountOutline(session, signal, error => {
     if (!denied(error)) return false;
@@ -408,6 +413,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     void navigate(link.href);
   }, { signal });
   window.addEventListener('popstate', () => {
+    if (visit && location.href === visitURL && settings?.()) return;
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');

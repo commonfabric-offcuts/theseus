@@ -411,3 +411,9 @@ button:enabled, a[href] { cursor: pointer; }
 @media (min-width: 1200px) {
   #thread-panel #threads { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* In the compact header keep the thread and its actions reachable. */
+:root[data-shrink] #held .held-topic { display: none; }
+@media (min-width: 1200px) and (min-height: 640px) {
+  :root[data-shrink] #held .held-topic { display: block; }
+}

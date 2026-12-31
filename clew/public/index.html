@@ -25,6 +25,7 @@
         <button type="button" class="panel-back">‹ Back</button>
         <div class="brand">Theseus</div>
         <nav id="outcomes" aria-label="Outcomes"></nav>
+        <button type="button" id="you" aria-controls="settings" aria-expanded="false" aria-label="You, Settings">You</button>
         <a id="outcome-name"></a>
         <div id="topic-scroll">
           <nav id="outline" aria-label="Topics"></nav>
@@ -45,6 +46,7 @@
       <button id="retry-topics" type="button" hidden>Topic list unavailable. Retry</button>
       <h1 id="topic-title">Clew</h1>
     </header>
+    <section id="settings" hidden aria-labelledby="settings-title"></section>
     <section id="all-threads" hidden aria-labelledby="thread-total">
       <button type="button" id="back-to-thread">‹ Back</button>
       <div id="overview-path"></div>

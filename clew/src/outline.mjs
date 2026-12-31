@@ -130,7 +130,7 @@ function panels(signal) {
   const targets = [get('topic-panel')];
   const content = [...page.children].filter(node => node.tagName !== 'HEADER');
   const body = [...content, ...[...page.querySelector('header').children].filter(node => !targets.includes(node))];
-  let open;
+  let open, covered;
   function close(restore = false) {
     if (!open) return;
     const trigger = open;
@@ -138,7 +138,7 @@ function panels(signal) {
     delete page.dataset.panel;
     document.documentElement.classList.remove('panel-open');
     trigger.setAttribute('aria-expanded', 'false');
-    for (const node of body) node.inert = false;
+    for (const node of covered) node.inert = false;
     if (restore) trigger.focus({ preventScroll: true });
   }
   function show(button) {
@@ -149,7 +149,8 @@ function panels(signal) {
     page.dataset.panel = panel.id;
     document.documentElement.classList.add('panel-open');
     button.setAttribute('aria-expanded', 'true');
-    for (const node of body) node.inert = true;
+    covered = body.filter(node => !node.inert);
+    for (const node of covered) node.inert = true;
     panel.querySelector('button').focus({ preventScroll: true });
     panel.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }

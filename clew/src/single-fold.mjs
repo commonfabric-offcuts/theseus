@@ -63,7 +63,9 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) 
       setLines(card, 0);
       return;
     }
-    if (manual === false) return setLines(card, 0);
+    if (manual === false || (!manual && !item.acts?.folded && doc.documentElement.hasAttribute('data-expanded'))) {
+      return setLines(card, 0);
+    }
     // The card can become read or lose a pin during an update. Leave
     // its full text in place until it is off screen and scrolling stops.
     if (!allowFold && !card.dataset.foldLines) return;
@@ -192,7 +194,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) 
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reading?.dialog.open || menus.open ||
+        host.inert || event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reading?.dialog.open || menus.open ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -201,7 +203,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) 
     }
   }, { signal });
   function busy() {
-    return selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+    return host.inert || selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   signal.addEventListener('abort', () => {
     win.clearTimeout(noteTimer);
