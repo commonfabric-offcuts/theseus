@@ -1,0 +1,187 @@
+// Run with the same disposable fixture, scratch and optional checkout as
+// check-for-you.mjs. Delay only the panel views, never sign-in or startup.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+const [fixture, scratch, checkout] = process.argv.slice(2);
+const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES } = process.env;
+assert(fixture && scratch && AIM_CHROME && AIM_PLAYWRIGHT_CORE);
+const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
+const host = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('./check-for-you.py', import.meta.url)),
+  fixture, scratch, ...(checkout ? ['--checkout', checkout] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
+const exited = once(host, 'exit');
+const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
+
+async function check(browser, width, { origin, instance, ask }) {
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.match(instance, /^synthetic-/);
+  const phone = width === 390;
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+    hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+  page.setDefaultTimeout(17000);
+  const errors = [], requests = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const engine = browser.browserType().name();
+  const press = button => phone ? button.tap() : button.click();
+  const overlay = page.locator('#for-you-dialog');
+  const rows = overlay.locator('.for-you-new-row');
+  const more = overlay.locator('.for-you-content > button').first();
+  const idle = () => overlay.locator('.for-you-content:not([aria-busy])').waitFor();
+  const focus = node => node.evaluate(el => el === document.activeElement);
+  const scope = overlay.locator('.for-you-scope button').last();
+  const picture = async state => {
+    if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, state].join('-') + '.png') });
+  };
+  let slow = false, failure = false, empty = false, panel = false;
+  const deliveries = Array.from({ length: 60 }, (_, n) => ({
+    id: 'delivery-' + n, state: 'pending', recipient_id: 'reader', reasons: ['addressed'],
+    topic: { id: 'orchard', title: 'Community orchard' },
+    message: { id: 'note-' + n, topic_id: 'orchard', author_id: 'maple', seq: 60 - n,
+      sent_ms: new Date().setHours(14, 0, 0, 0) - n * 60000, revision: 1,
+      body: ['Water the seedlings before lunch.', 'The west gate is open.', 'I put the labels in the shed.'][n % 3] },
+  }));
+  try {
+    // Replay only attention changes on the real live listener, keeping the
+    // browser version stamps steady. The panel uses the normal fetch client.
+    await page.addInitScript(() => {
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', event => {
+            const frame = JSON.parse(event.data);
+            if (frame.seq == null) return;
+            window.changeCount = () => this.dispatchEvent(new MessageEvent('message', {
+              data: JSON.stringify({ ...frame, seq: frame.seq + 1,
+                attention: { ...frame.attention, addressed: (frame.attention?.addressed ?? 0) + 1 } }),
+            }));
+          });
+        }
+      };
+    });
+    await page.route(origin + '/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (!panel || !['deliveries', 'coming_up', 'for_you', 'topic'].includes(name) ||
+          name === 'for_you' && !args.window) return route.continue();
+      let value = { items: [], count: 0 };
+      if (name === 'topic') value = { topic: { id: args.topic_id, workspace_id: args.topic_id === 'orchard' ? 'w' : 'other' } };
+      if (name === 'deliveries') {
+        const offset = Number(args.cursor ?? 0);
+        requests.push(offset);
+        if (failure && offset === 40) value = { error: { code: 'STALE_CURSOR' } };
+        else if (empty && offset >= 20 && offset < 80) {
+          const other = { ...deliveries[20], topic: { id: 'elsewhere', title: 'Another outcome' },
+            message: { ...deliveries[20].message, topic_id: 'elsewhere' } };
+          value = { items: [deliveries[0], other], next_cursor: String(offset + 20) };
+        } else {
+          const from = empty && offset === 80 ? 20 : offset;
+          value = { items: deliveries.slice(from, from + 20), next_cursor: !empty && from >= 40 || offset === 80 ? null : String(offset + 20) };
+        }
+      }
+      // The coalesced refresh grows a row above the viewport. A replay
+      // of identical content would not exercise scroll preservation.
+      if (slow && name === 'deliveries' && !args.cursor) {
+        const first = value.items[0];
+        value.items[0] = { ...first, message: { ...first.message, revision: 2,
+          body: 'The garden plan changed. Please check the labels in the potting shed before collecting the seedlings for the south wall.' } };
+      }
+      if (slow) await wait(2000);
+      if (!page.isClosed()) await route.fulfill({ json: { instance_id: instance, ...value } });
+    });
+    await page.goto(origin + '/clew/?topic=orchard&message=' + ask);
+    await page.waitForFunction(() => typeof window.changeCount === 'function');
+    const trigger = page.locator('#for-you');
+    await trigger.waitFor();
+    panel = true;
+    for (const local of [false, true]) {
+      if (!local) await press(trigger);
+      else await press(scope);
+      await rows.nth(19).waitFor();
+      await idle();
+      requests.length = 0;
+      slow = true;
+      await more.scrollIntoViewIfNeeded();
+      if (!phone) await more.focus();
+      await (phone ? more.tap() : page.keyboard.press('Enter'));
+      await page.evaluate(() => {
+        let count = 0;
+        const timer = setInterval(() => {
+          window.changeCount();
+          if (++count === 3) clearInterval(timer);
+        }, 500);
+      });
+      const loading = await more.innerText();
+      if (!local) await picture('loading');
+      if (local) await scope.focus();
+      await wait(1650);
+      assert.deepEqual(requests, [20], 'A live update interrupted Show more');
+      assert.equal(loading, 'Loading…');
+      assert(await more.isDisabled());
+      assert.equal(await overlay.locator('.for-you-content > [role=status]').innerText(), '');
+      await more.evaluate(button => button.click());
+      await rows.nth(39).waitFor();
+      const first = rows.nth(20).locator('a').first();
+      if (local) assert(await focus(scope));
+      else if (!phone) assert(await focus(first));
+      assert.equal(await more.innerText(), 'Show more');
+      const before = await rows.nth(20).boundingBox();
+      const originalHeight = (await rows.first().boundingBox()).height;
+      await idle();
+      assert.deepEqual(requests, [20, 0, 20], 'Expected one page and one replay of the two visible pages');
+      assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(n => n.dataset.message)),
+        deliveries.slice(0, 40).map(d => d.message.id));
+      assert((await rows.first().boundingBox()).height > originalHeight);
+      assert(Math.abs((await rows.nth(20).boundingBox()).y - before.y) <= 1, 'Refresh moved the reading position');
+      slow = false;
+      failure = true;
+      await press(more);
+      await idle();
+      assert.equal(await more.innerText(), "Couldn't load more. Try again");
+      assert.equal(await rows.count(), 40);
+      if (!local) await picture('failed');
+      failure = false;
+      await press(more);
+      await rows.nth(59).waitFor();
+      await idle();
+      assert.equal(await rows.count(), 60);
+      assert(await more.isHidden());
+      console.log(JSON.stringify({ engine, width, local, phone, requests, count: 60 }));
+    }
+    await press(overlay.locator('.for-you-close'));
+    empty = true;
+    await press(trigger);
+    await rows.nth(19).waitFor();
+    await press(scope);
+    await idle();
+    requests.length = 0;
+    await press(more);
+    await idle();
+    assert.deepEqual(requests, [20, 40, 60]);
+    assert.equal(await rows.count(), 20);
+    await press(more);
+    await rows.nth(39).waitFor();
+    assert.deepEqual(requests, [20, 40, 60, 80]);
+    assert(await more.isHidden());
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error({ engine, width, errors, requests, count: await rows.count(), button: await more.allTextContents() });
+    throw error;
+  } finally { await page.close(); }
+}
+try {
+  const board = JSON.parse((await lines.next()).value);
+  for (const engine of [chromium, webkit]) {
+    const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+    try { for (const width of [1440, 390]) await check(browser, width, board); }
+    finally { await browser.close(); }
+  }
+} finally {
+  host.stdin.end();
+  const [code] = await exited;
+  assert.equal(code, 0);
+}

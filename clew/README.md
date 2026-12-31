@@ -133,6 +133,18 @@ Done, Archived and Trash expand in the desktop column or below the days on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
+## For you
+
+Show more keeps its place while loading. Live count changes wait for the
+page and trigger one quiet refresh of the pages already fetched. Press the
+same button to retry a failed page. Clew checks the visible pages again
+before following a fresh cursor. A page with only duplicates or rows from
+another outcome can advance automatically, up to three empty pages per press.
+
+The paging check uses 60 synthetic deliveries in both scopes and delays
+panel reads by two seconds. Set `CLEW_PICTURES` to an existing directory
+to save the loading and retry states.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
@@ -255,6 +267,8 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
+node clew/check-for-you.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-for-you-paging.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
