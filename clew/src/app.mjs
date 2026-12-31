@@ -3,6 +3,7 @@ import { readFailure } from '../../web/freshness.mjs';
 import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
+import { publicTarget } from './threads.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply } from './reply.mjs';
 
@@ -101,7 +102,7 @@ async function open() {
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
-    paint(views, initial && messageId);
+    const thread = paint(views, initial && messageId);
     window[inspection] = () => workingSet(views, messages.childElementCount);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
@@ -110,7 +111,8 @@ async function open() {
     if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh }).catch(() => {
+    const selection = { id: thread && publicTarget(thread, messageId) };
+    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh, selection, views }).catch(() => {
       if (!signal.aborted) reply.dataset.journal = 'unavailable';
     });
   } });
@@ -142,8 +144,8 @@ connect({ token: document.querySelector('meta[name="aim-next-session"]').content
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
-  rail.addEventListener('click', event => {
-    const link = event.target.closest('a[data-topic-id]');
+  page.addEventListener('click', event => {
+    const link = event.target.closest('#outline a[data-topic-id], #threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
     history.pushState(null, '', link.href);

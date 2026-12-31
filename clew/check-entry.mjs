@@ -1,5 +1,6 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
+import { checkThreads } from './check-threads.mjs';
 import { checkWords } from './check-words.mjs';
 import { checkMessages } from './check-messages.mjs';
 import { checkControls, checkStyle } from './check-style.mjs';
@@ -138,9 +139,12 @@ async function exercise(browser, origin, probe, nextBody) {
     await page.locator(link(id) + '[aria-current=page]').waitFor();
     const count = await page.locator(card).count();
     const set = await page.evaluate(() => window[Symbol.for('theseus.topicWorkingSet')]());
-    assert.equal(set.fullRecords, count);
-    assert(count > 0 && count <= set.budget);
-    assert.deepEqual(set.loaded.sort(), (await page.locator(card).evaluateAll(nodes => nodes.map(n => n.dataset.id))).sort());
+    assert.equal(set.canonicalDOM, count);
+    assert.equal(set.loaded.length, set.fullRecords);
+    assert(count > 0 && count <= set.fullRecords && set.fullRecords <= set.budget);
+    const visible = await page.locator(card).evaluateAll(nodes => nodes.map(n => n.dataset.id));
+    assert.equal(new Set(visible).size, count);
+    assert(visible.every(id => set.loaded.includes(id)));
     return count;
   };
   try {
@@ -252,6 +256,30 @@ async function exercise(browser, origin, probe, nextBody) {
     await page.goto(origin + '/clew/?topic=orchard&message=' + encodeURIComponent(change.id));
     await opened('orchard');
     await entry.waitFor();
+    const root = await page.locator('#messages').getAttribute('data-thread-id');
+    const alternative = page.locator('#threads a').first();
+    const otherRoot = await alternative.getAttribute('data-thread-id');
+    assert(otherRoot && otherRoot !== root);
+    await alternative.click();
+    await page.locator('#messages[data-thread-id="' + otherRoot + '"]').waitFor();
+    await opened('orchard');
+    assert.equal(await entry.count(), 0);
+    const threadLinks = () => page.locator('#threads a').evaluateAll(links => links.map(a => a.dataset.threadId));
+    const otherOrder = await threadLinks();
+    const settled = page.waitForResponse(response => response.url() === origin + '/api/view' &&
+      response.request().postDataJSON().name === 'topic_opening');
+    host.stdin.write('orchard\n');
+    const elsewhere = JSON.parse((await lines.next()).value);
+    assert.equal(elsewhere.body, change.nextBody);
+    await settled;
+    await page.evaluate(id => { window.liveElsewhere = id; }, elsewhere.id);
+    await observed(() => window[Symbol.for('theseus.topicWorkingSet')]().loaded.includes(window.liveElsewhere));
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), otherRoot);
+    assert.deepEqual(await threadLinks(), otherOrder);
+    assert.equal(await page.locator(card + '[data-id="' + elsewhere.id + '"]').count(), 0);
+    await page.goBack();
+    await entry.waitFor();
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), root);
     await page.goto(origin + '/clew/');
     await page.locator(link('harbor')).waitFor();
     await page.locator(link('harbor')).click();
@@ -294,11 +322,11 @@ async function exercise(browser, origin, probe, nextBody) {
       window.dispatchEvent(new StorageEvent('storage', { key: 'theseus-people-session-change' }));
     });
     await page.locator('#load-error').waitFor();
-    assert.equal(await page.locator('#messages > *, #reply > *, #outline > *').count(), 0);
+    assert.equal(await page.locator('#messages > *, #reply > *, #outline > *, #threads > *').count(), 0);
     assert(!await page.evaluate(() => Boolean(window[Symbol.for('theseus.topicWorkingSet')])));
     assert.deepEqual(errors, []);
     return { trail, orchard, harbor, marks, scope, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', identityChange: 'cleared',
-      nextBody: change.nextBody };
+      threadSwitch: true, nextBody: elsewhere.nextBody };
   } catch (error) {
     console.error(errors, await page.locator('body').innerText().then(text => text.slice(0, 250)),
       await page.locator('#reply').getAttribute('data-journal'), await page.evaluate(() => window.speedtest?.fault));
@@ -321,10 +349,11 @@ try {
       await signIn(browser, origin, clew.stamp);
       const style = await checkStyle(browser, origin, clew.stamp);
       const messages = await checkMessages(browser, origin);
+      const threads = await checkThreads(browser, origin);
       const words = await checkWords(browser, origin);
       const reader = await exercise(browser, origin, probe, nextBody);
       nextBody = reader.nextBody;
-      console.log(JSON.stringify({ reader, style, messages, words, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
+      console.log(JSON.stringify({ reader, style, messages, threads, words, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
     } finally {
       await browser.close();
     }

@@ -15,12 +15,16 @@
   <main id="clew">
     <header>
       <nav id="outline" aria-label="Topics"></nav>
+      <nav id="threads" aria-label="Other threads"></nav>
       <button id="retry-topics" type="button" hidden>Topic list unavailable. Retry</button>
       <h1 id="topic-title">Clew</h1>
     </header>
     <p id="reader-status" role="status"></p>
     <button id="retry" type="button" hidden>Retry</button>
-    <section id="messages" aria-labelledby="topic-title"></section>
+    <h2 id="thread-title" hidden></h2>
+    <div id="thread-people" hidden></div>
+    <section id="messages" aria-labelledby="thread-title"></section>
+    <div class="new-line" id="thread-end" hidden></div>
     <div id="reply"></div>
   </main>
   <p id="load-error" role="alert" hidden>Clew couldn’t load. <a href="">Reload the page</a></p>

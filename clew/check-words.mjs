@@ -41,13 +41,16 @@ export async function checkWords(browser, origin) {
           body: expansions === 1 ? 'Wrong revision' : 'The end in **bold**.',
         } });
       }
-      if (name !== 'topic_opening') return route.continue();
+      if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
       const response = await route.fetch();
       const json = await response.json();
       instance = json.instance_id;
       const sorted = [...json.feed.items].sort((a, b) => a.seq - b.seq);
       const first = sorted[0];
-      second = Object.assign(sorted[1], { body: 'The end', preview: true });
+      second = Object.assign(sorted[1], { body: 'The end', preview: true,
+        reply_to: first.id, stack_position: first.stack_position });
+      json.feed.items = [first, second];
+      json.feed.newest_seq = second.seq;
       source = first.id;
       Object.assign(first, { body: text, attachments: [picture, { ...picture, id: 'removed', removal: {} }] });
       await route.fulfill({ response, json });

@@ -3,12 +3,29 @@ import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
 import { drawPassages } from '../../web/message-format.mjs';
 
+// Preserve the formatter’s mapped text nodes. The original paragraph
+// whitespace still participates in source selection and quote offsets.
+function spacePassages(host) {
+  let leading = true;
+  for (const passage of host.children) {
+    if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
+    if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
+    leading = false;
+    const tail = passage.lastChild;
+    if (tail?.nodeType !== 3 || tail.data !== '\n\n') continue;
+    const gap = host.ownerDocument.createElement('span');
+    gap.className = 'paragraph-break';
+    tail.replaceWith(gap);
+    gap.append(tail);
+  }
+}
+
 // A URL in the text never fetches an image. Only the message's own live
 // attachment can be read, through the authenticated, verified media API.
 function paint(host, item, { api, bootstrap }) {
   const doc = host.ownerDocument;
   const pictures = new Map((item.attachments ?? [])
-    .filter(file => !file.removal && isPictureAttachment(file)).map(file => [file.id, file]));
+    .filter(file => !file.removal && !item.unavailable_file_ids?.includes(file.id) && isPictureAttachment(file)).map(file => [file.id, file]));
   const used = new Set(), reads = new Map(), urls = new Set();
   const controller = pictures.size ? new AbortController() : null;
   const signal = controller?.signal;
@@ -68,6 +85,7 @@ function paint(host, item, { api, bootstrap }) {
     struck: item.struck, images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
+      spacePassages(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
     },

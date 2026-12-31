@@ -122,10 +122,10 @@
 .message-words a:is(:hover, :focus-visible) { color: var(--ink); }
 .message-words .md-item {
   display: flex;
-  gap: .5em;
+  gap: 4px;
   padding-inline-start: calc(var(--md-depth, 0) * .85em);
 }
-.message-words .md-marker { flex: none; min-width: 1em; text-align: right; }
+.message-words .md-marker { flex: none; min-width: 14px; text-align: right; }
 .message-words .md-item-words { min-width: 0; }
 .message-words .md-done .md-item-words { color: var(--read); text-decoration: line-through; }
 .message-words .md-rule { border-top: 1px solid var(--ownEdge); margin-block: 12px; }
@@ -202,3 +202,75 @@
 }
 .message-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .message-words .md-table-wrap { word-spacing: 0; }
+
+#threads {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  color: var(--read);
+  font-size: 14px;
+}
+#threads a {
+  flex: none;
+  max-width: 65%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  padding: 4px 0;
+  outline-offset: -2px;
+}
+#threads a:hover, #threads a:focus-visible { color: var(--ink); }
+#thread-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 25px;
+  font-weight: 600;
+  letter-spacing: -.018em;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#thread-people {
+  margin: 4px 0 16px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--read);
+}
+.new-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 650;
+  letter-spacing: -.02em;
+  color: var(--ink);
+  margin-bottom: 14px;
+}
+.new-line small {
+  color: var(--read);
+  font-size: 14px;
+  line-height: 1.2;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+#thread-end {
+  margin-top: 40px;
+  color: var(--read);
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.message-words > .md-quote { color: var(--read); font-size: 14px; line-height: 1.4; margin-bottom: 6px; }
+.message-words > .md-quote:not(:first-child) { margin-top: 12px; }
+.message-words > .md-quote > :first-child::before { content: '“'; }
+.message-words > .md-quote > :last-child::after { content: '”'; }
+.unread .message-words .message-lead { font-size: 18px; line-height: 1.35; font-weight: 650; letter-spacing: -.01em; }
+.message-words .paragraph-break { display: block; height: 9px; overflow: hidden; }
+.message-words > .md-list:not(:first-child) { margin-top: 9px; }
+.message-words > .md-list + .md-list { margin-top: 5px; }

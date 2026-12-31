@@ -1,6 +1,7 @@
 import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
 import { delegationLabel, messageWriter } from '../../web/message-attribution.mjs';
 import { outsideOwner } from '../../web/outside-agent.mjs';
+import { drawLine, mountThreads } from './threads.mjs';
 import { drawWords } from './words.mjs';
 import { dayStart, nextDayStart, watchDays } from '../../web/times.mjs';
 
@@ -134,7 +135,7 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
     card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
   }
   const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer), item.struck, item.attachments, item.preview]);
+    item.removal && nameOf(writer), item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
   if (entry.style === style && entry.body === item.body) return;
   entry.style = style;
   entry.body = item.body;
@@ -156,7 +157,7 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
 // One direct child per message. A live read can change the day boundary or
 // the byline without replacing selected text, a focused link or a code block.
 export function mountCards(host, signal, session) {
-  const cards = new Map();
+  const cards = new Map(), choose = mountThreads(host, signal);
   const doc = host.ownerDocument;
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) entry.retire?.();
@@ -169,10 +170,12 @@ export function mountCards(host, signal, session) {
     }
   } }), { once: true });
   return (views, target) => {
-    const items = [...views.messages.values()].sort((a, b) => a.seq - b.seq);
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
-    for (const [id, entry] of cards) if (!views.messages.has(id)) {
+    const thread = choose(views, target, nameOf);
+    const items = thread?.messages ?? [];
+    const visible = new Set(items.map(item => item.id));
+    for (const [id, entry] of cards) if (!visible.has(id)) {
       entry.retire?.();
       entry.card.remove();
       cards.delete(id);
@@ -185,11 +188,26 @@ export function mountCards(host, signal, session) {
         entry = row(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
-      paintRow(entry, item, views.reader, nameOf, separation(item, previous, now), session);
+      const gap = separation(item, previous, now);
+      if (thread.newAt === item.id) {
+        if (!entry.line) {
+          entry.line = doc.createElement('div');
+          entry.line.className = 'new-line';
+          entry.meta.before(entry.line);
+        }
+        drawLine(entry.line, thread.count, thread.readTo, gap.wait);
+        if (!gap.day) gap.space = 34;
+        gap.wait = '';
+      } else if (entry.line) {
+        entry.line.remove();
+        entry.line = null;
+      }
+      paintRow(entry, item, views.reader, nameOf, gap, session);
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
       previous = item;
     }
-    if (target) cards.get(target)?.card.scrollIntoView({ block: 'center' });
+    if (target) cards.get(target)?.words.scrollIntoView({ block: 'center' });
+    return thread;
   };
 }

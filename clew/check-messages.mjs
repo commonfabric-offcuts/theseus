@@ -38,11 +38,15 @@ async function sample(route, story) {
     const when = new Date();
     if (index < (story ? 8 : 3)) when.setDate(when.getDate() - 1);
     Object.assign(items[index], { author_id, body, sent_ms: when.setHours(hour, minute, 0, 0),
-      author_kind: author_id === 'reader' ? 'human' : 'agent', unread: index === 2,
+      author_kind: author_id === 'reader' ? 'human' : 'agent', unread: !story && index === 2,
+      reply_to: index ? items[0].id : null,
+      stack_position: { ...items[0].stack_position, root_id: items[0].id },
       reply_basis: null, writer_id: !story && index === 7 ? 'maple' : null, withheld: !story && index === 8,
       outside: story && index < 3, outside_owner: story && index < 3 ? 'Sam' : null,
       removal: index === (story ? 8 : 6) ? { kind: 'retracted' } : null, whisper: false });
   });
+  json.feed.items = items.slice(0, entries.length);
+  json.feed.newest_seq = json.feed.items.at(-1).seq;
   await route.fulfill({ response, json });
 }
 

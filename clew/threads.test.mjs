@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chooseThread, publicTarget, threadsOf } from './src/threads.mjs';
+
+const root = (id, order) => ({ id, seq: id, sent_ms: id * 1000, body: 'Title ' + id,
+  author_id: 'maple', stack_position: { at: { acts: 1, messages: 3 }, root_id: id, order_key: order, order_tie: id } });
+const reply = (id, to) => ({ ...root(id, 0), stack_position: to.stack_position, reply_to: to.id });
+const list = (...items) => threadsOf({ reader: 'reader', messages: new Map(items.map(m => [m.id, m])) });
+
+test('saved thread order survives opening a thread with a new reply', () => {
+  const one = root(1, 5), two = root(2, 7), three = root(3, 6);
+  const before = list(one, two, three);
+  const after = list(one, two, three, reply(5, two), reply(4, one), reply(6, one));
+  assert.deepEqual(before.map(g => g.id), [2, 3, 1]);
+  assert.deepEqual(after.map(g => g.id), before.map(g => g.id));
+  assert.deepEqual(after.flatMap(g => g.messages.map(m => m.id)), [2, 5, 3, 1, 4, 6]);
+});
+
+test('new starts after the preceding time, ignoring own and taken messages', () => {
+  const first = root(1, 8);
+  const [group] = list(first, { ...reply(2, first), unread: true, author_id: 'reader' },
+    { ...reply(3, first), unread: true }, { ...reply(4, first), unread: true, removal: {} },
+    { ...reply(5, first), unread: true });
+  assert.equal(group.newAt, 3);
+  assert.equal(group.readTo, 2000);
+  assert.equal(group.count, 2);
+});
+
+test('the link wins on entry and another thread cannot steal a live visit or draft', () => {
+  const one = root(1, 8), two = root(2, 7);
+  const groups = list(one, two, reply(3, one), { ...reply(4, two), whisper: true });
+  assert.equal(chooseThread(groups).id, 2);
+  assert.equal(chooseThread(groups, 3).id, 1);
+  assert.equal(chooseThread(groups, null, 1).id, 1);
+  assert.equal(publicTarget(groups[1], 3), 2);
+  assert.equal(publicTarget(groups[1], 4), 2);
+  assert.equal(publicTarget(groups[0], 1), 1);
+});

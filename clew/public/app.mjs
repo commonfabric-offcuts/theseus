@@ -3729,6 +3729,118 @@ function dossiers(items, { byId, up }) {
   return found;
 }
 
+// A moved reply keeps its send sequence for identity, links and read-through.
+// Only its place inside its current dossier uses the revision's position.
+function editPlacement(item, root) {
+  const edit = item.edit_placement;
+  return edit && edit.root_id === root && !item.withheld && !item.removal && !item.withdrawal ? edit : null;
+}
+
+const replyPosition = (item, root) => editPlacement(item, root)?.position ?? [item.seq, 0];
+const compareReplyPositions = (a, b) => a[0] - b[0] || a[1] - b[1];
+const compareReplies = (a, b, root) => compareReplyPositions(replyPosition(a, root), replyPosition(b, root));
+
+// Gathers the loaded messages (items: topic_messages items, has(id): whether
+// a message is on the page; viewer: who reads) into stacks, one for each
+// dossier (dossiersOf). Each stack: { id: its head's id, head, replies: every
+// other message in reading order, joins: Map of the id of each joined stack's
+// first message to its join ({ into, by, at_ms }), newest: the newest seq in
+// it, lifted: the newest seq that lifts it, any but a reply of the viewer's
+// own (a stack joined to it lifts it however it began), placed: the reader's
+// own place for it or null, dossier: the id of its dossier's first message }.
+// Its head is that first message where the page holds it. Where the page does
+// not, the stack is gathered (item 550): its head is the oldest of its
+// messages that hang under none the page holds, as each such one was a card of
+// its own before 550, and not a reply of the reader's own while another can
+// be, so that reply keeps its own style; the others are its branches, a Set,
+// each kept in view when it is folded (shown), and the head shows whole too
+// (reply-stacks.mjs); null where the stack is not gathered. A place is the
+// dossier's, as its name is (item 550): where the stack's head is not its first
+// message, the place is the one Core's position carries for that first
+// message; where that carries none, the place set last on another of its
+// messages sorts it (heldPlace).
+// Item 550: what More messages loads shows where its button was
+// (reply-stacks.mjs, fill). filled: the ids of older messages it loaded of the
+// dossier of the stack shown last above it, which show at that stack's end,
+// under what it showed, newest first, never folded away and never its head;
+// apart: those of any other dossier the page drew then, each a card of its own
+// there, which takes no place. Neither heads anything or is under anything,
+// so nothing shown moves. A stack carries those at its end as filled, a Set.
+function gather(items, { has = null, viewer = null, filled = new Set(), apart = new Set() } = {}) {
+  const { byId, up } = links$1(items, has, id => filled.has(id) || apart.has(id)), dossier = dossiers(items, { byId, up });
+  const groups = new Map();
+  for (const item of items) {
+    const key = apart.has(item.id) ? item : dossier.get(item.id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  const oldest = list => list.reduce((most, item) => (item.seq < most.seq ? item : most));
+  return [...groups].map(([key, members]) => {
+    const root = dossier.get(members[0].id), fresh = members.filter(item => !filled.has(item.id)), tops = fresh.filter(item => !up(item.id));
+    const theirs = tops.filter(item => viewer === null || item.author_id !== viewer);
+    const head = fresh.find(item => item.id === root) ?? oldest(theirs.length ? theirs : tops.length ? tops : fresh.length ? fresh : members);
+    // A reply acting as the head while the first message is off the page
+    // cannot bind a moved card to its old place.
+    const shownHead = editPlacement(head, root)
+      ? fresh.reduce((first, item) => compareReplies(item, first, root) < 0 ? item : first, head)
+      : head;
+    // Every message under the head as one run, oldest first: its replies, each
+    // stack joined to it and the replies to those, however deep. A join
+    // changes no message, so splitting it out puts both stacks back as they were.
+    // The older messages Earlier messages filled it with follow, newest first.
+    const late = members.filter(item => item.id !== head.id && filled.has(item.id)).sort((a, b) => b.seq - a.seq);
+    const replies = [...members.filter(item => item.id !== head.id && !filled.has(item.id)).sort((a, b) => a.seq - b.seq), ...late];
+    const moved = new Set(members.filter(item => editPlacement(item, root)).map(item => item.id));
+    const past = moved.size ? late.filter(item => !moved.has(item.id)) : late;
+    const shownReplies = moved.size
+      ? [...members.filter(item => item.id !== shownHead.id && (!filled.has(item.id) || moved.has(item.id)))
+        .sort((a, b) => compareReplies(a, b, root)), ...past]
+      : replies;
+    const joins = new Map(replies.filter(item => up(item.id)?.joined).map(item => [item.id, up(item.id).joined]));
+    const position = positionOf({ head, replies, dossier: root }), byRoot = position && position.root_id !== head.id && 'place_revision' in position;
+    const first = byRoot ? position.placed : actsOf(head).placed, place = typeof first === 'number' ? first : heldPlace(position);
+    // A card of its own that More loaded (apart) takes no place: it shows where the button was.
+    const alone = apart.has(head.id), placed = !alone && typeof place === 'number' ? place : null;
+    const newest = list => list.reduce((most, item) => Math.max(most, item.seq), 0);
+    const own = item => item.id !== head.id && !joins.has(item.id) && viewer !== null && item.author_id === viewer;
+    let shownJoins = joins;
+    if (shownHead !== head && joins.has(shownHead.id)) {
+      shownJoins = new Map(joins);
+      shownJoins.delete(shownHead.id);
+    }
+    // Filled rows do not own grouping or order. A loaded parent in the same
+    // dossier can still give a selected reply one edge of reading context.
+    const filledParent = id => filled.has(id) && !apart.has(id) && dossier.get(id) === root && (!has || has(id));
+    const parents = new Map(members.map(item => [item.id, (up(item.id) ?? parentOf(item, filledParent))?.id ?? null]));
+    return { id: shownHead.id, head: shownHead, replies: shownReplies, joins: shownJoins, newest: newest(members), lifted: newest(members.filter(item => !own(item))), placed: typeof position?.order_key === 'number' && position.order_key !== placed ? null : placed, dossier: root, orderKey: alone ? null : position?.order_key, orderTie: position?.order_tie,
+      parents, filled: new Set(past.map(item => item.id)), branches: shownHead.id === root || alone ? null : new Set(tops.filter(item => item !== shownHead).map(item => item.id)) };
+  });
+}
+
+// Item 550: before a dossier was placed on its first message, a stack was
+// placed on the message heading it, a reply or a stack later joined into the
+// dossier. Core's position lists the reader's own places on the dossier's
+// other messages (places, each with when it was set, at_ms); the one set last
+// is the dossier's, loaded or not, whichever message heads its stack. Null
+// where it lists none, and where Core sends no such list.
+function heldPlace(position) {
+  const held = (position?.places ?? []).filter(each => typeof each.placed === 'number');
+  return held.reduce((latest, each) => (latest === null || each.at_ms > latest.at_ms ? each : latest), null)?.placed ?? null;
+}
+
+// Where a stack sorts: its own place, else its newest message that lifts it.
+const keyOf = stack => stack.orderKey ?? stack.placed ?? stack.lifted;
+
+// The stacks newest on top, each placed one where the reader put it.
+function ordered(stacks) {
+  return [...stacks].sort((a, b) => keyOf(b) - keyOf(a) || (b.orderTie ?? b.lifted) - (a.orderTie ?? a.lifted));
+}
+
+function stackName(stack) {
+  const naming = stack.sourceStack ?? stack, position = positionOf(naming);
+  return position && position.root_id !== naming.head.id && 'name' in position ? position.name : actsOf(naming.head).name;
+}
+
 // A position is read at a snapshot: the newest act in the topic the reader
 // hears of, then the newest message they can see in the dossier. Acts only
 // grow, and while they stand still a dossier only gains messages, so the later
@@ -3739,6 +3851,22 @@ function laterPosition(known, answer) {
   if (!answer) return known;
   if (known && (answer.at.acts < known.at.acts || answer.at.acts === known.at.acts && (answer.at.messages < known.at.messages || compareCoverReads(answer.cover_read_seq, known.cover_read_seq) < 0))) return known;
   return answer;
+}
+// The stack's position, from the positions its messages carry. One is the
+// stack's only where it names the stack's dossier (gather's dossier, item
+// 550); for a stack gather did not make, where the page's own reading of it
+// agrees (item 470): it names the head, or the head hangs under a message the
+// page has not loaded and it names none in the stack. A join or a split,
+// before Core answers it and until its messages are read again, leaves the
+// positions Core sent before it on the messages it moved; such a position is
+// another dossier's, and null where none fits.
+function positionOf(stack) {
+  if (stack.sourceStack) return positionOf(stack.sourceStack);
+  const inside = new Set(stack.replies.map(item => item.id));
+  const hangs = Boolean(actsOf(stack.head).joined?.into || stack.head.reply_to);
+  const fits = position => ('dossier' in stack ? position.root_id === stack.dossier : position.root_id === stack.head.id || hangs && !inside.has(position.root_id));
+  return [stack.head, ...stack.replies].map(item => item.stack_position).filter(position => position && fits(position))
+    .reduce((known, next) => laterPosition(known, next), null);
 }
 
 const TOPIC_RECORD_BUDGET = 300;
@@ -5241,68 +5369,6 @@ function leaveFormattedText() {
   for (const observer of observers) observer.begin();
 }
 
-function outsideOwner(person) {
-  if (person?.outside !== true) return '';
-  const owner = person.outside_owner;
-  if (!owner) return 'Outside agent';
-  if (/ agent$/i.test(owner)) return owner;
-  return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
-}
-
-// The stored author still owns the message and its reply path. Only its byline
-// and visual identity can show who wrote it.
-const messageWriter = item => item.writer_id ?? item.author_id ?? item.author;
-
-function delegationLabel(item, nameOf) {
-  if (!item.writer_id) return null;
-  const principal = item.author_id ?? item.author;
-  return principal === 'tony' ? 'Tony' : nameOf(principal);
-}
-
-// What a character is to the reading of a message's words, as CommonMark
-// 0.31.2 says ("Characters and lines"): whitespace, punctuation, or part of a
-// word. The marks a line reads (message-format.mjs) and where an address or a
-// topic's id may start (links.mjs) both ask here, so a word is one thing.
-
-// Unicode whitespace: the Zs category, tab, line feed, form feed and carriage return.
-const SPACE = /^[\p{Zs}\t\n\f\r]$/u;
-// Unicode punctuation: the P (punctuation) and S (symbol) categories.
-const PUNCTUATION = /^[\p{P}\p{S}]$/u;
-const ASCII_PUNCTUATION = new Set('!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~');
-
-// The edges of the words count as whitespace, so undefined is a space.
-const isSpace = char => char === undefined || SPACE.test(char);
-const isPunctuation = char => char !== undefined && PUNCTUATION.test(char);
-// A letter, digit or any other character that runs on a word: neither space nor punctuation.
-const isWord = char => !isSpace(char) && !isPunctuation(char);
-// What a backslash escapes: ASCII punctuation, and nothing else.
-const isEscapable = char => ASCII_PUNCTUATION.has(char);
-
-// The whole character (code point) just before index k of text, or undefined at its start.
-function charBefore(text, k) {
-  if (k <= 0) return undefined;
-  const low = text.charCodeAt(k - 1);
-  return k >= 2 && low >= 0xdc00 && low <= 0xdfff && text.charCodeAt(k - 2) >= 0xd800 && text.charCodeAt(k - 2) <= 0xdbff ? text.slice(k - 2, k) : text[k - 1];
-}
-// The whole character starting at index k of text, or undefined at its end.
-function charAt(text, k) {
-  if (k >= text.length) return undefined;
-  return String.fromCodePoint(text.codePointAt(k));
-}
-
-const lineText = line => (line ?? '').replace(/\r$/, '');
-
-// A card's images (item 321): each line of its words, outside a fenced block, that holds only one of the page's
-// attachments written as an image, ![name](attachment:ID). Gives the words without those lines, and each image's
-// {name, id, line}, in order. The page's attachments hold the bytes; the line says which card shows them.
-const IMAGE_LINE = /^[ \t]*!\[([^\]\n]*)\]\(attachment:([A-Za-z0-9._-]{1,200})\)[ \t]*$/;
-// The image a line of a page names, {name, id}, when it holds only ![name](attachment:ID); null for any other line.
-// Whether the line stands outside a fenced block is the reader's to know (cardImages, imageStandIns).
-function lineImage(line) {
-  const image = IMAGE_LINE.exec(lineText(line));
-  return image && { name: image[1], id: image[2] };
-}
-
 const pending = new WeakMap();
 const flights = new WeakMap();
 const layouts = new WeakMap();
@@ -5445,6 +5511,37 @@ function feedCopyBounds(anchor, control, chatPreview) {
     }
   }
   return { left, top, right: left + width, bottom: top + height };
+}
+
+// What a character is to the reading of a message's words, as CommonMark
+// 0.31.2 says ("Characters and lines"): whitespace, punctuation, or part of a
+// word. The marks a line reads (message-format.mjs) and where an address or a
+// topic's id may start (links.mjs) both ask here, so a word is one thing.
+
+// Unicode whitespace: the Zs category, tab, line feed, form feed and carriage return.
+const SPACE = /^[\p{Zs}\t\n\f\r]$/u;
+// Unicode punctuation: the P (punctuation) and S (symbol) categories.
+const PUNCTUATION = /^[\p{P}\p{S}]$/u;
+const ASCII_PUNCTUATION = new Set('!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~');
+
+// The edges of the words count as whitespace, so undefined is a space.
+const isSpace = char => char === undefined || SPACE.test(char);
+const isPunctuation = char => char !== undefined && PUNCTUATION.test(char);
+// A letter, digit or any other character that runs on a word: neither space nor punctuation.
+const isWord = char => !isSpace(char) && !isPunctuation(char);
+// What a backslash escapes: ASCII punctuation, and nothing else.
+const isEscapable = char => ASCII_PUNCTUATION.has(char);
+
+// The whole character (code point) just before index k of text, or undefined at its start.
+function charBefore(text, k) {
+  if (k <= 0) return undefined;
+  const low = text.charCodeAt(k - 1);
+  return k >= 2 && low >= 0xdc00 && low <= 0xdfff && text.charCodeAt(k - 2) >= 0xd800 && text.charCodeAt(k - 2) <= 0xdbff ? text.slice(k - 2, k) : text[k - 1];
+}
+// The whole character starting at index k of text, or undefined at its end.
+function charAt(text, k) {
+  if (k >= text.length) return undefined;
+  return String.fromCodePoint(text.codePointAt(k));
 }
 
 const id = 'break-out-paragraphs';
@@ -5611,6 +5708,22 @@ function replyBasisPresentation(body, { replyBasis, agentReply = false } = {}) {
   return { headingEnd: legacy ? legacyReplyHeading.length : 0, label: `Reply without a quote: ${words}` };
 }
 
+// The stored reply starts with Core’s quoted passage or its reason. Neither
+// counts as the reply's own words when an attachment is all it adds.
+function replyWords(body, basis, agentReply) {
+  if (!agentReply) return body;
+  const quoted = basis?.reason ?? basis?.excerpt;
+  if (typeof quoted === 'string') {
+    const heading = typeof basis.reason === 'string' && basis.reason_format !== 2 ? legacyReplyHeading : '';
+    const prefix = heading + quoted.split('\n').map(line => '> ' + line).join('\n') + '\n\n';
+    if (body.startsWith(prefix)) return body.slice(prefix.length);
+    if (prefix.startsWith(body)) return '';
+  }
+  // Older or withheld sources may not carry the basis in this view.
+  const words = body.startsWith(legacyReplyHeading) ? body.slice(legacyReplyHeading.length) : body;
+  return words.replace(/^(?:> [^\n]*(?:\n|$))+\n?/, '');
+}
+
 function replyBasisMark(presentation, doc) {
   const mark = doc.createElement('span');
   mark.className = 'reply-basis-mark'; mark.setAttribute('aria-description', presentation.label);
@@ -5759,6 +5872,26 @@ function addressAt(text, start, { ends = () => false, partial = false, last = -1
   if (partial && (run > last || (run === last && text[run] === '…'))) return { run, link: null };
   const address = trimmed(text.slice(start, run), meter), url = webAddress(address, meter);
   return { run, link: url ? { start, end: start + address.length, href: url.href, route: ownPlace(url) } : null };
+}
+
+// Plain words use the same ID boundaries as formatted messages. Skip the
+// whole address run even if the address was invalid or the excerpt cut it.
+function webLinks(text, { partial = false, meter } = {}) {
+  const found = [];
+  text = String(text ?? '');
+  tick$1(meter, text.length);
+  const last = lastWords(text), ids = bareIds(text, { partial, last });
+  let after = 0, next = 0;
+  for (const start of addressStarts(text)) {
+    if (start < after) continue;
+    const read = addressAt(text, start, { partial, last, meter });
+    if (!read) continue;
+    after = read.run;
+    while (next < ids.length && ids[next].end <= start) found.push(ids[next++]);
+    while (next < ids.length && ids[next].start < after) next++;
+    if (read.link) found.push(read.link);
+  }
+  return found.concat(ids.slice(next));
 }
 
 // One page can resolve many IDs in the same response. Take one reading
@@ -5911,6 +6044,14 @@ function linkNode(doc, words, link, mark = node => node, card = false) {
     return mark(reference);
   }
   return named(link) ? topicLink(doc, words, link, mark, card) : mark(anchor(doc, words, link));
+}
+
+function outsideOwner(person) {
+  if (person?.outside !== true) return '';
+  const owner = person.outside_owner;
+  if (!owner) return 'Outside agent';
+  if (/ agent$/i.test(owner)) return owner;
+  return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
 }
 
 // A field the person types words into: a textarea, an editable element, or an
@@ -6542,7 +6683,7 @@ function blocksOf(m, partial, depth, meter, images = null, quotePrefixes = null)
     const fence = fenceOpen(line.text, lines[i + 1]?.text);
     if (fence) {
       if (fence.end >= 0) {
-        blocks.push({ kind: 'code', fenced: true, complete: !partial, lang: '', ...span(i, i), words: m.slice(line.s + fence.after, line.s + fence.end) });
+        blocks.push({ kind: 'code', fenced: true, complete: !partial || i < n - 1, lang: '', ...span(i, i), words: m.slice(line.s + fence.after, line.s + fence.end) });
         i++; continue;
       }
       let j = i + 1;
@@ -6559,7 +6700,7 @@ function blocksOf(m, partial, depth, meter, images = null, quotePrefixes = null)
       const payloadAt = fence.payloadAt ?? (ownLine && j === i + 1 && fence.info ? fence.after : null);
       const from = payloadAt !== null ? line.s + payloadAt : (lines[i + 1]?.s ?? line.e);
       const to = end < 0 ? m.text.length : ownLine ? lines[j - 1].e : lines[j].s + end;
-      blocks.push({ kind: 'code', fenced: true, html: end >= 0 && fence.lang.toLowerCase() === 'html', complete: !partial, lang: payloadAt !== null ? '' : fence.lang, ...span(i, Math.min(j, n - 1)), words: m.slice(from, to) });
+      blocks.push({ kind: 'code', fenced: true, html: end >= 0 && fence.lang.toLowerCase() === 'html', complete: !partial || j < n - 1, lang: payloadAt !== null ? '' : fence.lang, ...span(i, Math.min(j, n - 1)), words: m.slice(from, to) });
       i = j + 1; continue;
     }
     const image = images?.of(line.text, line.start);
@@ -6590,6 +6731,8 @@ function blocksOf(m, partial, depth, meter, images = null, quotePrefixes = null)
       let j = i + 2;
       while (j < n && !blank(lines[j]) && lines[j].text.includes('|')) tick(meter, lines[j++].text.length + 1);
       let end = j;
+      // An excerpt's last row may be cut: it stays as words after the table.
+      if (partial && end === n && end > i + 2) end--;
       for (let k = i + 2; k < end; k++) rows.push({ cells: cellsOf(words(k, k)), ...span(k, k) });
       blocks.push({ kind: 'table', head: { cells: cellsOf(words(i, i)), ...span(i, i) }, aligns, rows, ...span(i, end - 1) });
       if (end < j) blocks.push({ kind: 'paragraph', words: words(end, end), ...span(end, end) });
@@ -6628,23 +6771,47 @@ function blocksOf(m, partial, depth, meter, images = null, quotePrefixes = null)
         parts.push(m.slice(content, lines[j].e));
       }
       const inner = Mapped.join(parts);
-      blocks.push({ kind: 'quote', words: inner, blocks: depth < MAX_QUOTE_DEPTH ? blocksOf(inner, partial, depth + 1, meter, null, quotePrefixes) : null, ...span(i, j - 1) });
+      blocks.push({ kind: 'quote', words: inner, blocks: depth < MAX_QUOTE_DEPTH ? blocksOf(inner, partial && j === n, depth + 1, meter, null, quotePrefixes) : null, ...span(i, j - 1) });
       i = j; continue;
     }
     if (looseStart(lines, i)) {
       // An agent's table: rows of bars of one width, at most one blank line between them.
       const width = looseWidth(lines[i]), at = [i];
       for (let k = nextRow(lines, i, width); k >= 0; k = nextRow(lines, k, width)) { tick(meter, lines[k].text.length + 1); at.push(k); }
+      // An excerpt's last row may be cut: it stays as words.
+      const cut = partial && at.at(-1) === n - 1 ? at.pop() : -1;
       if (at.length >= 2) {
         const [head, ...rows] = at.map(k => ({ cells: cellsOf(words(k, k)), ...span(k, k) }));
         blocks.push({ kind: 'table', head, aligns: [], rows, ...span(i, at.at(-1)) });
-        i = (at.at(-1)) + 1; continue;
+        if (cut >= 0) blocks.push({ kind: 'paragraph', words: words(cut, cut), ...span(cut, cut) });
+        i = (cut >= 0 ? cut : at.at(-1)) + 1; continue;
       }
     }
     let j = i + 1;
     while (j < n && !blank(lines[j]) && !startsBlock(lines, j, images)) tick(meter, lines[j++].text.length + 1);
     blocks.push({ kind: 'paragraph', words: words(i, j - 1), ...span(i, j - 1) });
     i = j;
+  }
+  return blocks;
+}
+
+// The blocks of text, in order, each with the span of the text it was read from.
+function parseBlocks(text, { partial = false, meter, images = null, coverFragments = false } = {}) {
+  const blocks = blocksOf(Mapped.of(String(text ?? '')), partial, 0, meter, images);
+  if (coverFragments) {
+    for (const block of blocks) {
+      if (block.kind !== 'table') continue;
+      for (const row of block.rows) {
+        row.fragmentLinks = row.cells.map(cell => {
+          if (!cell.text.includes('#')) return [];
+          return readInlineSpans(cell, { meter, coverFragments }).flatMap(span => {
+            if (span.link?.fragment === undefined) return [];
+            return [{ fragment: span.link.fragment, label: cell.text.slice(...span.inner),
+              start: cell.at(span.start), end: cell.at(span.end) }];
+          });
+        });
+      }
+    }
   }
   return blocks;
 }
@@ -7453,12 +7620,232 @@ function mark(host, added) {
   return host;
 }
 
+const LIMIT = 200;
+const EMPHASIS = /\*\*|__|~~|`/g;
+
+function dropEmphasis(line) {
+  if (!line.includes('://')) return line.replace(EMPHASIS, '');
+  let plain = '', start = 0;
+  for (const link of webLinks(line)) {
+    plain += line.slice(start, link.start).replace(EMPHASIS, '') + line.slice(link.start, link.end);
+    start = link.end;
+  }
+  return plain + line.slice(start).replace(EMPHASIS, '');
+}
+
+// The first line of text with words, its emphasis marks dropped and its spaces folded to one.
+const plainLine = line => dropEmphasis(line).replace(/\s+/g, ' ').trim();
+
+function lineOf(words, cut) {
+  for (const line of words.text.matchAll(/[^\n]+/g)) {
+    const text = plainLine(line[0]);
+    if (text) return { text, raw: line[0], paragraph: words.text, offset: line.index, partial: words.at(line.index + line[0].trimEnd().length) === cut };
+  }
+  return null;
+}
+
+// A block's first line of words, skipping empty items or table headings.
+function blockLine(block, cut) {
+  if (block.kind === 'list') {
+    for (const item of block.items) {
+      const line = lineOf(item.words, cut);
+      if (line) return line;
+    }
+    return null;
+  }
+  if (block.kind === 'table') {
+    const row = block.head.cells.some(cell => cell.text) ? block.head :
+      block.rows.find(line => line.cells.some(cell => cell.text));
+    if (!row) return null;
+    const raw = row.cells.map(cell => cell.text).filter(Boolean).join(' | '), text = plainLine(raw);
+    return text ? { text, raw, partial: false } : null;
+  }
+  const line = block.words && lineOf(block.words, cut);
+  if (line && block.kind === 'code') line.code = true;
+  return line;
+}
+
+// The first line of the author's own words in blocks, else that of the first quote.
+function wordsOf(blocks, cut) {
+  let quote = null;
+  for (const block of blocks) {
+    if (block.kind === 'quote') { quote ??= block; continue; }
+    const line = blockLine(block, cut);
+    if (line) return line;
+  }
+  if (!quote) return null;
+  const inner = quote.blocks ? wordsOf(quote.blocks, cut) : lineOf(quote.words, cut);
+  return inner && { ...inner, quoted: true };
+}
+
+// A long line ends at a word near LIMIT, with "…", and is never longer than LIMIT.
+function bounded(line) {
+  if (line.length <= LIMIT) return line;
+  const cut = line.slice(0, LIMIT - 1), space = cut.lastIndexOf(' ');
+  return `${(space > LIMIT * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+function previewLine(item) {
+  const original = item?.body ?? '', basis = item?.reply_basis;
+  const agentReply = item?.author_kind === 'agent' && Boolean(item?.reply_to);
+  const projected = item?.preview === true ? item.reply_words_preview : null;
+  const replyBody = agentReply && (basis || replyBasisPresentation(original, { agentReply }))
+    ? replyWords(original, basis, agentReply) : original;
+  const body = projected ? replyBody + projected.tail : replyBody;
+  const partial = projected?.partial ?? (item?.preview === true);
+  return wordsOf(parseBlocks(body, { partial }), partial ? body.trimEnd().length : -1) ?? {};
+}
+
+function previewText(item, { text, quoted }) {
+  if (text) return bounded(quoted ? `“${text}”` : text);
+  const attached = (item?.attachments ?? []).map(attachment => attachment?.name || 'a file');
+  return attached.length ? bounded(`Attached: ${attached.join(', ')}`) : '';
+}
+
+function messagePreview(item) {
+  return previewText(item, previewLine(item));
+}
+
+// The stored author still owns the message and its reply path. Only its byline
+// and visual identity can show who wrote it.
+const messageWriter = item => item.writer_id ?? item.author_id ?? item.author;
+
+function delegationLabel(item, nameOf) {
+  if (!item.writer_id) return null;
+  const principal = item.author_id ?? item.author;
+  return principal === 'tony' ? 'Tony' : nameOf(principal);
+}
+
+const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const text = (node, words) => { if (node.textContent !== words) node.textContent = words; };
+
+// The open thread and the reader's saved order are separate. A reply can
+// open a thread without promoting it above its neighbours.
+function threadsOf(views) {
+  const groups = gather([...views.messages.values()], { viewer: views.reader });
+  return ordered(groups).map(group => {
+    const { head, replies, dossier, newest } = group;
+    const messages = [head, ...replies];
+    const name = stackName(group)?.text || head.stack_position?.name?.text;
+    const excerpt = name || head.removal || head.withheld || head.id !== dossier ? '' : messagePreview(head);
+    const fresh = messages.filter(item => item.unread === true && !item.removal && item.author_id !== views.reader);
+    const first = messages.indexOf(fresh[0]);
+    return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
+      newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
+  });
+}
+
+function chooseThread(groups, target, active) {
+  if (target) return groups.find(g => g.messages.some(item => item.id === target));
+  return groups.find(g => g.id === active) ??
+    groups.reduce((recent, g) => !recent || recent.newest < g.newest ? g : recent, null);
+}
+
+function publicTarget(thread, preferred) {
+  const entries = thread.messages.filter(item => !item.whisper && !item.withheld && !item.removal);
+  return entries.find(item => item.id === preferred)?.id ??
+    entries.reduce((recent, item) => !recent || item.seq > recent.seq ? item : recent, null)?.id;
+}
+
+function drawLine(line, count, through, wait = '') {
+  if (!line.firstChild) line.append(line.ownerDocument.createElement('span'), line.ownerDocument.createElement('small'));
+  text(line.firstChild, count ? count + ' new' : 'Nothing new');
+  text(line.lastChild, [through == null ? '' : 'you read to ' + time.format(through), wait].filter(Boolean).join(', '));
+}
+
+function mountThreads(host, signal) {
+  const doc = host.ownerDocument;
+  const nav = doc.getElementById('threads'), title = doc.getElementById('thread-title');
+  const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
+  const links = new Map();
+  let active, boundary;
+  signal.addEventListener('abort', () => {
+    nav.replaceChildren();
+    title.textContent = people.textContent = '';
+    title.hidden = people.hidden = end.hidden = true;
+    end.replaceChildren();
+    delete host.dataset.threadId;
+  }, { once: true });
+  return (views, target, nameOf) => {
+    const groups = threadsOf(views);
+    const thread = chooseThread(groups, target, active);
+    if (!thread || active !== thread.id) boundary = null;
+    active = thread?.id;
+    host.dataset.threadId = active ?? '';
+    const choices = groups.filter(group => group !== thread);
+    const retained = new Set(choices.map(group => group.id));
+    for (const [key, link] of links) if (!retained.has(key)) {
+      link.remove();
+      links.delete(key);
+    }
+    let next = nav.firstElementChild;
+    for (const group of choices) {
+      let link = links.get(group.id);
+      if (!link) {
+        link = doc.createElement('a');
+        link.dataset.threadId = group.id;
+        link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: group.id });
+        links.set(group.id, link);
+      }
+      text(link, group.title);
+      if (link !== next) nav.insertBefore(link, next);
+      next = link.nextElementSibling;
+    }
+    title.hidden = people.hidden = !thread;
+    end.hidden = !thread || !!thread.count;
+    if (!thread) return null;
+    text(title, thread.title);
+    const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
+    text(people, Array.from(writers, nameOf).join(', '));
+    if (!thread.count) {
+      drawLine(end, 0, thread.messages.at(-1).sent_ms);
+      boundary = null;
+    } else {
+      if (!boundary || !thread.messages.some(item => item.id === boundary.newAt)) {
+        boundary = { newAt: thread.newAt, readTo: thread.readTo };
+      }
+      Object.assign(thread, boundary);
+    }
+    return thread;
+  };
+}
+
+const lineText = line => (line ?? '').replace(/\r$/, '');
+
+// A card's images (item 321): each line of its words, outside a fenced block, that holds only one of the page's
+// attachments written as an image, ![name](attachment:ID). Gives the words without those lines, and each image's
+// {name, id, line}, in order. The page's attachments hold the bytes; the line says which card shows them.
+const IMAGE_LINE = /^[ \t]*!\[([^\]\n]*)\]\(attachment:([A-Za-z0-9._-]{1,200})\)[ \t]*$/;
+// The image a line of a page names, {name, id}, when it holds only ![name](attachment:ID); null for any other line.
+// Whether the line stands outside a fenced block is the reader's to know (cardImages, imageStandIns).
+function lineImage(line) {
+  const image = IMAGE_LINE.exec(lineText(line));
+  return image && { name: image[1], id: image[2] };
+}
+
+// Preserve the formatter’s mapped text nodes. The original paragraph
+// whitespace still participates in source selection and quote offsets.
+function spacePassages(host) {
+  let leading = true;
+  for (const passage of host.children) {
+    if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
+    if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
+    leading = false;
+    const tail = passage.lastChild;
+    if (tail?.nodeType !== 3 || tail.data !== '\n\n') continue;
+    const gap = host.ownerDocument.createElement('span');
+    gap.className = 'paragraph-break';
+    tail.replaceWith(gap);
+    gap.append(tail);
+  }
+}
+
 // A URL in the text never fetches an image. Only the message's own live
 // attachment can be read, through the authenticated, verified media API.
 function paint(host, item, { api, bootstrap }) {
   const doc = host.ownerDocument;
   const pictures = new Map((item.attachments ?? [])
-    .filter(file => !file.removal && isPictureAttachment(file)).map(file => [file.id, file]));
+    .filter(file => !file.removal && !item.unavailable_file_ids?.includes(file.id) && isPictureAttachment(file)).map(file => [file.id, file]));
   const used = new Set(), reads = new Map(), urls = new Set();
   const controller = pictures.size ? new AbortController() : null;
   const signal = controller?.signal;
@@ -7518,6 +7905,7 @@ function paint(host, item, { api, bootstrap }) {
     struck: item.struck, images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
+      spacePassages(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
     },
@@ -7697,7 +8085,7 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
     card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
   }
   const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer), item.struck, item.attachments, item.preview]);
+    item.removal && nameOf(writer), item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
   if (entry.style === style && entry.body === item.body) return;
   entry.style = style;
   entry.body = item.body;
@@ -7719,7 +8107,7 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
 // One direct child per message. A live read can change the day boundary or
 // the byline without replacing selected text, a focused link or a code block.
 function mountCards(host, signal, session) {
-  const cards = new Map();
+  const cards = new Map(), choose = mountThreads(host, signal);
   const doc = host.ownerDocument;
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) entry.retire?.();
@@ -7732,10 +8120,12 @@ function mountCards(host, signal, session) {
     }
   } }), { once: true });
   return (views, target) => {
-    const items = [...views.messages.values()].sort((a, b) => a.seq - b.seq);
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
-    for (const [id, entry] of cards) if (!views.messages.has(id)) {
+    const thread = choose(views, target, nameOf);
+    const items = thread?.messages ?? [];
+    const visible = new Set(items.map(item => item.id));
+    for (const [id, entry] of cards) if (!visible.has(id)) {
       entry.retire?.();
       entry.card.remove();
       cards.delete(id);
@@ -7748,12 +8138,27 @@ function mountCards(host, signal, session) {
         entry = row(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
-      paintRow(entry, item, views.reader, nameOf, separation(item, previous, now), session);
+      const gap = separation(item, previous, now);
+      if (thread.newAt === item.id) {
+        if (!entry.line) {
+          entry.line = doc.createElement('div');
+          entry.line.className = 'new-line';
+          entry.meta.before(entry.line);
+        }
+        drawLine(entry.line, thread.count, thread.readTo, gap.wait);
+        if (!gap.day) gap.space = 34;
+        gap.wait = '';
+      } else if (entry.line) {
+        entry.line.remove();
+        entry.line = null;
+      }
+      paintRow(entry, item, views.reader, nameOf, gap, session);
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
       previous = item;
     }
-    if (target) cards.get(target)?.card.scrollIntoView({ block: 'center' });
+    if (target) cards.get(target)?.words.scrollIntoView({ block: 'center' });
+    return thread;
   };
 }
 
@@ -7867,7 +8272,7 @@ async function open() {
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
-    paint(views, initial && messageId);
+    const thread = paint(views, initial && messageId);
     window[inspection] = () => workingSet(views, messages.childElementCount);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
@@ -7876,6 +8281,7 @@ async function open() {
     if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
+    ({ id: thread && publicTarget(thread, messageId) });
     void mountReply(reply, { ...session, topicId, editor: opening.editor, signal}).catch(() => {
       if (!signal.aborted) reply.dataset.journal = 'unavailable';
     });
@@ -7908,8 +8314,8 @@ connect({ token: document.querySelector('meta[name="aim-next-session"]').content
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
-  rail.addEventListener('click', event => {
-    const link = event.target.closest('a[data-topic-id]');
+  page.addEventListener('click', event => {
+    const link = event.target.closest('#outline a[data-topic-id], #threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
     history.pushState(null, '', link.href);
