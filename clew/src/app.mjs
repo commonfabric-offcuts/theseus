@@ -52,14 +52,24 @@ function expired() {
 }
 
 function links(items, current) {
-  rail.replaceChildren(...items.map(item => {
+  // A count-only change must not remove the focused topic link.
+  const previous = [...rail.children];
+  const links = items.map((item, index) => {
+    const existing = previous[index];
+    if (existing?.dataset.topicId === item.id && existing.textContent === item.title) return existing;
     const a = document.createElement('a');
     a.href = '/clew/?' + new URLSearchParams({ topic: item.id });
     a.dataset.topicId = item.id;
     a.textContent = item.title;
-    if (item.id === current) a.setAttribute('aria-current', 'page');
     return a;
-  }));
+  });
+  links.forEach((link, i) => {
+    const { id, unread } = items[i];
+    if (id === current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+    link.dataset.unread = String(unread ?? 0);
+  });
+  if (links.length !== previous.length || links.some((a, i) => a !== previous[i])) rail.replaceChildren(...links);
 }
 
 async function open(timing) {
@@ -126,7 +136,7 @@ async function open(timing) {
   }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
-  const paint = mountCards(messages, signal, session);
+  const paint = mountCards(messages, signal, session, list);
   const paging = threadHistory({ api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
@@ -142,9 +152,9 @@ async function open(timing) {
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
-    if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
+    if (!initial) return;
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);

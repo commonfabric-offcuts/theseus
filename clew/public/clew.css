@@ -190,3 +190,11 @@ button:enabled, a[href] { cursor: pointer; }
   #outline a { max-width: 50%; padding-block: 12px; }
   #topic-title { font-size: 27px; letter-spacing: -.035em; margin-bottom: 18px; }
 }
+
+#outline a[data-unread]:not([data-unread="0"])::after {
+  content: attr(data-unread);
+  margin-inline-start: 0.5em;
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

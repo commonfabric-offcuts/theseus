@@ -10860,20 +10860,18 @@ function mountThreads(host, signal) {
       next = link.nextElementSibling;
     }
     title.hidden = people.hidden = !thread;
+    // Freeze the original separator and number through receipt updates.
+    // A later sparse window may omit the anchor. Never attach it to a neighbour.
+    if (!boundary && thread?.count) {
+      boundary = { newAt: thread.newAt, readTo: thread.readTo, count: thread.count };
+    }
+    if (boundary) Object.assign(thread, boundary);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
     text(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
-    if (!thread.count) {
-      drawLine(end, 0, thread.messages.at(-1).sent_ms);
-      boundary = null;
-    } else {
-      if (!boundary || !thread.messages.some(item => item.id === boundary.newAt)) {
-        boundary = { newAt: thread.newAt, readTo: thread.readTo };
-      }
-      Object.assign(thread, boundary);
-    }
+    if (!thread.count) drawLine(end, 0, thread.messages.at(-1).sent_ms);
     return thread;
   };
 }
@@ -10993,6 +10991,279 @@ function readingPlace(host, bootstrap, topic, signal) {
   };
 }
 
+// Tells Core which messages a person has seen in each topic
+// (`topic.read_through` with `from_seq` and `seq`). The page decides what is
+// seen; this keeps the reports. A range already confirmed is never sent again,
+// each topic has at most one request in flight, and ranges seen meanwhile that
+// overlap or touch coalesce into one. Only a recorded receipt confirms a range.
+// A failed report is forgotten, so the next time the person is seen reading
+// those messages (a paint, focus, a scroll, the tab shown again) it is sent
+// again; no timer retries it. seen() answers with the receipt of the report
+// that carries the range; with null only when this call reports nothing new
+// (every message in it is confirmed, in flight or already waiting); and with
+// UNKNOWN when the report failed or answered nothing, since a lost answer is
+// no proof that Core did not record the report.
+const covers = (range, from, through) => range[0] <= from && through <= range[1];
+function withoutSequence(ranges, seq) {
+  return ranges.flatMap(range => !covers(range, seq, seq) ? [range]
+    : [[range[0], seq - 1], [seq + 1, range[1]]].filter(([from, through]) => from <= through));
+}
+const UNKNOWN = Object.freeze({ recorded: false, status: 'unknown' });
+// Merges a range into sorted ranges; a wanted range's third element holds
+// the callers waiting on its receipt, which a merge joins.
+function merge(ranges, [from, through, waiting = [], versions = null]) {
+  const result = [];
+  for (const range of ranges) {
+    if (range[1] + 1 < from || through + 1 < range[0]) result.push(range);
+    else {
+      from = Math.min(from, range[0]); through = Math.max(through, range[1]);
+      waiting = [...waiting, ...range[2] ?? []];
+      if (range[3]) {
+        versions ??= new Map();
+        for (const [seq, entry] of range[3]) {
+          if (!versions.has(seq) || versions.get(seq).revision < entry.revision) versions.set(seq, entry);
+        }
+      }
+    }
+  }
+  result.push([from, through, waiting, versions]);
+  return result.sort((a, b) => a[0] - b[0]);
+}
+// After a failed edit, an older view can still be queued or in flight at
+// the same sequence. Only a matching or newer report can cover the retry.
+function coverage(range, requested) {
+  if (!range[3]) return requested ? [] : [range.slice(0, 2)];
+  const result = [];
+  for (const [seq, entry] of range[3]) {
+    const need = requested?.get(seq);
+    if (!need || (entry.id === need.id && entry.revision >= need.revision)) result.push([seq, seq]);
+  }
+  return result;
+}
+const sightingArgs = (from, seq, versions) => ({
+  from_seq: from, seq,
+  seen_revisions: Object.fromEntries([...versions.values()].map(({ id, revision }) => [id, revision])),
+});
+class ReadThrough {
+  constructor({ send }) {
+    this.send = send;
+    this.topics = new Map();
+  }
+  seenMessage(topicId, { id, seq, revision }) {
+    return this.seen(topicId, seq, seq, [], new Map([[seq, { id, revision }]]));
+  }
+  seen(topicId, from, through, reopened = [], versions = null) {
+    if (typeof topicId !== 'string' || !Number.isSafeInteger(from) || !Number.isSafeInteger(through) || from < 1 || from > through) return Promise.resolve(null);
+    let state = this.topics.get(topicId);
+    if (!state) { state = { confirmed: [], wanted: [], flight: null, edits: new Map() }; this.topics.set(topicId, state); }
+    // An edited delivery can become unread at the same sequence. Its old
+    // in-flight report must not certify the revised words or mask their retry.
+    const changed = new Set(reopened);
+    for (const [seq, { revision }] of versions ?? []) {
+      if (revision > (state.edits.get(seq) ?? 1)) {
+        changed.add(seq);
+        state.edits.set(seq, revision);
+      }
+    }
+    for (const seq of changed) {
+      state.confirmed = withoutSequence(state.confirmed, seq);
+      if (state.flight && covers(state.flight, seq, seq)) state.flightReopened.add(seq);
+    }
+    const pending = range => coverage(range, versions);
+    const flight = [...(state.flightReopened ?? [])].reduce(withoutSequence, state.flight ? pending(state.flight) : []);
+    const known = [...state.confirmed, ...state.wanted.flatMap(pending), ...flight]
+      .reduce((all, range) => merge(all, range.slice(0, 2)), []);
+    const already = versions ? [...versions.keys()].every(seq => known.some(range => covers(range, seq, seq)))
+      : known.some(range => covers(range, from, through));
+    if (!changed.size && already) return Promise.resolve(null);
+    const receipt = new Promise(resolve => {
+      state.wanted = merge(state.wanted, [from, through, [resolve], versions && new Map(versions)]);
+    });
+    this.flush(topicId, state);
+    return receipt;
+  }
+  flush(topicId, state) {
+    if (state.flight || !state.wanted.length) return;
+    const range = state.flight = state.wanted.shift();
+    const reopened = state.flightReopened = new Set();
+    Promise.resolve().then(() => this.send(topicId, range[0], range[1], range[3]))
+      .then(receipt => receipt ?? UNKNOWN, () => UNKNOWN)
+      .then(receipt => {
+        if (receipt?.recorded === true && receipt.status !== 'rejected') {
+          // An older visible copy can report after a newer edit failed.
+          // Its old receipt must not suppress the edit's next sighting.
+          const confirmed = range[3] ? [...range[3]].filter(([seq, { id, revision }]) =>
+            revision >= (state.edits.get(seq) ?? 1) &&
+            receipt.result?.seen_revisions?.[id] === revision).map(([seq]) => [seq, seq]) : coverage(range);
+          const settled = [...reopened].reduce(withoutSequence, confirmed);
+          state.confirmed = settled.reduce(merge, state.confirmed);
+        }
+        state.flightReopened = null;
+        state.flight = null; this.flush(topicId, state);
+        for (const resolve of range[2]) resolve(receipt);
+      });
+  }
+}
+
+// Neighbours in a thread may have intervening sequences from another
+// thread or topic. Never treat an unobserved sequence as read.
+function visibleRuns(items) {
+  const runs = [];
+  for (const item of items.sort((a, b) => a.seq - b.seq)) {
+    const { id, seq } = item;
+    let run = runs.at(-1);
+    if (!run || run.through + 1 !== seq) {
+      run = { from: seq, versions: new Map() };
+      runs.push(run);
+    }
+    run.through = seq;
+    run.versions.set(seq, { id, revision: revisionOf(item) });
+  }
+  return runs;
+}
+
+// Core can omit a message if the author edited it between paint and commit.
+function confirms(request, answer) {
+  const { result } = answer ?? {};
+  const { from_seq, seq, seen_revisions } = request.args;
+  return answer?.recorded === true && answer.status === 'committed' && !answer.error &&
+    answer.instance_id === request.instance_id && answer.operation_id === request.operation_id &&
+    answer.kind === request.kind && result?.topic_id === request.target.topic_id &&
+    result.from_seq === from_seq && result.seq === seq && Number.isSafeInteger(result.acknowledged) &&
+    result.acknowledged >= 0 && !!result.seen_revisions && typeof result.seen_revisions === 'object' &&
+    !Array.isArray(result.seen_revisions) && Object.entries(result.seen_revisions).every(
+      ([id, rev]) => Object.hasOwn(seen_revisions, id) && seen_revisions[id] === rev);
+}
+
+function exposed(box, top, bottom) {
+  const height = Math.min(box.bottom, bottom) - Math.max(box.top, top);
+  const middle = (top + bottom) / 2;
+  return height > 0 && (height >= box.height / 2 || box.top <= middle && box.bottom >= middle);
+}
+
+function visible(card, words, doc, win) {
+  if (!words.isConnected || words.closest('[hidden],[inert],[aria-hidden="true"],[data-fold-lines]') ||
+      words.querySelector('.message-more')) return false;
+  const viewport = win.visualViewport;
+  const top = viewport?.offsetTop ?? 0, left = viewport?.offsetLeft ?? 0;
+  const bottom = top + (viewport?.height ?? win.innerHeight);
+  if (!exposed(card.getBoundingClientRect(), top, bottom)) return false;
+  const box = words.getBoundingClientRect();
+  const x = Math.max(left, box.left), y = Math.max(top, box.top);
+  const right = Math.min(left + (viewport?.width ?? win.innerWidth), box.right);
+  const end = Math.min(bottom, box.bottom);
+  // A card behind a panel or entirely clipped inside a scroller is not shown.
+  return x < right && y < end && words.contains(doc.elementFromPoint((x + right) / 2, (y + end) / 2));
+}
+
+// One observer per visit, bound to the actual keyed card and painted revision.
+// The observer narrows scroll work to on-screen candidates. Always measure
+// again before reporting, including after a queued write or a busy retry.
+function observeReading(host, signal, { api, bootstrap }, cards, onRead) {
+  const doc = host.ownerDocument, win = doc.defaultView;
+  const { actor, instance_id } = bootstrap;
+  const { authority_id, authority_epoch } = bootstrap.authority;
+  const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking &&
+    bootstrap.actor === actor && bootstrap.instance_id === instance_id &&
+    bootstrap.authority.authority_id === authority_id && bootstrap.authority.authority_epoch === authority_epoch;
+  const active = () => current() && doc.visibilityState === 'visible' && doc.hasFocus() && !doc.querySelector('dialog[open]');
+  const candidates = new Set(), observed = new Set(), confirmed = new WeakMap();
+  let frame, paint, topic, thread, observer, folds, refresh;
+  function shown(id) {
+    const entry = cards.get(id), item = entry?.item;
+    if (!item || item.author_id === actor || item.withheld || item.removal || item.topic_id !== topic ||
+        entry.card.parentNode !== host || host.dataset.threadId !== thread ||
+        !visible(entry.card, entry.words, doc, win)) return;
+    return item;
+  }
+  const reports = new ReadThrough({ async send(topicId, from, through, versions) {
+    const automaticRead = () => active() && topic === topicId && [...versions].every(([seq, { id, revision }]) => {
+      const item = shown(id);
+      return item?.seq === seq && revisionOf(item) === revision;
+    });
+    if (!automaticRead()) return;
+    const request = { v: 1, instance_id, operation_id: win.crypto.randomUUID(), kind: 'topic.read_through',
+      target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
+      args: sightingArgs(from, through, versions) };
+    const answer = await api.command(request, { signal, automaticRead });
+    if (!current() || !confirms(request, answer)) return;
+    // A newly unfolded message can adjoin an already confirmed run.
+    // Keep the next range limited to previously unseen revisions.
+    for (const [id, revision] of Object.entries(answer.result.seen_revisions)) {
+      const entry = cards.get(id);
+      if (entry) confirmed.set(entry.card, revision);
+    }
+    // Refresh on the next frame without waiting for a slower, unrelated run.
+    if (answer.result.acknowledged && !refresh) refresh = win.requestAnimationFrame(() => {
+      refresh = null;
+      if (current()) onRead();
+    });
+    return answer;
+  } });
+  function report() {
+    frame = null;
+    if (!active() || paint) return;
+    const items = [];
+    for (const card of candidates) {
+      const entry = cards.get(card.dataset.id);
+      if (entry?.card !== card || confirmed.get(card) === revisionOf(entry.item)) continue;
+      const item = shown(card.dataset.id);
+      if (item) items.push(item);
+    }
+    for (const { from, through, versions } of visibleRuns(items)) {
+      void reports.seen(topic, from, through, [], versions);
+    }
+  }
+  function schedule() {
+    if (!signal.aborted && !frame) frame = win.requestAnimationFrame(report);
+  }
+  function bind() {
+    paint = null;
+    if (signal.aborted) return;
+    if (!observer) {
+      observer = new win.IntersectionObserver(entries => {
+        for (const { target, isIntersecting } of entries) {
+          if (isIntersecting && observed.has(target)) candidates.add(target);
+          else candidates.delete(target);
+        }
+        schedule();
+      }, { threshold: [0, 0.5] });
+      folds = new win.MutationObserver(schedule);
+      folds.observe(host, { subtree: true, attributes: true, attributeFilter: ['hidden', 'data-fold-lines', 'inert'] });
+      for (const node of [win, win.visualViewport].filter(Boolean)) {
+        node.addEventListener('resize', schedule, { signal });
+        node.addEventListener('scroll', schedule, { signal, capture: true, passive: true });
+      }
+      win.addEventListener('focus', schedule, { signal });
+      doc.addEventListener('visibilitychange', schedule, { signal });
+      doc.addEventListener('close', schedule, { signal, capture: true });
+    }
+    for (const card of observed) if (!cards.has(card.dataset.id) || card.parentNode !== host) {
+      observer.unobserve(card);
+      observed.delete(card);
+      candidates.delete(card);
+    }
+    for (const { card } of cards.values()) if (!observed.has(card)) {
+      observed.add(card);
+      observer.observe(card);
+    }
+    schedule();
+  }
+  signal.addEventListener('abort', () => {
+    observer?.disconnect();
+    folds?.disconnect();
+    win.cancelAnimationFrame(frame);
+    win.cancelAnimationFrame(paint);
+    win.cancelAnimationFrame(refresh);
+  }, { once: true });
+  function painted(topicId, threadId) {
+    topic = topicId;
+    thread = threadId;
+    if (!paint) paint = win.requestAnimationFrame(bind);
+  }
+  return { painted, schedule };
+}
+
 const lineText = line => (line ?? '').replace(/\r$/, '');
 
 // A card's images (item 321): each line of its words, outside a fenced block, that holds only one of the page's
@@ -11108,7 +11379,7 @@ function paint(host, item, { api, bootstrap }) {
 
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-function drawWords(host, item, session) {
+function drawWords(host, item, session, onExpanded) {
   let retire = paint(host, item, session);
   if (!item.preview) return retire;
   const { api, bootstrap } = session;
@@ -11132,6 +11403,7 @@ function drawWords(host, item, session) {
       }
       retire();
       retire = paint(host, { ...item, ...source, preview: false }, session);
+      onExpanded?.();
     } catch {
       if (signal.aborted) return;
       more.disabled = false;
@@ -11235,10 +11507,11 @@ function restoreByline(card, afterHidden, previous) {
   run.paint(afterHidden, previous);
 }
 
-function paintRow(entry, item, reader, nameOf, gap, session) {
+function paintRow(entry, item, reader, nameOf, gap, session, onExpanded) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
-  const unread = !own && item.unread === true;
+  // A confirmed read changes the rail now and the message on the next visit.
+  const unread = !own && !item.removal && (item.unread === true || card.classList.contains('unread'));
   card.classList.toggle('own', own);
   card.classList.toggle('unread', unread);
   card.classList.toggle('continued', gap.run);
@@ -11300,15 +11573,16 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session);
+    entry.retire = drawWords(entry.words, item, session, onExpanded);
   }
 }
 
 // One direct child per message. A live read can change the day boundary or
 // the byline without replacing selected text, a focused link or a code block.
-function mountCards(host, signal, session) {
+function mountCards(host, signal, session, onRead) {
   const cards = new Map(), choose = mountThreads(host, signal);
   const doc = host.ownerDocument;
+  const reading = observeReading(host, signal, session, cards, onRead);
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) entry.retire?.();
     cards.clear();
@@ -11338,6 +11612,7 @@ function mountCards(host, signal, session) {
         entry = row(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
+      entry.item = item;
       const gap = separation(item, previous, now);
       if (thread.newAt === item.id) {
         if (!entry.line) {
@@ -11353,7 +11628,7 @@ function mountCards(host, signal, session) {
         entry.line = null;
       }
       const paint = (separate, prior) => paintRow(entry, item, views.reader, nameOf,
-        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session);
+        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session, reading.schedule);
       runs.set(entry.card, { paint, key: false });
       paint(false);
 
@@ -11362,6 +11637,7 @@ function mountCards(host, signal, session) {
       while (before && !before.matches('.message-card')) before = before.nextElementSibling;
       previous = item;
     }
+    reading.painted(views.topic.id, thread?.id);
     return thread;
   };
 }
@@ -12093,14 +12369,24 @@ function expired() {
 }
 
 function links(items, current) {
-  rail.replaceChildren(...items.map(item => {
+  // A count-only change must not remove the focused topic link.
+  const previous = [...rail.children];
+  const links = items.map((item, index) => {
+    const existing = previous[index];
+    if (existing?.dataset.topicId === item.id && existing.textContent === item.title) return existing;
     const a = document.createElement('a');
     a.href = '/clew/?' + new URLSearchParams({ topic: item.id });
     a.dataset.topicId = item.id;
     a.textContent = item.title;
-    if (item.id === current) a.setAttribute('aria-current', 'page');
     return a;
-  }));
+  });
+  links.forEach((link, i) => {
+    const { id, unread } = items[i];
+    if (id === current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+    link.dataset.unread = String(unread ?? 0);
+  });
+  if (links.length !== previous.length || links.some((a, i) => a !== previous[i])) rail.replaceChildren(...links);
 }
 
 async function open(timing) {
@@ -12167,7 +12453,7 @@ async function open(timing) {
   }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
-  const paint = mountCards(messages, signal, session);
+  const paint = mountCards(messages, signal, session, list);
   const paging = threadHistory({ api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
@@ -12183,9 +12469,9 @@ async function open(timing) {
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
-    if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
+    if (!initial) return;
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);

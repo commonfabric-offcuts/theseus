@@ -105,7 +105,7 @@ function paint(host, item, { api, bootstrap }) {
 
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-export function drawWords(host, item, session) {
+export function drawWords(host, item, session, onExpanded) {
   let retire = paint(host, item, session);
   if (!item.preview) return retire;
   const { api, bootstrap } = session;
@@ -129,6 +129,7 @@ export function drawWords(host, item, session) {
       }
       retire();
       retire = paint(host, { ...item, ...source, preview: false }, session);
+      onExpanded?.();
     } catch {
       if (signal.aborted) return;
       more.disabled = false;

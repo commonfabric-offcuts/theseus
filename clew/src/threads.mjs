@@ -113,20 +113,18 @@ export function mountThreads(host, signal) {
       next = link.nextElementSibling;
     }
     title.hidden = people.hidden = !thread;
+    // Freeze the original separator and number through receipt updates.
+    // A later sparse window may omit the anchor. Never attach it to a neighbour.
+    if (!boundary && thread?.count) {
+      boundary = { newAt: thread.newAt, readTo: thread.readTo, count: thread.count };
+    }
+    if (boundary) Object.assign(thread, boundary);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
     text(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
-    if (!thread.count) {
-      drawLine(end, 0, thread.messages.at(-1).sent_ms);
-      boundary = null;
-    } else {
-      if (!boundary || !thread.messages.some(item => item.id === boundary.newAt)) {
-        boundary = { newAt: thread.newAt, readTo: thread.readTo };
-      }
-      Object.assign(thread, boundary);
-    }
+    if (!thread.count) drawLine(end, 0, thread.messages.at(-1).sent_ms);
     return thread;
   };
 }

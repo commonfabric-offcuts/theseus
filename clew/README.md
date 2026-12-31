@@ -51,6 +51,22 @@ on that message are eligible for inline reads. Each row owns its verified
 object URLs until revision, removal, eviction or departure. Read more asks
 for one complete source at the displayed revision.
 
+## Visible messages
+
+After paint, observe only the mounted cards in this visit. A focused, visible
+document can report a card once half of it or the viewport midpoint is
+visible and the reader can see its text. Skip collapsed messages, incomplete
+previews, unavailable content and the reader’s own posts. Report only
+consecutive sequences in the displayed thread with the revisions shown.
+Recheck the sighting before each send. A refused read waits for another
+sighting. A confirmed read refreshes topic counts while the current thread
+keeps its original New separator until the next visit.
+
+Run `node clew/check-reading.mjs "$TMPDIR"` with the browser settings below.
+It starts a temporary loopback board in each engine, simulates tab visibility,
+fold attributes and a refused command, then checks unread rows through Core.
+Set `CLEW_PICTURES` to a directory to save all three widths.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
