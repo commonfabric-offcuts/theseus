@@ -342,6 +342,7 @@ UNRENEWED = "stopped answering (its lease ran out and it did not renew it)"
 # A runner absent with no recorded fault, once that has lasted, as told: follows "The agent runner".
 ABSENT = {"stopped": "was stopped and no runner has taken its place", "never_run": "has never run here"}
 PAUSED = {"operator_pause": "an operator paused it", "cleanup_failed": "it could not confirm a helper process it started was gone",
+          "core_call_refused": "Core refused a runner call",
           "route_binding_changed": "a route changed", "storage_failure": "of a storage fault"}
 ROUTE_KINDS = {"codex-queue-stdio": "codex_queue", "codex-hosted-stdio": "codex_hosted"}
 
