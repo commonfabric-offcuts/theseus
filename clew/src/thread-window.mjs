@@ -1,3 +1,4 @@
+import { openWindow } from './popup.mjs';
 import { pendingReturn, rememberReturn } from './window-return.mjs';
 
 // Each popup has its own authenticated Clew visit. Only a journal pointer,
@@ -92,9 +93,8 @@ export function threadWindows(session, life, navigate) {
     const id = key(topic, root);
     if (focus(topic, root)) return;
     const ticket = { account: identity(session), topic, root, target: item.id };
-    const child = window.open('about:blank', '_blank', 'popup,width=680,height=840');
+    const child = openWindow();
     if (!child || child.closed) return blocked(host, ticket, room.signal);
-    child.opener = null;
     const active = document.getElementById('messages').dataset.threadId === root;
     if (!active && item.id === root) Object.assign(ticket, pendingReturn(session.bootstrap, topic, root));
     const token = crypto.randomUUID(), channel = new BroadcastChannel(prefix + token);
