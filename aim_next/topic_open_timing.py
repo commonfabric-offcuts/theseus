@@ -110,9 +110,10 @@ def validate(row):
     fields = {"v", "kind", "opening", "id", "topic_id", "messages", "build", "browser", "device",
               "started_ms", "elapsed_ms", "reads", "dropped_reads", "tasks"} | MILESTONES
     optional = {"waits_ms", "star_reads", "busy_fallbacks", "outcome", "startup",
-                "visible_at_start", "hidden_ms", "cards_shown_ms"}
+                "visible_at_start", "hidden_ms", "cards_shown_ms", "page"}
     require(type(row) is dict and fields <= row.keys() <= fields | DOCUMENT_PHASES | optional)
     require(type(row["v"]) is int and row["v"] == 1 and row["kind"] == "topic_open")
+    require("page" not in row or row["page"] == "clew")
     require(row["opening"] in ("cold", "switch") and identity(row["id"]))
     terminal = "outcome" in row
     if terminal:
@@ -266,7 +267,8 @@ def visibility_summary(entry):
         group = "visible"
     else:
         group = "unknown"
-    return {"visibility": group, "visible_at_start": visible, "hidden_ms": hidden,
+    return {**({"page": "clew"} if entry.get("page") == "clew" else {}),
+            "visibility": group, "visible_at_start": visible, "hidden_ms": hidden,
             "cards_shown_ms": entry.get("cards_shown_ms")}
 
 

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">
+  <title>Clew</title>
+  <script src="/boot.js"></script>
+  <link rel="stylesheet" href="/clew.css">
+  <link rel="stylesheet" href="/messages.css">
+  <link rel="stylesheet" href="/reply.css">
+  <link rel="stylesheet" href="/topics.css">
+  <link rel="stylesheet" href="/ask.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <main id="clew">
+    <div id="phone-nav">
+      <button type="button" aria-controls="topic-panel" aria-expanded="false">‹ Topics</button>
+      <button type="button" aria-controls="all-threads" aria-expanded="false">Threads</button>
+    </div>
+    <header>
+      <div id="topic-panel">
+        <button type="button" class="panel-back">‹ Back</button>
+        <div class="brand">Theseus</div>
+        <nav id="outcomes" aria-label="Outcomes"></nav>
+        <a id="outcome-name"></a>
+        <div id="topic-scroll">
+          <nav id="outline" aria-label="Topics"></nav>
+          <button id="more-topics" type="button" hidden>More topics</button>
+          <button id="show-people" type="button" class="rail-heading" hidden aria-controls="people" aria-expanded="false">People</button>
+          <nav id="people" aria-label="People" hidden></nav>
+          <button id="retry-outcomes" type="button" hidden>Directory unavailable. Retry</button>
+        </div>
+      </div>
+      <div id="thread-panel">
+        <section id="pins-rail" aria-label="Pinned pieces" hidden>
+          <div class="pins-bar">
+            <button type="button" data-pins="small" aria-controls="pins-list" aria-expanded="false">Pinned</button>
+            <button type="button" data-pins="large" aria-haspopup="dialog">Open</button>
+          </div>
+          <div id="pins-list"></div>
+        </section>
+        <div id="thread-heading"><button type="button" aria-controls="all-threads" aria-expanded="false">Threads</button><button id="new-thread" type="button" aria-label="New thread" aria-keyshortcuts="Meta+N Alt+D Alt+M" hidden>New</button></div>
+        <span id="writing-thread">New thread <small>writing</small></span>
+        <div id="current-thread" aria-current="page"></div>
+        <nav id="threads" aria-label="Threads"></nav>
+      </div>
+      <svg id="topic-connector" aria-hidden="true"><path id="topic-line"></path><path id="thread-line"></path></svg>
+      <div id="topic-path"></div>
+      <button id="retry-topics" type="button" hidden>Topic list unavailable. Retry</button>
+      <h1 id="topic-title">Clew</h1>
+      <button type="button" id="open-pins" data-pins="large" aria-haspopup="dialog" hidden>Pinned</button>
+    </header>
+    <section id="all-threads" hidden aria-labelledby="thread-total">
+      <button type="button" id="back-to-thread">‹ Back</button>
+      <div id="overview-path"></div>
+      <h2 id="overview-title"></h2>
+      <h3 id="thread-total"></h3>
+      <nav id="day-list" aria-label="Threads by day"></nav>
+      <nav id="past-list" aria-label="Done, Archived and Trash"></nav>
+    </section>
+    <p id="reader-status" role="status"></p>
+    <button id="retry" type="button" hidden>Retry</button>
+    <div id="held" hidden>
+      <div class="held-line">
+        <button type="button" class="held-back" aria-label="Topics">‹</button>
+        <strong class="held-topic"></strong>
+        <button type="button" class="held-title"><span></span></button>
+        <svg id="held-connector" aria-hidden="true"></svg>
+        <button type="button" id="held-more" aria-label="Thread actions" aria-haspopup="menu">⋯</button>
+      </div>
+      <div id="cover-drop" hidden>
+        <div class="cover-actions">
+          <button type="button" data-go>Go to it</button>
+          <button type="button" data-keep>Keep it beside the chat</button>
+          <button type="button" data-dismiss>Close</button>
+        </div>
+      </div>
+    </div>
+    <div id="thread-head">
+      <button type="button" id="close-thread" aria-label="Close thread" aria-controls="all-threads" hidden></button>
+      <h2 id="thread-title" tabindex="0" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" hidden></h2>
+    </div>
+    <div id="thread-people" hidden></div>
+    <div id="cover-home">
+      <div id="cover-content">
+        <section id="thread-asks" aria-label="Open questions"></section>
+        <section id="thread-cover" aria-label="Cover" tabindex="-1" hidden></section>
+      </div>
+    </div>
+    <aside id="cover-side" aria-label="Beside the chat" hidden>
+      <div class="cover-side-bar">
+        <strong>Cover</strong>
+        <button type="button">Show threads</button>
+      </div>
+    </aside>
+    <div id="reading-adjust" aria-hidden="true"></div>
+    <section id="messages" aria-labelledby="thread-title"></section>
+    <div class="new-line" id="thread-end" hidden></div>
+    <h2 id="new-thread-title">New thread</h2>
+    <div id="reply"></div>
+    <button id="for-you" type="button" aria-haspopup="dialog" aria-expanded="false" hidden>
+      <strong>For you<span id="for-you-waiting"></span></strong>
+    </button>
+    <div id="reading-space" aria-hidden="true"></div>
+  </main>
+  <div id="connection-note" role="status"></div>
+  <template id="reply-controls">
+    <div class="reply-to">To <strong></strong></div>
+    <div class="reply-box">
+      <textarea id="inline-writing-body" rows="2" aria-label="Write a reply" placeholder="Write a reply…"></textarea>
+      <div class="reply-files"></div>
+      <div class="reply-actions">
+        <input type="file" hidden>
+        <button type="button" data-add>Add file</button>
+        <button type="button" data-close>Close</button>
+        <button type="button" data-send disabled aria-keyshortcuts="Meta+Enter">Send<span> ⌘↵</span></button>
+      </div>
+    </div>
+    <div class="reply-feedback">
+      <span role="status"></span>
+      <button type="button" data-check hidden>Check send</button>
+    </div>
+  </template>
+  <p id="load-error" role="alert" hidden>Clew couldn’t load. <a href="">Reload the page</a></p>
+</body>
+</html>
