@@ -654,12 +654,17 @@ html { overflow-anchor: none; }
 
 /* Opaque so the shared painter's overlapping corner layers stay even.
    Gold is reserved for Ask. Touch feedback ends when the finger lifts. */
-.message-words, .room-message { --pointer-lit-field: #373a3b; }
+.message-words { --pointer-lit-field: #505455; }
+[data-pointer-light-ink]::highlight(lit-passage),
+[data-pointer-light-ink]::highlight(lit-passage-ink),
+[data-pointer-light-ink]::highlight(lit-passage-quote) { color: var(--ink); }
 .message-words .light-list-item, .message-words .light-table-row > td {
+  color: var(--ink);
   background-color: var(--pointer-lit-field);
 }
 @media (hover: none), (pointer: coarse) {
   :root:not([data-unlit]) .message-words > [data-start][data-end]:active {
+    color: var(--ink);
     background-color: var(--pointer-lit-field);
   }
 }

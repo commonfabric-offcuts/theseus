@@ -22,6 +22,59 @@ const last = 'Bring a basket.';
 const prose = first + ' ' + second + ' ' + last;
 const table = '| Fruit | Count |\n| --- | --- |\n| Apples | 12 |\n| Pears | 14 |';
 
+// Keep the real formatter, cards and read boundary. Supply another author's
+// prose in a disposable thread so both foreground colors are exercised.
+async function peerLight(page, origin, engine) {
+  const lines = [
+    ['maple', 'The river walk starts at the station and follows the old towpath past the mill, where the footbridge reopens on Saturday.'],
+    ['rowan', 'I checked the market list.\n\n' + table],
+    ['maple', 'The first train leaves at eight and arrives before the fruit stalls open, so we have time to walk along the river.'],
+  ];
+  await page.route(origin + '/api/view', async route => {
+    if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
+    const response = await route.fetch(), json = await response.json();
+    const items = [...json.feed.items].sort((a, b) => a.seq - b.seq).slice(0, lines.length);
+    lines.forEach(([author_id, body], i) => Object.assign(items[i], {
+      author_id, body, author_kind: 'agent', unread: i === 2, reply_to: i ? items[0].id : null,
+      stack_position: { ...items[0].stack_position, root_id: items[0].id }, reply_basis: null,
+    }));
+    json.feed.items = items;
+    json.feed.dossiers = [{ root_id: items[0].id, message_cursor: null, reply_total: items.length - 1 }];
+    json.feed.newest_seq = items.at(-1).seq;
+    await route.fulfill({ response, json });
+  });
+  await page.goto(origin + '/clew/?topic=orchard');
+  await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+  const cards = page.locator('#messages > .message-card');
+  await cards.nth(2).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const capture = async name => {
+    if (process.env.CLEW_CAPTURE_DIR) await page.screenshot({
+      path: join(process.env.CLEW_CAPTURE_DIR, engine + '-1280-' + name + '.png'),
+    });
+  };
+  for (const [i, state] of [[0, 'read'], [2, 'unread']]) {
+    const card = cards.nth(i), words = card.locator('.message-words');
+    assert.equal(await card.evaluate(el => el.classList.contains('own')), false);
+    assert.equal(await card.evaluate(el => el.classList.contains('unread')), state === 'unread');
+    await words.locator(':scope > [data-start]').first().hover();
+    await frames(page);
+    assert.equal(await page.evaluate(() => String([...CSS.highlights.get('lit-passage')][0])), lines[i][1]);
+    assert.match(await words.evaluate(el => getComputedStyle(el).backgroundImage), /rgb\(80, 84, 85\)/);
+    await capture(state);
+  }
+  const row = cards.nth(1).locator('tbody tr').first();
+  await row.hover();
+  const colors = await row.evaluate(el => {
+    const style = getComputedStyle(el.cells[0]);
+    return [style.backgroundColor, style.color, getComputedStyle(document.querySelector('.message-name')).color];
+  });
+  assert.equal(colors[0], 'rgb(80, 84, 85)');
+  assert.equal(colors[1], colors[2]);
+  await capture('table');
+  await page.unroute(origin + '/api/view');
+}
+
 async function checkLight(page, origin, width, engine) {
   const phone = width === 390;
   await page.goto(origin + '/clew/?topic=trail');
@@ -90,10 +143,13 @@ async function checkLight(page, origin, width, engine) {
     const field = await words.evaluate(el => {
       const box = el.style.backgroundImage ? el : el.parentElement;
       const style = getComputedStyle(el), width = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      return { width, image: getComputedStyle(box).backgroundImage, line: parseFloat(style.lineHeight),
+      const left = Math.min(...box.style.backgroundPosition.split(',').map(parseFloat));
+      const inset = el.getBoundingClientRect().left + parseFloat(style.paddingLeft) - box.getBoundingClientRect().left - left;
+      return { width, inset, image: getComputedStyle(box).backgroundImage, line: parseFloat(style.lineHeight),
         layers: box.style.backgroundSize.split(',').map(size => size.trim().split(' ').map(parseFloat)) };
     });
-    assert.match(field.image, /rgb\(55, 58, 59\)/);
+    assert.match(field.image, /rgb\(80, 84, 85\)/);
+    assert(Math.abs(field.inset - 5) <= 1, view + ' left inset ' + field.inset);
     assert.equal(field.layers.length, 7, 'one continuous band with four corners');
     assert(field.layers[0][0] >= field.width - 6 && field.layers[0][1] >= lines.at(-1)[1] - y + field.line - 2);
     await capture(view);
@@ -107,7 +163,7 @@ async function checkLight(page, origin, width, engine) {
     await page.keyboard.press('Meta+c');
     assert.equal(await page.evaluate(() => window.lastCopy), prose);
     await row.hover();
-    assert.equal(await row.evaluate(el => getComputedStyle(el.cells[0]).backgroundColor), 'rgb(55, 58, 59)');
+    assert.equal(await row.evaluate(el => getComputedStyle(el.cells[0]).backgroundColor), 'rgb(80, 84, 85)');
     await page.keyboard.press('Meta+c');
     assert.equal(await page.evaluate(() => window.lastCopy), 'Apples\t12');
     await page.mouse.move(x, y);
@@ -157,6 +213,7 @@ for (const engine of [webkit, chromium]) {
         const errors = [];
         page.setDefaultTimeout(10000);
         page.on('pageerror', e => errors.push(e.message));
+        if (width === 1280) await peerLight(page, origin, engine.name());
         await checkLight(page, origin, width, engine.name());
         assert.deepEqual(errors, []);
         console.log(engine.name(), width, 'thread and Reader sentence light');
