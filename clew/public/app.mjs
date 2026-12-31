@@ -5548,20 +5548,28 @@ class RecoveryJournal {
     return this.queueWrite(snapshot.key, async () => {
       if (guard && !guard()) throw Error('This editor was replaced.');
       if (alreadyAcknowledged()) return null;
-      await this.put(row, guard, timing);
+      await this.put(row, guard, timing, replaceable);
       return row.stamp;
-    }, timing, replaceable);
+    }, timing, replaceable, () => (!guard || guard()) && !alreadyAcknowledged() && row);
   }
   saveLatest(key, snapshot, guard = () => true, acknowledged = () => false, timing, replaceable) {
     return this.queueWrite(key, async () => {
       if (!guard()) throw Error('This image editor was replaced.');
       if (acknowledged()) return null;
       const row = this.row(snapshot());
-      await this.put(row, guard, timing); return row.stamp;
-    }, timing, replaceable);
+      await this.put(row, guard, timing, replaceable); return row.stamp;
+    }, timing, replaceable, () => guard() && !acknowledged() && this.row(snapshot()));
   }
-  queueWrite(key, write, timing, replaceable) {
-    return this.waitingWrites.push(this.queues.get(key), run => this.enqueue(key, run, timing), write, replaceable);
+  queueWrite(key, write, timing, replaceable, latest) {
+    // A page can leave before the queue runs. Keep only the newest
+    // replaceable edit, never an earlier draft behind a send or other barrier.
+    const pending = this.backend.pendingWrites;
+    if (replaceable) pending?.set(key, latest);
+    else pending?.delete(key);
+    return this.waitingWrites.push(this.queues.get(key), run => this.enqueue(key, run, timing), () => {
+      if (pending?.get(key) === latest) pending.delete(key);
+      return write();
+    }, replaceable);
   }
   transition(key, snapshot, mutate, guard = () => true, timing) {
     return this.enqueue(key, async () => {
@@ -5571,10 +5579,10 @@ class RecoveryJournal {
       await this.put(row, guard, timing); return row.stamp;
     }, timing);
   }
-  async put(row, guard, timing) {
+  async put(row, guard, timing, replaceable) {
     timingCall(timing, 'count', 'backend_puts');
     const done = timingCall(timing, 'span', 'journal_backend');
-    try { return await this.backend.put(row, guard, timing); } finally { done?.(); }
+    try { return await this.backend.put(row, guard, timing, replaceable); } finally { done?.(); }
   }
   capture(key, snapshot, bytes, entry, guard) {
     return this.enqueue(key, async () => {
@@ -5740,10 +5748,25 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
     held.clear();
   };
   let database;
+  const pendingWrites = new Map();
   // A hidden page lets every lock go at once, from before it holds the first:
   // a page in the back/forward cache is not open to write, and another tab's
   // free() must not read its writer as held (item 67). Such a page reloads
   // when it is shown again (app.mjs), so nothing needs the locks back.
+  const staged = new Set();
+  // Submit the last text before the existing lock-release listener runs.
+  // Capture also runs before application teardown can retire the editor.
+  win.addEventListener?.('pagehide', () => {
+    if (closed || !held.has(writerId)) return;
+    for (const [key, latest] of pendingWrites) {
+      try {
+        const row = latest();
+        if (valid(row, key) && row.writerId === writerId && typing(row)) {
+          void journal.backend.put(row, undefined, undefined, true).catch(() => {});
+        }
+      } catch { /* Keep the previous durable copy if this editor is gone. */ }
+    }
+  }, { capture: true, once: true });
   win.addEventListener?.('pagehide', () => { database?.close(); release(); });
   const lockDone = timingCall(timing, 'span', 'journal_lock');
   try {
@@ -5811,7 +5834,7 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
       try { action(event.target.result); } catch (error) { fail(error); } }; };
     try {
       if (mode === 'readwrite' && tx.durability !== 'strict') throw Error('Strict recovery durability is unavailable. Keep this page open.');
-      operation(store, value => { result = value; }, get, fail);
+      operation(store, value => { result = value; }, get, fail, tx);
     } catch (error) { fail(error); }
   });
   const page = async (key, active, { limit = 20, cursor = null } = {}) => {
@@ -5857,7 +5880,7 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
     const { data, ...row } = bytes;
     return { ...row, blob: new Blob([data], { type: row.metadata.type }) };
   };
-  // A plain unsaved box has one location across tabs. Keep in-flight
+  // The shared box holds ordinary autosaves across tabs. Keep in-flight
   // publication and retained bytes in their existing writer-owned rows.
   // The box is outside the candidate indexes, so it never becomes history.
   const boxId = key => JSON.stringify([scopedKey(key), 'unsaved']);
@@ -5872,6 +5895,7 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
   const otherWriters = (box, owner) => (box?.pending ?? []).filter(row => row.writerId !== owner);
   const clearOwnBox = (store, get, key) => {
     const id = boxId(key);
+    clearTyping(store, key);
     get(id, box => {
       if (!box) return;
       const pending = otherWriters(box, writerId);
@@ -5880,9 +5904,43 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
       else store.delete(id);
     });
   };
+  // Commit typing while the writer still owns its lock. A closing page
+  // cannot rely on a read callback to merge the last keystroke into the
+  // shared box. Only this writer touches its slot until the lock is free.
+  // Like the box, it has no active/scope fields in the recovery catalogue.
+  const typingId = (key, owner) => JSON.stringify([key, 'typing', owner]);
+  const hasTyping = key => returning === writerId || staged.has(key);
+  const clearTyping = (store, key) => {
+    if (hasTyping(key)) store.delete(typingId(key, writerId));
+  };
+  const typing = ({ snapshot: s }) => s.context.kind === 'reply' &&
+    ['message', 'topic'].includes(s.context.sourceRef?.kind) && plain(s) && s.localVersion > s.ackVersion &&
+    typeof s.draft?.body === 'string' && !s.draft.attachments?.length;
+  const typingRow = (slot, key) => {
+    const row = slot?.row;
+    if (valid(row, key) && slot.editorKey === key && slot.id === typingId(key, row.writerId) &&
+        row.active === 1 && !row.superseded_by && typing(row)) return row;
+  };
+  const trim = row => {
+    // Only an unconfirmed save needs its original operation id on reload.
+    row.snapshot.attempts = row.snapshot.attempts.filter(entry => !entry.receipt);
+    row.snapshot.submissions = [];
+  };
   const journal = new RecoveryJournal({
-    put: (row, guard = () => true, timing) => transact('readwrite', (store, _finish, get) => {
+    pendingWrites,
+    put: (row, guard = () => true, timing, replaceable) => transact('readwrite', (store, _finish, get, _fail, tx) => {
       if (!valid(row, row.editorKey) || row.writerId !== writerId || !held.has(writerId)) throw Error('Recovery write identity does not match this document.');
+      if (replaceable && typing(row)) {
+        trim(row);
+        if (!guard()) throw Error('This editor was replaced before its recovery write.');
+        timingCall(timing, 'count', 'journal_writes');
+        const putDone = timingCall(timing, 'span', 'journal_put');
+        const saved = store.put({ id: typingId(row.editorKey, writerId), editorKey: row.editorKey, row });
+        if (saved && putDone) saved.onsuccess = () => putDone();
+        staged.add(row.editorKey);
+        tx.commit?.();
+        return;
+      }
       get(row.id, existing => {
         if (existing && (!valid(existing, row.editorKey) || existing.superseded_by)) throw Error('Existing recovery ownership does not match this document.');
         if (!guard()) throw Error('This editor was replaced before its recovery write.');
@@ -5890,12 +5948,11 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
         const putDone = timingCall(timing, 'span', 'journal_put');
         let request;
         if (plain(row.snapshot) && row.snapshot.localVersion > row.snapshot.ackVersion) {
-          // Only an unconfirmed save needs its original operation id on reload.
-          row.snapshot.attempts = row.snapshot.attempts.filter(entry => !entry.receipt);
-          row.snapshot.submissions = [];
+          trim(row);
           const id = boxId(row.editorKey);
           get(id, box => {
             if (!guard()) throw Error('The editor changed while keeping this text.');
+            clearTyping(store, row.editorKey);
             const saved = store.put({ ...box, id, pending: [row, ...otherWriters(box, writerId)] });
             if (saved && putDone) saved.onsuccess = () => putDone();
             if (existing) store.delete(row.id);
@@ -5911,10 +5968,17 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
       const [key, writer] = JSON.parse(id); scopedKey(key);
       get(id, row => {
         if (row && (!valid(row, key) || writer !== writerId || row.superseded_by)) throw Error('Recovery identity does not match this document.');
-        if (row) return finish(row);
+        // Topic switches can hand this page its former writer. Never hide
+        // retained files or an interrupted publication behind plain typing.
+        if (row && (!hasTyping(key) || !plain(row.snapshot))) return finish(row);
         get(boxId(key), box => {
           const pending = box?.pending.find(item => item.writerId === writerId);
-          if (pending?.writerId === writerId && valid(pending, key)) finish(pending);
+          const old = row ?? (valid(pending, key) ? pending : null);
+          if (!hasTyping(key)) return finish(old);
+          get(typingId(key, writerId), slot => {
+            const final = typingRow(slot, key);
+            finish(final && !box?.retiredStamps?.includes(final.stamp) ? final : old);
+          });
         });
       });
     }),
@@ -6232,15 +6296,15 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
   };
   journal.resumeUnsaved = (key, initial) => journal.enqueue(scopedKey(key), async () => {
     const id = boxId(key);
-    // Look up just this editor's writer IDs. File bytes use three-part
-    // keys and must never be loaded here. The separate, deferred recovery
+    // Look up just this editor's writer IDs and typing slots. Never load
+    // the file bytes under other three-part keys. The deferred recovery
     // catalogue can still be slow or unavailable without blocking typing.
     const candidates = await transact('readonly', (store, finish, get) => {
       const rows = [];
-      const add = (row, legacy) => {
+      const add = (row, legacy, slot = null) => {
         if (!unsaved(row, key, initial)) return;
         const { id, writerId, stamp, saved_ms } = row;
-        rows.push({ id, writerId, stamp, saved_ms, legacy });
+        rows.push({ id, writerId, stamp, saved_ms, legacy, slot });
       };
       get(id, box => {
         for (const row of box?.pending ?? []) add(row, false);
@@ -6248,9 +6312,12 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
           for (const address of event.target.result) {
             let parts;
             try { parts = JSON.parse(address); } catch { continue; }
-            if (!Array.isArray(parts) || parts.length !== 2 || parts[0] !== key) continue;
-            get(address, row => {
-              if (!box?.retiredStamps?.includes(row?.stamp)) add(row, true);
+            if (!Array.isArray(parts) || parts[0] !== key) continue;
+            const slot = parts.length === 3 && parts[1] === 'typing';
+            if (!slot && parts.length !== 2) continue;
+            get(address, value => {
+              const row = slot ? typingRow(value, key) : value;
+              if (!box?.retiredStamps?.includes(row?.stamp)) add(row, true, slot ? address : null);
             });
           }
         };
@@ -6261,7 +6328,7 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
     // available writing. Recheck both ownership and stamp at transfer.
     const available = [];
     for (const candidate of candidates) if (await free(candidate.writerId)) available.push(candidate);
-    available.sort((a, b) => b.saved_ms - a.saved_ms);
+    available.sort((a, b) => b.saved_ms - a.saved_ms || Number(!!b.slot) - Number(!!a.slot));
     const saved = available.find(row => row.writerId === reloadWriter) ?? available[0];
     if (!saved) return null;
     const { legacy } = saved;
@@ -6286,12 +6353,13 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
           const retired = older.filter(row => row.legacy).map(row => row.stamp);
           if (retired.length) next.retiredStamps = [...new Set([...(currentBox?.retiredStamps ?? []), ...retired])];
           store.put(next);
-          if (legacy) store.delete(saved.id);
+          if (legacy) store.delete(saved.slot ?? saved.id);
           finish(resumed);
         };
         get(journal.id(key), own => {
           if (own) return;
-          if (legacy) get(saved.id, take);
+          if (saved.slot) get(saved.slot, slot => take(typingRow(slot, key)));
+          else if (legacy) get(saved.id, take);
           else take(currentBox?.pending.find(row => row.id === saved.id));
         });
       }));
@@ -16841,6 +16909,16 @@ async function mountReply(host, options) {
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
+  // Capture stamps the snapshot as durable before it reads the file.
+  // The in-memory copy stays until the device transaction commits.
+  const keepingFile = () => uploads.current().some(entry => uploads.memory.has(entry.selection_id) ||
+    ['capturing', 'memory-only'].includes(entry.bytes_state));
+  let localSave;
+  window.addEventListener('beforeunload', event => {
+    if (!localSave && !keepingFile() && !(editor.journalError && editor.dirty)) return;
+    event.preventDefault();
+    event.returnValue = '';
+  }, { signal });
   host.replaceChildren(document.getElementById('reply-controls').content.cloneNode(true));
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
@@ -17038,7 +17116,8 @@ async function mountReply(host, options) {
     if (editor.draft.quotes.length) patch.quotes = editor.draft.quotes.filter(quote =>
       visibleQuote(quote, editor.context.sourceRef, field.value));
     editor.edit(patch);
-    void session.persist(undefined, true).catch(failed);
+    const saving = localSave = session.persist(undefined, true);
+    void saving.catch(failed).finally(() => { if (localSave === saving) localSave = null; });
     schedule();
     changed();
   });
@@ -17109,7 +17188,7 @@ async function mountReply(host, options) {
   // Navigation never waits for the network or the autosave delay.
   async function keepReply() {
     try {
-      if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
+      if (keepingFile()) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
       }
       if (editor.dirty || editor.journalError || editor.uploadState || pendingReply(editor)) {
@@ -17173,7 +17252,10 @@ async function openAttempt(bootstrap, topicId, signal) {
   const win = {
     get sessionStorage() { return window.sessionStorage; },
     performance,
-    addEventListener: (type, listener) => window.addEventListener(type, listener, { signal: lifetime }),
+    // Both journal pagehide handlers must precede app teardown, which
+    // aborts this signal and removes its listeners.
+    addEventListener: (type, listener, options) => window.addEventListener(type, listener,
+      { capture: type === 'pagehide', ...options, signal: lifetime }),
   };
   try {
     const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,

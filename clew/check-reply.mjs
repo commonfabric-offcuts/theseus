@@ -106,9 +106,41 @@ async function checkAttachments(page, box, frame, visits) {
   const released = sources => page.evaluate(list => list.every(url => window.revoked.has(url)), sources);
   assert(urls.every(url => url.startsWith('blob:')) && urls[0] !== urls[1]);
   assert(!await released(urls));
-  await page.locator('#reply input[type=file]').setInputFiles({
-    name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment') });
-  await page.getByText('field.txt · Ready', { exact: false }).last().waitFor();
+  // Delay the actual local capture, then the separate network operation.
+  // The warning ends between the two, even though both happen inside add().
+  const leaving = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  assert.equal(await leaving(), false);
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function (...args) {
+      if (this.name === 'field.txt') {
+        Blob.prototype.arrayBuffer = read;
+        await new Promise(resolve => { window.releaseFile = resolve; });
+      }
+      return read.apply(this, args);
+    };
+  });
+  const transfer = Promise.withResolvers();
+  const hold = async route => {
+    if (route.request().postDataJSON().kind === 'media.begin') await transfer.promise;
+    await route.continue();
+  };
+  await page.route('**/api/command', hold);
+  try {
+    await page.locator('#reply input[type=file]').setInputFiles({
+      name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment') });
+    await page.waitForFunction(() => window.releaseFile);
+    assert.equal(await leaving(), true, 'warn until the selected file is stored locally');
+    const uploading = page.waitForRequest(r => r.url().endsWith('/api/command') && r.postDataJSON().kind === 'media.begin');
+    await page.evaluate(() => window.releaseFile());
+    await uploading;
+    assert.equal(await leaving(), false, 'a network upload alone needs no departure warning');
+  } finally {
+    transfer.resolve();
+    await page.evaluate(() => window.releaseFile?.());
+    await page.unroute('**/api/command', hold);
+  }
+  await page.locator('#reply .reply-files').getByText('field.txt · Ready', { exact: false }).last().waitFor();
   assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.src)), urls);
   await page.getByRole('button', { name: 'Remove field.txt' }).click();
   await page.locator('[aria-controls=topic-panel]').click();
@@ -290,9 +322,19 @@ async function exercise(page, origin, post) {
     delivered.resolve(route.fulfill({ response }));
   };
   await page.route(origin + '/api/command', delaySave);
+  // Capture the page's decision inside input, while the local write is
+  // pending. A browser can suppress native dialogs in automation.
+  await box.evaluate(el => {
+    el.addEventListener('input', () => {
+      window.leavePrevented = !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    }, { once: true });
+  });
   await box.fill(prefix);
+  assert.equal(await page.evaluate(() => window.leavePrevented), true, 'warn while the local save is unfinished');
   const limit = setTimeout(() => committed.reject(Error('Missing delayed save')), 8000);
   assert.equal(await committed.promise.finally(() => clearTimeout(limit)), 'committed');
+  assert(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))),
+    'the local save is durable even while its network receipt is pending');
   // Switch in the same task as a final edit. An ordinary Playwright click
   // waits for stable layout and can hide a pending journal transaction.
   await box.evaluate(el => {

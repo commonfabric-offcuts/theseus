@@ -12,7 +12,10 @@ async function openAttempt(bootstrap, topicId, signal) {
   const win = {
     get sessionStorage() { return window.sessionStorage; },
     performance,
-    addEventListener: (type, listener) => window.addEventListener(type, listener, { signal: lifetime }),
+    // Both journal pagehide handlers must precede app teardown, which
+    // aborts this signal and removes its listeners.
+    addEventListener: (type, listener, options) => window.addEventListener(type, listener,
+      { capture: type === 'pagehide', ...options, signal: lifetime }),
   };
   try {
     const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,

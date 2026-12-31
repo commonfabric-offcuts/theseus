@@ -160,6 +160,16 @@ export async function mountReply(host, options) {
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
+  // Capture stamps the snapshot as durable before it reads the file.
+  // The in-memory copy stays until the device transaction commits.
+  const keepingFile = () => uploads.current().some(entry => uploads.memory.has(entry.selection_id) ||
+    ['capturing', 'memory-only'].includes(entry.bytes_state));
+  let localSave;
+  window.addEventListener('beforeunload', event => {
+    if (!localSave && !keepingFile() && !(editor.journalError && editor.dirty)) return;
+    event.preventDefault();
+    event.returnValue = '';
+  }, { signal });
   host.replaceChildren(document.getElementById('reply-controls').content.cloneNode(true));
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
@@ -357,7 +367,8 @@ export async function mountReply(host, options) {
     if (editor.draft.quotes.length) patch.quotes = editor.draft.quotes.filter(quote =>
       visibleQuote(quote, editor.context.sourceRef, field.value));
     editor.edit(patch);
-    void session.persist(undefined, true).catch(failed);
+    const saving = localSave = session.persist(undefined, true);
+    void saving.catch(failed).finally(() => { if (localSave === saving) localSave = null; });
     schedule();
     changed();
   });
@@ -428,7 +439,7 @@ export async function mountReply(host, options) {
   // Navigation never waits for the network or the autosave delay.
   async function keepReply() {
     try {
-      if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
+      if (keepingFile()) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
       }
       if (editor.dirty || editor.journalError || editor.uploadState || pendingReply(editor)) {
