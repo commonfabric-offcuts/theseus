@@ -38,7 +38,8 @@ function show(entry, item, session) {
 // Only the open panel can schedule these reads. Limit work across scrolling,
 // live refreshes and scope changes. Every row already links to the message.
 export function visibleDetails({ overlay, signal, loaded, session, read, usable }) {
-  const entries = new WeakMap(), waiting = new Set();
+  const entries = new Map(), waiting = new Set();
+  let batchLife = new AbortController();
   let active = 0, reads = 0, remaining = 32;
   const live = task => !signal.aborted && !task.entry.signal.aborted && entries.get(task.entry.node) === task &&
     overlay.open && usable() && !task.entry.node.closest('[inert]');
@@ -93,18 +94,20 @@ export function visibleDetails({ overlay, signal, loaded, session, read, usable 
     let items;
     try {
       const page = await read('topic_messages', { topic_id: topic,
-        message_ids: [...new Set(tasks.map(task => task.row.id))] }, signal);
+        message_ids: [...new Set(tasks.map(task => task.row.id))] }, AbortSignal.any([signal, batchLife.signal]));
       if (Array.isArray(page.items) && (page.topic_id == null || page.topic_id === topic)) items = page.items;
     } catch { /* On refusal leave only the original message link and preview. */ }
     for (const task of tasks) finish(task, items?.find(item => item.id === task.row.id));
   }
 
-  return (row, entry) => {
+  function observe(row, entry) {
     if (row.kind === 'upcoming' || !Number.isSafeInteger(row.revision)) return;
     const task = { row, entry };
     entries.set(entry.node, task);
     observer.observe(entry.node);
     entry.retireDetails = () => {
+      entry.signal.removeEventListener('abort', entry.retireDetails);
+      entry.retireDetails = null;
       entries.delete(entry.node);
       waiting.delete(task);
       observer.unobserve(entry.node);
@@ -112,5 +115,15 @@ export function visibleDetails({ overlay, signal, loaded, session, read, usable 
       task.clear = null;
     };
     entry.signal.addEventListener('abort', entry.retireDetails, { once: true });
-  };
+  }
+
+  // Access and attachment availability can change without a text revision.
+  // Discard both the displayed controls and any answers in flight before
+  // starting a replacement read. Reuse the panel's remaining budget.
+  function invalidate() {
+    batchLife.abort();
+    batchLife = new AbortController();
+    for (const { entry } of entries.values()) entry.retireDetails();
+  }
+  return { observe, invalidate };
 }

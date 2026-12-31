@@ -38,7 +38,8 @@ function show(entry, item, session) {
 // Only the open panel can schedule these reads. Limit work across scrolling,
 // live refreshes and scope changes. Every row already links to the message.
 function visibleDetails({ overlay, signal, loaded, session, read, usable }) {
-  const entries = new WeakMap(), waiting = new Set();
+  const entries = new Map(), waiting = new Set();
+  let batchLife = new AbortController();
   let active = 0, reads = 0, remaining = 32;
   const live = task => !signal.aborted && !task.entry.signal.aborted && entries.get(task.entry.node) === task &&
     overlay.open && usable() && !task.entry.node.closest('[inert]');
@@ -93,18 +94,20 @@ function visibleDetails({ overlay, signal, loaded, session, read, usable }) {
     let items;
     try {
       const page = await read('topic_messages', { topic_id: topic,
-        message_ids: [...new Set(tasks.map(task => task.row.id))] }, signal);
+        message_ids: [...new Set(tasks.map(task => task.row.id))] }, AbortSignal.any([signal, batchLife.signal]));
       if (Array.isArray(page.items) && (page.topic_id == null || page.topic_id === topic)) items = page.items;
     } catch { /* On refusal leave only the original message link and preview. */ }
     for (const task of tasks) finish(task, items?.find(item => item.id === task.row.id));
   }
 
-  return (row, entry) => {
+  function observe(row, entry) {
     if (row.kind === 'upcoming' || !Number.isSafeInteger(row.revision)) return;
     const task = { row, entry };
     entries.set(entry.node, task);
     observer.observe(entry.node);
     entry.retireDetails = () => {
+      entry.signal.removeEventListener('abort', entry.retireDetails);
+      entry.retireDetails = null;
       entries.delete(entry.node);
       waiting.delete(task);
       observer.unobserve(entry.node);
@@ -112,7 +115,17 @@ function visibleDetails({ overlay, signal, loaded, session, read, usable }) {
       task.clear = null;
     };
     entry.signal.addEventListener('abort', entry.retireDetails, { once: true });
-  };
+  }
+
+  // Access and attachment availability can change without a text revision.
+  // Discard both the displayed controls and any answers in flight before
+  // starting a replacement read. Reuse the panel's remaining budget.
+  function invalidate() {
+    batchLife.abort();
+    batchLife = new AbortController();
+    for (const { entry } of entries.values()) entry.retireDetails();
+  }
+  return { observe, invalidate };
 }
 
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -241,7 +254,7 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
   const retry = action(panel, 'Retry', () => void load(true));
   retry.hidden = more.hidden = true;
   const groups = new Map([['ask', asks], ['ready', ready], ['new', arrivals], ['upcoming', upcoming]]);
-  const observeDetails = visibleDetails({ overlay, signal, loaded, session, read, usable });
+  const details = visibleDetails({ overlay, signal, loaded, session, read, usable });
   const rows = new Map(), removed = new Map();
   let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
   let reply, concealedFocus;
@@ -481,7 +494,7 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
     entry.retry = action(node, 'Check and retry', () => void entry.check?.());
     entry.retry.hidden = true;
     rows.set(key(row), entry);
-    observeDetails(row, entry);
+    details.observe(row, entry);
     return entry;
   }
 
@@ -504,9 +517,11 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
       if (entry && entry.stamp !== stamp(row)) entry.retireDetails?.();
       if (!entry) {
         mount(row);
-      } else if (entry.stamp !== stamp(row) && reply?.entry === entry) {
+      } else if (entry.stamp === stamp(row)) {
+        if (!entry.retireDetails) details.observe(row, entry);
+      } else if (reply?.entry === entry) {
         entry.status.textContent = 'This message changed. Your draft is kept.';
-      } else if (entry.stamp !== stamp(row) && !working(entry)) {
+      } else if (!working(entry)) {
         const fresh = mount(row);
         const controls = [...entry.node.querySelectorAll('a, button:not([hidden])')];
         const focus = controls.indexOf(doc.activeElement);
@@ -533,6 +548,7 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
   }
 
   async function load(replace) {
+    if (replace) details.invalidate();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
@@ -653,6 +669,7 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
       if (!overlay.open || signal.aborted) return;
       concealedFocus = overlay.contains(doc.activeElement) ? doc.activeElement : dismiss;
       doc.querySelector('dialog.clew-ask-later[open]')?.close();
+      details.invalidate();
       overlay.close();
       opener.setAttribute('aria-expanded', 'false');
       reading?.abort();

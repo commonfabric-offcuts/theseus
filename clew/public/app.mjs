@@ -13099,7 +13099,7 @@ function editMark(after, item, redraw) {
   if (item.struck) {
     mark.type = 'button';
     const label = shown => {
-      mark.setAttribute('aria-label', shown ? 'Hide changes' : 'Show changes');
+      mark.setAttribute('aria-label', shown ? 'Edited, hide changes' : 'Edited, show changes');
       mark.setAttribute('aria-expanded', String(shown));
     };
     label(false);
@@ -13611,7 +13611,7 @@ function showAsk(entry, ask, session, handlers, item) {
     else host.scrollIntoView({ block: 'start', behavior: 'instant' });
     host.focus({ preventScroll: true });
   };
-  entry.meta.append(jump);
+  entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
   entry.askHost = host;
   mountAsk(host, {
     ask, api, signal: AbortSignal.any([handlers.signal, life.signal]),
@@ -15358,14 +15358,14 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     words.replaceWith(entry.words);
   }
   if (ask) {
-    const retire = drawWords(entry.words, item, session, onExpanded, link);
+    const retire = drawWords(entry.words, item, session, onExpanded, name);
     const release = showAsk(entry, ask, session, handlers, item);
     entry.retire = () => { retire?.(); release(); };
   } else if (item.removal || item.withheld) {
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session, onExpanded, link);
+    entry.retire = drawWords(entry.words, item, session, onExpanded, name);
   }
 }
 
@@ -18901,6 +18901,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     else if (page.hidden) closeSearch();
     if (page.hidden) {
       dismissMenus?.();
+      forYouMessages = null;
       forYou?.conceal();
     } else {
       forYou?.reveal();
@@ -18997,6 +18998,8 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     const waitingChanged = event.kind === 'commit' &&
       (event.forYouChanged ?? (event.contentChanged !== false));
     if (arrivalsChanged || waitingChanged || event.kind === 'commit' && event.readingChanged) {
+      // Until the next thread paint the old delivery can have stale access.
+      forYouMessages = null;
       const countsFromPanel = forYou?.refresh();
       if (waitingChanged && !countsFromPanel) readWaitingCount();
     }

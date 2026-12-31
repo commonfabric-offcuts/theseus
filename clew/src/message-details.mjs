@@ -14,7 +14,7 @@ export function editMark(after, item, redraw) {
   if (item.struck) {
     mark.type = 'button';
     const label = shown => {
-      mark.setAttribute('aria-label', shown ? 'Hide changes' : 'Show changes');
+      mark.setAttribute('aria-label', shown ? 'Edited, hide changes' : 'Edited, show changes');
       mark.setAttribute('aria-expanded', String(shown));
     };
     label(false);

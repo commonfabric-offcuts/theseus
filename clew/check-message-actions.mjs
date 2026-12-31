@@ -45,7 +45,7 @@ async function exercise(page, origin, instance, width, engine, message) {
       path: join(process.env.CLEW_CAPTURE_DIR, engine + '-' + width + '-' + name + '.png'),
     });
   };
-  let source, destination, panel = false;
+  let source, destination, panel = false, concealed = false, timeline = false;
   const batches = [], mediaReads = [], pdfReads = [];
   const context = page.context();
   const viewer = await page.evaluate(() => navigator.pdfViewerEnabled);
@@ -80,6 +80,13 @@ async function exercise(page, origin, instance, width, engine, message) {
           choice_rows: [{ actor_id: 'reader', ask_id: first.id, revision: 2, text: body, can_choose: true, options: ['Yes', 'No'] }] } };
       Object.assign(second, { reply_to: first.id, body: 'See you there.', stack_position: source.stack_position });
       json.feed.items = [source, second];
+      if (timeline) {
+        const before = { ...second, id: 'before', seq: first.seq - 1, body: 'Have you checked the weekend timetable?',
+          author_id: 'owner', sent_ms: first.sent_ms - 120000 };
+        const middle = { ...source, attachments: [], answered_in: [], subjects: [], question: null, wiki_done: null };
+        second.sent_ms = first.sent_ms + 120000;
+        json.feed.items = [before, middle, second];
+      }
       json.feed.dossiers = [{ root_id: first.id, message_cursor: null, reply_total: 1 }];
       json.feed.newest_seq = second.seq;
       return route.fulfill({ response, json });
@@ -95,7 +102,8 @@ async function exercise(page, origin, instance, width, engine, message) {
       batches.push(args);
       if (args.topic_id === 'blocked') return reply({ error: { code: 'FORBIDDEN' } });
       return reply({ topic_id: args.topic_id, items: args.message_ids.map(id => ({
-        ...source, id, topic_id: args.topic_id, revision: id === 'changed' ? 3 : 2 })) });
+        ...source, id, topic_id: args.topic_id, answered_in: concealed && args.topic_id === 'next' ? [{ withheld: true }] : source.answered_in,
+        revision: id === 'changed' ? 3 : 2 })) });
     }
     return route.continue();
   });
@@ -149,6 +157,8 @@ async function exercise(page, origin, instance, width, engine, message) {
     assert.match(await files.first().innerText(), /PDF, [0-9.]+ (KB|bytes|B)/);
     assert((await files.last().innerText()).includes(secondPdf.name));
     assert.match(await files.nth(2).innerText(), /Removed/);
+    assert(await files.nth(2).evaluate(el => getComputedStyle(el).color === getComputedStyle(el.querySelector('small')).color));
+    assert.equal(await files.first().evaluate(el => getComputedStyle(el).borderTopLeftRadius), '0px');
     assert.match(await files.nth(3).innerText(), /Unavailable/);
     assert.equal(await files.nth(3).evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
     assert.equal(await root.locator('del,ins').count(), 0);
@@ -171,7 +181,13 @@ async function exercise(page, origin, instance, width, engine, message) {
     if (phone) for (const target of await root.locator('.message-edited, .message-file, .message-subject, .message-answered-in a').all()) {
       assert((await target.boundingBox())?.height >= 44, await target.evaluate(el => el.outerHTML));
     }
-    const toggle = root.getByRole('button', { name: 'Show changes' });
+    const toggle = root.getByRole('button', { name: 'Edited, show changes' });
+    assert.equal(await toggle.evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
+    if (label === 'pin') assert(await toggle.evaluate(el => {
+      const stamp = el.previousElementSibling;
+      return getComputedStyle(stamp).fontSize === '13px' && getComputedStyle(el).fontSize === '13px' &&
+        Math.abs(el.getBoundingClientRect().left - stamp.getBoundingClientRect().right - 7) <= 1;
+    }));
     if (label === 'thread') await toggle.evaluate(el => {
       el.scrollIntoView({ block: 'start' });
       scrollBy(0, -70);
@@ -192,8 +208,10 @@ async function exercise(page, origin, instance, width, engine, message) {
     assert(await root.locator('.sr-only').first().evaluate(el =>
       getComputedStyle(el).position === 'absolute' && el.getBoundingClientRect().width <= 1));
     await frames(page);
+    if (label === 'for-you') assert(await root.locator('.for-you-changes').evaluate(el =>
+      el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom >= 11.5));
     await capture(label + '-changes');
-    await press(root.getByRole('button', { name: 'Hide changes' }));
+    await press(root.getByRole('button', { name: 'Edited, hide changes' }));
     assert.equal(await root.locator('del,ins').count(), 0);
   };
   const draft = page.locator('#reply textarea').first();
@@ -246,6 +264,15 @@ async function exercise(page, origin, instance, width, engine, message) {
   assert.equal(await row('refused').locator('.message-file').count(), 0);
   assert.equal(await row('changed').locator('.wiki-done').count(), 0);
   assert(!batches.some(args => args.topic_id === 'orchard'), 'Repeated a loaded row');
+  // Same item, same revision and same snippet, different permission.
+  concealed = true;
+  const scope = overlay.locator('.for-you-scope button').last();
+  await press(scope);
+  await overlay.locator('.for-you-scope button[aria-pressed=true]').last().waitFor();
+  await row('other').scrollIntoViewIfNeeded();
+  await row('other').getByText('Answered in another thread', { exact: true }).first().waitFor();
+  assert.equal(await row('other').locator('.message-answered-in a').count(), 0);
+  assert.equal(await row('other').locator('.message-file').count(), 5);
   await press(overlay.locator('.for-you-close'));
   await card.evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
   await page.keyboard.press('Shift+F10');
@@ -264,10 +291,34 @@ async function exercise(page, origin, instance, width, engine, message) {
   await press(gallery.getByText('Open the topic here', { exact: true }));
   await gallery.waitFor({ state: 'hidden' });
   assert.equal(pdfReads.length, 5);
+  if (width === 1440) {
+    await card.evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+    await page.keyboard.press('x');
+    assert(await card.getAttribute('data-fold-lines'));
+    assert.equal(await card.locator('.message-file:visible, .message-subject:visible, .message-answered-in a:visible').count(), 0);
+    await card.locator('.message-edited').focus();
+    await page.keyboard.press('Tab');
+    assert(!await page.evaluate(() => document.activeElement.closest('.message-file,.message-subject,.message-answered-in') != null));
+    await card.focus();
+    await page.keyboard.press('x');
+    await card.locator('.message-file').first().waitFor();
+  }
   const target = card.locator('.message-answered-in a');
   await press(target);
   await page.waitForURL(url => url.pathname === '/clew/' && url.searchParams.get('message') === destination);
   assert.equal(await page.locator('dialog.room[open]').count(), 0);
+  timeline = true;
+  await page.goto(origin + '/clew/?topic=orchard&timeline=1');
+  const rows = page.locator('#messages > .message-card');
+  await rows.nth(2).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await rows.nth(1).scrollIntoViewIfNeeded();
+  await frames(page);
+  assert.equal(await rows.nth(1).locator('.message-edited').count(), 1);
+  const times = await rows.locator('.message-link').evaluateAll(items => items.map(el => el.getBoundingClientRect().right));
+  assert.equal(times.length, 3);
+  if (!phone) assert(Math.max(...times) - Math.min(...times) < 1, JSON.stringify(times));
+  await capture('timeline');
   console.log(engine, width, 'thread, cover, For you, Reader and files', JSON.stringify(batches));
 }
 for (const engine of [chromium, webkit]) {

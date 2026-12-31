@@ -745,6 +745,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     else if (page.hidden) closeSearch();
     if (page.hidden) {
       dismissMenus?.();
+      forYouMessages = null;
       forYou?.conceal();
     } else {
       forYou?.reveal();
@@ -841,6 +842,8 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     const waitingChanged = event.kind === 'commit' &&
       (event.forYouChanged ?? (event.contentChanged !== false));
     if (arrivalsChanged || waitingChanged || event.kind === 'commit' && event.readingChanged) {
+      // Until the next thread paint the old delivery can have stale access.
+      forYouMessages = null;
       const countsFromPanel = forYou?.refresh();
       if (waitingChanged && !countsFromPanel) readWaitingCount();
     }

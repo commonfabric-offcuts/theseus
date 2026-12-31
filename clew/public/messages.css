@@ -187,7 +187,9 @@
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .message-meta.was-edited { flex-wrap: wrap; }
-.was-edited .message-link { position: static; width: auto; }
+.pins-details .pin-words > time { font-size: 13px; color: var(--read); margin-inline-end: 7px; }
+.pins-details .pin-words > .message-edited { padding-inline: 0; }
+.for-you-ask > :is(.for-you-changes, .for-you-details) { margin-block-start: 12px; }
 .message-edited, .pins-details .message-edited, .room-meta .message-edited {
   font-family: inherit;
   font-weight: 500;
@@ -197,6 +199,10 @@
   padding: 0 3px;
   background: transparent;
   color: var(--read);
+}
+button.message-edited, .pins-details button.message-edited, .room-meta button.message-edited {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 button.message-edited:hover, .message-edited[aria-expanded=true] { color: var(--ink); text-decoration: underline; }
 .added-words { background: #25483d; color: #dbffea; }
@@ -215,6 +221,7 @@ button.message-edited:hover, .message-edited[aria-expanded=true] { color: var(--
   background: none;
   border: none;
   border-top: 1px solid var(--ownEdge);
+  border-radius: 0;
   font: inherit;
   font-size: 15px;
   line-height: 1.35;
@@ -223,7 +230,7 @@ button.message-edited:hover, .message-edited[aria-expanded=true] { color: var(--
   overflow-wrap: anywhere;
 }
 .message-file svg { width: 18px; height: 18px; fill: none; stroke: currentColor; }
-.message-file small, span.message-file { color: var(--read); font-size: 13px; }
+.message-file small, span.message-file, .room-words span.message-file, .pins-details span.message-file { color: var(--read); font-size: 13px; }
 .message-file [role=status] { grid-column: 2 / -1; }
 button.message-file:hover > span:first-of-type { text-decoration: underline; }
 .message-answered-in {
@@ -446,7 +453,7 @@ html { overflow-anchor: none; }
   text-indent: 0;
 }
 .message-card[data-fold-lines="intro"] .message-words :is(.md-quote, .reply-basis-mark, .after-intro, .paragraph-break, .intro-gap),
-.message-card[data-fold-lines] .message-more { display: none; }
+.message-card[data-fold-lines] :is(.message-more, .message-file, .message-subject, .message-answered-in) { display: none; }
 .message-bubble {
   position: relative;
   width: fit-content;

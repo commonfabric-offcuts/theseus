@@ -128,7 +128,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   const retry = action(panel, 'Retry', () => void load(true));
   retry.hidden = more.hidden = true;
   const groups = new Map([['ask', asks], ['ready', ready], ['new', arrivals], ['upcoming', upcoming]]);
-  const observeDetails = visibleDetails({ overlay, signal, loaded, session, read, usable });
+  const details = visibleDetails({ overlay, signal, loaded, session, read, usable });
   const rows = new Map(), removed = new Map();
   let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
   let reply, concealedFocus;
@@ -368,7 +368,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     entry.retry = action(node, 'Check and retry', () => void entry.check?.());
     entry.retry.hidden = true;
     rows.set(key(row), entry);
-    observeDetails(row, entry);
+    details.observe(row, entry);
     return entry;
   }
 
@@ -391,9 +391,11 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       if (entry && entry.stamp !== stamp(row)) entry.retireDetails?.();
       if (!entry) {
         mount(row);
-      } else if (entry.stamp !== stamp(row) && reply?.entry === entry) {
+      } else if (entry.stamp === stamp(row)) {
+        if (!entry.retireDetails) details.observe(row, entry);
+      } else if (reply?.entry === entry) {
         entry.status.textContent = 'This message changed. Your draft is kept.';
-      } else if (entry.stamp !== stamp(row) && !working(entry)) {
+      } else if (!working(entry)) {
         const fresh = mount(row);
         const controls = [...entry.node.querySelectorAll('a, button:not([hidden])')];
         const focus = controls.indexOf(doc.activeElement);
@@ -420,6 +422,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   }
 
   async function load(replace) {
+    if (replace) details.invalidate();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
@@ -540,6 +543,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       if (!overlay.open || signal.aborted) return;
       concealedFocus = overlay.contains(doc.activeElement) ? doc.activeElement : dismiss;
       doc.querySelector('dialog.clew-ask-later[open]')?.close();
+      details.invalidate();
       overlay.close();
       opener.setAttribute('aria-expanded', 'false');
       reading?.abort();

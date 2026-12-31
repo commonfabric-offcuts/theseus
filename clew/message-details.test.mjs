@@ -46,7 +46,7 @@ function panel(t) {
   });
   const overlay = { open: true };
   let painted = 0;
-  const observe = visibleDetails({ overlay, signal: life.signal, usable: () => true,
+  const { observe, invalidate } = visibleDetails({ overlay, signal: life.signal, usable: () => true,
     read: async (name, args, signal) => {
       assert.equal(name, 'topic_messages');
       active++;
@@ -61,7 +61,7 @@ function panel(t) {
     observe({ id, topic, revision: 2 }, entry);
     return entry;
   }
-  return { overlay, mount, requests, life, seen, peak: () => peak, painted: () => painted,
+  return { observe, invalidate, overlay, mount, requests, life, seen, peak: () => peak, painted: () => painted,
     visible: nodes => notify([...nodes].map(target => ({ target, isIntersecting: true }))) };
 }
 
@@ -101,4 +101,23 @@ test('a late response cannot paint a revised row, closed dialog or prior visit',
     await tick();
     assert.equal(p.painted(), 0);
   }
+});
+
+test('conceal revokes an in-flight read and reveal can request the same revision again', async t => {
+  const p = panel(t);
+  const row = p.mount('m', 't');
+  p.visible(p.seen);
+  p.overlay.open = false;
+  p.invalidate();
+  assert(p.requests[0].signal.aborted);
+  p.requests[0].resolve({ items: [{ id: 'm', topic_id: 't', revision: 2 }] });
+  await tick();
+  assert.equal(p.painted(), 0);
+  p.overlay.open = true;
+  p.observe({ id: 'm', topic: 't', revision: 2 }, row);
+  p.visible(p.seen);
+  assert.equal(p.requests.length, 2);
+  p.requests[1].resolve({ items: [{ id: 'm', topic_id: 't', revision: 2 }] });
+  await tick();
+  assert(p.painted() > 0);
 });

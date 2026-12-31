@@ -175,14 +175,14 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     words.replaceWith(entry.words);
   }
   if (ask) {
-    const retire = drawWords(entry.words, item, session, onExpanded, link);
+    const retire = drawWords(entry.words, item, session, onExpanded, name);
     const release = showAsk(entry, ask, session, handlers, item);
     entry.retire = () => { retire?.(); release(); };
   } else if (item.removal || item.withheld) {
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session, onExpanded, link);
+    entry.retire = drawWords(entry.words, item, session, onExpanded, name);
   }
 }
 
