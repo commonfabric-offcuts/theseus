@@ -383,6 +383,7 @@ export async function checkFolds(browser, origin) {
         await page.keyboard.press('Escape');
       }
       acrossDays = true;
+      await page.waitForLoadState('networkidle');
       await visits.reload();
       await words(16).waitFor();
       await row.evaluate(el => el.scrollIntoView({ block: 'start' }));
@@ -557,6 +558,9 @@ async function checkDisclosure(browser, origin, width) {
     }
     await press(fold(0));
     await capture('intro-open');
+    // Complete the first visit's secondary reads before testing the saved
+    // choice. Keep watchPage active across both documents.
+    await page.waitForLoadState('networkidle');
     await visits.reload();
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
     assert.equal(await fold(0).getAttribute('aria-expanded'), 'true');
