@@ -4276,6 +4276,19 @@ function actorName(person) {
   return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
 }
 
+function paintActorChoice(node, id, label, textNode = node) {
+  if (textNode.textContent !== label) textNode.textContent = label;
+  if (!opaquePersonId(id)) return;
+  const colors = label?.split(' · ').at(-1)?.replace(/ \(\d+\)$/, '').split(' / ');
+  const color = colors?.every(value => AGENT_PALETTE.includes(value)) && label.includes(' · ') ? colors[0] : null;
+  const before = node.dataset.personChoiceColor;
+  if (before && before !== color) node.classList.remove('agent-' + before);
+  if (color) {
+    node.classList.add('agent-' + color);
+    node.dataset.personChoiceColor = color;
+  } else if (before) delete node.dataset.personChoiceColor;
+}
+
 // The label alone is never a destination. Only Core's scheduled receipt
 // and the same person's committed choice can open a completion follow-up.
 
@@ -10829,12 +10842,41 @@ function wordNodes(text, { doc = globalThis.document, partial = false, place = n
   return nodes;
 }
 
+function element(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
 function outsideOwner(person) {
   if (person?.outside !== true) return '';
   const owner = person.outside_owner;
   if (!owner) return 'Outside agent';
   if (/ agent$/i.test(owner)) return owner;
   return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
+}
+
+function outsideMark(doc, person) {
+  if (person?.outside !== true) return null;
+  const mark = element(doc, 'span', 'outside-provenance');
+  mark.append(element(doc, 'span', 'outside-tag', 'OUTSIDE'),
+    element(doc, 'span', 'outside-owner', outsideOwner(person)));
+  return mark;
+}
+
+function appendOutside(node, person) {
+  const previous = node.querySelector?.(':scope > .outside-provenance');
+  const owner = outsideOwner(person);
+  if (previous?.dataset.owner === owner) return;
+  if (!owner) {
+    previous?.remove();
+    return;
+  }
+  const mark = outsideMark(node.ownerDocument, person);
+  mark.dataset.owner = owner;
+  if (previous) previous.replaceWith(mark);
+  else node.append(mark);
 }
 
 // A field the person types words into: a textarea, an editable element, or an
@@ -11883,6 +11925,12 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   return spans;
 }
 
+// Let the editor verify a proposed delimiter or find the exact end of a
+// named label using the same escape, nesting and destination rules as readLine.
+function inlineSpanAt(text, offset) {
+  return readInlineSpans(Mapped.of(text))[offset];
+}
+
 function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false,
   coverFragmentControls, renderLink = linkNode } = {}) {
   const text = m.text, n = text.length;
@@ -12149,6 +12197,11 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
   return sentencePart(el(doc, 'span', 'md-block md-p', children, span), block);
 }
 
+function inheritSourceSpan(node, source, through = source) {
+  const span = SOURCE.get(source);
+  return placed(node, source === through ? span : { start: span.start, end: SOURCE.get(through).end });
+}
+
 // A table scrolls inside its own box, so a wide one never widens the card or the page.
 // A row draws the cells it was written with, and a row with fewer than the
 // widest one cell more, empty, across the rest: what a table draws grows with
@@ -12359,6 +12412,7 @@ const MESSAGE_DRAWINGS = new WeakMap();
 // Copy must follow the words on screen, rather than a preference changed while
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
+const drawnText = host => DRAWN.get(host)?.text;
 // The revision of a message those words are (formatWords' revision), when the
 // one who drew them said: a quote of them names it (docs/message-edit.md).
 const REVISIONS = new WeakMap();
@@ -12559,6 +12613,56 @@ function mark(host, added) {
     }
   }
   return host;
+}
+
+// Source intervals for the editor's blocks and inline delimiters.
+function sourceSpan(node) { return SOURCE.get(node); }
+
+// A displayed label is one editing unit, even when it contains nested marks.
+function atomicLinkSpan(node) {
+  const span = SOURCE.get(node);
+  return span?.link && (span.atomic || node.dataset?.words !== undefined) ? span : null;
+}
+
+// At the beginning of a continuation line the rendered caret follows
+// the hidden quote prefix or list indentation. Quotes use the earlier
+// boundary so that a copied line includes its original prefix.
+function caretPosition(node, offset, end = false) {
+  const words = SOURCE.get(node)?.words;
+  if (words && offset > 0 && offset < words.text.length && words.text[offset - 1] === '\n' &&
+      words.text[offset] !== '\n') return words.pos(offset);
+  return sourcePosition(node, offset, end, false);
+}
+
+// Unlike a quotation, a caret can sit just inside the opening or closing
+// marks. Prefer the actual text boundary there. For hidden source (a marker
+// or a gap between blocks), use the nearest enclosing element boundary.
+function caretRangeOf(host, at) {
+  function point(parent) {
+    const kids = parent.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i], span = SOURCE.get(child);
+      if (child.nodeType === 3) {
+        const start = caretPosition(child, 0), end = caretPosition(child, child.data.length);
+        if (start === null || at > end) continue;
+        if (at < start) return [parent, i];
+        return [child, offsetAt(child, at, false, caretPosition)];
+      }
+      if (span && at < span.start) return [parent, i];
+      if (span && at > span.end) continue;
+      if (span?.decoration) return [parent, i];
+      if (atomicLinkSpan(child)) return [parent, i + Number(at === span.end)];
+      const inside = point(child);
+      if (inside) return inside;
+      if (span) return [parent, i + Number(at === span.end)];
+    }
+    return null;
+  }
+  const range = host.ownerDocument.createRange();
+  const here = point(host) ?? [host, at > 0 ? host.childNodes.length : 0];
+  range.setStart(...here);
+  range.setEnd(...here);
+  return range;
 }
 
 // The drawn words that show the characters from to `to` of the text a host
@@ -15077,8 +15181,14 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
       items = messages;
       menus.messages(messages, { toggle, openReader, tell });
       target = active;
-      if (reading && (!reading.card.isConnected || reading.card.hidden || wordsOf(reading.card)?.firstChild !== reading.first)) {
+      if (reading && (!reading.card.isConnected || reading.card.hidden)) {
         reading.stop(false);
+      } else if (reading && wordsOf(reading.card)?.firstChild !== reading.first) {
+        const live = items.get(reading.card.dataset.id);
+        if (room.keepingEdit?.(live)) {
+          reading.first = wordsOf(reading.card)?.firstChild;
+          room.navigate?.();
+        } else reading.stop(false);
       } else room.navigate?.();
       for (const card of cards) {
         const item = items.get(card.dataset.id);
@@ -16618,4 +16728,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate();
 }).catch(expired);
 
-export { drawWords as A, mountReply as B, listLineParts as a, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };
+export { editorKey as $, drawWords as A, mountReply as B, fenceOpen as C, fenceEnd as D, opaquePersonId as E, paintActorChoice as F, appendOutside as G, sourceSpan as H, atomicLinkSpan as I, inlineSpanAt as J, listIndentColumns as K, hasBlockMarker as L, parseBlocks as M, caretRangeOf as N, cells as O, paintEdges as P, inheritSourceSpan as Q, markSourceDecoration as R, drawnText as S, formatWords as T, caretPosition as U, literalTextAt as V, imageTypes as W, rejectedPaste as X, WRITING_FIELDS as Y, RecoveryJournal as Z, imageBarrier as _, listLineParts as a, restoreEditor as a0, Editor as a1, EditorSession as a2, Uploads as a3, WaitingWrites as a4, isBusy as a5, SharedReadTiming as a6, unconfirmed as a7, timingCall as a8, pngPicture as a9, shownSize as aa, shownTime as ab, afterPaint as ac, RuntimeAuthority as ad, actorId as ae, actorName as af, nameForId as ag, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };

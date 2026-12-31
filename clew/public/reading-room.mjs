@@ -157,7 +157,9 @@ async function showReader(dialog, room, host, first, signal, track) {
   bar.append(back, title, preview, up, down, position);
   const cite = button('Quote', quote, 'room-quote');
   cite.onpointerdown = event => event.preventDefault();
-  pane.append(bar, meta, body);
+  const editing = node('div', 'room-edit');
+  editing.hidden = true;
+  pane.append(bar, meta, body, editing);
   dialog.replaceChildren(pane, splitter(dialog), side, neighbors);
   dialog.classList.add('room');
   document.documentElement.classList.add('reading-room');
@@ -169,6 +171,7 @@ async function showReader(dialog, room, host, first, signal, track) {
     card(m.id)?.querySelector('.message-name')?.textContent || m.author_id;
   const same = () => !signal.aborted && dialog.open;
   function retirePage() {
+    stopEdit();
     retire?.();
     restore?.();
     child?.abort();
@@ -181,14 +184,14 @@ async function showReader(dialog, room, host, first, signal, track) {
   }, { once: true });
 
   function quote() {
-    if (!writer || !passage || item.preview) return;
+    if (edit || !writer || !passage || item.preview) return;
     quoteText(writer, item, passage);
     choose('');
   }
   function choose(value) {
     passage = value;
     cite.textContent = value ? 'Quote selection' : 'Quote';
-    cite.disabled = !writer || item.preview || writer.field.readOnly;
+    cite.disabled = Boolean(edit) || !writer || item.preview || writer.field.readOnly;
   }
   cite.onclick = () => {
     if (!passage) choose(item.body);
@@ -216,7 +219,7 @@ async function showReader(dialog, room, host, first, signal, track) {
     choose(words);
   };
   async function go(next) {
-    if (leaving || !same()) return;
+    if (leaving || !same() || (next && edit)) return;
     leaving = true;
     try {
       if (writer && !await writer()) return;
@@ -229,7 +232,7 @@ async function showReader(dialog, room, host, first, signal, track) {
   }
   let loading = false;
   async function step(delta) {
-    if (loading || leaving || !same()) return;
+    if (edit || loading || leaving || !same()) return;
     const current = child.signal;
     const gap = room.paging.gap(item.id, delta);
     if (gap) {
@@ -249,9 +252,83 @@ async function showReader(dialog, room, host, first, signal, track) {
     const all = cards(), index = all.findIndex(m => m.id === item.id);
     if (index >= 0 && all[index + delta]) await go(all[index + delta]);
   }
-  dialog.oncancel = event => { event.preventDefault(); void go(null); };
+  let edit;
+  room.keepingEdit = live => live?.id === item.id && live.topic_id === item.topic_id &&
+    !live.removal && !live.withdrawal && !live.withheld && live.author_id === room.bootstrap.actor &&
+    (Boolean(edit) || live.revision === item.revision && live.body === item.body);
+  signal.addEventListener('abort', () => { delete room.keepingEdit; }, { once: true });
+  const action = button('Edit', startEdit, 'room-edit-button');
+  function offerEdit() {
+    dialog.toggleAttribute('data-editing', Boolean(edit));
+    action.hidden = room.bootstrap.actor_kind !== 'human' || item.author_id !== room.bootstrap.actor ||
+      Boolean(item.withdrawal || item.preview || item.removal || item.withheld || edit);
+  }
+  function stopEdit() {
+    if (!edit) return;
+    edit.abort();
+    edit = undefined;
+    editing.hidden = true;
+    editing.replaceChildren();
+    body.hidden = false;
+    offerEdit();
+    choose('');
+  }
+  // Updates elsewhere may replace the edited card. Keep the pending
+  // draft, but never keep a removed, hidden or reassigned message here.
+  function showRevision(next) {
+    item = next;
+    track(next.id);
+    preview.textContent = text(item);
+    meta.querySelector('.room-star').replaceWith(starButton(room, item, child.signal, notice));
+    retire?.();
+    body.replaceChildren();
+    retire = drawWords(body, item, room);
+    choose('');
+  }
+  function finishEdit(state, result) {
+    const live = room.views.messages.get(item.id);
+    stopEdit();
+    notice('');
+    if (live?.revision > item.revision && !live.preview) showRevision(live);
+    else if (result && result.revision > item.revision) showRevision({ ...item, ...result });
+    if (state === 'saved' || state === 'discarded') void room.refresh();
+    navigation();
+    meta.querySelector('.room-more').focus({ preventScroll: true });
+  }
+  async function startEdit() {
+    if (!same() || edit || action.hidden || leaving || loading || room.api.peopleChecking) return;
+    const current = edit = new AbortController();
+    choose('');
+    navigation();
+    offerEdit();
+    notice('Opening edit…');
+    // A late import or edit_open must not steal focus from a newer reply.
+    side.addEventListener('focusin', () => {
+      if (editing.hidden) {
+        stopEdit();
+        notice('');
+        navigation();
+      }
+    }, { signal: current.signal, once: true });
+    try {
+      const { editWords } = await import('./room-edit.mjs');
+      if (current.signal.aborted) return;
+      await editWords(room, item, editing, body, current.signal, finishEdit);
+      if (!current.signal.aborted) notice('');
+    } catch (error) {
+      if (!current.signal.aborted) {
+        finishEdit();
+        notice(error.message || 'Couldn’t open Edit.');
+      }
+    }
+  }
+  dialog.oncancel = event => {
+    event.preventDefault();
+    if (edit) finishEdit();
+    else void go(null);
+  };
   dialog.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.target.closest('[role=menu]')) return;
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.target.closest('[role=menu], .room-edit')) return;
     const key = event.key, writing = event.target.matches('textarea,input,[contenteditable]');
     if (event.metaKey && ['ArrowUp', 'ArrowDown'].includes(key) && !writing) {
       event.preventDefault();
@@ -259,7 +336,7 @@ async function showReader(dialog, room, host, first, signal, track) {
     } else if (event.metaKey && event.shiftKey && key.toLowerCase() === 'c' && !item.preview) {
       event.preventDefault();
       navigator.clipboard.writeText(item.body).catch(() => notice('Couldn’t copy these words.'));
-    } else if (!writing && event.metaKey && key.toLowerCase() === 'a' && !item.preview) {
+    } else if (!writing && event.metaKey && key.toLowerCase() === 'a' && !edit && !item.preview) {
       event.preventDefault();
       body.focus({ preventScroll: true });
       document.getSelection().selectAllChildren(body);
@@ -278,9 +355,14 @@ async function showReader(dialog, room, host, first, signal, track) {
   }, { signal, capture: true });
 
   function neighbor(m, label, delta) {
-    if (room.paging.gap(item.id, delta)) return button(label + ' message…', () => step(delta));
+    if (room.paging.gap(item.id, delta)) {
+      const gap = button(label + ' message…', () => step(delta));
+      gap.disabled = Boolean(edit);
+      return gap;
+    }
     if (!m) return node('span');
     const control = button('', () => step(delta));
+    control.disabled = Boolean(edit);
     const note = node('span');
     note.append(node('strong', '', author(m)), ' ' + text(m));
     control.append(node('small', '', label + ', ' + time.format(m.sent_ms)), note);
@@ -290,8 +372,8 @@ async function showReader(dialog, room, host, first, signal, track) {
     if (!same() || !item) return;
     const all = cards(), index = all.findIndex(m => m.id === item.id);
     if (index < 0) return;
-    up.disabled = index <= 0 && !room.paging.gap(item.id, -1);
-    down.disabled = index >= all.length - 1 && !room.paging.gap(item.id, 1);
+    up.disabled = Boolean(edit) || index <= 0 && !room.paging.gap(item.id, -1);
+    down.disabled = Boolean(edit) || index >= all.length - 1 && !room.paging.gap(item.id, 1);
     position.hidden = room.paging.sparse;
     position.textContent = position.hidden ? '' : index + 1 + ' of ' + all.length;
     neighbors.replaceChildren(neighbor(all[index - 1], 'Previous', -1), neighbor(all[index + 1], 'Next', 1));
@@ -321,8 +403,9 @@ async function showReader(dialog, room, host, first, signal, track) {
     }, 'room-more');
     more.setAttribute('aria-haspopup', 'menu');
     meta.replaceChildren(face, node('strong', '', author(item)),
-      node('time', '', time.format(item.sent_ms)), cite, starButton(room, item, current, notice), more);
-    slot.textContent = item.whisper ? 'This private message is read-only here.' : 'Opening reply…';
+      node('time', '', time.format(item.sent_ms)), cite, action, starButton(room, item, current, notice), more);
+    offerEdit();
+    slot.textContent = item.whisper ? 'Replies to private messages are unavailable here.' : 'Opening reply…';
     notice('');
     choose('');
     body.replaceChildren();
@@ -345,6 +428,7 @@ async function showReader(dialog, room, host, first, signal, track) {
           source.topic_id !== target.topic_id || source.revision !== target.revision ||
           source.preview || source.removal || source.withheld || typeof source.body !== 'string') throw Error();
       item = { ...target, ...source, preview: false };
+      offerEdit();
       preview.textContent = text(item);
       body.replaceChildren();
       retire = drawWords(body, item, room);
@@ -380,7 +464,7 @@ async function showReader(dialog, room, host, first, signal, track) {
         room.keep = other;
       }
       writer.host.addEventListener('clew-sent', () => {
-        if (!stay) void go(null);
+        if (!stay && !edit) void go(null);
         stay = false;
       }, { signal: current });
       writer.host.querySelector('[data-send]').addEventListener('click', () => { stay = false; }, { signal: current, capture: true });

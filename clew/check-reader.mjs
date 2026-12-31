@@ -99,18 +99,20 @@ async function checkCover(page, origin) {
   }
 }
 for (const engine of [chromium, webkit]) {
-  const directory = await mkdtemp(join(scratch, 'unread-'));
-  const host = spawn('/usr/bin/python3', ['-IB', fixture, '--checkout', checkout, '--scratch', directory],
-    { stdio: ['pipe', 'pipe', 'inherit'] });
-  const exited = once(host, 'exit');
-  const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
-  let browser;
-  try {
-    const { origin, instance } = JSON.parse((await lines.next()).value);
-    assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-    assert.match(instance, /^synthetic-/);
-    browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const [width,height] of [[1440,900],[1280,800],[390,844]]) {
+  // Desktop runs leave an unsent reply on the server. Give each
+  // viewport a fresh board so restoring that draft cannot mask a quote.
+  for (const [width, height] of [[1440, 900], [1280, 800], [390, 844]]) {
+    const directory = await mkdtemp(join(scratch, 'unread-'));
+    const host = spawn('/usr/bin/python3', ['-IB', fixture, '--checkout', checkout, '--scratch', directory],
+      { stdio: ['pipe', 'pipe', 'inherit'] });
+    const exited = once(host, 'exit');
+    const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
+    let browser;
+    try {
+      const { origin, instance } = JSON.parse((await lines.next()).value);
+      assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+      assert.match(instance, /^synthetic-/);
+      browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
       const page = await browser.newPage({viewport:{width,height}});
       const loaded = [], errors = [], requests = [], prepared = [], sent = [];
       page.setDefaultTimeout(6000);
@@ -212,8 +214,15 @@ for (const engine of [chromium, webkit]) {
         assert.equal(await page.evaluate(() => document.activeElement.closest('.message-card')?.dataset.id), ids[1]);
         await open(1);
         assert.equal(await field.inputValue(), pending);
-        await dialog.getByRole('button', { name: 'Star message', exact: true }).click();
-        await dialog.getByRole('button', { name: 'Unstar message', exact: true }).click();
+        // Each star receipt schedules a fresh opening that retires the old
+        // history cursor. Exercise Previous on the newly painted gap.
+        for (const name of ['Star message', 'Unstar message']) {
+          const opening = page.waitForResponse(response => response.url() === origin + '/api/view' &&
+            response.request().postDataJSON().name === 'topic_opening');
+          await dialog.getByRole('button', { name, exact: true }).click();
+          assert.equal(await (await opening).finished(), null);
+          await frames(page);
+        }
         await dialog.getByRole('button', { name: 'Star message', exact: true }).waitFor();
         await dialog.locator('.room-bar').getByRole('button', { name: 'Previous message' }).click();
         await dialog.locator('.room-words').filter({ hasText: /^Field report 22/ }).waitFor();
@@ -243,6 +252,12 @@ for (const engine of [chromium, webkit]) {
           await dialog.locator('.room-back').click();
         }
         await dialog.waitFor({ state: 'detached' });
+        // Verify the sent reply in the thread before leaving. A hard
+        // navigation immediately after Sent can interrupt the refresh.
+        if (width === 390) {
+          await cards.filter({ hasText: 'A response at ' + width }).last().waitFor();
+          await frames(page);
+        }
         // A short message keeps the input in view even on the phone.
         // Clip its opening words. An intervening revision must never
         // be inserted as the selected message's source.
@@ -322,17 +337,17 @@ for (const engine of [chromium, webkit]) {
         assert.deepEqual(errors, []);
         console.log(JSON.stringify({ engine: engine.name(), width, lazyAssets, shift: 0, citation: citation.length, drafts: 2, sent: sent.length, box: box.height }));
       } catch (e) {
-        console.error({ engine: engine.name(), width, errors, loaded, requests,
+        console.error({ engine: engine.name(), width, errors, loaded, requests, notices: await dialog.locator('.room-notice').allTextContents(),
           dialog: (await dialog.allTextContents()).join(' ').slice(0, 225) });
         throw e;
       } finally { await page.close(); }
+    } finally {
+      await browser?.close();
+      if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');
+      const [code] = await exited;
+      assert.equal(code, 0);
+      assert.deepEqual(await readdir(directory), []);
+      await rmdir(directory);
     }
-  } finally {
-    await browser?.close();
-    if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');
-    const [code] = await exited;
-    assert.equal(code, 0);
-    assert.deepEqual(await readdir(directory), []);
-    await rmdir(directory);
   }
 }

@@ -7,6 +7,27 @@ import { fileURLToPath } from 'node:url';
 const { rollup } = createRequire(new URL('../tools/web-bundle/package.json', import.meta.url))('rollup');
 const check = process.argv.includes('--check');
 const originalUI = /\/web\/(?:app|in-place-navigation|startup-app|inline-composer|stack-feed|pending-sends|for-you-window|reader|notebook(?:-[^/]*)?)\.mjs$/;
+// The thread imports small helpers such as revisionOf from these UI
+// modules. Give Edit its own copies so Rollup can prune the rest from
+// startup. API errors, session, journal and formatter identity stay shared.
+const editUI = new Set([
+  'message-edit', 'message-edit-writing', 'message-edit-images', 'message-edit-marks',
+  'writing-input', 'mention-pick', 'rendered-input', 'rendered-table', 'image-rows',
+  'writing-helpers', 'image-pick', 'at-names', 'line-move', 'reveal', 'repaint',
+].map(name => name + '.mjs'));
+const lazyEdit = {
+  name: 'clew-lazy-edit',
+  load(id) {
+    if (id.endsWith('?edit')) return readFile(id.slice(0, -5), 'utf8');
+  },
+  resolveId(source, importer) {
+    if (!importer?.endsWith('/room-edit.mjs') && !importer?.endsWith('?edit')) return;
+    const file = source.split('/').at(-1);
+    if (editUI.has(file) && (source === './' + file || source === '../../web/' + file)) {
+      return fileURLToPath(new URL('../web/' + file, import.meta.url)) + '?edit';
+    }
+  },
+};
 // The formatter's code-copy controls only need two hooks on navigation.
 // Keep the original page's router, build watcher and prefetcher out of Clew.
 const formatterVisit = {
@@ -19,7 +40,7 @@ const formatterVisit = {
 };
 for (const name of ['app.mjs', 'sign-in.mjs']) {
   const input = fileURLToPath(new URL('./src/' + name, import.meta.url));
-  const build = await rollup({ input, preserveEntrySignatures: false, plugins: [formatterVisit], onwarn(warning, warn) {
+  const build = await rollup({ input, preserveEntrySignatures: false, plugins: [formatterVisit, lazyEdit], onwarn(warning, warn) {
     if (warning.code === 'CIRCULAR_DEPENDENCY') return warn(warning);
     throw new Error(warning.message);
   } });
@@ -32,20 +53,24 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     const menus = result.output.find(chunk => chunk.fileName === 'menus.mjs');
     const panel = result.output.find(chunk => chunk.fileName === 'for-you.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
+    const edit = result.output.find(chunk => chunk.fileName === 'room-edit.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 5 : 1) ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 6 : 1) ||
         entry.dynamicImports.slice().sort().join() !== (app ? 'for-you.mjs,menus.mjs,reading-room.mjs' : '') ||
         (app && (!panel || panel.dynamicImports.length || panel.imports.join() !== name ||
           panel.facadeModuleId !== fileURLToPath(new URL('./src/for-you.mjs', import.meta.url)) ||
-          !reader || reader.dynamicImports.length || reader.imports.join() !== name ||
+          !edit || edit.dynamicImports.length || edit.imports.join() !== name ||
+          edit.facadeModuleId !== fileURLToPath(new URL('./src/room-edit.mjs', import.meta.url)) ||
+          !reader || reader.dynamicImports.join() !== edit.fileName || reader.imports.join() !== name ||
           reader.facadeModuleId !== fileURLToPath(new URL('./src/reading-room.mjs', import.meta.url)) ||
           !menus || !catalog || menus.imports.join() !== name ||
           menus.facadeModuleId !== fileURLToPath(new URL('./src/menus.mjs', import.meta.url)) ||
           menus.dynamicImports.join() !== catalog.fileName || catalog.imports.length || catalog.dynamicImports.length ||
           Object.keys(catalog.modules).length !== 1 ||
           catalog.facadeModuleId !== fileURLToPath(new URL('../web/data/emoji-picker-data.mjs', import.meta.url)))) ||
-        result.output.some(chunk => Object.keys(chunk.modules).some(path => originalUI.test(path)))) {
+        result.output.some(chunk => Object.keys(chunk.modules).some(path =>
+          originalUI.test(path) || (path.endsWith('?edit') && chunk !== edit)))) {
       console.error(result.output.map(chunk => [chunk.fileName, chunk.imports, chunk.dynamicImports]));
       throw new Error('Unexpected Clew module graph for ' + name);
     }
