@@ -92,6 +92,17 @@ async function exercise(browser, { origin, conversation, ask, latest }, width, p
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await page.mouse.move(1, 1);
     await capture('summary');
+    await topics();
+    for (let visit = 0; visit < 2; visit++) {
+      await press('#outline [data-folder]');
+      await attached('#outline [data-topic-id=trail]');
+      assert.equal(await find('#outline [data-folder] small').textContent(), '');
+      assert.equal(await find('#outline [data-topic-id=trail] small').textContent(), '1');
+      await press('#outline [data-folder]');
+      await attached('#outline [data-folder][aria-expanded=false]');
+      assert.equal(await find('#outline [data-folder] small').textContent(), '1');
+    }
+    if (phone) await press('#topic-panel .panel-back');
     await rows.first().focus();
     await page.keyboard.press('ArrowDown');
     assert(await rows.nth(1).evaluate(a => a === document.activeElement));
