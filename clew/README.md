@@ -348,6 +348,28 @@ The isolated `fixtures/ask.html` uses synthetic content and command receipts
 for visual and interaction checks. It sends no requests to Core. Run
 `node clew/check-ask.mjs` with the Chrome for Testing and Playwright variables
 above. To save pictures, set `CLEW_ASK_CAPTURES` to an existing directory.
+
+### Thread windows
+
+On desktop, choose **Open in → Window** from a thread, a message, or
+Reader’s More menu. The row marked “in its own window” brings that
+window forward. Use **Bring back** or close the window to return to the
+thread. If the original page has closed, **Bring back** expands the window
+into a regular Clew page. A blocked popup offers **Open in a tab**.
+
+The menu module creates a window only on request. The new page checks
+its own session and opens the ordinary journal. Its fragment identifies a
+tab-local handoff. The two windows exchange only account and thread IDs,
+the journal pointer, selection offsets and a reading anchor. The browser
+lock protects the saved text and files. If storage opens after the writer
+has retired, the original visit immediately releases that lock.
+
+Use `node clew/check-thread-window.mjs FIXTURE SCRATCH [CHECKOUT]` with the
+disposable board and browser settings above. Set `CLEW_PICTURES` to an
+existing directory to save the five views in each engine. On a combined
+checkout with draft recovery, append `--retry` after the checkout path to
+delay a successful Retry instead of delaying the initial storage open.
+
 ### Menus
 
 Point at a message or press Tab from a focused card to reach its shared
@@ -363,7 +385,7 @@ Use the dots on a message, thread or topic, right-click it, or press
 Shift-F10 while it has focus. On a phone, press and hold a thread or
 topic row to open its menu. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
-The phone sheet has the same commands and a caption for the selected item.
+The phone sheet has a caption for the selected item and omits Window.
 
 With focus on a message, Return or R starts a reply, Space opens Reader
 and Option-K opens filing for the message's public thread. Command-Return

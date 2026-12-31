@@ -25,9 +25,27 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       performance,
       addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
     };
-    journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
-      topicId, person: Boolean(bootstrap.person), win });
-    if (signal.aborted) return journal.close();
+    const expected = options.transfer?.writer;
+    const key = 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, topicId]);
+    // The parent can open another thread before the child has even
+    // bootstrapped. Don't let it reclaim a lease in transit to the child.
+    if (!expected && options.windows?.reserved(win.sessionStorage.getItem(key))) {
+      win.sessionStorage.setItem(key, crypto.randomUUID());
+    }
+    for (let attempt = 0; ; attempt++) {
+      if (expected) win.sessionStorage.setItem(key, expected);
+      journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+        topicId, person: Boolean(bootstrap.person), win });
+      if (signal.aborted) return journal.close();
+      if (!expected || journal.writerId === expected) break;
+      // A normal tab may start another writer. A move must resume the
+      // exact one we saved, even when pagehide is still draining its queue.
+      journal.close();
+      journal = null;
+      if (attempt >= 8) throw Error('This draft is still open. Close its other window and reload.');
+      await new Promise(resolve => setTimeout(resolve, 80));
+      if (signal.aborted) return;
+    }
     try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
   }
 
@@ -98,6 +116,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
       });
+      const transfer = options.transfer;
+      if (!signal.aborted && !create && transfer?.caret && keep?.target.id === transfer.target) {
+        keep.field.setSelectionRange(...transfer.caret);
+      }
     } catch (error) {
       if (signal.aborted) return;
       host.dataset.journal = 'unavailable';
@@ -133,7 +155,13 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   const ready = show(write && canStart, true, editor);
   return {
     ready,
-    async primary() { await ready; return creating || switching || leaving ? null : keep; },
+    async primary() { await ready.catch(() => {}); return creating || switching || leaving ? null : keep; },
+    // No field exists while storage is opening (including Retry). Navigation
+    // can retire that attempt, but must never skip a live field's strict save.
+    handoff() {
+      if (creating || leaving || switching && keep) return null;
+      return { primary: keep, target };
+    },
     async answer(id, done) {
       await ready;
       const current = () => !signal.aborted && !leaving && !creating && !switching &&

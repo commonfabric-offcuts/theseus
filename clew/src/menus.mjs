@@ -6,6 +6,8 @@ import { dossierMenuRoute, menuRouteHash } from '../../web/menu-route.mjs';
 import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
 import { menuActions } from './menu-actions.mjs';
+import { threadWindows } from './thread-window.mjs';
+export { windowView } from './thread-window.mjs';
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });
 const row = (label, ...options) => ({ label, options });
@@ -21,7 +23,10 @@ export function filingRoot(item, messages, actorKind) {
 
 function choices(item, card, root, actor, inReader) {
   const link = option('link', 'Copy link'), file = root && option('wiki', 'File to wiki…', '⌥K');
-  const where = [option('window', 'Window'), option('tab', 'Tab')];
+  const where = [option('tab', 'Tab')];
+  if (!window.matchMedia('(max-width: 760px)').matches && !document.getElementById('clew').hasAttribute('data-thread-window')) {
+    where.unshift(option('window', 'Window'));
+  }
   if (card) {
     const other = item.author_id !== actor;
     return [
@@ -59,7 +64,7 @@ function sameMessage(item, next) {
     next.acts?.cover_revision === item.acts?.cover_revision;
 }
 
-export function mountMenus(page, signal, session, { reply, refresh, list }) {
+export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -118,8 +123,11 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
       if (choice === 'reader') return tools.openReader(card);
       if (choice === 'wiki') return file(root, anchor);
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
-      if (choice === 'tab' || choice === 'window') {
-        win.open('/clew/?' + address, '_blank', choice === 'tab' ? 'noopener' : 'popup,noopener');
+      if (choice === 'window') {
+        session.windows ??= threadWindows(session, life, navigate);
+        void session.windows.open(item, room(), dialog || page, current, tell);
+      } else if (choice === 'tab') {
+        win.open('/clew/?' + address, '_blank', 'noopener');
       } else if (['rename', 'Start a new dossier', 'Start a topic from this', 'Move dossier to a new topic',
         'Move to topic…', 'join-up', 'join-down', 'move-up', 'move-down', 'trash'].includes(choice)) {
         // The full editor owns quote selection, destinations and the confirmed

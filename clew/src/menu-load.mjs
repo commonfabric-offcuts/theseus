@@ -5,6 +5,7 @@ import { reactionChips } from './reaction-chips.mjs';
 // Listen immediately and keep the latest view while the menu code loads.
 // Only the current visit and the original target may consume an early press.
 let ready;
+export const loadMenus = () => import('./menus.mjs');
 export function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
@@ -27,7 +28,7 @@ export function mountMenus(page, signal, session, actions) {
   function start() {
     if (live || loading || signal.aborted) return;
     if (ready) return mount(ready);
-    loading = import('./menus.mjs').then(mount, () => {
+    loading = loadMenus().then(mount, () => {
       loading = pending = null;
       if (!current()) return;
       const note = 'Could not load actions. Reload to try again.';
