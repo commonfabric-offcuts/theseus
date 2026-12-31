@@ -392,7 +392,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       if (!entry) {
         mount(row);
       } else if (entry.stamp === stamp(row)) {
-        if (!entry.retireDetails) details.observe(row, entry);
+        if (replace || !entry.retireDetails) details.observe(row, entry);
       } else if (reply?.entry === entry) {
         entry.status.textContent = 'This message changed. Your draft is kept.';
       } else if (!working(entry)) {
@@ -422,7 +422,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   }
 
   async function load(replace) {
-    if (replace) details.invalidate();
+    if (replace) details.pause();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
@@ -481,10 +481,11 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       displayedScope = scope;
       all.setAttribute('aria-pressed', String(!scope));
       here.setAttribute('aria-pressed', String(scope));
-      reconcile([...immediate, ...fresh, ...later], replace);
+      details.hold(() => reconcile([...immediate, ...fresh, ...later], replace));
       notice.textContent = rows.size || !more.hidden ? '' : 'You’re caught up.';
     } catch {
       if (!requestSignal.aborted) {
+        if (replace) details.invalidate();
         notice.textContent = 'Couldn’t refresh For you.';
         retry.hidden = false;
       }

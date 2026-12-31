@@ -29,7 +29,7 @@ test('joins require the same readable public message, topic and revision', () =>
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function panel(t) {
+function panel(t, clock) {
   let notify, active = 0, peak = 0;
   const seen = new Set(), requests = [], life = new AbortController();
   const original = globalThis.IntersectionObserver;
@@ -46,7 +46,7 @@ function panel(t) {
   });
   const overlay = { open: true };
   let painted = 0;
-  const { observe, invalidate } = visibleDetails({ overlay, signal: life.signal, usable: () => true,
+  const { observe, invalidate, pause, hold } = visibleDetails({ overlay, clock, signal: life.signal, usable: () => true,
     read: async (name, args, signal) => {
       assert.equal(name, 'topic_messages');
       active++;
@@ -56,12 +56,12 @@ function panel(t) {
     } });
   function mount(id, topic) {
     const node = { closest: () => null, querySelector: () => null,
-      ownerDocument: { createElement() { painted++; return {}; } } };
+      ownerDocument: { createElement() { painted++; return { remove() {} }; } } };
     const entry = { node, signal: new AbortController().signal };
     observe({ id, topic, revision: 2 }, entry);
     return entry;
   }
-  return { observe, invalidate, overlay, mount, requests, life, seen, peak: () => peak, painted: () => painted,
+  return { observe, invalidate, pause, hold, overlay, mount, requests, life, seen, peak: () => peak, painted: () => painted,
     visible: nodes => notify([...nodes].map(target => ({ target, isIntersecting: true }))) };
 }
 
@@ -120,4 +120,54 @@ test('conceal revokes an in-flight read and reveal can request the same revision
   p.requests[1].resolve({ items: [{ id: 'm', topic_id: 't', revision: 2 }] });
   await tick();
   assert(p.painted() > 0);
+});
+
+test('a full minute of remote checks renews without closing the panel', async t => {
+  let now = 0, wake;
+  const p = panel(t, {
+    performance: { now: () => now },
+    setTimeout(callback, delay) { wake = { callback, delay }; },
+    clearTimeout() { wake = null; },
+  });
+  const entries = Array.from({ length: 4 }, (_, i) => p.mount('m' + i, 't' + i));
+  let answered = 0;
+  async function settle() {
+    while (answered < p.requests.length) {
+      const { args, resolve } = p.requests[answered++];
+      resolve({ items: [{ id: args.message_ids[0], topic_id: args.topic_id, revision: 2 }] });
+      await tick();
+    }
+  }
+  p.visible(p.seen);
+  await settle();
+  const mounted = p.painted();
+  assert(mounted > 0);
+  for (let i = 0; i < 5; i++) {
+    now += 5000;
+    p.pause();
+    entries.forEach((entry, i) => p.observe({ id: 'm' + i, topic: 't' + i, revision: 2 }, entry));
+    p.visible(p.seen);
+    await settle();
+    assert.equal(p.painted(), mounted);
+  }
+  assert.equal(answered, 12);
+  assert.equal(wake.delay, 35000);
+  now += wake.delay;
+  wake.callback();
+  await settle();
+  assert.equal(answered, 16);
+  assert.equal(p.painted(), mounted);
+  assert.equal(wake, null);
+});
+
+test('a changed detail height preserves the pointed row', t => {
+  const p = panel(t);
+  let position = 120;
+  p.overlay.scrollTop = 80;
+  p.overlay.querySelector = selector => selector.includes(':hover') &&
+    { isConnected: true, getBoundingClientRect: () => ({ top: position - p.overlay.scrollTop }) };
+  p.hold(() => { position += 44; });
+  assert.equal(p.overlay.scrollTop, 124);
+  p.hold(() => { position -= 91; });
+  assert.equal(p.overlay.scrollTop, 33);
 });

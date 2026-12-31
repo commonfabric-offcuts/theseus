@@ -40,12 +40,12 @@ async function exercise(page, origin, instance, width, engine, message) {
   const secondPdf = { ...pdf, id: 'another', name: pdf.name.replace('Saturday', 'Sunday') };
   const phone = width === 390;
   const press = target => phone ? target.tap() : target.click();
-  const capture = async name => {
-    if (process.env.CLEW_CAPTURE_DIR) await page.screenshot({
+  const capture = async (name, surface = page) => {
+    if (process.env.CLEW_CAPTURE_DIR) await surface.screenshot({
       path: join(process.env.CLEW_CAPTURE_DIR, engine + '-' + width + '-' + name + '.png'),
     });
   };
-  let source, destination, panel = false, concealed = false, timeline = false;
+  let source, destination, panel = false, concealed = false, fourTopics = false;
   const batches = [], mediaReads = [], pdfReads = [];
   const context = page.context();
   const viewer = await page.evaluate(() => navigator.pdfViewerEnabled);
@@ -59,7 +59,7 @@ async function exercise(page, origin, instance, width, engine, message) {
       headers: { 'X-AIM-Media': JSON.stringify({ ...file, instance_id: instance, media_id: file.id }) } });
   });
   await context.route(origin + '/?topic=orchard*', route => route.fulfill({ contentType: 'text/plain', body: 'Full page' }));
-  await page.route(origin + '/api/view', async route => {
+  const serve = async route => {
     const { name, args } = route.request().postDataJSON();
     const reply = data => route.fulfill({ json: { instance_id: instance, ...data } });
     if (name === 'topic_opening' && args.topic_id === 'orchard') {
@@ -80,14 +80,20 @@ async function exercise(page, origin, instance, width, engine, message) {
           choice_rows: [{ actor_id: 'reader', ask_id: first.id, revision: 2, text: body, can_choose: true, options: ['Yes', 'No'] }] } };
       Object.assign(second, { reply_to: first.id, body: 'See you there.', stack_position: source.stack_position });
       json.feed.items = [source, second];
+      const timeline = route.request().frame().page() !== page;
       if (timeline) {
-        const before = { ...second, id: 'before', seq: first.seq - 1, body: 'Have you checked the weekend timetable?',
+        const before = { ...second, id: first.id, reply_to: null, seq: first.seq - 1, body: 'Have you checked the weekend timetable?',
           author_id: 'owner', sent_ms: first.sent_ms - 120000 };
-        const middle = { ...source, attachments: [], answered_in: [], subjects: [], question: null, wiki_done: null };
+        const middle = { ...source, id: 'm-timeline', reply_to: first.id, attachments: [], answered_in: [], subjects: [], question: null, wiki_done: null };
+        const follow = { ...middle, id: 'm-follow', seq: first.seq + 1, sent_ms: first.sent_ms + 5000,
+          body: 'Let’s meet by the main entrance.', struck: { revision: 1, cuts: [], added: [{ start: 18, end: 22 }] } };
+        const mine = { ...middle, id: 'm-mine', author_id: 'reader', author_kind: 'human', writer_id: null,
+          body: 'I’ll bring the tickets.', seq: first.seq + 2, sent_ms: first.sent_ms + 60000, struck: null };
         second.sent_ms = first.sent_ms + 120000;
-        json.feed.items = [before, middle, second];
+        second.seq = first.seq + 3;
+        json.feed.items = [before, middle, follow, mine, second];
       }
-      json.feed.dossiers = [{ root_id: first.id, message_cursor: null, reply_total: 1 }];
+      json.feed.dossiers = [{ root_id: first.id, message_cursor: null, reply_total: timeline ? 4 : 1 }];
       json.feed.newest_seq = second.seq;
       return route.fulfill({ response, json });
     }
@@ -95,18 +101,25 @@ async function exercise(page, origin, instance, width, engine, message) {
       [{ id: source.id, root_id: source.id, title: 'Saturday trip', kind: 'message' },
        { kind: 'file', id: source.id, root_id: source.id, title: pdf.name, attachment_id: pdf.id, attachment: pdf,
          source_ref: { kind: 'message', id: source.id } }] : [] });
+    if (name === 'for_you' && fourTopics) return reply({ count: 4,
+      items: [1, 2, 3, 4].map(n => ({ topic_id: 'trip-' + n, topic_title: 'Trip ' + n,
+        wait: { kind: 'preview', message_id: 'file-' + n, message_revision: 1, sent_ms: source.sent_ms, text: 'Timetable' },
+      })) });
     if (name === 'for_you' && panel) return reply({ items: [wait(source), wait({ ...source, id: 'other' }, 'next'),
       wait({ ...source, id: 'changed' }, 'next'), wait({ ...source, id: 'refused' }, 'blocked')], count: 4 });
     if (name === 'deliveries' && panel) return reply({ items: [] });
     if (name === 'topic_messages' && args.message_ids) {
       batches.push(args);
+      if (args.topic_id.startsWith('trip-')) return reply({ topic_id: args.topic_id,
+        items: args.message_ids.map(id => ({ id, topic_id: args.topic_id, revision: 1, attachments: [table] })) });
       if (args.topic_id === 'blocked') return reply({ error: { code: 'FORBIDDEN' } });
       return reply({ topic_id: args.topic_id, items: args.message_ids.map(id => ({
         ...source, id, topic_id: args.topic_id, answered_in: concealed && args.topic_id === 'next' ? [{ withheld: true }] : source.answered_in,
         revision: id === 'changed' ? 3 : 2 })) });
     }
     return route.continue();
-  });
+  };
+  await page.route(origin + '/api/view', serve);
   await page.goto(origin + '/clew/?topic=orchard');
   const card = page.locator('#messages > .message-card').first();
   await card.waitFor();
@@ -268,12 +281,46 @@ async function exercise(page, origin, instance, width, engine, message) {
   concealed = true;
   const scope = overlay.locator('.for-you-scope button').last();
   await press(scope);
-  await overlay.locator('.for-you-scope button[aria-pressed=true]').last().waitFor();
+  await overlay.locator('.for-you-scope button:last-child[aria-pressed=true]').waitFor();
   await row('other').scrollIntoViewIfNeeded();
+  await row('other').locator('.message-answered-in a').waitFor({ state: 'detached' });
   await row('other').getByText('Answered in another thread', { exact: true }).first().waitFor();
   assert.equal(await row('other').locator('.message-answered-in a').count(), 0);
   assert.equal(await row('other').locator('.message-file').count(), 5);
   await press(overlay.locator('.for-you-close'));
+  if (width === 1440) {
+    fourTopics = true;
+    await press(page.locator('#for-you'));
+    const entries = overlay.locator('.for-you-ready');
+    await entries.nth(3).locator('.message-file').waitFor();
+    await frames(page);
+    await entries.evaluateAll(nodes => {
+      window.tripRows = nodes.map(node => ({ node, file: node.querySelector('.message-file'), top: node.getBoundingClientRect().top }));
+      window.moved = 0;
+      window.keepChecking = true;
+      function check() {
+        for (const { node, file, top } of window.tripRows) {
+          if (!file?.isConnected || Math.abs(node.getBoundingClientRect().top - top) > 1) window.moved++;
+        }
+        if (window.keepChecking) requestAnimationFrame(check);
+      }
+      check();
+    });
+    for (let i = 0; i < 5; i++) {
+      const side = i % 2 ? 'first' : 'last';
+      await press(overlay.locator('.for-you-scope button:' + side + '-child'));
+      await overlay.locator('.for-you-scope button:' + side + '-child[aria-pressed=true]').waitFor();
+      await frames(page);
+      assert.equal(await entries.locator('.message-file').count(), 4);
+    }
+    assert.equal(await page.evaluate(() => { window.keepChecking = false; return window.moved; }), 0);
+    const remote = batches.filter(batch => batch.topic_id.startsWith('trip-'));
+    assert.equal(new Set(remote.map(batch => batch.topic_id)).size, 4);
+    assert(remote.length <= 12);
+    console.log(engine, 'five refreshes, four topics, no replacements or movement, reads', remote.length);
+    await press(overlay.locator('.for-you-close'));
+    fourTopics = false;
+  }
   await card.evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
   await page.keyboard.press('Shift+F10');
   await page.locator('[role=menu] [data-command=reader]').click();
@@ -307,18 +354,33 @@ async function exercise(page, origin, instance, width, engine, message) {
   await press(target);
   await page.waitForURL(url => url.pathname === '/clew/' && url.searchParams.get('message') === destination);
   assert.equal(await page.locator('dialog.room[open]').count(), 0);
-  timeline = true;
-  await page.goto(origin + '/clew/?topic=orchard&timeline=1');
-  const rows = page.locator('#messages > .message-card');
-  await rows.nth(2).waitFor();
-  await page.evaluate(() => document.fonts.ready);
-  await rows.nth(1).scrollIntoViewIfNeeded();
-  await frames(page);
-  assert.equal(await rows.nth(1).locator('.message-edited').count(), 1);
+  // Let the answer destination finish its own reads and receipts. Loading a
+  // second fixture over it mid-command can cancel a WebKit request.
+  const preview = await context.newPage();
+  const errors = [];
+  preview.on('pageerror', error => errors.push(error.message));
+  await preview.route(origin + '/api/view', serve);
+  await preview.goto(origin + '/clew/?topic=orchard');
+  const rows = preview.locator('#messages > .message-card');
+  await rows.nth(4).waitFor();
+  await preview.evaluate(() => document.fonts.ready);
+  await rows.nth(2).scrollIntoViewIfNeeded();
+  await frames(preview);
+  await capture('timeline', preview);
+  assert.deepEqual(errors, []);
+  assert.equal(await rows.nth(1).locator('.message-edited').count(), 1, JSON.stringify(await rows.allTextContents()));
   const times = await rows.locator('.message-link').evaluateAll(items => items.map(el => el.getBoundingClientRect().right));
-  assert.equal(times.length, 3);
+  assert.equal(times.length, 5);
+  for (const selector of ['.continued', '.own']) {
+    const row = preview.locator('#messages > .message-card' + selector)
+      .filter({ has: preview.locator('.message-edited') });
+    assert.equal(await row.count(), 1);
+    assert(await row.evaluate(el => {
+      const middle = sel => { const box = el.querySelector(sel).getBoundingClientRect(); return box.top + box.height / 2; };
+      return Math.abs(middle('.message-link') - middle('.message-edited')) < 3;
+    }));
+  }
   if (!phone) assert(Math.max(...times) - Math.min(...times) < 1, JSON.stringify(times));
-  await capture('timeline');
   console.log(engine, width, 'thread, cover, For you, Reader and files', JSON.stringify(batches));
 }
 for (const engine of [chromium, webkit]) {
@@ -334,7 +396,8 @@ for (const engine of [chromium, webkit]) {
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     for (const [width,height] of [[1440,900],[1280,800],[390,844]]) {
-      const page = await browser.newPage({viewport: { width, height }, isMobile: width === 390, hasTouch: width === 390});
+      const context = await browser.newContext({viewport: { width, height }, isMobile: width === 390, hasTouch: width === 390});
+      const page = await context.newPage();
       try {
         const errors = [];
         page.setDefaultTimeout(10000);

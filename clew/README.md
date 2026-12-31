@@ -92,9 +92,10 @@ Only a readable answer title links inside Clew. Wiki and fact or file
 references open the full page in a separate tab.
 
 For you reuses the thread's matching records. Only visible rows in the
-open panel can request missing details. Each opening allows two concurrent
-reads, twelve requests and thirty-two message IDs. A stale or refused
-result leaves the original message link in place.
+open panel can request missing details. At most two are active, with twelve requests
+and thirty-two IDs in a rolling minute. Unchanged details stay mounted
+while the panel refreshes. Failed or stale results leave the original
+message link in place. Hiding the panel cancels its outstanding reads.
 
 Run `node clew/check-message-actions.mjs "$FIXTURE" "$SCRATCH"` with the
 browser settings below. The test uses the real PDF endpoint, supplies

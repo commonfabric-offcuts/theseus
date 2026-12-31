@@ -187,6 +187,7 @@
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .message-meta.was-edited { flex-wrap: wrap; }
+.message-card .message-meta.was-edited .message-link { top: 0; }
 .pins-details .pin-words > time { font-size: 13px; color: var(--read); margin-inline-end: 7px; }
 .pins-details .pin-words > .message-edited { padding-inline: 0; }
 .for-you-ask > :is(.for-you-changes, .for-you-details) { margin-block-start: 12px; }
