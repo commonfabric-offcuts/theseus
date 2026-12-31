@@ -302,6 +302,9 @@
 #topic-list a:is(:hover, :focus-visible) span { text-decoration: underline; }
 #topic-list small, #topic-finished { color: var(--read); }
 #topic-finished { margin: 0 0 18px; }
+/* Saved positions in Done and Archived have no corresponding time. */
+#topic-past a:not([data-away]) { grid-template-columns: minmax(0, 1fr); }
+#topic-past a:not([data-away]) small { display: none; }
 #topic-list h2 { margin: 32px 0 8px; font-size: 16px; font-weight: 650; }
 #topic-list button {
   font: inherit;

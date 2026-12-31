@@ -92,6 +92,7 @@ async function exercise(browser, origin, width, post) {
     assert.deepEqual(await order(rows), [latest, kept, prior]);
     assert(await focused(row(prior)));
     assert.equal(await toast.count(), 0);
+    assert(await row(latest).locator('small').isVisible());
     await picture('active');
     await press(row(kept));
     await ready(kept);
@@ -136,6 +137,12 @@ async function exercise(browser, origin, width, post) {
     await past.nth(19).waitFor();
     assert(await focused(create));
     assert.deepEqual(await order(past), [last, ...done.slice(0, 9), ...archive.slice(0, 10)]);
+    assert.equal(await find('#topic-past a small:visible').count(), 0);
+    assert(await past.evaluateAll(links => links.every(link => {
+      const title = link.firstElementChild.getBoundingClientRect();
+      const box = link.getBoundingClientRect(), style = getComputedStyle(link);
+      return Math.abs(title.width - box.width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)) < 1;
+    })), 'Filed titles should use the full row');
     await picture('finished');
     await press(undo);
     await ready(last);
