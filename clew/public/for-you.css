@@ -1,0 +1,140 @@
+#for-you-dialog {
+  position: fixed;
+  inset: max(15px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 61px auto;
+  box-sizing: border-box;
+  width: min(442px, 100% - 32px);
+  height: calc(100dvh - max(15px, env(safe-area-inset-top)) - 61px);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--ground);
+  color: var(--ink);
+  border: 1px solid var(--way);
+  border-radius: 6px;
+  font: 400 15px/1.5 var(--type);
+  overflow-wrap: anywhere;
+}
+#for-you-dialog::backdrop { background: transparent; }
+.for-you-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding-block: 4px;
+  background: var(--ground);
+}
+.for-you-header h2 {
+  flex: none;
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -.02em;
+}
+#for-you-title:focus { outline: none; }
+.for-you-scope {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.for-you-button {
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--read);
+}
+.for-you-button:is(:hover, :focus-visible, [aria-pressed=true]) { color: var(--ink); }
+.for-you-button[aria-pressed=true] { font-weight: 650; }
+.for-you-scope button:first-child { flex: none; }
+.for-you-scope button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.for-you-close {
+  flex: none;
+  width: 32px;
+  margin-inline: auto -8px;
+  font-size: 21px;
+  line-height: 1;
+}
+.for-you-content { padding-block: 8px 14px; }
+.for-you-group + .for-you-group { margin-block-start: 16px; }
+.for-you-group h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.for-you-heading, .for-you-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.for-you-meta {
+  margin-block: 10px 7px;
+  color: var(--read);
+  font-size: 14px;
+}
+.for-you-meta a { text-decoration: none; }
+.for-you-meta a:hover { text-decoration: underline; }
+.for-you-meta time { flex: none; white-space: nowrap; }
+.for-you-ask + .for-you-ask { margin-block-start: 17px; }
+.for-you-ready, .for-you-upcoming {
+  margin-block-start: 6px;
+  padding: 11px 14px;
+  border: 1px solid var(--way);
+  border-radius: 4px;
+}
+.for-you-ready + .for-you-ready { margin-block-start: 9px; }
+.for-you-ready .for-you-meta, .for-you-upcoming .for-you-meta { margin-block: 1px 6px; }
+.for-you-ready h4 { margin: 0; font-size: 18.5px; font-weight: 650; line-height: 1.2; }
+.for-you-description { margin: 6px 0 0; color: var(--read); }
+.for-you-actions { display: flex; gap: 17px; align-items: center; margin-block-start: 9px; }
+.for-you-accept { background: var(--ink); color: var(--ground); padding: 0 16px; font-weight: 650; }
+.for-you-accept:is(:hover, :focus-visible) { background: var(--read); color: var(--ground); }
+.for-you-new-row { border-top: 1px solid var(--hair); padding-block: 5px 8px; }
+.for-you-new-row .for-you-meta { margin-block: 5px 3px; }
+.for-you-excerpt {
+  display: flex;
+  gap: 12px;
+  align-items: start;
+}
+.for-you-excerpt p { flex: 1; min-width: 0; margin: 0; color: var(--ink); }
+.for-you-excerpt strong { margin-inline-end: 8px; color: var(--ink); font-weight: 650; }
+.for-you-snippet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.for-you-line { margin: 8px 0 0; color: var(--read); }
+.for-you-feedback:empty { margin: 0; }
+.for-you-write { margin-block-start: 10px; }
+.for-you-write .reply-box { margin-inline: 0; width: auto; }
+#for-you-dialog .clew-ask { padding: 12px 15px; }
+#for-you-dialog .clew-ask-question { font-size: 18.5px; }
+#for-you-dialog .clew-ask-description { font-size: 15px; }
+#for-you-dialog .clew-ask-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+#for-you-dialog .clew-ask-choice { padding: 7px 14px; line-height: 1.5; }
+#for-you-dialog .clew-ask-alternatives { text-decoration: underline; }
+@media (max-width: 760px) {
+  #for-you-dialog {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right));
+    border: 0;
+    border-radius: 0;
+  }
+  .for-you-header { min-height: 61px; padding-block-start: max(4px, env(safe-area-inset-top)); }
+  .for-you-close { width: 44px; }
+  .for-you-button { min-height: 44px; }
+  .for-you-content { padding-block: 12px max(16px, env(safe-area-inset-bottom)); }
+  .for-you-meta { margin-block: 17px; }
+  #for-you-dialog .clew-ask-alternatives { flex-basis: 100%; }
+  .for-you-ask + .for-you-ask { margin-block-start: 26px; }
+  .for-you-ready .for-you-meta { margin-block: 11px 19px; }
+}
