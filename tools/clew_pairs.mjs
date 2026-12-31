@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {fstatSync, readdirSync, statSync} from 'node:fs';
 import {appendFile, mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises';
-import {getPriority, loadavg, userInfo} from 'node:os';
+import {getPriority, hostname, loadavg, userInfo} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -35,7 +35,7 @@ const git = (...args) => execFileSync('git', ['-C', source, ...args], {encoding:
 const checkout = git('rev-parse', 'HEAD');
 const clean = () => {
   assert.equal(git('rev-parse', 'HEAD'), checkout);
-  assert.equal(git('status', '--porcelain', '--', 'web', 'aim_next'), '', 'Page or Core differs from commit');
+  assert.equal(git('status', '--porcelain', '--untracked-files=all', '--', 'web', 'aim_next', 'clew'), '', 'Page or Core differs from commit');
 };
 clean();
 const limit = timed ? 2.5 : 12;
@@ -69,12 +69,16 @@ const send = async key => {
   assert(!done, 'Fixture stopped unexpectedly');
   return JSON.parse(value);
 };
+// Compare hosts without including the computer's name in results.
+const machine = createHash('sha256').update(hostname()).digest('hex');
 const rows = [];
 async function measure(topic, pair, arm) {
   const side = mode === 'compare' && arm === 'B' ? 'clew' : 'today';
   const info = await send(rows.length ? 'fresh' : undefined);
-  const {build, shape, topics} = info;
-  const row = {mode, engine, checkout, harness, shape, build, topics, topic, pair, arm, side, nice:getPriority()};
+  const {builds, shape, topics} = info;
+  const build = builds[side];
+  assert(build && (side === 'today' || build !== builds.today), 'Expected a separate stamp for each page');
+  const row = {mode, engine, machine, checkout, harness, shape, build, builds, topics, topic, pair, arm, side, nice:getPriority()};
   let browser;
   try {
     // Let boot work clear before starting a case. Never retry a slow sample.

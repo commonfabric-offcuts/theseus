@@ -14,6 +14,7 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,13 +102,33 @@ def running(checkout, scratch, topics, seed=None):
             # Never serve on the phone relay's reserved port by accident.
             if server.server_port == 61616 or server.live_feed is None:
                 raise RuntimeError("Need a private port and a working commit feed")
-            class DelayedPicture(server.RequestHandlerClass):
+            server.measured_assets = []
+            server.asset_lock = threading.Lock()
+
+            class MeasuredHandler(server.RequestHandlerClass):
+                # Count served scripts and styles independently of the browser's
+                # bounded Resource Timing buffer. Never retain a query or headers.
+                def _send(self, status, body, content_type, **options):
+                    if options.get("static") and status == 200:
+                        parsed = urlsplit(self.path)
+                        path = unquote(parsed.path)
+                        if path.endswith((".js", ".mjs", ".css")):
+                            build = server.build
+                            if hasattr(self, "_public_build"):
+                                build, _ = self._public_build(path)
+                            raw = build.asset(path, parsed.query)
+                            with server.asset_lock:
+                                server.measured_assets.append({"path": path, "bytes": len(raw),
+                                                               "encoded": len(body), "stamp": build.stamp})
+                    return super()._send(status, body, content_type, **options)
+
+
                 def _send_media(self, resource, **options):
                     if resource.descriptor["name"].startswith("late-sample-"):
                         time.sleep(1)
                     return super()._send_media(resource, **options)
 
-            server.RequestHandlerClass = DelayedPicture
+            server.RequestHandlerClass = MeasuredHandler
             thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
             thread.start()
             try:
@@ -144,7 +165,10 @@ def main():
             with running(checkout, scratch, topics.items(), seed) as (server, board):
                 def send(record):
                     print(json.dumps(dict(record, nextBody=f"New field note {board.serial + 1}")), flush=True)
-                send({"shape": shape, "origin": server.origin, "actor": "reader", "instance": board.instance,
+                builds = {"today": server.build.stamp}
+                if getattr(server, "clew_build", None):
+                    builds["clew"] = server.clew_build.stamp
+                send({"shape": shape, "builds": builds, "origin": server.origin, "actor": "reader", "instance": board.instance,
                       "topics": {k: len(v) for k, v in topics.items()}, "build": server.build.stamp})
                 for line in sys.stdin:
                     command = line.strip()
@@ -152,6 +176,10 @@ def main():
                         return
                     if command == "fresh" and seed:
                         break
+                    if command == "assets":
+                        with server.asset_lock:
+                            send({"resources": list(server.measured_assets)})
+                        continue
                     if command not in topics:
                         raise ValueError("Expected a topic key, fresh (in paired mode) or stop")
                     body = f"New field note {board.serial + 1}"

@@ -1,5 +1,5 @@
 import {setTimeout as delay} from 'node:timers/promises';
-import {coldResources, installProbe, weight} from './clew_probe.mjs';
+import {installProbe, weight} from './clew_probe.mjs';
 
 export async function runCase(browser, info, topic, side, send, result, options = {}) {
   const {js, click, go, key} = browser;
@@ -25,8 +25,19 @@ export async function runCase(browser, info, topic, side, send, result, options 
   }, {instance: info.instance, actor: info.actor});
   await go(entry.href);
   await wait('initial page', c => document.querySelector(c)?.getBoundingClientRect().height, card);
-  result.resources = await js(coldResources);
-  result.weight = weight(result.resources, side);
+  // Capture every served asset, even on engines which cap or omit Resource
+  // Timing entries. Reject the wrong bundle before any interaction.
+  const assets = async () => (await send('assets')).resources;
+  result.resources = await assets();
+  result.weight = weight(result.resources, side, result.build);
+  for (let i = 0; ; i++) {
+    await delay(300);
+    const latest = await assets();
+    if (latest.length === result.resources.length) break;
+    if (i >= 12) throw Error('Initial assets never settled');
+    result.resources = latest;
+    result.weight = weight(latest, side, result.build);
+  }
   await wait('topic link', s => document.querySelector(s)?.getBoundingClientRect().width, link);
   if (result.mode === 'stress') result.stress = await js(loadHistory, info);
   await js(installProbe, {topic, link, box, card, fold});
@@ -49,7 +60,7 @@ export async function runCase(browser, info, topic, side, send, result, options 
     if (open) {
       const loaded = selector + ':not(:has(.stack-run-until:not(:empty)))';
       if (await js(s => !!document.querySelector(s), loaded)) selector = loaded;
-    }
+    } else selector = await js(() => window.speedtest.opened());
     await wait('fold button', s => !!document.querySelector(s), selector);
     await position(selector);
     await delay(150);
@@ -60,9 +71,18 @@ export async function runCase(browser, info, topic, side, send, result, options 
   const update = async typing => {
     const n = typing ? 0 : 1;
     await js(args => window.speedtest.arm(...args), [nextBody, typing]);
-    const pending = send(topic);
-    if (typing) await type('typingasupdatesarrive');
-    const posted = await pending;
+    if (typing) {
+      await type('ty');
+      await wait('typing before reply', () => window.speedtest.keys.length === 64);
+    }
+    const [posted] = await Promise.all([send(topic), (async () => {
+      if (!typing) return;
+      await type('pingasupdatesarrive');
+      for (let i = 0; !(await js(() => window.speedtest.updates.length)); i++) {
+        if (i >= 100) throw Error('Live response missed typing');
+        await type('x');
+      }
+    })()]);
     if (posted.body !== nextBody) throw Error('Unexpected synthetic reply');
     nextBody = posted.nextBody;
     await wait('live reply frame', i => window.speedtest.updates[i]?.settled, n);
@@ -91,7 +111,8 @@ export async function runCase(browser, info, topic, side, send, result, options 
     await js(() => window.speedtest.scroll());
     await wait('five seconds of scrolling', () => !!window.speedtest.scrollResult);
     await wait('committed topic_open', () => window.speedtest.committed, null, 15000);
-    weight(await js(coldResources), side);
+    result.finalResources = await assets();
+    weight(result.finalResources, side, result.build);
   } finally {
     result.probe = await js(() => window.speedtest?.snapshot());
   }

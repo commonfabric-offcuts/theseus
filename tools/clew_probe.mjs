@@ -1,17 +1,12 @@
 // Each function sent to the browser is self-contained. No early Playwright-
 // only injections: WebDriver and Chromium see exactly the same instrumentation.
-export function coldResources() {
-  return performance.getEntriesByType('resource').map(r => ({
-    path: new URL(r.name).pathname, bytes: r.decodedBodySize, transfer: r.transferSize,
-    end: r.responseEnd, type: r.initiatorType,
-  })).filter(r => /\.(?:m?js|css)$/.test(r.path));
-}
-
-export function weight(resources, side) {
-  const bundle = resources.some(r => r.path.endsWith('/startup-app.mjs') && r.end > 0);
+export function weight(resources, side, stamp) {
+  const bundle = resources.some(r => r.path.endsWith('/startup-app.mjs'));
   if (!['today', 'clew'].includes(side) || bundle !== (side === 'today')) {
     throw new Error('Invalid startup-app.mjs on ' + side + ' — discard the run');
   }
+  if (!stamp || !resources.some(r => r.path === '/b/' + stamp + '/app.mjs') ||
+      resources.some(r => r.stamp !== stamp)) throw new Error('Unexpected asset build');
   function sum(ext) {
     const entries = resources.filter(r => ext.test(r.path));
     if (!entries.length || entries.some(r => !Number.isFinite(r.bytes) || r.bytes <= 0)) {
@@ -35,13 +30,23 @@ export function installProbe({topic, link, box, card, fold}) {
   };
   const cards = () => Array.from(document.querySelectorAll(card));
   const state = window.speedtest = {
-    hidden: document.hidden, keys: [], updates: [], folds: [], maxCards: 0, pictures: 0,
-    viewport: [innerWidth, innerHeight, devicePixelRatio],
+    timeOrigin: performance.timeOrigin, hidden: document.hidden, keys: [], updates: [], folds: [], maxCards: 0, pictures: 0,
+    maxLoaded: 0, samples: 0, viewport: [innerWidth, innerHeight, devicePixelRatio],
   };
   document.addEventListener('visibilitychange', () => { state.hidden ||= document.hidden; });
   window.addEventListener('error', e => { state.fault = e.message || 'script failure'; });
   window.addEventListener('unhandledrejection', () => { state.fault = 'unhandled rejection'; });
   let ids, pendingKey, pendingLive, pendingFold, operation, openingFrame = false;
+  const sampleRecords = () => {
+    const count = window[Symbol.for('theseus.topicWorkingSet')]?.()?.fullRecords;
+    if (!Number.isSafeInteger(count) || count < 1) {
+      state.fault = 'Missing retained message count';
+      return;
+    }
+    state.loaded = count;
+    state.maxLoaded = Math.max(count, state.maxLoaded);
+    ++state.samples;
+  };
   const responses = Response.prototype.json;
   Response.prototype.json = async function(...args) {
     const value = await responses.apply(this, args);
@@ -78,13 +83,29 @@ export function installProbe({topic, link, box, card, fold}) {
   // The current app removes listeners owned by the outgoing page on a rail
   // switch. Attach the input and fold observers to the incoming page.
   function observeIncoming() {
+    sampleRecords();
+    let openedButton;
+    state.opened = () => {
+      if (!openedButton?.isConnected || openedButton.getAttribute('aria-expanded') !== 'true') {
+        throw new Error('Opened fold was replaced or closed');
+      }
+      const path = [];
+      for (let el = openedButton; el.parentElement; el = el.parentElement) {
+        const index = Array.from(el.parentElement.children).indexOf(el);
+        path.unshift(':nth-child(' + (index + 1) + ')');
+      }
+      return ':root > ' + path.join(' > ');
+    };
     document.addEventListener('visibilitychange', () => { state.hidden ||= document.hidden; });
     window.addEventListener('error', e => { state.fault = e.message || 'script failure'; });
     window.addEventListener('unhandledrejection', () => { state.fault = 'unhandled rejection'; });
     document.addEventListener('pointerdown', e => {
       const button = e.target.closest(fold);
       if (e.isTrusted && button && state.shown != null) {
-        pendingFold = {button, start: now(), y: button.getBoundingClientRect().top,
+        const start = now();
+        if (openedButton && button !== openedButton) state.fault = 'Closing a different fold';
+        openedButton ??= button;
+        pendingFold = {button, start, sameButton: button === openedButton, y: button.getBoundingClientRect().top,
           before: cards().filter(sized).length, open: button.getAttribute('aria-expanded') === 'false'};
       }
     }, true);
@@ -130,6 +151,7 @@ export function installProbe({topic, link, box, card, fold}) {
   };
   const changed = () => {
     if (!ids) return;
+    if (state.shown != null) sampleRecords();
     const items = cards();
     state.maxCards = Math.max(state.maxCards, items.length);
     if (!openingFrame && !state.shown && items.some(n => ids.has(n.dataset.id) && visible(n))) {
@@ -162,7 +184,7 @@ export function installProbe({topic, link, box, card, fold}) {
       const change = pendingFold;
       pendingFold = null;
       painted(() => {
-        const row = {open: change.open, ms: now() - change.start, before: change.before,
+        const row = {open: change.open, sameButton: change.sameButton, ms: now() - change.start, before: change.before,
             after: cards().filter(sized).length};
         if (change.button.getAttribute('aria-expanded') !== String(change.open)) state.fault = 'fold reverted';
         state.folds.push(row);
@@ -183,6 +205,7 @@ export function installProbe({topic, link, box, card, fold}) {
     const frames = [];
     let start, last;
     function step(t) {
+      sampleRecords();
       start ??= t;
       if (last != null) frames.push(t - last);
       last = t;
@@ -194,9 +217,8 @@ export function installProbe({topic, link, box, card, fold}) {
     requestAnimationFrame(step);
   };
   state.snapshot = () => {
-    const {arm, scroll, snapshot, ...data} = state;
-    const held = window[Symbol.for('theseus.topicWorkingSet')]?.();
-    if (held) data.loaded = held.fullRecords;
+    if (state.shown != null) sampleRecords();
+    const {arm, scroll, snapshot, opened, ...data} = state;
     if (window.stressHistory) data.stressRecords = window.stressHistory.messages.size;
     data.pictures = Array.from(document.images).filter(i => i.src.startsWith('blob:') && i.naturalWidth > 1).length;
     return data;

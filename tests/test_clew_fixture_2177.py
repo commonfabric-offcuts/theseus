@@ -106,6 +106,15 @@ class IsolatedBoard(unittest.TestCase):
     def test_fresh_command_rewinds_only_created_data_and_retires_token(self):
         with TemporaryDirectory() as scratch, started(scratch, "--paired") as (child, ready):
             token = re.search(rb'name="aim-next-session" content="([^"]+)"', request(ready["origin"], "/")[1])[1].decode()
+            self.assertEqual(ready["builds"], {"today": ready["build"]})
+            path = "/b/" + ready["build"] + "/app.mjs"
+            status, body = request(ready["origin"], path + "?synthetic")
+            self.assertEqual(status, 200)
+            child.stdin.write("assets\n")
+            child.stdin.flush()
+            self.assertEqual(read_line(child)["resources"], [
+                {"path": path, "bytes": len(body), "encoded": len(body), "stamp": ready["build"]}
+            ])
             child.stdin.write("trail\n")
             child.stdin.flush()
             update = read_line(child)
@@ -115,6 +124,9 @@ class IsolatedBoard(unittest.TestCase):
             again = read_line(child)
             self.assertEqual(again["instance"], ready["instance"])
             self.assertEqual(again["nextBody"], ready["nextBody"])
+            child.stdin.write("assets\n")
+            child.stdin.flush()
+            self.assertEqual(read_line(child)["resources"], [])
             self.assertNotEqual(request(again["origin"], "/api/bootstrap", token)[0], 200)
             token = re.search(rb'name="aim-next-session" content="([^"]+)"', request(again["origin"], "/")[1])[1].decode()
             view = {"name": "topic_opening", "args": {"topic_id": "trail"}}
