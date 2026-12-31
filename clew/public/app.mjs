@@ -15492,9 +15492,22 @@ function replyContext(bootstrap, topicId, target) {
     sourceRef: target ? { kind: 'message', id: target.id } : { kind: 'topic', id: topicId } };
 }
 
+// Follow only the old writer named by this tab for this topic, never
+// a newer candidate belonging to a different editor or another tab.
+async function recoverTopicReply(journal, key, signal) {
+  const previous = journal.previousTopicWriter;
+  if (!previous || previous === journal.writerId || signal?.aborted) return;
+  const id = JSON.stringify([key, previous]);
+  const [row] = await journal.current(key, [id]);
+  if (!row || row.id !== id || row.editorKey !== key) return;
+  if (row.availability !== 'available') throw Error('Close the other copy of this draft and try again.');
+  if (row.writerId !== previous) return;
+  return journal.adopt(key, row, () => !signal?.aborted);
+}
+
 // Do not open a different actor's recovery row, a private note, or a draft
 // containing choices this small public reply surface cannot show.
-async function restoreReply(context, state, journal) {
+async function restoreReply(context, state, journal, signal) {
   const { instanceId, actor, sourceRef, topicId } = context;
   const remote = state?.draft, page = state?.submissions;
   if (state?.error || state?.instance_id !== instanceId || !same$1(state.source_ref, sourceRef) ||
@@ -15507,7 +15520,9 @@ async function restoreReply(context, state, journal) {
   const key = editorKey(context);
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
   if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
-  const row = await journal.own(key) ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
+  // Reader can select a different reply after the main field opens.
+  const row = await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
+    ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
   const snapshot = row?.snapshot;
   if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||
       snapshot?.key !== key || !same$1(snapshot.context, context) || !same$1(snapshot.sourceRef, sourceRef))) {
@@ -15562,7 +15577,7 @@ async function openWriter({ bootstrap, topicId, target, api, editor: opening, jo
     source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
   }, { signal });
   signal.throwIfAborted();
-  const { editor, snapshot } = await restoreReply(context, state, journal);
+  const { editor, snapshot } = await restoreReply(context, state, journal, signal);
   signal.throwIfAborted();
   editor.observedReplyCommit = () => commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
@@ -16012,23 +16027,57 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       performance,
       addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
     };
-    const expected = !creating && options.transfer?.writer;
+    let expected = !creating && options.transfer?.writer;
     // openJournal uses this argument only for the tab's return hint.
     // The editor, its persisted keys and all reads still use the real topic.
-    const returnScope = root ? [topicId, root] : topicId;
-    const key = 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, returnScope]);
+    const returnScope = [topicId, root];
+    const switchKey = scope => 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, scope]);
+    const key = switchKey(returnScope), topicKey = switchKey(topicId);
+    // An older Clew kept all this tab's replies and New thread under
+    // one writer. Keep that ID for New thread and the replies still to
+    // be visited. The old key can then follow the page on a rollback.
+    const storage = win.sessionStorage, topicDraft = switchKey([topicId, null]);
+    const prior = storage.getItem(topicKey);
+    if (/^[0-9a-f-]{36}$/.test(prior ?? '') && !storage.getItem(topicDraft)) {
+      storage.setItem(topicDraft, prior);
+    }
+    const previous = root && prior && storage.getItem(topicDraft);
     // The generic sign-in hint can name the same writer for every new
     // thread. Seed a fresh thread hint in that case, before taking a lock.
-    const hint = win.sessionStorage.getItem(key);
+    const hint = storage.getItem(key);
     if (!expected && (root && bootstrap.person && !hint || options.windows?.reserved(hint))) {
-      win.sessionStorage.setItem(key, crypto.randomUUID());
+      storage.setItem(key, crypto.randomUUID());
     }
     for (let attempt = 0; ; attempt++) {
-      if (expected) win.sessionStorage.setItem(key, expected);
+      if (expected) storage.setItem(key, expected);
       journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
         topicId: returnScope, person: Boolean(bootstrap.person), win });
       if (signal.aborted) return journal.close();
-      if (!expected || journal.writerId === expected) break;
+      if (!expected || journal.writerId === expected) {
+        if (!previous || previous === journal.writerId) break;
+        // Do not strand an adopted draft if the tab cannot record its ID.
+        try {
+          journal.keepForTopicSwitch();
+          journal.previousTopicWriter = previous;
+          const item = messages().get(target);
+          const editorId = item && editorKey(replyContext(bootstrap, topicId, item));
+          const own = editorId && await journal.own(editorId);
+          const moved = editorId && !own && await recoverTopicReply(journal, editorId, signal);
+          if (signal.aborted) return journal.close();
+          if (moved || own) storage.setItem(topicKey, journal.writerId);
+          if (!moved) break;
+          // Adoption holds the old lock until close. Reopen just our own
+          // writer so another window can still recover a sibling draft.
+          expected = journal.writerId;
+          journal.close();
+          journal = null;
+          continue;
+        } catch (error) {
+          journal.close();
+          journal = null;
+          throw error;
+        }
+      }
       // A normal tab may start another writer. A move must resume the
       // exact one we saved, even when pagehide is still draining its queue.
       journal.close();

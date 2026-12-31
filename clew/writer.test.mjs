@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkReply, openWriter, pendingReply, replyContext, restoreReply } from './src/writer.mjs';
+import { checkReply, openWriter, pendingReply, recoverTopicReply, replyContext, restoreReply } from './src/writer.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
 
 const bootstrap = { instance_id: 'board', actor: 'reader', actor_kind: 'human',
@@ -64,6 +64,52 @@ test('the journal restores an immediate switch including the caret, and cannot c
   const row = store.get(journal.id(editor.key));
   row.snapshot.context.actor = 'other';
   await assert.rejects(restoreReply(context, state, journal), /another reply/);
+});
+
+test('an upgrade adopts only this editor from the previous topic writer while the page owns it', async () => {
+  const { journal } = setup();
+  const { editor } = await restoreReply(context, state, journal);
+  const key = editor.key, owner = new AbortController(), previous = 'previous';
+  const id = JSON.stringify([key, previous]);
+  const row = { id, editorKey: key, writerId: previous, availability: 'available' };
+  const recover = () => recoverTopicReply(journal, key, owner.signal);
+  assert.equal(await recover(), undefined);
+  journal.previousTopicWriter = previous;
+  let result, guard;
+  journal.current = async (requested, ids) => {
+    assert.equal(requested, key);
+    assert.deepEqual(ids, [id]);
+    return [result];
+  };
+  journal.adopt = async (requested, candidate, check) => {
+    assert.equal(requested, key);
+    assert.equal(candidate, row);
+    guard = check;
+    return row;
+  };
+  for (const patch of [{ id: 'redirected' }, { writerId: 'other' }, { editorKey: 'different' }]) {
+    result = { ...row, ...patch };
+    assert.equal(await recover(), undefined);
+  }
+  result = { ...row, availability: 'open-in-another-tab' };
+  await assert.rejects(recover(), /Close the other copy/);
+  assert.equal(guard, undefined);
+  result = row;
+  assert.equal(await recover(), row);
+  assert.equal(guard(), true);
+  owner.abort();
+  assert.equal(guard(), false);
+  assert.equal(await recover(), undefined);
+});
+
+test('an upgrade keeps existing writing ahead of the old topic hint', async () => {
+  const { journal } = setup();
+  const { editor } = await restoreReply(context, state, journal);
+  editor.edit({ body: 'already here' });
+  await journal.save(editor.snapshot());
+  journal.previousTopicWriter = 'previous';
+  journal.current = () => assert.fail('must not consult an older copy');
+  assert.equal((await restoreReply(context, state, journal)).editor.draft.body, 'already here');
 });
 
 test('an interrupted public send checks its original operation and never issues a second send', async () => {

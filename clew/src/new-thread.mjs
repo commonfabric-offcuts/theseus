@@ -1,6 +1,8 @@
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
 import { mountReply } from './reply.mjs';
+import { replyContext, recoverTopicReply } from './writer.mjs';
+import { editorKey } from '../../web/editor.mjs';
 
 // The topic and the selected message have distinct journal keys. Switch
 // between them only after the current writer has kept the last local edit.
@@ -29,23 +31,57 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       performance,
       addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
     };
-    const expected = !creating && options.transfer?.writer;
+    let expected = !creating && options.transfer?.writer;
     // openJournal uses this argument only for the tab's return hint.
     // The editor, its persisted keys and all reads still use the real topic.
-    const returnScope = root ? [topicId, root] : topicId;
-    const key = 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, returnScope]);
+    const returnScope = [topicId, root];
+    const switchKey = scope => 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, scope]);
+    const key = switchKey(returnScope), topicKey = switchKey(topicId);
+    // An older Clew kept all this tab's replies and New thread under
+    // one writer. Keep that ID for New thread and the replies still to
+    // be visited. The old key can then follow the page on a rollback.
+    const storage = win.sessionStorage, topicDraft = switchKey([topicId, null]);
+    const prior = storage.getItem(topicKey);
+    if (/^[0-9a-f-]{36}$/.test(prior ?? '') && !storage.getItem(topicDraft)) {
+      storage.setItem(topicDraft, prior);
+    }
+    const previous = root && prior && storage.getItem(topicDraft);
     // The generic sign-in hint can name the same writer for every new
     // thread. Seed a fresh thread hint in that case, before taking a lock.
-    const hint = win.sessionStorage.getItem(key);
+    const hint = storage.getItem(key);
     if (!expected && (root && bootstrap.person && !hint || options.windows?.reserved(hint))) {
-      win.sessionStorage.setItem(key, crypto.randomUUID());
+      storage.setItem(key, crypto.randomUUID());
     }
     for (let attempt = 0; ; attempt++) {
-      if (expected) win.sessionStorage.setItem(key, expected);
+      if (expected) storage.setItem(key, expected);
       journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
         topicId: returnScope, person: Boolean(bootstrap.person), win });
       if (signal.aborted) return journal.close();
-      if (!expected || journal.writerId === expected) break;
+      if (!expected || journal.writerId === expected) {
+        if (!previous || previous === journal.writerId) break;
+        // Do not strand an adopted draft if the tab cannot record its ID.
+        try {
+          journal.keepForTopicSwitch();
+          journal.previousTopicWriter = previous;
+          const item = messages().get(target);
+          const editorId = item && editorKey(replyContext(bootstrap, topicId, item));
+          const own = editorId && await journal.own(editorId);
+          const moved = editorId && !own && await recoverTopicReply(journal, editorId, signal);
+          if (signal.aborted) return journal.close();
+          if (moved || own) storage.setItem(topicKey, journal.writerId);
+          if (!moved) break;
+          // Adoption holds the old lock until close. Reopen just our own
+          // writer so another window can still recover a sibling draft.
+          expected = journal.writerId;
+          journal.close();
+          journal = null;
+          continue;
+        } catch (error) {
+          journal.close();
+          journal = null;
+          throw error;
+        }
+      }
       // A normal tab may start another writer. A move must resume the
       // exact one we saved, even when pagehide is still draining its queue.
       journal.close();

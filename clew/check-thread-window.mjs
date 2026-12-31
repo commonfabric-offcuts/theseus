@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const [fixture, scratch, checkout = fileURLToPath(new URL('../', import.meta.url))] = process.argv.slice(2);
-const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES } = process.env;
+const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES, CLEW_PREVIOUS_APP } = process.env;
 assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
@@ -150,6 +150,81 @@ async function siblingFile(browser, origin, before) {
     await visit(id);
     assert.deepEqual([await ready(page).inputValue(), await savedFile.count()], [body, 1]);
     await confirmed.waitFor();
+  } finally { release.resolve(); await context.close(); }
+}
+
+// Serve the preceding app in the same tab and on the same synthetic origin.
+// Two old drafts share one writer. No save with their files reaches Core.
+async function upgrade(browser, origin, previousApp) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  context.setDefaultTimeout(8000);
+  const page = await context.newPage(), release = Promise.withResolvers();
+  let old = true;
+  const field = p => p.locator('#reply[data-journal=ready] textarea');
+  const text = name => 'Keep my local file ' + name;
+  const file = (p, name) => p.getByText(name + ' · Ready', { exact: true });
+  async function visit(root) {
+    await page.locator('#threads a[data-thread-id="' + root + '"]').click();
+    await page.locator('#messages[data-thread-id="' + root + '"]').waitFor();
+    await field(page).waitFor();
+  }
+  async function write(name) {
+    const saving = page.waitForRequest(request => {
+      const command = request.url() === origin + '/api/command' && request.postDataJSON();
+      return command?.kind === 'draft.save' && command.args.body === text(name) && command.args.attachments?.length;
+    });
+    await field(page).fill(text(name));
+    await page.locator('#reply input[type=file]').setInputFiles({
+      name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+    await file(page, name).waitFor();
+    await saving;
+  }
+  async function check(p, name) {
+    assert.equal(await field(p).inputValue(), text(name), name);
+    await file(p, name).waitFor();
+    assert.equal(await p.locator('#reply .reply-files button').count(), 1);
+  }
+  try {
+    await context.route(url => url.origin === origin && url.pathname.endsWith('/app.mjs'),
+      route => old ? route.fulfill({ path: previousApp, contentType: 'text/javascript' }) : route.continue());
+    await context.route(origin + '/api/command', async route => {
+      const command = route.request().postDataJSON();
+      if (command.kind !== 'draft.save') return route.continue();
+      if (command.args.attachments?.length) await release.promise;
+      await route.abort().catch(() => {});
+    });
+    await page.goto(origin + '/clew/?topic=orchard');
+    await field(page).waitFor();
+    const a = await page.locator('#messages').getAttribute('data-thread-id');
+    const b = await page.locator('#threads a:not([data-thread-id="' + a + '"])').first().getAttribute('data-thread-id');
+    await visit(b);
+    await write('before-b.txt');
+    await visit(a);
+    await write('before-a.txt');
+    const url = page.url();
+    for (old of [true, false, true, false]) {
+      await page.reload();
+      await check(page, 'before-a.txt');
+      assert.equal(page.url(), url);
+    }
+    await page.locator('#thread-title').press('Enter');
+    const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
+    await page.locator('#show-window').waitFor();
+    await check(child, 'before-a.txt');
+    await visit(b);
+    await check(page, 'before-b.txt');
+    await child.locator('#bring-back').click();
+    await page.locator('#messages[data-thread-id="' + a + '"]').waitFor();
+    await check(page, 'before-a.txt');
+    old = true;
+    await page.reload();
+    await check(page, 'before-a.txt');
+    old = false;
+    await page.reload();
+    await check(page, 'before-a.txt');
+    await visit(b);
+    await check(page, 'before-b.txt');
+    return true;
   } finally { release.resolve(); await context.close(); }
 }
 
@@ -479,12 +554,13 @@ try {
         await delayedChild(browser, origin);
         await siblingFile(browser, origin, false);
         await siblingFile(browser, origin, true);
+        const updated = CLEW_PREVIOUS_APP && await upgrade(browser, origin, CLEW_PREVIOUS_APP);
         const storage = await lateOpen(browser, origin, process.argv.includes('--retry'));
         await phone(browser, origin);
         await signIn(browser, origin, false);
         await signIn(browser, origin, true);
         console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), builds, ...result, storage,
-          slowPopup: true, siblingFile: true, priorFile: true, phone: true, heldSend: true, changedAccount: true }));
+          slowPopup: true, siblingFile: true, priorFile: true, updated, phone: true, heldSend: true, changedAccount: true }));
       }
     } finally {
       await browser.close();

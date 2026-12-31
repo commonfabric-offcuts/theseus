@@ -366,12 +366,19 @@ lock protects the saved text and files. If storage opens after the writer
 has retired, the original visit immediately releases that lock. The page
 remembers each thread’s writer ID in session storage so a sibling thread’s
 local file can reopen even while its save is waiting for the server.
+On an upgrade from a single writer per topic, the tab keeps the original
+writer ID for New thread and for replies it has yet to open. It moves
+only the matching reply through the journal’s locked recovery transaction.
+An older build can reopen the current migrated reply on rollback.
 
 Use `node clew/check-thread-window.mjs FIXTURE SCRATCH [CHECKOUT]` with the
 disposable board and browser settings above. Set `CLEW_PICTURES` to an
 existing directory to save the five views in each engine. On a combined
 checkout with draft recovery, append `--retry` after the checkout path to
 delay a successful Retry instead of delaying the initial storage open.
+Set `CLEW_PREVIOUS_APP` to the previous build’s `clew/public/app.mjs`
+to check two local file drafts across reload, upgrade and rollback in
+the same tab, including a sibling draft while the first window is away.
 
 ### Menus
 
