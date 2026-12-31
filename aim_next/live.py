@@ -104,7 +104,7 @@ class LiveFeed:
         self.db_path = Path(db_path)
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(max_streams)
-        self.wakers = {}  # each stream's read end: its write end
+        self.wakers = {}  # read end -> (write end, uses a page slot)
         self.session_reads = {}  # current commit only, one per already authenticated session
         self.seq = None  # until the thread's first read
         self.light = None  # what is red at self.seq, or None when Core kept none for it
@@ -307,7 +307,7 @@ class LiveFeed:
 
     def _wake_all(self):
         self.session_reads.clear()
-        for waker in self.wakers.values():
+        for waker, _ in self.wakers.values():
             try:
                 os.write(waker, b"!")
             except (BlockingIOError, BrokenPipeError):
@@ -375,40 +375,45 @@ class LiveFeed:
                 return result
         return read()
 
-    def subscribe(self):
+    def subscribe(self, *, page=True):
         """A descriptor that becomes readable on each new commit and when the feed ends,
-        or None when every stream slot is taken."""
-        if not self.slots.acquire(blocking=False):
+        or None when every page slot is taken. Outside-agent waits have
+        their own four-watch limit on their separate listener."""
+        if page and not self.slots.acquire(blocking=False):
             return None
         try:
             read, write = os.pipe()
         except OSError:
-            self.slots.release()
+            if page:
+                self.slots.release()
             raise
         try:
             os.set_blocking(write, False)
         except OSError:
             os.close(read)
             os.close(write)
-            self.slots.release()
+            if page:
+                self.slots.release()
             raise
         # Serialize count changes, but never do Health I/O under the commit lock.
         with self.pages.lock:
             with self.lock:
-                self.wakers[read] = write
+                self.wakers[read] = write, page
                 if self.ended is not None:
                     os.write(write, b"!")
-            self.pages.publish(len(self.wakers))
+            if page:
+                self.pages.publish(self.pages.active + 1)
         return read
 
     def unsubscribe(self, read):
         with self.pages.lock:
             with self.lock:
-                write = self.wakers.pop(read)
+                write, page = self.wakers.pop(read)
             os.close(read)
             os.close(write)
-            self.slots.release()
-            self.pages.publish(len(self.wakers))
+            if page:
+                self.slots.release()
+                self.pages.publish(self.pages.active - 1)
 
     def stop(self):
         """End the feed and every stream.

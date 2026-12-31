@@ -47,6 +47,10 @@ class LivePagesTests(unittest.TestCase):
         for _ in range(24):
             slots.release()
         self.assertEqual(self.case.open(session)[0], 503)
+        watch = self.feed.subscribe(page=False)
+        self.assertIsNotNone(watch)
+        self.feed.unsubscribe(watch)
+        self.assertEqual(self.case.open(session)[0], 503)
         status, body = local.open(token='fixture-session')
         self.assertEqual((status, body['error']['code']), (503, 'SERVER_BUSY'))
         status, _, raw = self.case.call('/api/view', payload={'name': 'health', 'args': {}}, **session)

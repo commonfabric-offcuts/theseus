@@ -143,8 +143,8 @@ class OutsideClientCase(AgentCLIBase):
         ready = threading.Event()
         listen = self.local.live_feed.subscribe
 
-        def subscribed():
-            stream = listen()
+        def subscribed(**options):
+            stream = listen(**options)
             ready.set()
             return stream
 
