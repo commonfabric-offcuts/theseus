@@ -156,7 +156,7 @@ button:enabled, a[href] { cursor: pointer; }
   font-weight: 650;
   border-radius: 6px;
 }
-#passkey-action:disabled, #retry-topics:disabled { opacity: .65; }
+#passkey-action:disabled, #retry-topics[aria-disabled=true] { opacity: .65; }
 #passkey-error, #load-error { color: var(--ink); font-weight: 650; }
 
 @media (max-width: 760px) {

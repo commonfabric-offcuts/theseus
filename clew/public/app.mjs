@@ -3287,14 +3287,20 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
         get$1('messages').removeAttribute('aria-busy');
       }
     },
-    busy(active) { retry.disabled = more.disabled = active; },
+    busy(active) {
+      // Native disabled blurs Retry in Chromium, so the next Enter misses it.
+      more.disabled = active;
+      retry.setAttribute('aria-disabled', String(active));
+    },
     failed(error) {
       if (error && expired(error)) return;
       listFailed(Boolean(error));
       if (!current) get$1('messages').removeAttribute('aria-busy');
     },
   });
-  retry.addEventListener('click', list.refresh, { signal });
+  retry.addEventListener('click', () => {
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+  }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
     get workspace() { return list.id; },

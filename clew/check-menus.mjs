@@ -431,7 +431,10 @@ async function check(browser, origin, width) {
       return request.name === 'changes' && request.args.windows.some(w => w.scope.kind === 'workspace');
     }).then(async r => {
       await r.finished();
-      await page.waitForFunction(() => !document.getElementById('retry-topics').disabled);
+      await page.waitForFunction(() => {
+        const retry = document.getElementById('retry-topics');
+        return !retry.disabled && retry.getAttribute('aria-disabled') !== 'true';
+      });
     });
     const beforeRead = projected();
     await save(topic, 'read', 'topic.read_through', { topic_id: 'trail' });
