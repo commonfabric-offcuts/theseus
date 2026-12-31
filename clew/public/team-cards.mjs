@@ -191,17 +191,19 @@ async function openTeamCards(host, options) {
     const link = event.target.closest('a[href]');
     if (!link) return;
     const url = new URL(link.getAttribute('href'), doc.location.origin);
-    if (url.origin !== doc.location.origin || url.pathname !== '/') return;
+    if (url.origin !== doc.location.origin || !['/', '/clew/'].includes(url.pathname)) return;
     const linkedTopic = url.searchParams.get('topic'), message = url.searchParams.get('message');
     if (linkedTopic && !url.searchParams.has('view')) {
-      const href = new URL('/clew/', doc.location.origin);
-      href.searchParams.set('topic', linkedTopic);
-      if (message) href.searchParams.set('message', message);
-      link.href = href.href;
+      if (url.pathname === '/') {
+        const href = new URL('/clew/', doc.location.origin);
+        href.searchParams.set('topic', linkedTopic);
+        if (message) href.searchParams.set('message', message);
+        link.href = href.href;
+      }
       if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       if (current()) openMessage(linkedTopic, message, false);
-    } else {
+    } else if (url.pathname === '/') {
       link.href = url.href;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
