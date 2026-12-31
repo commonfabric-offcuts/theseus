@@ -109,6 +109,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -181,3 +182,30 @@ checks the day, count, reading position, keyboard, taps, Reader and writer.
 `check-history.mjs` also traverses gaps inside the expanded history.
 The tab stores up to 300 manual fold choices per reader and topic by
 message ID. The message text stays in the existing reader.
+
+## Keyboard navigation
+
+The session listens once for the shared pane keys. Left and Right move among
+visible topics, messages and other threads. Up, Down, Home and End stay in
+the focused list. The outline returns to the current topic. The feed returns
+to the lit message, the last focused one, the oldest unread or a visible row.
+Up and Down move from the message lit by a click or tap. The light and
+keyboard ring follow the same bubble. X folds or reopens that message.
+A visible history gap is a keyboard stop. Arrowing past it loads nothing.
+Moving focus reads only mounted rows. Return on a link uses the existing
+guarded navigation. Menus, text fields and the reply editor keep their keys.
+
+The outline and thread owners can supply `openAll(row)`, `foldAll(row)`
+and `finishThread(id)` to `mountKeys`. Shift-Command-Right acts only when
+the corresponding owner is available. Command-Return on a topic uses
+`#new-thread` here or `navigate(href, { write: true })` elsewhere once
+the composer is installed. This checkout has the navigation links and
+reply editor. Its tests check the other owners' contracts separately.
+
+Run the keyboard check with the placeholder fixture. Set `CLEW_PICTURES`
+to capture focus in each list in Chromium and WebKit at 1440, 1280 and
+390 pixels. An optional third argument supplies another checkout to serve
+with the same driver. The check supplies synthetic unread replies and a
+temporary new-thread button. It never posts a new thread. At 1440 and 390
+the test also clicks or taps, moves the light in both directions and checks
+the ring on plain, folded, reader-authored and code messages.

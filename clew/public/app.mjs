@@ -2157,6 +2157,31 @@ class RevisionTargets {
   }
 }
 
+// The keys that move through the three panes, as Finder's column view does
+// (docs/interaction.md, "Keys across the panes"): ↑ and ↓ within a pane,
+// → and ← between them, and with ⌘ the same arrows open, fold and reorder.
+// One map for every pane, so each pane names what a key means and decides for
+// itself whether it acts: the outline (outline-rail.mjs), the right rail
+// (things-rail.mjs) and the feed between them (rails.mjs). The feed leaves its
+// ⌘ arrows to its own pieces (reply stacks), which read the same map.
+//
+// Keys never act in writing: in a text field, the Reader or a composer ⌘← and
+// ⌘→ are the line's start and end, and ⌘↑ ⌘↓ the writing's.
+
+// Where the keys belong to what is being written, or to an open pop-up.
+const WRITING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], dialog, .composer, .message-edit-in-card, .notebook-window, .notebook-sheet, [role="dialog"], [role="menu"]';
+function writing(target) {
+  return Boolean(target?.closest?.(WRITING));
+}
+
+function keyAction$1(event) {
+  if (!event || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || writing(event.target)) return null;
+  const command = Boolean(event.metaKey);
+  if (event.shiftKey) return command ? { ArrowRight: 'open-all', ArrowLeft: 'fold-all', ArrowUp: 'join-up', ArrowDown: 'join-down' }[event.key] ?? null : null;
+  if (command) return { ArrowUp: 'move-up', ArrowDown: 'move-down', ArrowRight: 'open', ArrowLeft: 'fold', z: 'undo', Z: 'undo', Enter: 'write' }[event.key] ?? null;
+  return { ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'right', ArrowLeft: 'left', Home: 'first', End: 'last', x: 'fold-message' }[event.key] ?? null;
+}
+
 // The small glyphs a menu's items show beside their words (items 602 and 601,
 // docs/links.md, "A message's menu"): each a line drawing in the text's own
 // colour, silent to a screen reader, which hears the item's words instead.
@@ -8106,7 +8131,7 @@ function workingSet(views, count) {
     gaps: views.windowGaps.length, hints: views.windowHints.size, pressure: views.windowPressure };
 }
 
-async function topics(api, bootstrap, workspace, signal) {
+async function topics$1(api, bootstrap, workspace, signal) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   const read = async (name, args) => checkedView(await api.view(name, { ...args, limit },
     { readClass: 'background', signal }), bootstrap.instance_id);
@@ -8794,7 +8819,7 @@ function updateCardLabel(node, draw) {
 }
 
 // What a link to a topic, or to a message or a Notebook page in one, shows given the topic's name.
-const shown = (route, name) => route.message ? `Message in ${name}` : route.page ? `Notebook page in ${name}` : name;
+const shown$1 = (route, name) => route.message ? `Message in ${name}` : route.page ? `Notebook page in ${name}` : name;
 // Whether a link shows its topic's name: a topic's id or address, or a
 // message's, unless its author wrote its words.
 const named = link => !link.written && link.route?.kind === 'topic' && !link.route.wiki;
@@ -8818,7 +8843,7 @@ function anchor(doc, words, link) {
 // the authored link's length during selection.
 function showName(a, words, link, name) {
   if (typeof name !== 'string' || !name) return false;
-  a.textContent = shown(link.route, name); a.dataset.words = String(words.length);
+  a.textContent = shown$1(link.route, name); a.dataset.words = String(words.length);
   return true;
 }
 const shortName = route => route.message ? 'message' : route.page ? 'notebook page' : 'topic';
@@ -8835,7 +8860,7 @@ function topicLink(doc, words, link, place, card) {
     a.dataset.sourceLabel = words;
     if (pending) name.then(title => {
       if (!title) return;
-      a.dataset.sourceLabel = shown(link.route, title);
+      a.dataset.sourceLabel = shown$1(link.route, title);
       const replace = () => {
         const selection = doc.getSelection?.();
         if (selection && !selection.isCollapsed && selection.containsNode(a, true)) {
@@ -11795,6 +11820,11 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });
+  // A tap can focus a previously visited card before click fires. Only
+  // keyboard focus should move the light before the first tap is handled.
+  host.addEventListener('focusin', event => {
+    if (event.target.matches(':focus-visible')) light(cardAt(event.target));
+  }, { signal });
   host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
   host.addEventListener('pointerleave', () => { hovered = null; }, { signal });
   const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .md-code, .md-pre, .md-table-wrap');
@@ -11807,6 +11837,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
       if (lit !== card) return light(card);
       toggle(card);
     } else if (event.detail < 2) {
+      light(card);
       // A double click owns the whole gesture. Save the exact first-click
       // state, including an automatic intro with no manual preference.
       click = { card, manual: single.get(card.dataset.id), lines: card.dataset.foldLines };
@@ -12040,6 +12071,122 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
       draw(state);
     }
   };
+}
+
+// Use the rendered rows. No topic opening, history read or write is tied to
+// focus. Links keep their native Return and the page's guarded click path.
+const topics = '#outline a[data-topic-id]';
+const card = '#messages > .message-card[data-id]';
+const messages$1 = card + ', #messages > button.history-gap, #messages > button.stack-run';
+const threads = '#threads a[data-thread-id]';
+const columns = [topics, messages$1, threads];
+
+function shown(node) {
+  return node && !node.closest('[hidden], [inert], [aria-hidden="true"], :disabled') &&
+    node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && node.getClientRects().length;
+}
+
+function move(node) {
+  if (!shown(node)) return false;
+  if (node.matches(card) && !node.hasAttribute('tabindex')) node.tabIndex = -1;
+  node.focus({ preventScroll: true });
+  if (node.ownerDocument.activeElement !== node) return false;
+  node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  return true;
+}
+
+function step(rows, at, action) {
+  const backward = action === 'up' || action === 'last';
+  const index = rows.indexOf(at);
+  let i = index + (backward ? -1 : 1);
+  if (index < 0 || action === 'first' || action === 'last') i = backward ? rows.length - 1 : 0;
+  for (; i >= 0 && i < rows.length; i += backward ? -1 : 1) {
+    if (shown(rows[i])) return rows[i];
+  }
+}
+
+// An outcome tree and a thread's Done action have separate owners. Do
+// not consume their shortcuts until the owner can act on this exact row.
+function paneCommand(action, row, page, { navigate, openAll, foldAll, finishThread } = {}) {
+  if (row.matches(topics)) {
+    if (action === 'open-all' && openAll) return () => openAll(row);
+    if (action === 'fold-all' && foldAll) return () => foldAll(row);
+    if (action === 'write') {
+      const button = page.querySelector('#new-thread');
+      if (!button || button.disabled || button.hidden) return;
+      if (row.dataset.topicId === page.dataset.topic) return () => button.click();
+      if (navigate) return () => navigate(row.href, { write: true });
+    }
+  }
+  if (action === 'open-all' && row.matches(card) && finishThread) {
+    const id = row.parentElement.dataset.threadId;
+    if (id) return () => finishThread(id);
+  }
+}
+
+function mountKeys(page, signal, actions) {
+  const doc = page.ownerDocument;
+  let lastMessage, lastThread;
+  function remember(row) {
+    if (row.matches(card)) lastMessage = row.dataset.id;
+    if (row.matches(threads)) lastThread = row.dataset.threadId;
+  }
+
+  function enter(selector) {
+    const rows = Array.from(page.querySelectorAll(selector));
+    if (selector === topics) {
+      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ?? rows.find(shown);
+    }
+    if (selector === threads) {
+      return rows.find(row => row.dataset.threadId === lastThread && shown(row)) ?? rows.find(shown);
+    }
+    return rows.find(row => row.matches('.lit') && shown(row)) ??
+      rows.find(row => lastMessage && row.dataset.id === lastMessage && shown(row)) ??
+      rows.find(row => row.classList.contains('unread') && shown(row)) ??
+      rows.find(row => {
+        if (!shown(row)) return false;
+        const rect = row.getBoundingClientRect();
+        return rect.bottom > 0 && rect.top < doc.documentElement.clientHeight;
+      }) ?? rows.find(shown);
+  }
+
+  doc.addEventListener('keydown', event => {
+    const action = keyAction$1(event);
+    if (!action || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
+    const at = doc.activeElement;
+    if (!at || at !== event.target || at.isContentEditable ||
+        at.closest('[role="textbox"], [contenteditable], #reply') ||
+        doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
+    const onPage = at === doc.body || at === page || at.id === 'topic-title';
+    const row = at.matches('.message-link') ? at.closest('.message-card') : at;
+    if (!onPage && (!page.contains(row) || !shown(row))) return;
+    const column = onPage ? 1 : columns.findIndex(selector => row.matches(selector));
+    if (column < 0) return;
+    if (action === 'write' || action === 'open-all' || action === 'fold-all') {
+      const run = paneCommand(action, at, page, actions);
+      if (run) {
+        event.preventDefault();
+        if (!event.repeat) run();
+      }
+      return;
+    }
+    let next;
+    if (action === 'left' || action === 'right') {
+      const dir = action === 'left' ? -1 : 1;
+      for (let i = column + dir; columns[i] && !next; i += dir) next = enter(columns[i]);
+    } else if (['up', 'down', 'first', 'last'].includes(action)) {
+      const selector = columns[column];
+      if (onPage && (action === 'up' || action === 'down')) {
+        const lit = page.querySelector(card + '.lit');
+        next = shown(lit) ? step(Array.from(page.querySelectorAll(selector)), lit, action) ?? lit : enter(selector);
+      } else next = step(Array.from(page.querySelectorAll(selector)), row, action);
+      if (onPage && !next) next = enter(topics);
+    }
+    if (!next || !move(next)) return;
+    event.preventDefault();
+    remember(row);
+    remember(next);
+  }, { signal });
 }
 
 // Images while writing (item 121): the #img list that picks one of the
@@ -12561,6 +12708,7 @@ function expired() {
 }
 
 function links(items, current) {
+  const focused = rail.contains(document.activeElement) && document.activeElement.dataset.topicId;
   rail.replaceChildren(...items.map(item => {
     const a = document.createElement('a');
     a.href = '/clew/?' + new URLSearchParams({ topic: item.id });
@@ -12569,6 +12717,7 @@ function links(items, current) {
     if (item.id === current) a.setAttribute('aria-current', 'page');
     return a;
   }));
+  if (focused) Array.from(rail.children).find(link => link.dataset.topicId === focused)?.focus({ preventScroll: true });
 }
 
 async function open(timing) {
@@ -12611,7 +12760,7 @@ async function open(timing) {
     if (signal.aborted) return;
     retryTopics.disabled = true;
     try {
-      const choices = await topics(api, bootstrap, workspace, signal);
+      const choices = await topics$1(api, bootstrap, workspace, signal);
       if (signal.aborted) return;
       links(choices, topicId);
       retryTopics.hidden = true;
@@ -12727,6 +12876,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   }, { signal });
   window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
+  mountKeys(page, signal, { navigate });
   page.dataset.ready = 'true';
   navigate();
 }).catch(expired);

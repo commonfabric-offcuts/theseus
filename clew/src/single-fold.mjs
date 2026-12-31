@@ -142,6 +142,11 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });
+  // A tap can focus a previously visited card before click fires. Only
+  // keyboard focus should move the light before the first tap is handled.
+  host.addEventListener('focusin', event => {
+    if (event.target.matches(':focus-visible')) light(cardAt(event.target));
+  }, { signal });
   host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
   host.addEventListener('pointerleave', () => { hovered = null; }, { signal });
   const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .md-code, .md-pre, .md-table-wrap');
@@ -154,6 +159,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
       if (lit !== card) return light(card);
       toggle(card);
     } else if (event.detail < 2) {
+      light(card);
       // A double click owns the whole gesture. Save the exact first-click
       // state, including an automatic intro with no manual preference.
       click = { card, manual: single.get(card.dataset.id), lines: card.dataset.foldLines };
