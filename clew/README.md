@@ -27,7 +27,11 @@ Edit `clew/src/` for JavaScript and commit the generated entry files in
 The page owns a session and one cancellable visit. The session follows the
 shared commit feed. Each visit reads a confirmed sparse opening, uses the
 bounded message model, and can fetch one linked message by ID. A new content
-commit during a read queues one further read. Reader changes retire the live
+commit during a read queues one further pass. After the opening, follow the
+topic and reader checkpoints together through the shared changes view. A
+post elsewhere advances both cursors without reopening the topic. A local
+reply, whisper, edit to a displayed message or a request to resync requires
+a new opening. Reader changes retire the live
 connection, visible records and journal. A switch retires the visit.
 
 The code-copy formatter imports two navigation hooks. Rollup resolves just
@@ -39,6 +43,13 @@ either original entry module and the original router.
 journal for the incoming visit and closes it on abort. The future reply
 editor receives the host, session, topic, editor state, signal and refresh
 function there. Its writer survives content refreshes.
+
+## Middle column
+
+The dark palette and layout variables live in `public/clew.css`. The four
+local Instrument Sans files and their license are under `public/fonts/`.
+The message rows and editor can use the named colors and column insets.
+Code and tables reset the extra word spacing used for prose.
 
 ## Check in a disposable checkout
 
@@ -64,8 +75,13 @@ counts, decoded body bytes and encoded body bytes from Content-Length.
 Headers, inline scripts, HTML and API responses are excluded. These are
 cold asset measurements. Opening latency needs the separate paired driver.
 
-On Clew the check also switches among the three topics, posts a synthetic
-reply through the fixture, verifies WebSocket delivery, follows a message
+Set `CLEW_PICTURES` to an existing directory to capture the dark middle
+column at 1440, 1280 and 390 pixels. The checks measure the type, insets,
+font requests and overflow in each browser even without screenshots.
+
+On Clew the check also switches among the three topics, follows ten posts
+elsewhere without another opening, verifies a reply in the open topic via
+WebSocket and covers a busy first read and topic list. It follows a message
 link, uses Back and Forward, releases a late read and simulates a cross-tab
 identity change. With `CLEW_PROBE` it checks the first two external marks
 and the retained count. The reply-ready mark needs an enabled editor and a
