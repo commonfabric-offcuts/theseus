@@ -6,16 +6,17 @@ import { drawPassages, formatWords } from '../../web/message-format.mjs';
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
 function spacePassages(host) {
+  // Previews and quotes can group different markers in one list. Size
+  // each hanging indent on its own row without measuring layout.
+  for (const marker of host.querySelectorAll('.md-marker')) {
+    const glyph = marker.textContent;
+    if (/^\d/.test(glyph)) marker.parentElement.style.setProperty('--marker-digits', glyph.length - 1);
+  }
   let leading = true;
   for (const passage of host.children) {
     if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
     if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
     leading = false;
-    // Size the hanging indent without reading layout during a fold.
-    if (passage.classList.contains('md-list')) {
-      const marker = passage.querySelector('.md-marker')?.textContent;
-      if (/^\d/.test(marker)) passage.style.setProperty('--marker-digits', marker.length - 1);
-    }
     const tail = passage.lastChild;
     if (tail?.nodeType !== 3 || tail.data !== '\n\n') continue;
     const gap = host.ownerDocument.createElement('span');

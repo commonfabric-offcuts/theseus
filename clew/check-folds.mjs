@@ -11,7 +11,24 @@ const samples = new Map([
   [12, { body: '**Bold lead**\n\nSecond note\n\nThird note', lines: 2 }],
   [13, { body: '- First item\n- Second item\n- Third item', lines: 2 }],
   [5, { body: '100. Midweek fruit and vegetable checklist for the new arrivals.\n101. Finished.\n102. Done.', lines: 2, ordered: true }],
+  [2, { body: '- First\n100. More\n\nMore words to follow', lines: 2, preview: true }],
+  [14, { body: '> 100. More\n> - First\n\nMore words to follow', lines: 2, preview: true }],
 ]);
+
+// Partial messages keep several rows in one list, also inside quotes.
+// Measure the glyphs as well as the marker box to catch text overflow.
+function previewMarkers(words) {
+  const box = words.getBoundingClientRect();
+  return Array.from(words.querySelectorAll('.md-marker'), marker => {
+    const range = document.createRange();
+    range.selectNodeContents(marker);
+    const ink = range.getBoundingClientRect();
+    const slot = marker.getBoundingClientRect();
+    return { text: marker.textContent, width: slot.width, quoted: !!marker.closest('.md-quote'),
+      fits: ink.width > 0 && ink.left >= slot.left - .5 && ink.right <= slot.right + .5 &&
+        ink.left >= box.left && ink.bottom <= box.top + words.clientHeight + .5 };
+  });
+}
 
 // Check the ink against the actual clip edge, excluding the transparent
 // bottom border. A correctly sized bubble can still cut through its text.
@@ -85,7 +102,7 @@ export async function checkFolds(browser, origin) {
             acts: { ...first.acts, starred: n === 4, folded: !!sample }, question: n === 7 ? { waiting_on: ['reader'] } : null,
             stack_position: { ...first.stack_position, root_id: id(1), member_count: undefined },
             body: n === 15 ? '> Older suggestion\n\nKeep the maple.\n\nTake out the oak.' :
-              n === 17 ? 'Top\nBottom' : n === 19 ? 'Ready.' : sample?.body ?? lines, preview: false };
+              n === 17 ? 'Top\nBottom' : n === 19 ? 'Ready.' : sample?.body ?? lines, preview: !!sample?.preview };
         });
         feed.newest_seq = 19;
         feed.dossiers = [{ root_id: id(1), message_cursor: 2 }];
@@ -335,6 +352,19 @@ export async function checkFolds(browser, origin) {
         for (const path of ['Core', 'manual']) {
           if (path === 'manual') await page.keyboard.press('x');
           assert.equal(await card(n).getAttribute('data-fold-lines'), String(sample.lines));
+          if (sample.preview) {
+            const markers = await words(n).evaluate(previewMarkers);
+            const quoted = sample.body.startsWith('>');
+            assert.deepEqual(markers.map(m => m.text), quoted ? ['100.', '•'] : ['•', '100.']);
+            const [bullet, number] = quoted ? markers.reverse() : markers;
+            assert.equal(number.quoted, quoted);
+            assert(number.fits && number.width > bullet.width, path + ' clipped or shared the width of 100.');
+            await page.keyboard.press('x');
+            assert.equal(await card(n).getAttribute('data-fold-lines'), null);
+            assert.equal(await words(n).textContent(), text);
+            assert(await words(n).locator('.message-more').isVisible());
+            continue;
+          }
           const { rows, wrapped, count, inlineBreak, edge, line } = await words(n).evaluate(lineBounds);
           if (sample.ordered && phone) assert(wrapped, 'Expected a wrapped 100. item');
           assert.equal(count, sample.body.split(/\n+/).length);
