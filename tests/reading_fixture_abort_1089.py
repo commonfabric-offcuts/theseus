@@ -14,6 +14,10 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from served_modules import page_imports  # noqa: E402
+
+
 def main():
     assert sys.version_info[:2] == (3, 9)
     assert sys.pycache_prefix == os.environ["PYTHONPYCACHEPREFIX"]
@@ -58,7 +62,9 @@ def main():
         assert selected["hashes"] != report["candidate"]["hashes"], "Real differing Build applied"
         changed = next(name for name, digest in selected["hashes"].items()
                        if digest != report["candidate"]["hashes"].get(name) and name != "index.html")
-        url = ready["origin"] + "/b/" + selected["stamp"] + "/" + changed
+        with urlopen(ready["origin"] + "/", timeout=5) as response:
+            imports = page_imports(response.read(), selected["stamp"])
+        url = ready["origin"] + imports.get("/" + changed, "/b/" + selected["stamp"] + "/" + changed)
         with urlopen(Request(url, headers={"Authorization": "Bearer " + ready["token"]}), timeout=5) as response:
             data = response.read()
             report["served"] = {"url": url, "sha256": hashlib.sha256(data).hexdigest(),

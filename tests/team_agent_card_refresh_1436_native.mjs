@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Run from the tree being measured so the fixture serves that tree's web modules.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -42,7 +43,7 @@ try {
     };
   });
   // Capture the real Agents page. No fixture-only hooks in the shipped client.
-  await page.route('**/team-agent-cards.js*', async route => {
+  await page.route(url => modulePattern('team-agent-cards.js').test(url.pathname), async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: await response.text() + `
       const render = TeamCardViews.prototype.render;

@@ -16,7 +16,9 @@ export function journalEnvironment(t) {
   const transaction = (_store, mode, options) => {
     const changes = new Map(); let pending = 0, aborted = false, completed = false;
     const tx = { durability: options?.durability, abort() { aborted = true; queueMicrotask(() => tx.onabort?.()); } };
-    transactions.push({ mode, options });
+    const record = { mode, options, reads: 0, commits: 0 };
+    transactions.push(record);
+    tx.commit = () => { record.commits++; };
     const schedule = action => {
       pending++;
       queueMicrotask(() => {
@@ -33,7 +35,7 @@ export function journalEnvironment(t) {
       const request = {}; schedule(() => request.onsuccess?.({ target: { result: structuredClone(value()) } })); return request;
     };
     tx.objectStore = () => ({
-      get: id => result(() => changes.has(id) ? changes.get(id) : rows.get(id)),
+      get(id) { record.reads++; return result(() => changes.has(id) ? changes.get(id) : rows.get(id)); },
       put(row) { const cloned = structuredClone(row); schedule(() => changes.set(row.id, cloned)); return {}; },
       delete(id) { schedule(() => changes.set(id, undefined)); },
       index(name) {

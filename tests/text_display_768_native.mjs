@@ -1,3 +1,4 @@
+import { selectedBuild } from './served_modules.mjs';
 // Spec 9118 §7, amendments 9139/9149/9155/9217. Input is native browser
 // pointer/keys; Range is used only to measure where to drag, never to select.
 import assert from 'node:assert/strict';
@@ -145,7 +146,7 @@ export async function textDisplay768Checks({check,page,until,view,control,shot,f
       assert.equal(before.source,'3187c1bc851bdb256c272928a00dce974e2c8e48');
       p=await open(topic,'laptop',topic,ids.m);
       const loaded=await p.evaluate("[...document.querySelectorAll('script[type=module]')].map(e=>e.src)");
-      assert.ok(loaded.some(url=>url.includes('/b/'+before.stamp+'/app.mjs')),'actual prefeature document binds the selected immutable build');
+      assert.ok(await p.evaluate(selectedBuild(before.stamp)),'actual prefeature document binds the selected immutable build');
       observations.push({name:'item 768 prefeature loaded module',engine,loaded,stamp:before.stamp});
       await drag(p,words(ids.m),f.first,f.last,'actual prefeature');
       assert.deepEqual(p.errors,[]);

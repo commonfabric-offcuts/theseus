@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Private headless-engine proof: actual menu keys/taps and native pointer drag,
 // real HTTP/Core and IndexedDB. Never a live account or a physical-device claim.
 import assert from 'node:assert/strict';
@@ -34,7 +35,8 @@ try{
     if(!active.size){await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));if(!active.size&&starts===before){(row.drains??=[]).push({starts,pending:0});return;}}
     await new Promise(r=>setTimeout(r,25));
    }assert.fail('Fixture navigation would abandon '+active.size+' API requests');};
-  page.on('response',response=>{const f=new URL(response.url()).pathname.split('/').at(-1);if(webFiles.includes(f)){const task=response.body().then(async b=>{row.served[f]=createHash('sha256').update(b).digest('hex');await mkdir(`${evidence}/served`,{recursive:true});await writeFile(`${evidence}/served/${f}`,b);});task.catch(()=>{});served.push(task);}});
+  const assetName = await servedNames(origin);
+  page.on('response',response=>{const f=assetName(new URL(response.url()).pathname);if(webFiles.includes(f)){const task=response.body().then(async b=>{row.served[f]=createHash('sha256').update(b).digest('hex');await mkdir(`${evidence}/served`,{recursive:true});await writeFile(`${evidence}/served/${f}`,b);});task.catch(()=>{});served.push(task);}});
   page.on('request',r=>{try{const e=r.postDataJSON();if(e?.kind?.startsWith('memory.'))row.requests.push(e);}catch{}});
   const press=async locator=>width===390?locator.tap():locator.click();
   const check=async(name,job)=>{await job();row.checks.push({name,passed:true});};

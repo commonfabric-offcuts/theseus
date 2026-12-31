@@ -1,0 +1,149 @@
+import { isPictureAttachment } from '../../web/api.mjs';
+import { checkedView } from '../../web/freshness.mjs';
+import { lineImage } from '../../web/deck.mjs';
+import { drawPassages, formatWords } from '../../web/message-format.mjs';
+
+// Preserve the formatter’s mapped text nodes. The original paragraph
+// whitespace still participates in source selection and quote offsets.
+function spacePassages(host) {
+  // Previews and quotes can group different markers in one list. Size
+  // each hanging indent on its own row without measuring layout.
+  for (const marker of host.querySelectorAll('.md-marker')) {
+    const glyph = marker.textContent;
+    if (/^\d/.test(glyph)) marker.parentElement.style.setProperty('--marker-digits', glyph.length - 1);
+  }
+  let leading = true;
+  for (const passage of host.children) {
+    if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
+    if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
+    leading = false;
+    const tail = passage.lastChild;
+    if (tail?.nodeType !== 3 || tail.data !== '\n\n') continue;
+    const gap = host.ownerDocument.createElement('span');
+    gap.className = 'paragraph-break';
+    tail.replaceWith(gap);
+    gap.append(tail);
+  }
+}
+
+// A URL in the text never fetches an image. Only the message's own live
+// attachment can be read, through the authenticated, verified media API.
+function paint(host, item, { api, bootstrap }) {
+  const doc = host.ownerDocument;
+  const pictures = new Map((item.attachments ?? [])
+    .filter(file => !file.removal && !item.unavailable_file_ids?.includes(file.id) && isPictureAttachment(file)).map(file => [file.id, file]));
+  const used = new Set(), reads = new Map(), urls = new Set();
+  const controller = pictures.size ? new AbortController() : null;
+  const signal = controller?.signal;
+  let observer;
+  async function load(file) {
+    const media = await api.media(bootstrap.instance_id, file, { kind: 'message', id: item.id },
+      { signal, messagePicture: true, readClass: 'background' });
+    if (signal.aborted || !media.inline) return null;
+    const url = URL.createObjectURL(media.blob);
+    urls.add(url);
+    return url;
+  }
+  async function show(frame, file) {
+    const unavailable = () => { frame.textContent = file.name + ' · Picture unavailable'; };
+    try {
+      if (!reads.has(file.id)) reads.set(file.id, load(file));
+      const url = await reads.get(file.id);
+      if (signal.aborted || !frame.isConnected) return;
+      if (!url) return unavailable();
+      const image = doc.createElement('img');
+      image.alt = file.name;
+      image.decoding = 'async';
+      image.onerror = unavailable;
+      image.src = url;
+      frame.replaceChildren(image);
+    } catch {
+      if (!signal.aborted) unavailable();
+    }
+  }
+  function picture({ id, name }) {
+    const frame = doc.createElement('span'), file = pictures.get(id);
+    frame.className = 'message-picture';
+    if (!file) {
+      frame.textContent = (name || 'Image') + ' · Picture unavailable';
+      return frame;
+    }
+    if (signal?.aborted) return frame;
+    used.add(id);
+    frame.textContent = file.name;
+    frame.dataset.picture = file.id;
+    // Reserve the slot before the bytes arrive, even for older media with
+    // no dimensions. Dropping this row cancels any read and releases its URL.
+    if (Number.isSafeInteger(file.width) && file.width > 0 && Number.isSafeInteger(file.height) && file.height > 0) {
+      frame.style.aspectRatio = file.width + ' / ' + file.height;
+    }
+    observer ??= new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) if (isIntersecting && !signal?.aborted) {
+        observer.unobserve(target);
+        void show(target, pictures.get(target.dataset.picture));
+      }
+    }, { rootMargin: '300px' });
+    observer.observe(frame);
+    return frame;
+  }
+  const options = {
+    replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
+    struck: item.struck, images: { of: lineImage, node: picture },
+    afterDraw() {
+      if (signal?.aborted) return;
+      spacePassages(host);
+      for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
+      if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
+    },
+  };
+  if (item.preview) {
+    // Only the partial formatter knows that the final URL, ID, or
+    // Markdown token may continue beyond the opening's byte boundary.
+    formatWords(host, item.body, { ...options, partial: true });
+    options.afterDraw();
+  } else drawPassages(host, item.body, doc, options);
+  return () => {
+    controller?.abort();
+    observer?.disconnect();
+    for (const url of urls) URL.revokeObjectURL(url);
+  };
+}
+
+// Opening records can end mid-block. Resolve only the chosen preview. A
+// different revision belongs to the next live update, never this bubble.
+export function drawWords(host, item, session, onExpanded) {
+  let retire = paint(host, item, session);
+  if (!item.preview) return retire;
+  const { api, bootstrap } = session;
+  const more = host.ownerDocument.createElement('button');
+  more.className = 'message-more';
+  more.type = 'button';
+  more.textContent = 'Read more';
+  host.append(more);
+  const controller = new AbortController();
+  const { signal } = controller;
+  more.addEventListener('click', async () => {
+    more.disabled = true;
+    try {
+      const source = checkedView(await api.view('source', { kind: 'message', id: item.id },
+        { signal, readClass: 'foreground' }), bootstrap.instance_id);
+      if (signal.aborted || !more.isConnected) return;
+      if (source.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
+          source.topic_id !== item.topic_id || source.revision !== item.revision ||
+          source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
+        throw Error('Message changed.');
+      }
+      retire();
+      retire = paint(host, { ...item, ...source, preview: false }, session);
+      onExpanded?.();
+    } catch {
+      if (signal.aborted) return;
+      more.disabled = false;
+      more.textContent = 'Couldn’t load message. Try again';
+    }
+  }, { signal });
+  return () => {
+    controller.abort();
+    retire();
+  };
+}

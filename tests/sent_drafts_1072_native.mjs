@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Two actual app contexts, one isolated Core and human. No seeded recovery rows.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -83,6 +84,7 @@ try {
     });
     const page = await context.newPage(); page.setDefaultTimeout(12000);
     page.on('pageerror', error => { observations.pageErrors ??= []; observations.pageErrors.push({ name, error: error.stack }); });
+    const assetName = await servedNames(facts.origin);
     page.on('response', response => {
       const url = new URL(response.url()), path = url.pathname, request = response.request();
       if (path === '/api/view' || path === '/api/command' || path === '/api/bootstrap') {
@@ -93,7 +95,7 @@ try {
         })().catch(error => { observations.responseErrors ??= []; observations.responseErrors.push({ name, path, error: error.message }); }));
       } else if (response.status() === 200 && (path.endsWith('.mjs') || path === '/' || path.endsWith('.css') || path.endsWith('.js'))) {
         tasks.push((async () => {
-          const body = await response.body(), relative = path === '/' ? 'index.html' : path.split('/').at(-1);
+          const body = await response.body(), relative = path === '/' ? 'index.html' : assetName(path);
           const canonical = path === '/' ? Buffer.from(body.toString().replace(/(<meta name="aim-next-session" content=")[^"]+(">)/, '$1__AIM_SESSION_TOKEN__$2')) : body;
           const expected = path === '/' ? sha(rendered) : start.hashes['web/' + relative];
           assert.equal(sha(canonical), expected, 'Served owner differs: ' + relative);

@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -45,7 +46,7 @@ try {
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') coldReads.push(request.postDataJSON().name);
-    if (path.endsWith('/wiki-proposed.mjs') || path.endsWith('/wiki-page-frame.mjs')) coldModules.push(path);
+    if (modulePattern('wiki-proposed.mjs').test(path) || modulePattern('wiki-page-frame.mjs').test(path)) coldModules.push(path);
   });
   await page.goto(origin + '/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();

@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Real isolated Core/HTTP and native input. No live records or physical-device claim.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -36,7 +37,8 @@ try{
   await context.addInitScript(look=>localStorage.setItem('theseus-look',look),look);const page=await context.newPage();page.setDefaultTimeout(6000);const jobs=[],press=el=>width<761?el.tap():el.click();let phase='active';
   page.on('pageerror',error=>{if(engine==='webkit'&&phase==='leaving'&&error.stack?.split('\n')[0]===`Fetch API cannot load ${origin}/api/view due to access control checks.`)result.leavingReadCancellations.push(error.stack);else result.errors.push(error.stack);});
   page.on('request',request=>{if(request.url().endsWith('/api/view'))result.reads.push(request.postDataJSON());if(request.url().endsWith('/api/command'))result.commands.push(request.postDataJSON());});
-  page.on('response',response=>{const name='web/'+new URL(response.url()).pathname.split('/').at(-1);if(hashes[name])jobs.push(response.body().then(b=>result.served[name]=sha(b)).catch(error=>result.errors.push(error.stack)));});
+  const assetName = await servedNames(origin);
+  page.on('response',response=>{const name='web/'+assetName(new URL(response.url()).pathname);if(hashes[name])jobs.push(response.body().then(b=>result.served[name]=sha(b)).catch(error=>result.errors.push(error.stack)));});
   const check=async(name,run)=>{try{await run();result.checks.push({name,passed:true});}catch(error){result.checks.push({name,passed:false,error:error.stack});}};
   try{
    const room=(await api.view('conversation',{workspace_id:workspace})).conversation;assert.ok(room?.topic_id);result.coreTopic=(await api.view('topic',{topic_id:room.topic_id}));assert.equal(result.coreTopic.participants.filter(p=>p.kind==='agent'&&p.enabled).length,hasAgent?1:0);

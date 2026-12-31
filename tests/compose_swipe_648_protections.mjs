@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Item 648: real input, real app guards, HTTP permission/failure seams.
 // Observers delegate unchanged and never invoke an application action.
 import assert from 'node:assert/strict';
@@ -25,7 +26,7 @@ export async function observe648(p) {
       window.swipe648Inputs.push({ type, trusted: e.isTrusted, target: e.target.id, inSource: Boolean(e.target.closest('#source-body')), ctrl: e.ctrlKey });
     }, { capture: true, passive: true });
   });
-  await p.route('**/reader.mjs', async route => {
+  await p.route(modulePattern('reader.mjs'), async route => {
     const response = await route.fetch(), body = await response.body();
     p.swipe648ReaderHash = createHash('sha256').update(body).digest('hex');
     await route.fulfill({ response, body });
@@ -35,7 +36,7 @@ export async function observe648(p) {
     p.swipe648CssHash = createHash('sha256').update(body).digest('hex');
     await route.fulfill({ response, body });
   });
-  await p.route('**/app.mjs', async route => {
+  await p.route(modulePattern('app.mjs'), async route => {
     const response = await route.fetch();
     const observer = `import { Reader as Swipe648Reader } from './reader.mjs';
 import { EditorRegistry as Swipe648Registry } from './app-session.mjs';

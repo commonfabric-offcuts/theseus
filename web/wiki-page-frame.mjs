@@ -1,3 +1,4 @@
+import { styleUrl } from './page-modules.mjs';
 import { replaceChanged } from './replace-changed.mjs';
 import { finishPaint, finishUnpainted, loadTimedModule, timingCall } from './action-timing.mjs';
 import { WikiHeaderActions } from './wiki-header-actions.mjs';
@@ -51,7 +52,7 @@ export function loadWikiFrameStyle(doc) {
   if (styles.has(doc)) return styles.get(doc);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
-  link.href = new URL('./wiki-page-frame.css', import.meta.url).href;
+  link.href = styleUrl(doc, './wiki-page-frame.css', import.meta.url);
   const ready = new Promise((resolve, reject) => {
     link.onload = resolve;
     link.onerror = () => {

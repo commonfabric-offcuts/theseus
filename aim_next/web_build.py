@@ -7,14 +7,10 @@ so the stamp names exactly what it serves. A deploy stops the server, moves the
 checkout on and starts it again, so a new release is a new build with a new
 stamp.
 
-Every module of a page is served under its build, /b/<stamp>/<name>: the page's
-entry script is written that way into index.html, and each module's relative
-imports resolve against it, so the whole module graph of a document carries
-the build it was opened on, the dynamic import of a move in place included
-(web/in-place-navigation.mjs). An absolute specifier, such as a check's
-import('/api.mjs'), goes through the import map written beside the entry, to the
-same build's address. An address under another build is refused, so no
-document can assemble its modules from two builds.
+The import map pins absolute and relative module specifiers to the hashes of
+this document's snapshot. A module with unchanged bytes keeps its URL across
+releases. The build stamp in the head identifies the whole snapshot, including
+stylesheets and their relative assets, which still use /b/<stamp>/.
 
 The page's boot (web/boot.js) is written inline where index.html names it, before
 its stylesheets and every module, so it holds up no parsing and needs no
@@ -43,7 +39,7 @@ from tools.steps_for import js_string, tokenize
 PUBLIC = frozenset((".js", ".mjs", ".css", ".svg", ".png", ".ico", ".woff", ".woff2"))
 MODULES = frozenset((".js", ".mjs"))
 COMPRESSIBLE = MODULES | {".css", ".svg"}
-# The entry script as index.html writes it, and the prefix every module of a build is served under.
+# The entry script as index.html writes it, and the immutable asset namespaces.
 ENTRY = b'<script type="module" src="/app.mjs"></script>'
 MODULE_TAG = re.compile(rb'(<script type="module" src=")(/[^"?#]+\.(?:js|mjs))("></script>)')
 PREFIX = "/b/"
@@ -122,7 +118,7 @@ def module_specifiers(source: bytes):
             yield js_string(tokens[tail + 1])[0]
 
 
-def modulepreloads(files: Dict[str, bytes], stamp: str, entries: Iterable[str]) -> str:
+def modulepreloads(files: Dict[str, bytes], imports: Dict[str, str], entries: Iterable[str]) -> str:
     queued = deque(entries)
     visited = set(queued)
     emitted = []
@@ -138,7 +134,7 @@ def modulepreloads(files: Dict[str, bytes], stamp: str, entries: Iterable[str]) 
                 continue
             visited.add(url)
             queued.append(url)
-            emitted.append('<link rel="modulepreload" href="%s">' % html.escape(PREFIX + stamp + url, quote=True))
+            emitted.append('<link rel="modulepreload" href="%s">' % html.escape(imports['/' + name], quote=True))
     return "".join(emitted)
 
 
@@ -280,7 +276,7 @@ class Build:
         return name
 
 
-def load(web_root) -> Build:
+def load(web_root, *, content_urls: bool = True) -> Build:
     """Reads every public file under web_root once and names the build they make."""
     root = Path(web_root).resolve()
     files = {}
@@ -305,6 +301,7 @@ def load(web_root) -> Build:
     # The archive can replace a source module or add a chunk. Content URLs
     # and preload hints must both describe the bytes the stamped path serves.
     module_sources = {**files, **startup}
+    content_modules = _content_modules(module_sources) if content_urls else {}
     index_builder = None
     if index is not None and ENTRY in index:
         if index.count(ENTRY) != 1:
@@ -319,30 +316,52 @@ def load(web_root) -> Build:
             raise ValueError("index.html names its entry script, and must name %s once, before any stylesheet" % BOOT)
         if "</script" in boot.lower():
             raise ValueError("%s cannot be written inline: it holds </script" % BOOT)
-        # An absolute address outside a build ("/api.mjs") is this build's ("/b/<stamp>/api.mjs"); one that
-        # names a build already (a module's relative import, "/b/<stamp>/lines.mjs") stays as it is.
-        text = json.dumps({"imports": {"/": PREFIX + stamp + "/", PREFIX: PREFIX}}, separators=(",", ":"), sort_keys=True)
+        imports = {"/": PREFIX + stamp + "/", PREFIX: PREFIX}
+        if content_urls:
+            # Import maps do not chain. Both absolute and relative imports
+            # beside a content URL must point straight to the same bytes.
+            imports[CONTENT_PREFIX] = CONTENT_PREFIX
+            imports.update({"/" + name: path for path, name in content_modules.items()})
+            imports.update({CONTENT_PREFIX + name: path for path, name in content_modules.items()})
+            module_urls = imports
+            marker = '<meta name="aim-next-build" content="%s">' % stamp
+        else:
+            # Only /b/<stamp>/ selects the companion build on the server.
+            # Its prefix map handles imports. HTML tags need direct URLs.
+            module_urls = {"/" + name: imports["/"] + name for name in module_sources if Path(name).suffix in MODULES}
+            marker = ""
+        text = json.dumps({"imports": imports}, separators=(",", ":"), sort_keys=True).replace("<", r"\u003c")
         script_hashes = tuple("sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") for script in (boot, text))
         raw_index = index
         entries = tuple(tag[2].decode("utf-8") for tag in module_tags)
 
         def build_index() -> bytes:
-            hints = modulepreloads(module_sources, stamp, entries)
-            setup = ('<script type="importmap">%s</script>%s' % (text, hints)).encode("utf-8")
-            prefix = (PREFIX + stamp).encode("utf-8")
+            hints = modulepreloads(module_sources, module_urls, entries)
+            setup = (marker + '<script type="importmap">%s</script>%s' % (text, hints)).encode("utf-8")
 
             def named_module(tag):
-                script = tag[1] + prefix + tag[2] + tag[3]
+                path = module_urls[tag[2].decode("utf-8")]
+                script = tag[1] + html.escape(path, quote=True).encode("utf-8") + tag[3]
                 return setup + script if tag.start() == first_module else script
 
             rendered = MODULE_TAG.sub(named_module, raw_index).replace(BOOT_TAG, ("<script>%s</script>" % boot).encode("utf-8"))
-            # Stylesheets share the same immutable namespace as the module graph;
-            # relative CSS assets then inherit that namespace too.
+            # Relative CSS assets inherit the stylesheet's stamped namespace.
             return re.sub(rb'(<link\b[^>]*\bhref=")/([^"?#]+\.css)(")',
                           lambda match: match[1] + (PREFIX + stamp + '/').encode() + match[2] + match[3], rendered)
 
         index = None
         index_builder = build_index
     return Build(stamp=stamp, files=files, script_hashes=script_hashes, startup_modules=startup,
-                 content_modules=_content_modules(module_sources),
+                 content_modules=content_modules,
                  _index_value=index, _index_builder=index_builder)
+
+
+def load_clew(web_root) -> Optional[Build]:
+    """Only the checkout's own web root has a companion page. Never search a caller's sibling directories."""
+    checkout = Path(__file__).resolve().parents[1]
+    public_root = checkout / "clew" / "public"
+    if Path(web_root).resolve() != checkout / "web":
+        return None
+    if public_root.resolve() != public_root or not (public_root / "index.html").is_file():
+        return None
+    return load(public_root, content_urls=False)

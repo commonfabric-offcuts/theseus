@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Real Chrome paint work on an isolated supplied body. No live account data.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -85,9 +86,10 @@ try {
         }
       });
       page.on('requestfailed',request=>report.navigation.failures.push({...location(request.url()),failure:request.failure()}));
+      const assetName = await servedNames(origin);
       page.on('response',response=>{
         if(new URL(response.url()).pathname.startsWith('/api/'))report.navigation.responses.push({at:new Date().toISOString(),...location(response.url()),status:response.status()});
-        const name='web/'+new URL(response.url()).pathname.split('/').at(-1);
+        const name='web/'+assetName(new URL(response.url()).pathname);
         if(sources[name]&&!served.has(name)){served.add(name);jobs.push(response.body().then(async bytes=>{
           assert.deepEqual(bytes,sources[name],'exact loaded source '+name);
           await mkdir(`${evidence}/served/web`,{recursive:true});await writeFile(`${evidence}/served/${name}`,bytes);

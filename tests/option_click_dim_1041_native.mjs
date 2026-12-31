@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Native browser Command-click tabs and Option/Option-Shift kept Core choices.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -40,8 +41,8 @@ try{
   const visit=async()=>{leaving=true;await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();leaving=false;await page.locator(selector).waitFor({state:'visible'});await saved();};
   try{
    await visit();children(owned);await writeFile(`${evidence}/owned-latest.json`,JSON.stringify({engine,profile,ownedPids:[...owned],fixturePid:fixture.pid,origin}));
-   const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);
-   for(const[file,hash]of Object.entries(sourceHashes)){const served=await(await page.request.get(new URL('./'+file,app).href)).body();assert.equal(createHash('sha256').update(served).digest('hex'),hash,'served '+file);}
+   const asset=await pageAssets(page);
+   for(const[file,hash]of Object.entries(sourceHashes)){const served=await(await page.request.get(asset(file))).body();assert.equal(createHash('sha256').update(served).digest('hex'),hash,'served '+file);}
    assert.equal(sourceHashes['rail-dimming.mjs'],sourceHash);const row=page.locator(selector),originalURL=page.url(),href=await row.getAttribute('data-href'),before=await view(),current=await page.locator('#outline [aria-current=page]').evaluateAll(ns=>ns.map(n=>n.dataset.href));
    if(kind==='topic'&&gesture==='command'){
     const keys=page.locator('#keyboard-shortcuts');await page.locator('#settings-open').click();await page.locator('[data-section="Keyboard shortcuts"]').click();const words=await keys.innerText();assert.match(words,/Option-click/);assert.match(words,/Option-Shift/);assert.match(words,/Command-click.*new tab/);const geometry=await keys.evaluate(root=>{const term=[...root.querySelectorAll('dt')].find(n=>n.textContent.includes('click')),box=root.getBoundingClientRect(),d=term.nextElementSibling.getBoundingClientRect();return {label:term.textContent,right:d.right,containerRight:box.right,descriptionWidth:d.width};});observations.push({phase:'rendered key description containment',geometry});assert.ok(geometry.right<=geometry.containerRight+.5,'new shortcut must leave descriptions inside Keyboard shortcuts');await keys.locator('dt').filter({hasText:'click'}).scrollIntoViewIfNeeded();await page.screenshot({path:`${evidence}/${key}-keys.png`});await page.keyboard.press('Escape');

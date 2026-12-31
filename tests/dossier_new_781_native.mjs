@@ -71,8 +71,8 @@ export async function dossierNew781Checks({ check, until, view, control, shot, f
         // Deliberately stale view fixture: update the actual retained message
         // predicate without repainting its tab. Product code and native input
         // still own the action and animation.
-        await p.evaluate(`(async()=>{const script=[...document.scripts].find(s=>s.src.includes('/app.mjs'));
-          const module=await import(new URL('reply-stacks.mjs',script.src).href),state=module.stackState(document.querySelector('#messages'));
+        await p.evaluate(`(async()=>{
+          const module=await import('/reply-stacks.mjs'),state=module.stackState(document.querySelector('#messages'));
           const stack=state.stacks.find(s=>s.id===${JSON.stringify(ids.head)});for(const item of [stack.head,...stack.replies])item.unread=false;})()`);
         await centre(p, mark); await press(p, input, mark);
         await until(async () => (await snapshot()).checks.some(c => c.done), 'actual stale check animation finishes');

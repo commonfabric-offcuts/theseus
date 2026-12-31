@@ -1,3 +1,4 @@
+import { pageGraph, modulePattern, servedNames } from './served_modules.mjs';
 // Actual question withdrawal, notice closure and mention Add in isolated records.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -28,20 +29,21 @@ try {
     const context=await browser.newContext({viewport:{width,height:900},hasTouch:width<=760,isMobile:width<=760});
     await context.addInitScript(({look,density})=>{localStorage.setItem('theseus-look',look);localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');},{look,density});
     const page=await context.newPage();page.setDefaultTimeout(7000);page.on('pageerror',error=>result.errors.push(error.message));
-    const served={},jobs=[];page.on('response',response=>{const path='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,path))jobs.push(response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');}));});
+    const assetName = await servedNames(origin);
+    const served={},jobs=[];page.on('response',response=>{const path='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,path))jobs.push(response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');}));});
     const press=async target=>{if(width<=760)await target.tap();else {await target.focus();await page.keyboard.press('Space');}};
     const geometry=async notice=>notice.evaluate(n=>{const r=n.getBoundingClientRect(),b=n.querySelector('.page-notice-close'),c=b.getBoundingClientRect(),s=getComputedStyle(n),p=getComputedStyle(b,'::before');return {host:n.parentElement.parentElement.id,font:parseFloat(s.fontSize),actionFonts:[...n.querySelectorAll('button:not(.page-notice-close)')].map(x=>parseFloat(getComputedStyle(x).fontSize)),close:{x:c.x,y:c.y,right:c.right,bottom:c.bottom,width:c.width,height:c.height,paintedBox:c.width-2*parseFloat(p.left)},box:{x:r.x,y:r.y,right:r.right,bottom:r.bottom},viewport:innerWidth};});
     try {
       const created=await control({method:'agent_topic',operation_id:`1036-${key}`,title:`Notices ${key}`,body:'An isolated parent.'}),topicId=created.topic_id;
       const questions=[];for(let i=0;i<2;i++){const r=await control({method:'agent_message',sender:'person',whole_topic:true,topic_id:topicId,operation_id:`1036-${key}-ask${i}`,body:`Question ${i} for ${key}?`,post_args:{addressees:[facts.agent],intent:'ask'}});assert.equal(r.status,'committed');questions.push(r.result.message_id);}
-      if(surface==='boot')await page.route('**/app.mjs',route=>route.abort('failed'));
+      if(surface==='boot')await page.route(modulePattern('app.mjs'),route=>route.abort('failed'));
       await page.goto(`${origin}/${surface==='topic'?'?topic='+topicId:''}`);
       const inlineBoot=await page.evaluate(()=>[...document.scripts].find(s=>!s.src&&s.textContent.startsWith("// The page's boot,"))?.textContent);result.inlineBootHash=createHash('sha256').update(inlineBoot).digest('hex');assert.equal(result.inlineBootHash,hashes['web/boot.js']);
       if(surface==='boot'){
         const status=page.locator('#app-status');await status.waitFor();assert.ok((await status.innerText()).includes('Theseus could not open this page.'));assert.equal(await page.locator('body').getAttribute('data-ready'),null);result.bootGeometry=await geometry(status);const g=result.bootGeometry;assert.ok(Math.abs(g.font-(width>760?12.32:13.6))<.15);assert.ok(g.actionFonts.every(f=>Math.abs(f-g.font)<.15));assert.ok(g.close.right<=g.box.right&&g.close.bottom<=g.box.bottom+.5);assert.ok(g.close.x>=g.box.x&&g.close.y>=g.box.y);assert.ok(g.box.x>=0&&g.box.right<=width+.5);assert.ok(g.close.paintedBox<25);if(width<=760)assert.ok(g.close.width>=44&&g.close.height>=44);await page.screenshot({path:`${evidence}/${key}-boot-visible.png`});
         const loaded=page.waitForEvent('domcontentloaded');loaded.catch(()=>{});await press(status.getByRole('button',{name:'Reload',exact:true}));await loaded;await status.waitFor();result.reloadWorks=true;
         await press(status.getByRole('button',{name:'Close notice',exact:true}));await status.waitFor({state:'hidden'});if(width>760)assert.equal(await page.evaluate(()=>document.activeElement.id),'main');
-        const buildRead=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/build');buildRead.catch(()=>{});await page.addScriptTag({type:'module',url:await page.locator('script[type=module][src$="/app.mjs"]').first().getAttribute('src')}).catch(()=>{});await(await buildRead).json();await page.evaluate(()=>new Promise(requestAnimationFrame));assert.equal(await status.isVisible(),false);result.repeatedBootFailureStaysClosed=true;
+        const buildRead=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/build');buildRead.catch(()=>{});await page.addScriptTag({type:'module',url:(await page.evaluate(pageGraph)).entry}).catch(()=>{});await(await buildRead).json();await page.evaluate(()=>new Promise(requestAnimationFrame));assert.equal(await status.isVisible(),false);result.repeatedBootFailureStaysClosed=true;
         assert.equal(await page.locator('html').getAttribute('data-look'),look==='paper'?'paper':null);await page.screenshot({path:`${evidence}/${key}-boot-closed.png`});await Promise.all(jobs);result.served=served;for(const path of ['web/aim.css','web/rails.css','web/rail-dense.css','web/look.mjs'])assert.equal(served[path],hashes[path]);assert.deepEqual(result.errors,[]);result.passed=true;
       }else{
       await page.locator('body[data-ready=true]').waitFor();assert.equal(await page.locator('html').getAttribute('data-look'),look==='paper'?'paper':null);

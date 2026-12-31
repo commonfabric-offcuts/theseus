@@ -1,3 +1,4 @@
+import { selectedBuild } from './served_modules.mjs';
 // Item 738. Native gestures against an isolated real HTTP/Core fixture.
 // Source controls swap real immutable Builds, never DOM or handler substitutes.
 import assert from 'node:assert/strict';
@@ -241,7 +242,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
           await old.evaluate('window.holdReads=true');
           observations.push({ name: 'item 738 baseline actual read receipts', topic, receipts: await old.evaluate('window.coverReadReceipts') });
           assert.equal(await old.evaluate(`Boolean(document.querySelector(${JSON.stringify(at + ' ' + CONTROL)}))`), false, 'live source has no refresh glyph');
-          assert.equal(await old.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${receipt.stamp}/')`), true);
+          assert.equal(await old.evaluate(selectedBuild(receipt.stamp)), true);
           baselineCapture = await capture(old, topic + '-before');
         } finally { if (old) await old.close(); }
       });
@@ -777,7 +778,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         assert.deepEqual(Object.keys(receipt.hashes).sort(), Object.keys(candidate.hashes).sort());
         const p = await open(name, 'phone', topic, ids.root, GATE);
         try {
-          assert.ok(await p.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${receipt.stamp}/')`));
+          assert.ok(await p.evaluate(selectedBuild(receipt.stamp)));
           const where = await reveal(p, ids.root);
           if (isKey) await keyboard(p, phase, mutant, name, request);
           else {

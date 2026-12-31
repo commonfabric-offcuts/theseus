@@ -1,3 +1,4 @@
+import { styleUrl } from './page-modules.mjs';
 import { checkPendingChange } from './pending-change.mjs';
 import { wikiSchedulePicker } from './wiki-schedule.mjs';
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
@@ -23,7 +24,7 @@ const sameSource = (first, second) => (first?.wiki_id ?? null) === (second?.wiki
 export function loadNewWikiStyle(doc) {
   if (styles.has(doc)) return styles.get(doc);
   const link = Object.assign(doc.createElement('link'), {
-    rel: 'stylesheet', href: new URL('./wiki-new-wiki.css', import.meta.url).href,
+    rel: 'stylesheet', href: styleUrl(doc, './wiki-new-wiki.css', import.meta.url),
   });
   const ready = new Promise((resolve, reject) => {
     link.onload = resolve;

@@ -1,0 +1,213 @@
+html.reading-room { overflow: hidden; }
+.fold-reader.room[open] {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) var(--reply-width);
+  grid-template-rows: auto 1fr;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--room);
+  font: 400 15px/1.5 var(--type);
+}
+.room-message, .room-neighbors {
+  grid-column: 1;
+  margin-inline: max(28px, (100% - 752px) / 2);
+  min-width: 0;
+}
+.room button:where(:not([role=menuitem])) { margin: 0; padding: 0; cursor: pointer; }
+.room button:disabled { cursor: default; opacity: .48; }
+.room button:enabled:hover, .room a:hover { color: var(--ink); }
+.room-bar, .room-meta {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font: 400 14.5px/22px var(--type);
+  color: var(--read);
+}
+.room-bar { height: 62px; white-space: nowrap; }
+.room strong, .room .room-back { color: var(--ink); font-weight: 650; }
+.room-bar strong, .room-preview { overflow: hidden; text-overflow: ellipsis; }
+.room-bar strong { max-width: 36%; flex: none; }
+.room-preview { flex: 1; }
+.room-bar button { height: 44px; flex: none; }
+.room-bar button:not(.room-back) { font-size: 22px; width: 32px; margin-inline: -5px; color: var(--ink); }
+.room-position { flex: none; }
+.room-meta { margin: 2px 0 12px; gap: 8px; min-height: 44px; }
+.room-meta strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-meta time, .room-meta button, .room-meta .room-face { flex: none; }
+.room-meta .room-quote { margin-left: auto; min-height: 44px; }
+.room-meta .room-star { font-size: 20px; width: 36px; min-height: 44px; }
+.room-meta .room-star[hidden] { display: none; }
+.room-meta .room-star[aria-pressed=true] { color: var(--ink); }
+.room .room-more { padding: 10px 0 10px 12px; min-height: 44px; }
+.room-face {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--faceInk);
+  font: 700 10px/1 var(--type);
+}
+.fold-reader.room .room-words {
+  display: block;
+  padding: 0;
+  margin: 0;
+  font: 400 18.5px/1.56 var(--type);
+  white-space: pre-wrap;
+  background: none;
+  color: var(--ink);
+}
+.room .room-words .message-lead { font: 650 27px/1.24 var(--type); letter-spacing: -.025em; }
+.room .room-words .md-quote { color: var(--read); font-size: 16px; }
+.room .room-words .paragraph-break { line-height: .85; }
+.room .room-words:focus { outline: none; }
+.room-words ::selection { background: #39484a; }
+.room-side {
+  position: sticky;
+  top: 0;
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: start;
+  height: 100dvh;
+  padding: 22px 28px 80px 26px;
+  overflow: auto;
+  background: var(--ground);
+  box-sizing: border-box;
+}
+.room-side h2 { font: 650 20px/26px var(--type); margin: 0 0 20px; }
+.room-slot, .room-notice { color: var(--read); overflow-wrap: anywhere; }
+.room-notice:empty { display: none; }
+.room-side .room-slot :is(#reply, .room-writer) { margin: 0; color: var(--ink); }
+.room-side .room-slot :is(#reply, .room-writer) .reply-box { padding: 14px 16px 8px; background: var(--ground); }
+.room-side .room-slot :is(#reply, .room-writer) textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 72px;
+  max-height: none;
+  field-sizing: content;
+  overflow: hidden;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  font: 400 16px/24px var(--type);
+  color: inherit;
+  background: transparent;
+  resize: none;
+}
+.room-side :is(#reply, .room-writer) textarea:focus { outline: none; }
+.room-side :is(#reply, .room-writer) textarea::placeholder { color: var(--read); opacity: 1; }
+.room-side .room-slot :is(#reply, .room-writer) .reply-files { display: grid; }
+.room-side .room-slot :is(#reply, .room-writer) .reply-to { display: block; }
+.room-side .room-slot :is(#reply, .room-writer) .reply-actions { display: flex; }
+.room-side .room-slot [data-close] { display: none; }
+.room-side .room-writer button { color: var(--read); min-height: 32px; }
+.room-side .room-writer [data-send] { margin-left: auto; padding: 0 12px; }
+.room-side .room-writer [data-send]:enabled { color: var(--ground); background: var(--ink); border-radius: 5px; }
+.room-divider {
+  position: fixed;
+  height: 100dvh;
+  right: calc(var(--reply-width) - 4px);
+  width: 8px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+.room-neighbors {
+  align-self: start;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 26px;
+  margin-top: 42px;
+  border-top: 1px solid var(--hair);
+  padding: 14px 0 48px;
+}
+.room-neighbors button { align-self: start; text-align: left; color: var(--read); font: 400 14.5px/22px var(--type); }
+.room-neighbors small { display: block; font-size: 13.5px; }
+.room-neighbors span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .fold-reader.room[open] { display: block; }
+  .room-message, .room-neighbors { margin-inline: 14px; }
+  .room-bar { height: 52px; gap: 12px; font-size: 14px; }
+  .room-bar button:not(.room-back) { width: 44px; margin-inline: -6px; }
+  .room-bar strong, .room-divider, .room-side h2 { display: none; }
+  .room-meta { margin: 10px 0 12px; }
+  .room-meta .room-star { width: 44px; }
+  .room-meta .room-more { padding-inline-start: 0; }
+  .room .room-words .message-lead { font-size: 23px; }
+  .fold-reader.room .room-words { font-size: 17.5px; line-height: 1.57; }
+  .room-side { position: static; height: auto; padding: 38px 14px 0; background: none; overflow: visible; }
+  .room-side .room-slot :is(#reply, .room-writer) .reply-box { padding: 12px 15px 8px; }
+  .room-side .room-slot :is(#reply, .room-writer) textarea { min-height: 24px; }
+  .room-side .room-writer button { min-height: 44px; }
+  .room-side [data-send] span { display: none; }
+  .room-neighbors { display: flex; flex-direction: column; gap: 14px; padding-bottom: max(36px, env(safe-area-inset-bottom)); }
+  .room-neighbors button { width: 100%; }
+  .room-neighbors button > span { display: block; }
+  .room-neighbors > span { display: none; }
+}
+
+.fold-reader.room .room-words[hidden], .room-edit[hidden], .room-edit [hidden],
+.room-edit[data-showing-save] textarea { display: none; }
+.room-edit-button { min-width: 44px; min-height: 44px; }
+.room-edit { min-width: 0; overflow-wrap: anywhere; }
+.room-edit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  display: block;
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink);
+  background: var(--ground);
+  border: 0;
+  border-radius: var(--bubble-radius, 14px);
+  box-shadow: inset 0 0 0 1px var(--ownEdge);
+  resize: none;
+  field-sizing: content;
+  overflow: hidden;
+}
+.room-edit textarea:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.room-edit .message-edit-bar, .room-edit .message-edit-feedback, .room-edit .message-edit-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.room-edit .message-edit-bar, .room-edit .message-edit-asks { margin-top: 10px; color: var(--read); }
+.room-edit .message-edit-actions { margin-left: auto; }
+.room-edit button { padding: 8px 12px; min-height: 44px; color: var(--ink); }
+.room-edit .message-edit-asks:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+.room-edit button[data-act=toggle-ask] { padding-inline: 0; }
+.room-edit button[data-act=save] { color: var(--read); font-weight: 650; border-radius: 5px; }
+.room-edit [data-act=save] span { margin-left: 6px; font-weight: 400; }
+.room-edit:focus-within[data-changed] button[data-act=save]:enabled {
+  color: var(--ground);
+  background: var(--ink);
+}
+.room[data-editing] .room-side:not(:focus-within) :is(#reply, .room-writer) button[data-send]:enabled {
+  color: var(--read);
+  background: transparent;
+}
+.room-edit .message-edit-saved { white-space: pre-wrap; max-height: 25dvh; overflow-y: auto; }
+.room-edit .message-edit-attachments img { max-height: 72px; max-width: 100%; }
+.room-edit .message-edit-saving-words { white-space: pre-wrap; }
+@media (max-width: 760px) {
+  .room-meta { gap: 4px; flex-wrap: wrap; }
+  .room-edit [data-act=save] span { display: none; }
+  .room-edit .message-edit-asks:not([hidden]) { display: block; }
+  .room-edit .message-edit-asks [role=status]:not([hidden]) { display: block; }
+}

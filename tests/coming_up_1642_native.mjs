@@ -10,8 +10,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 // Use the served card with a controlled schedule delay. Real browsers
 // reset focus to the body on detach, unlike the small DOM in unit tests.
 async function refreshFocus(schedule) {
-  const runtime = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-  const { TopicWheelhouse } = await import(new URL('wheelhouse.mjs', runtime));
+  const { TopicWheelhouse } = await import('/wheelhouse.mjs');
   const turn = () => new Promise(resolve => setTimeout(resolve, 0));
   const host = document.createElement('div'), outside = document.createElement('button');
   document.body.append(host, outside);

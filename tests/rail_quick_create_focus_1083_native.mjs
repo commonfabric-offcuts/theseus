@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -15,7 +16,8 @@ const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { enco
 const endpoint = (request, path) => new URL(request.url()).pathname === path;
 const view = request => endpoint(request, '/api/view') ? request.postDataJSON() : null;
 const command = request => endpoint(request, '/api/command') ? request.postDataJSON() : null;
-const agentModule = request => new URL(request.url()).pathname.endsWith('/team-agent-cards.js');
+const agentPath = modulePattern('team-agent-cards.js');
+const agentModule = request => agentPath.test(new URL(request.url()).pathname);
 let browser, failure;
 
 try {
@@ -54,7 +56,7 @@ try {
         }
         await route.continue();
       });
-      await page.route('**/team-agent-cards.js', async route => {
+      await page.route(agentPath, async route => {
         await holdAgents.promise;
         await route.continue();
       });

@@ -22,8 +22,7 @@ const report = { engine, side, cases: [] };
 let browser;
 
 async function inspect(node, id) {
-  const src = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-  const { stackState, drawn } = await import(new URL('reply-stacks.mjs', src).href);
+  const { stackState, drawn } = await import('/reply-stacks.mjs');
   const list = document.getElementById('messages'), state = stackState(list), root = node.dataset.stack;
   const shown = [...node.querySelectorAll('.message-card[data-id]')].filter(el => el.getClientRects().length);
   const cards = shown.filter(el => el.dataset.id === id);

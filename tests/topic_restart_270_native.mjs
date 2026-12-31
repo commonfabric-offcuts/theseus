@@ -1,3 +1,4 @@
+import { servedGraph, pageGraph, modulePattern } from './served_modules.mjs';
 // Topic switches and startup across real stopped and restarted HTTP fixtures.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -66,12 +67,12 @@ try {
       page.on('request', request => { if (new URL(request.url()).pathname === '/api/build') buildProbes++; });
       page.on('response', response => {
         const url = new URL(response.url());
-        if (response.request().isNavigationRequest() || /\/api\/(build|bootstrap)$|\/app\.mjs$/.test(url.pathname))
+        if (response.request().isNavigationRequest() || /\/api\/(build|bootstrap)$/.test(url.pathname) || modulePattern('app.mjs').test(url.pathname))
           row.requests.push({ path: url.pathname + url.search, status: response.status(), time: Date.now() });
       });
       page.on('requestfailed', request => {
         const url = new URL(request.url());
-        if (request.isNavigationRequest() || ['/api/build', '/api/bootstrap'].includes(url.pathname) || url.pathname.endsWith('/app.mjs'))
+        if (request.isNavigationRequest() || ['/api/build', '/api/bootstrap'].includes(url.pathname) || modulePattern('app.mjs').test(url.pathname))
           row.requests.push({ path: url.pathname + url.search, failed: request.failure()?.errorText, time: Date.now() });
       });
       const notice = page.locator('#topic-reconnecting');
@@ -82,7 +83,7 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         assert.equal(new URL(page.url()).searchParams.get('topic'), topics[index]);
       };
-      const stamp = async () => new URL(await page.locator('script[type=module][src]').first().getAttribute('src'), origin).pathname.split('/')[2];
+      const stamp = async () => (await page.evaluate(pageGraph)).build;
       const stop = () => control({ method: 'server_stop' });
       const start = changed => control({ method: 'server_start', ...(changed ? { web: alternate } : {}) });
       await page.goto(origin + '/?topic=' + topics[0], { waitUntil: 'domcontentloaded' });
@@ -195,7 +196,7 @@ try {
           await page.route('**/api/build', route => route.fulfill({ json: {} }), { times: 1 });
         }
         const affected = url => scenario === 'failed app import'
-          ? url.pathname.endsWith('/app.mjs') && url.searchParams.has('place')
+          ? modulePattern('app.mjs').test(url.pathname) && url.searchParams.has('place')
           : url.pathname === '/api/bootstrap';
         await page.route(affected, async route => { await stop(); await route.abort(); }, { times: 1 });
         await at(1).click({ noWaitAfter: true });
@@ -212,7 +213,9 @@ try {
         let disconnected = false;
         await page.route('**/api/build', route =>
           disconnected ? route.abort('connectionrefused') : route.continue());
-        await page.route(url => url.pathname === `/b/${next}/app.mjs`, async route => {
+        const graph = await servedGraph(origin);
+        assert.equal(graph.build, next);
+        await page.route(url => url.pathname === graph.entry, async route => {
           row.moduleInterrupted = { time: Date.now(), url: route.request().url() };
           disconnected = true;
           await stop();

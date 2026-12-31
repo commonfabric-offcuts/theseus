@@ -114,8 +114,7 @@ try {
       }
     }
     const inject = mode => page.evaluate(async mode => {
-      const entry = document.querySelector('script[type=module][src$="/app.mjs"]').src;
-      const load = file => import(new URL(file, entry).href);
+      const load = file => import('/' + file);
       const { Api, Deadline, answered } = await load('api.mjs');
       const { showLine } = await load('lines.mjs');
       const line = document.querySelector('#reader-notice');

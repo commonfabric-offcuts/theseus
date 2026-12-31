@@ -1,3 +1,4 @@
+import { assetPath, servedGraph } from './served_modules.mjs';
 import { inputs704 } from './whisper_outline_native.mjs';
 // Real isolated HTTP/Store and browser IDB/Web Locks. CDP owns only its CFT
 // profile and closes the browser over its socket; no signals, origin sweeps,
@@ -56,9 +57,6 @@ const [chromePath, evidencePath, mode = '--journal', caseFilter, part] = process
 const partition = nativeModePartition(mode, part, caseFilter);
 const baseline = process.env.AIM_FRESHNESS_BASELINE === 'ba4a00e';
 const legacyAdmission = process.env.AIM_FRESHNESS_LEGACY === '1';
-// The page's module and its upload cleanup, as its document loads them: under the build the server serves
-// (aim_next/web_build.py, /b/<build>/name), and not a move in place's run of app.mjs (?place=N).
-const instrumented = url => { const u = new URL(url); return u.origin === facts.origin && !u.search && /^\/b\/[^/]+\/(?:app|upload-cleanup)\.mjs$/.test(u.pathname); };
 const liveUpdatesFixture = ['--freshness', '--inline', '--navigation', '--live', '--colors', '--asks', '--whispers', '--work', '--light', '--list', '--notebook', '--duties', '--sources', '--wakes', '--header', '--rail', '--conversation', '--forms', '--pipeline', '--targets', '--health', '--reading'].includes(mode);
 assert.ok(!(baseline && legacyAdmission), 'the shared-two baseline is distinct from single-slot fallback');
 assert.ok(chromePath?.endsWith('/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
@@ -137,6 +135,9 @@ const releasesSettled = p => settlePageReleases(p, until, record => {
 });
 try {
   facts = await control({ method: 'ready' });
+  const graph = ['--freshness', '--live'].includes(mode) ? await servedGraph(facts.origin) : null;
+  // Instrument only the document's entry. In-place runs have a query string.
+  const scripts = graph ? [graph.entry, assetPath(graph, 'upload-cleanup.mjs')].map(path => facts.origin + path) : [];
   phases.fixtureReady = Date.now();
   chrome = spawn(chromePath, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--disable-gpu-vsync', '--disable-frame-rate-limit', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
@@ -192,12 +193,12 @@ try {
         const handle = async () => {
           let payload; try { payload = JSON.parse(event.request.postData); } catch { payload = null; }
           calls.push({ url: event.request.url, payload, headers: event.request.headers, at: Date.now() });
-          if (['--freshness', '--live'].includes(mode) && instrumented(event.request.url)) {
+          if (scripts.includes(event.request.url)) {
             const response = await send('Fetch.getResponseBody', { requestId: event.requestId });
             const source = response.base64Encoded ? Buffer.from(response.body, 'base64').toString() : response.body;
             await send('Fetch.fulfillRequest', { requestId: event.requestId, responseCode: 200,
               responseHeaders: [{ name: 'Content-Type', value: 'text/javascript; charset=utf-8' }],
-              body: Buffer.from(event.request.url.endsWith('/app.mjs') ? freshnessInstrumentation + '\n' + source + '\nwindow.appReadState=()=>({journal:Boolean(journal),registry:Boolean(registry),reader:Boolean(reader),startup:Boolean(startup),loads:listLoads.size});window.appRegistry=()=>registry;' : observeUploadProof(source)).toString('base64') });
+              body: Buffer.from(event.request.url === scripts[0] ? freshnessInstrumentation + '\n' + source + '\nwindow.appReadState=()=>({journal:Boolean(journal),registry:Boolean(registry),reader:Boolean(reader),startup:Boolean(startup),loads:listLoads.size});window.appRegistry=()=>registry;' : observeUploadProof(source)).toString('base64') });
             return;
           }
           if (recordResponses && (payload?.name || event.request.url.endsWith('/api/bootstrap'))) {
@@ -370,7 +371,7 @@ try {
       connectedPages.set(targetId, connectedPage);
       if (liveUpdatesFixture) {
         freshnessPages.set(targetId, connectedPage);
-        await send('Fetch.enable', { patterns: [{ urlPattern: facts.origin + '/api/*', requestStage: 'Response' }, ...(['--freshness', '--live'].includes(mode) ? [{ urlPattern: facts.origin + '/b/*/app.mjs', requestStage: 'Response' }, { urlPattern: facts.origin + '/b/*/upload-cleanup.mjs', requestStage: 'Response' }] : [])] });
+        await send('Fetch.enable', { patterns: [{ urlPattern: facts.origin + '/api/*', requestStage: 'Response' }, ...scripts.map(urlPattern => ({ urlPattern, requestStage: 'Response' }))] });
         await setup.beforeNavigate?.(connectedPage);
       }
       await send('Page.navigate', { url: setup.url ?? facts.origin + '/?topic=t1' });

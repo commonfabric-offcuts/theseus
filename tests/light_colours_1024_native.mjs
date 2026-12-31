@@ -1,3 +1,4 @@
+import { loadedAsset } from './served_modules.mjs';
 // Real isolated Core/HTTP and native input. Paint observations are not gesture substitutes.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -89,7 +90,7 @@ try{
   };
   try{
    await ready(facts.origin+'/?topic='+topic);
-   for(const file of files){const url=await page.evaluate(file=>performance.getEntriesByType('resource').find(e=>new URL(e.name).pathname.endsWith('/'+file))?.name,file);assert.ok(url,'loaded '+file);row.served[file]=hash(await(await page.request.get(url)).body());assert.equal(row.served[file],hashes[file]);}
+   for(const file of files){const url=await loadedAsset(page, file);assert.ok(url,'loaded '+file);row.served[file]=hash(await(await page.request.get(url)).body());assert.equal(row.served[file],hashes[file]);}
    row.paints.Middle=await capture();
    if(baseRows){const base=baseRows.find(x=>x.key===key);assert.ok(base?.paints.Middle,'baseline paint exists');assert.deepEqual(withoutReaderField(row.paints.Middle),withoutReaderField(base.paints.Middle),'Middle preserves the baseline outside the Reader field');}
    await openRail();row.featureRed=baseline&&await page.locator('.look-switch[data-switch="lightColour"]').count()===0;assert.equal(await page.locator('.look-switch[data-switch="lightColour"]').count(),1,'three colour choices exist');
