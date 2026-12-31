@@ -58,6 +58,10 @@ export function holdReply(host) {
 
 function revealBox(host, field) {
   if (document.activeElement !== field) return;
+  if (host.closest('dialog')) {
+    field.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return;
+  }
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
   const rect = host.querySelector('.reply-box').getBoundingClientRect();
@@ -119,8 +123,15 @@ export async function mountReply(host, options) {
     addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
   };
   const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
-    topicId, person: Boolean(bootstrap.person), win });
-  if (signal.aborted) return journal.close();
+    topicId, person: Boolean(bootstrap.person), win }).catch(error => {
+    options.retired?.();
+    throw error;
+  });
+  if (signal.aborted) {
+    await journal.close();
+    options.retired?.();
+    return;
+  }
   let session, timer, busy = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -139,22 +150,32 @@ export async function mountReply(host, options) {
     // Only local writes own the lease. Holding it for a network receipt
     // makes Back open a different writer and miss this tab's latest edit.
     // EditorSession checks registered() before accepting a late receipt.
-    Promise.allSettled(journal.queues.values()).then(() => journal.close());
+    Promise.allSettled(journal.queues.values()).then(() => journal.close()).finally(() => options.retired?.());
   }, { once: true });
   try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
 
-  function published() {
+  function published(_, item) {
     if (signal.aborted) return;
     selection.remember(null);
     notice = 'Sent.';
+    options.published?.(item.receipt?.result);
     void refresh();
   }
-  session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
+  try {
+    session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
+  } catch (error) {
+    if (!signal.aborted) {
+      await journal.close();
+      options.retired?.();
+    }
+    throw error;
+  }
   if (signal.aborted) return;
   const { editor, uploads } = session;
   host.replaceChildren(document.getElementById('reply-controls').content.cloneNode(true));
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
+  if (options.fieldId) field.id = options.fieldId;
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   const recipients = find('.reply-to strong');
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
@@ -252,6 +273,10 @@ export async function mountReply(host, options) {
     cancelSave();
     changed();
     try {
+      if (!prior && options.beforeSubmit) {
+        await options.beforeSubmit();
+        signal.throwIfAborted();
+      }
       const item = prior ? await checkReply(session, prior) : await session.send();
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your reply.';
     } catch (error) { failed(error); }
@@ -270,6 +295,7 @@ export async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    if (options.close) return void options.close();
     setWriting(false);
     field.blur();
     save();
@@ -355,7 +381,7 @@ export async function mountReply(host, options) {
   // The journal can replace queued typing while this visit owns the
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
-  return async function keepReply() {
+  async function keepReply() {
     try {
       if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -372,5 +398,7 @@ export async function mountReply(host, options) {
       failed(error);
       return false;
     }
-  };
+  }
+  keepReply.targetId = target?.id;
+  return keepReply;
 }

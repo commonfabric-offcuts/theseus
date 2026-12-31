@@ -85,7 +85,7 @@ export function snoozeDeadline(value, now) {
     ? until : null;
 }
 
-function laterMenu(opener, now, select, signal) {
+export function laterMenu(opener, now, select, signal) {
   const doc = opener.ownerDocument;
   const button = (label, run, time = null) => {
     const el = node(doc, 'button', 'clew-ask-link', label);
@@ -313,6 +313,16 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
   }
   for (const option of optionButtons) option.setAttribute('aria-pressed', 'false');
   if (optionButtons.length) card.append(choices);
+  const preferred = ask.options.indexOf(ask.compactDefault);
+  if (!ask.goAhead && optionButtons.length > 1 && preferred >= 0) {
+    const alternatives = optionButtons.filter((_, index) => index !== preferred);
+    for (const el of alternatives) el.hidden = true;
+    const other = button(choices, 'Not this, try another', 'clew-ask-link clew-ask-alternatives', () => {
+      for (const el of alternatives) el.hidden = false;
+      other.hidden = true;
+      alternatives[0].focus({ preventScroll: true });
+    });
+  }
   if (ask.canWrite) {
     button(links, 'Answer in your own words', 'clew-ask-link', async el => {
       busy = true;
@@ -333,7 +343,7 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
       }
     });
   }
-  if (ask.canSnooze && optionButtons.length) {
+  if (ask.canSnooze && (optionButtons.length || ask.snoozeWithoutChoices)) {
     const later = button(links, 'Later', 'clew-ask-link', el => laterMenu(el, Date.now(),
       until => { if (alive()) start('ask.snooze', { until_ms: until }, el); }, signal));
     later.setAttribute('aria-haspopup', 'dialog');

@@ -1,5 +1,6 @@
 import { reloader } from '../../web/live.mjs';
-import { readFailure } from '../../web/freshness.mjs';
+import { afterPaint } from '../../web/after-paint.mjs';
+import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
 import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
@@ -20,11 +21,107 @@ const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 history.scrollRestoration = 'manual';
 let visit, session, reload, keepReply, visitURL, navigation = 0;
+let forYouWriterRetired = Promise.resolve();
+let forYou, forYouWorkspace, pauseReply, countsStarted = false, countsSequence = -1, addressed, countRead;
+const forYouButton = get('for-you');
+
+function forYouArrivals(counts, sequence) {
+  if (life.signal.aborted || !Number.isSafeInteger(sequence) || sequence < countsSequence ||
+      !Number.isSafeInteger(counts?.addressed)) return;
+  countsSequence = sequence;
+  const arrivalsChanged = addressed !== undefined && addressed !== counts.addressed;
+  addressed = counts.addressed;
+  return arrivalsChanged;
+}
+
+function showWaitingCount(count) {
+  if (!Number.isSafeInteger(count) || count < 0) return;
+  countRead?.abort();
+  forYouButton.toggleAttribute('data-waiting', count > 0);
+  get('for-you-waiting').textContent = count > 0 ? ' ' + count : '';
+}
+
+function readWaitingCount() {
+  if (!countsStarted || session.api.peopleChecking) return;
+  countRead?.abort();
+  const request = countRead = new AbortController();
+  const signal = AbortSignal.any([life.signal, request.signal]);
+  void session.api.view('for_you', {}, { signal, readClass: 'background' })
+    .then(value => {
+      if (!signal.aborted) showWaitingCount(checkedView(value, session.bootstrap.instance_id).count);
+    }).catch(() => {});
+}
+
+function offerForYou(workspace, signal) {
+  forYouWorkspace = workspace;
+  const cancel = afterPaint(window, () => {
+    if (signal.aborted || !['human', undefined].includes(session.bootstrap.actor_kind)) return;
+    forYouButton.hidden = false;
+    if (countsStarted) return;
+    countsStarted = true;
+    readWaitingCount();
+  });
+  signal.addEventListener('abort', cancel, { once: true });
+}
+
+async function openForYou() {
+  if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
+      session.api.peopleChecking || !visit) return;
+  const { signal } = visit;
+  forYouButton.setAttribute('aria-busy', 'true');
+  try {
+    const module = await import('./for-you.mjs');
+    signal.throwIfAborted();
+    forYou = await module.openForYou({
+      parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
+      navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      usable: () => !session.api.peopleChecking && !page.hidden,
+      updateWaitCount: showWaitingCount,
+    });
+  } catch {
+    if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
+  } finally {
+    forYouButton.removeAttribute('aria-busy');
+  }
+}
+
+async function writeForYouReply(host, item, signal, published, close, beforeSubmit) {
+  const target = { ...item, id: item.source_ref.id, author_id: item.author };
+  const selection = { id: target.id, remember() {} };
+  // A new dialog may open while the old writer is still releasing the
+  // journal. Keep that handoff with the visit, outside either dialog.
+  const previous = forYouWriterRetired;
+  const retired = Promise.withResolvers();
+  forYouWriterRetired = retired.promise;
+  let resume, mounted = false;
+  function releaseWriter() {
+    try { resume?.(); }
+    finally { retired.resolve(); }
+  }
+  try {
+    await previous;
+    signal.throwIfAborted();
+    if (item.topic_id === page.dataset.topic) resume = await pauseReply?.();
+    signal.throwIfAborted();
+    mounted = true;
+    const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
+      views: { messages: new Map([[target.id, target]]) }, refresh, published, close, beforeSubmit,
+      retired: releaseWriter, commit: item.commit_seq, fieldId: 'for-you-writing-body' });
+    signal.throwIfAborted();
+    host.querySelector('textarea').focus();
+    return keep;
+  } catch (error) {
+    if (!mounted) releaseWriter();
+    throw error;
+  }
+}
 
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = null;
+  keepReply = forYou = pauseReply = null;
+  forYouWorkspace = null;
+  forYouButton.hidden = true;
   reload = null;
   retryTopics.hidden = true;
   retryTopics.disabled = false;
@@ -122,6 +219,7 @@ async function open(timing) {
   if (!topicId) {
     reload = list;
     await list();
+    offerForYou(null, signal);
     return;
   }
   const place = readingPlace(messages, bootstrap, topicId, signal);
@@ -144,6 +242,7 @@ async function open(timing) {
     get('retry').hidden = true;
     if (!initial) return;
     workspace = views.topic.workspace_id;
+    offerForYou(workspace, signal);
     void list();
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
@@ -155,16 +254,41 @@ async function open(timing) {
       return;
     }
     if (!messageId) place.rememberReply(selection.id);
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
-      views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
-      timing?.report(session, signal, opening);
-    }, error => {
-      timing?.report(session, signal, null, error);
-      if (signal.aborted) return;
-      reply.dataset.journal = 'unavailable';
-      reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
-    });
+    let mounted;
+    function mountMain(restore, editor) {
+      const controller = new AbortController();
+      const writerSignal = AbortSignal.any([signal, controller.signal]);
+      const retired = Promise.withResolvers();
+      const ready = mountReply(reply, { ...session, topicId, editor, signal: writerSignal, refresh,
+        views, selection, commit: opening.commit, retired: retired.resolve }).then(keep => {
+        if (!writerSignal.aborted) keepReply = keep;
+        if (!restore) timing?.report(session, signal, opening);
+        return keep;
+      }, error => {
+        controller.abort();
+        if (!restore) timing?.report(session, signal, null, error);
+        if (signal.aborted) return;
+        reply.dataset.journal = 'unavailable';
+        reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
+      });
+      mounted = { controller, retired, ready };
+    }
+    pauseReply = async () => {
+      const current = mounted, keep = await current.ready;
+      if (!keep) return null;
+      if (!await keep()) throw Error('Couldn’t keep your current reply.');
+      signal.throwIfAborted();
+      const target = keep.targetId;
+      current.controller.abort();
+      keepReply = null;
+      await current.retired.promise;
+      return () => {
+        if (signal.aborted || mounted !== current) return;
+        selection.id = target;
+        mountMain(true);
+      };
+    };
+    mountMain(false, opening.editor);
   } });
   const confirmed = () => {
     // A retry can confirm the same commit without another paint.
@@ -187,7 +311,7 @@ async function navigate(href) {
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (keepReply && !await keepReply()) {
+  if (keepReply && !await keepReply() || forYou && !await forYou.keep()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted && location.href !== visitURL) {
@@ -203,7 +327,11 @@ async function navigate(href) {
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
+  signal: life.signal, refresh, expired, cover: hidden => {
+    page.hidden = hidden || !get('load-error').hidden;
+    if (hidden) forYou?.conceal();
+    else forYou?.reveal();
+  },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;
@@ -217,6 +345,17 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   }, { signal });
   window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
+  forYouButton.addEventListener('click', openForYou, { signal });
+  const off = session.live?.listen(event => {
+    const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);
+    const waitingChanged = event.kind === 'commit' &&
+      (event.forYouChanged ?? (event.contentChanged !== false));
+    if (arrivalsChanged || waitingChanged || event.kind === 'commit' && event.readingChanged) {
+      const countsFromPanel = forYou?.refresh();
+      if (waitingChanged && !countsFromPanel) readWaitingCount();
+    }
+  });
+  if (off) signal.addEventListener('abort', off, { once: true });
   page.dataset.ready = 'true';
   navigate();
 }).catch(expired);

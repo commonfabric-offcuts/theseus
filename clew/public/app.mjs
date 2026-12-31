@@ -225,6 +225,99 @@ function reloader(load) {
   };
 }
 
+const pending = new WeakMap();
+const flights = new WeakMap();
+const layouts = new WeakMap();
+
+function measureLayoutJobs(jobs) {
+  const writes = [];
+  const run = callback => {
+    try { return callback(); }
+    catch (error) { queueMicrotask(() => { throw error; }); }
+  };
+  for (const job of jobs) {
+    const write = run(job.read);
+    if (write) writes.push({ job, write });
+  }
+  return () => {
+    for (const { job, write } of writes) if (jobs.has(job)) run(write);
+    jobs.clear();
+  };
+}
+
+// Read geometry after the browser lays out this frame, before it paints.
+// Start observing in rAF so a resize triggered by a write cannot re-enter
+// this batch. Observing a nonempty root gives one initial size notification
+// even if the viewport didn't resize.
+function onLayout(win, read) {
+  if (!win?.requestAnimationFrame) return afterPaint(win, read);
+  let batch = layouts.get(win);
+  if (!batch) {
+    batch = { jobs: new Set() };
+    layouts.set(win, batch);
+    const measure = () => {
+      batch.observer?.disconnect();
+      layouts.delete(win);
+      batch.write = measureLayoutJobs(batch.jobs);
+    };
+    const root = win.document?.documentElement;
+    if (root && win.ResizeObserver) batch.observer = new win.ResizeObserver(measure);
+    batch.frame = win.requestAnimationFrame(() => {
+      if (!batch.observer) { measure(); batch.write(); return; }
+      // Resize observers run in creation order. Let the roster and other
+      // observers installed during opening read before writing Copy positions.
+      batch.writer = new win.ResizeObserver(() => {
+        batch.writer.disconnect();
+        batch.write();
+      });
+      batch.observer.observe(root);
+      batch.writer.observe(root);
+    });
+  }
+  const job = { read };
+  batch.jobs.add(job);
+  return () => {
+    if (!batch.jobs.delete(job) || batch.jobs.size) return;
+    if (layouts.get(win) === batch) layouts.delete(win);
+    win.cancelAnimationFrame(batch.frame);
+    batch.observer?.disconnect();
+    batch.writer?.disconnect();
+  };
+}
+
+// A read may return a write. Run all reads after layout, then apply the
+// writes together so one callback's styling cannot force another's read.
+function afterPaint(win, read) {
+  if (!win?.requestAnimationFrame || !win.setTimeout) {
+    let cancelled = false;
+    queueMicrotask(() => { if (!cancelled) read()?.(); });
+    return () => { cancelled = true; };
+  }
+  let batch = pending.get(win);
+  if (!batch) {
+    batch = { jobs: new Set() };
+    pending.set(win, batch);
+    const finish = () => {
+      const landing = flights.get(win);
+      if (landing) { landing.then(finish); return; }
+      measureLayoutJobs(batch.jobs)();
+    };
+    batch.frame = win.requestAnimationFrame(() => {
+      // Later enqueues can follow writes that still need their own paint.
+      pending.delete(win);
+      batch.task = win.setTimeout(finish, 0);
+    });
+  }
+  const job = { read };
+  batch.jobs.add(job);
+  return () => {
+    if (!batch.jobs.delete(job) || batch.jobs.size) return;
+    if (pending.get(win) === batch) pending.delete(win);
+    win.cancelAnimationFrame(batch.frame);
+    if (batch.task !== undefined) win.clearTimeout(batch.task);
+  };
+}
+
 // Diagnostic labels only. Refresh keys can contain private IDs after the colon.
 // Keep the wire vocabulary in sync with aim_next/request_trace.py.
 const resources = new Set([
@@ -8223,99 +8316,6 @@ function leaveFormattedText() {
   for (const observer of observers) observer.begin();
 }
 
-const pending = new WeakMap();
-const flights = new WeakMap();
-const layouts = new WeakMap();
-
-function measureLayoutJobs(jobs) {
-  const writes = [];
-  const run = callback => {
-    try { return callback(); }
-    catch (error) { queueMicrotask(() => { throw error; }); }
-  };
-  for (const job of jobs) {
-    const write = run(job.read);
-    if (write) writes.push({ job, write });
-  }
-  return () => {
-    for (const { job, write } of writes) if (jobs.has(job)) run(write);
-    jobs.clear();
-  };
-}
-
-// Read geometry after the browser lays out this frame, before it paints.
-// Start observing in rAF so a resize triggered by a write cannot re-enter
-// this batch. Observing a nonempty root gives one initial size notification
-// even if the viewport didn't resize.
-function onLayout(win, read) {
-  if (!win?.requestAnimationFrame) return afterPaint(win, read);
-  let batch = layouts.get(win);
-  if (!batch) {
-    batch = { jobs: new Set() };
-    layouts.set(win, batch);
-    const measure = () => {
-      batch.observer?.disconnect();
-      layouts.delete(win);
-      batch.write = measureLayoutJobs(batch.jobs);
-    };
-    const root = win.document?.documentElement;
-    if (root && win.ResizeObserver) batch.observer = new win.ResizeObserver(measure);
-    batch.frame = win.requestAnimationFrame(() => {
-      if (!batch.observer) { measure(); batch.write(); return; }
-      // Resize observers run in creation order. Let the roster and other
-      // observers installed during opening read before writing Copy positions.
-      batch.writer = new win.ResizeObserver(() => {
-        batch.writer.disconnect();
-        batch.write();
-      });
-      batch.observer.observe(root);
-      batch.writer.observe(root);
-    });
-  }
-  const job = { read };
-  batch.jobs.add(job);
-  return () => {
-    if (!batch.jobs.delete(job) || batch.jobs.size) return;
-    if (layouts.get(win) === batch) layouts.delete(win);
-    win.cancelAnimationFrame(batch.frame);
-    batch.observer?.disconnect();
-    batch.writer?.disconnect();
-  };
-}
-
-// A read may return a write. Run all reads after layout, then apply the
-// writes together so one callback's styling cannot force another's read.
-function afterPaint(win, read) {
-  if (!win?.requestAnimationFrame || !win.setTimeout) {
-    let cancelled = false;
-    queueMicrotask(() => { if (!cancelled) read()?.(); });
-    return () => { cancelled = true; };
-  }
-  let batch = pending.get(win);
-  if (!batch) {
-    batch = { jobs: new Set() };
-    pending.set(win, batch);
-    const finish = () => {
-      const landing = flights.get(win);
-      if (landing) { landing.then(finish); return; }
-      measureLayoutJobs(batch.jobs)();
-    };
-    batch.frame = win.requestAnimationFrame(() => {
-      // Later enqueues can follow writes that still need their own paint.
-      pending.delete(win);
-      batch.task = win.setTimeout(finish, 0);
-    });
-  }
-  const job = { read };
-  batch.jobs.add(job);
-  return () => {
-    if (!batch.jobs.delete(job) || batch.jobs.size) return;
-    if (pending.get(win) === batch) pending.delete(win);
-    win.cancelAnimationFrame(batch.frame);
-    if (batch.task !== undefined) win.clearTimeout(batch.task);
-  };
-}
-
 // A feed card is a native button. Its Copy buttons live outside it and point
 // back to the fence that owns their text, geometry and place in the tab order.
 const controls = new WeakMap();
@@ -11734,6 +11734,10 @@ function holdReply(host) {
 
 function revealBox(host, field) {
   if (document.activeElement !== field) return;
+  if (host.closest('dialog')) {
+    field.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return;
+  }
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
   const rect = host.querySelector('.reply-box').getBoundingClientRect();
@@ -11795,8 +11799,15 @@ async function mountReply(host, options) {
     addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
   };
   const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
-    topicId, person: Boolean(bootstrap.person), win });
-  if (signal.aborted) return journal.close();
+    topicId, person: Boolean(bootstrap.person), win }).catch(error => {
+    options.retired?.();
+    throw error;
+  });
+  if (signal.aborted) {
+    await journal.close();
+    options.retired?.();
+    return;
+  }
   let session, timer, busy = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -11815,22 +11826,32 @@ async function mountReply(host, options) {
     // Only local writes own the lease. Holding it for a network receipt
     // makes Back open a different writer and miss this tab's latest edit.
     // EditorSession checks registered() before accepting a late receipt.
-    Promise.allSettled(journal.queues.values()).then(() => journal.close());
+    Promise.allSettled(journal.queues.values()).then(() => journal.close()).finally(() => options.retired?.());
   }, { once: true });
   try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
 
-  function published() {
+  function published(_, item) {
     if (signal.aborted) return;
     selection.remember(null);
     notice = 'Sent.';
+    options.published?.(item.receipt?.result);
     void refresh();
   }
-  session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
+  try {
+    session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
+  } catch (error) {
+    if (!signal.aborted) {
+      await journal.close();
+      options.retired?.();
+    }
+    throw error;
+  }
   if (signal.aborted) return;
   const { editor, uploads } = session;
   host.replaceChildren(document.getElementById('reply-controls').content.cloneNode(true));
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
+  if (options.fieldId) field.id = options.fieldId;
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   const recipients = find('.reply-to strong');
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
@@ -11928,6 +11949,10 @@ async function mountReply(host, options) {
     cancelSave();
     changed();
     try {
+      if (!prior && options.beforeSubmit) {
+        await options.beforeSubmit();
+        signal.throwIfAborted();
+      }
       const item = prior ? await checkReply(session, prior) : await session.send();
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your reply.';
     } catch (error) { failed(error); }
@@ -11946,6 +11971,7 @@ async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    if (options.close) return void options.close();
     setWriting(false);
     field.blur();
     save();
@@ -12031,7 +12057,7 @@ async function mountReply(host, options) {
   // The journal can replace queued typing while this visit owns the
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
-  return async function keepReply() {
+  async function keepReply() {
     try {
       if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -12048,7 +12074,9 @@ async function mountReply(host, options) {
       failed(error);
       return false;
     }
-  };
+  }
+  keepReply.targetId = target?.id;
+  return keepReply;
 }
 
 const get = id => document.getElementById(id);
@@ -12061,11 +12089,107 @@ const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 history.scrollRestoration = 'manual';
 let visit, session, reload, keepReply, visitURL, navigation = 0;
+let forYouWriterRetired = Promise.resolve();
+let forYou, forYouWorkspace, pauseReply, countsStarted = false, countsSequence = -1, addressed, countRead;
+const forYouButton = get('for-you');
+
+function forYouArrivals(counts, sequence) {
+  if (life.signal.aborted || !Number.isSafeInteger(sequence) || sequence < countsSequence ||
+      !Number.isSafeInteger(counts?.addressed)) return;
+  countsSequence = sequence;
+  const arrivalsChanged = addressed !== undefined && addressed !== counts.addressed;
+  addressed = counts.addressed;
+  return arrivalsChanged;
+}
+
+function showWaitingCount(count) {
+  if (!Number.isSafeInteger(count) || count < 0) return;
+  countRead?.abort();
+  forYouButton.toggleAttribute('data-waiting', count > 0);
+  get('for-you-waiting').textContent = count > 0 ? ' ' + count : '';
+}
+
+function readWaitingCount() {
+  if (!countsStarted || session.api.peopleChecking) return;
+  countRead?.abort();
+  const request = countRead = new AbortController();
+  const signal = AbortSignal.any([life.signal, request.signal]);
+  void session.api.view('for_you', {}, { signal, readClass: 'background' })
+    .then(value => {
+      if (!signal.aborted) showWaitingCount(checkedView(value, session.bootstrap.instance_id).count);
+    }).catch(() => {});
+}
+
+function offerForYou(workspace, signal) {
+  forYouWorkspace = workspace;
+  const cancel = afterPaint(window, () => {
+    if (signal.aborted || !['human', undefined].includes(session.bootstrap.actor_kind)) return;
+    forYouButton.hidden = false;
+    if (countsStarted) return;
+    countsStarted = true;
+    readWaitingCount();
+  });
+  signal.addEventListener('abort', cancel, { once: true });
+}
+
+async function openForYou() {
+  if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
+      session.api.peopleChecking || !visit) return;
+  const { signal } = visit;
+  forYouButton.setAttribute('aria-busy', 'true');
+  try {
+    const module = await import('./for-you.mjs');
+    signal.throwIfAborted();
+    forYou = await module.openForYou({
+      parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
+      navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      usable: () => !session.api.peopleChecking && !page.hidden,
+      updateWaitCount: showWaitingCount,
+    });
+  } catch {
+    if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
+  } finally {
+    forYouButton.removeAttribute('aria-busy');
+  }
+}
+
+async function writeForYouReply(host, item, signal, published, close, beforeSubmit) {
+  const target = { ...item, id: item.source_ref.id, author_id: item.author };
+  const selection = { id: target.id, remember() {} };
+  // A new dialog may open while the old writer is still releasing the
+  // journal. Keep that handoff with the visit, outside either dialog.
+  const previous = forYouWriterRetired;
+  const retired = Promise.withResolvers();
+  forYouWriterRetired = retired.promise;
+  let resume, mounted = false;
+  function releaseWriter() {
+    try { resume?.(); }
+    finally { retired.resolve(); }
+  }
+  try {
+    await previous;
+    signal.throwIfAborted();
+    if (item.topic_id === page.dataset.topic) resume = await pauseReply?.();
+    signal.throwIfAborted();
+    mounted = true;
+    const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
+      views: { messages: new Map([[target.id, target]]) }, refresh, published, close, beforeSubmit,
+      retired: releaseWriter, commit: item.commit_seq, fieldId: 'for-you-writing-body' });
+    signal.throwIfAborted();
+    host.querySelector('textarea').focus();
+    return keep;
+  } catch (error) {
+    if (!mounted) releaseWriter();
+    throw error;
+  }
+}
 
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = null;
+  keepReply = forYou = pauseReply = null;
+  forYouWorkspace = null;
+  forYouButton.hidden = true;
   reload = null;
   retryTopics.hidden = true;
   retryTopics.disabled = false;
@@ -12163,6 +12287,7 @@ async function open(timing) {
   if (!topicId) {
     reload = list;
     await list();
+    offerForYou(null, signal);
     return;
   }
   const place = readingPlace(messages, bootstrap, topicId, signal);
@@ -12185,6 +12310,7 @@ async function open(timing) {
     get('retry').hidden = true;
     if (!initial) return;
     workspace = views.topic.workspace_id;
+    offerForYou(workspace, signal);
     void list();
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
@@ -12196,16 +12322,41 @@ async function open(timing) {
       return;
     }
     if (!messageId) place.rememberReply(selection.id);
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
-      views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
-      timing?.report(session, signal, opening);
-    }, error => {
-      timing?.report(session, signal, null, error);
-      if (signal.aborted) return;
-      reply.dataset.journal = 'unavailable';
-      reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
-    });
+    let mounted;
+    function mountMain(restore, editor) {
+      const controller = new AbortController();
+      const writerSignal = AbortSignal.any([signal, controller.signal]);
+      const retired = Promise.withResolvers();
+      const ready = mountReply(reply, { ...session, topicId, editor, signal: writerSignal, refresh,
+        views, selection, commit: opening.commit, retired: retired.resolve }).then(keep => {
+        if (!writerSignal.aborted) keepReply = keep;
+        if (!restore) timing?.report(session, signal, opening);
+        return keep;
+      }, error => {
+        controller.abort();
+        if (!restore) timing?.report(session, signal, null, error);
+        if (signal.aborted) return;
+        reply.dataset.journal = 'unavailable';
+        reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
+      });
+      mounted = { controller, retired, ready };
+    }
+    pauseReply = async () => {
+      const current = mounted, keep = await current.ready;
+      if (!keep) return null;
+      if (!await keep()) throw Error('Couldn’t keep your current reply.');
+      signal.throwIfAborted();
+      const target = keep.targetId;
+      current.controller.abort();
+      keepReply = null;
+      await current.retired.promise;
+      return () => {
+        if (signal.aborted || mounted !== current) return;
+        selection.id = target;
+        mountMain(true);
+      };
+    };
+    mountMain(false, opening.editor);
   } });
   const confirmed = () => {
     // A retry can confirm the same commit without another paint.
@@ -12228,7 +12379,7 @@ async function navigate(href) {
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (keepReply && !await keepReply()) {
+  if (keepReply && !await keepReply() || forYou && !await forYou.keep()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted && location.href !== visitURL) {
@@ -12244,7 +12395,11 @@ async function navigate(href) {
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
+  signal: life.signal, refresh, expired, cover: hidden => {
+    page.hidden = hidden || !get('load-error').hidden;
+    if (hidden) forYou?.conceal();
+    else forYou?.reveal();
+  },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;
@@ -12258,6 +12413,17 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   }, { signal });
   window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
+  forYouButton.addEventListener('click', openForYou, { signal });
+  const off = session.live?.listen(event => {
+    const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);
+    const waitingChanged = event.kind === 'commit' &&
+      (event.forYouChanged ?? (event.contentChanged !== false));
+    if (arrivalsChanged || waitingChanged || event.kind === 'commit' && event.readingChanged) {
+      const countsFromPanel = forYou?.refresh();
+      if (waitingChanged && !countsFromPanel) readWaitingCount();
+    }
+  });
+  if (off) signal.addEventListener('abort', off, { once: true });
   page.dataset.ready = 'true';
   navigate();
 }).catch(expired);
