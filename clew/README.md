@@ -145,6 +145,13 @@ Clew checks the visible pages again before following a fresh cursor. A page
 with only duplicates or rows from another outcome can advance automatically,
 up to three empty pages per press.
 
+Live arrivals appear above older rows in their group, including before the
+first press. If many withdrawals hide a burst of arrivals, the three-page
+limit can leave a previously visible row unconfirmed. For example, if 30
+unseen Asks disappear and 31 arrive while page two loads, the total grows
+by only one. Clew drops rows it cannot recheck. Use Show more to reach
+them again.
+
 The paging check uses 60 synthetic deliveries in both scopes and delays
 panel reads by two seconds. It also inserts six Asks during a page request,
 withdraws one, and inserts another 36 while checking order and focus. Set

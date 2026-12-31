@@ -187,10 +187,13 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     if (width === 1440) {
       const order = () => overlay.locator('.for-you-new-row').evaluateAll(rows => rows.map(row => row.dataset.message));
       const original = await order();
+      const kept = row(arrival).locator('.for-you-meta a').first();
+      await kept.focus();
       host.stdin.write('tell\n');
       const { arrival: incoming } = JSON.parse((await lines.next()).value);
       await row(incoming).waitFor();
-      assert.deepEqual(await order(), [...original, incoming]);
+      assert.deepEqual(await order(), [incoming, ...original]);
+      assert(await kept.evaluate(link => link === document.activeElement));
     }
 
     await Promise.all([

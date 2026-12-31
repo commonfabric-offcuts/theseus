@@ -25,7 +25,7 @@ async function check(browser, width, { origin, instance, ask }) {
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
   page.setDefaultTimeout(17000);
-  const errors = [], requests = [];
+  const errors = [], requests = [], askReads = [];
   page.on('pageerror', e => errors.push(e.message));
   const engine = browser.browserType().name();
   const press = button => phone ? button.tap() : button.click();
@@ -73,6 +73,7 @@ async function check(browser, width, { origin, instance, ask }) {
       if (name === 'topic') value = { topic: { id: args.topic_id, workspace_id: args.topic_id === 'orchard' ? 'w' : 'other' } };
       if (questions && name === 'for_you') {
         const start = Number(args.cursor ?? 0);
+        askReads.push(start);
         const end = start + 6;
         value = { items: questions.slice(start, end), count: questions.length,
           next_cursor: end < questions.length ? end : null };
@@ -235,6 +236,35 @@ async function check(browser, width, { origin, instance, ask }) {
       heldPage.release.resolve();
       heldRefresh.release.resolve();
     }
+    // Withdrawals can mask a burst. Stop after three unmatched pages,
+    // discard unverified rows and let the reader page forward again.
+    await press(overlay.locator('.for-you-close'));
+    questions = Array.from({ length: 42 }, (_, n) => question(n + 1));
+    askReads.length = 0;
+    await press(trigger);
+    await asks.nth(5).waitFor();
+    await idle();
+    heldPage = gate();
+    try {
+      await more.focus();
+      await page.keyboard.press('Enter');
+      await started(heldPage);
+      questions.splice(12);
+      questions.unshift(...Array.from({ length: 31 }, (_, n) => question(n - 30)));
+      await page.evaluate(() => window.changeCount());
+    } finally { heldPage.release.resolve(); }
+    await idle();
+    assert.deepEqual(askReads, [0, 6, 0, 6, 12, 18, 24]);
+    const identifiers = () => asks.evaluateAll(nodes => nodes.map(node => node.dataset.message));
+    assert.deepEqual(await identifiers(), questions.slice(0, 12).map(item => item.wait.message_id));
+    for (let offset = 12; offset < questions.length; offset += 6) {
+      await more.focus();
+      await page.keyboard.press('Enter');
+      await idle();
+    }
+    assert.deepEqual(await identifiers(), questions.map(item => item.wait.message_id));
+    assert(await more.isHidden());
+    console.log(JSON.stringify({ engine, width, withdrawn: 30, inserted: 31, recovered: 43, askReads }));
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error({ engine, width, errors, requests, count: await rows.count(), button: await more.allTextContents() });
