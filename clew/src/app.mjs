@@ -440,10 +440,16 @@ async function open(timing, write, replyTo, searchTarget, transfer, renameTo) {
     messages.removeAttribute('aria-busy');
     notice.failed();
   };
+  let place;
   const menus = mountMenus(page, signal, session, {
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, room: () => room,
+    renamePlace() {
+      const inset = get('held').firstElementChild.getBoundingClientRect().bottom;
+      const anchor = place?.visible(inset);
+      if (anchor) return draw => place.paint(draw, false, null, anchor);
+    },
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
@@ -464,7 +470,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, renameTo) {
     reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
     return reload();
   }
-  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
+  place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;

@@ -12,6 +12,8 @@ const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES } = process.env;
 assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
+const longTitle = 'Winter orchard plan for watering the seedlings and pruning the trees beside the footbridge';
+assert.equal(longTitle.length, 90);
 const host = spawn('/usr/bin/python3', ['-IB', fixture, '--checkout', checkout, '--scratch', scratch],
   { stdio: ['pipe', 'pipe', 'inherit'] });
 const exited = once(host, 'exit');
@@ -32,7 +34,7 @@ async function fromMenu(page, phone) {
   await editor(page).waitFor();
 }
 async function shown(page, words) {
-  await title(page).and(page.getByText(words, { exact: true })).waitFor({ state: 'attached' });
+  await title(page).and(page.getByText(words, { exact: true })).waitFor({ state: 'attached', timeout: 6500 });
 }
 async function scenario(browser, origin, width) {
   const phone = width === 390, preview = width === 1280;
@@ -41,6 +43,14 @@ async function scenario(browser, origin, width) {
   page.setDefaultTimeout(6500);
   let second;
   try {
+    if (!phone) {
+      // Real replies on the fixture give the desktop its normal scrolling room.
+      for (let count = 0; count < 14; count++) {
+        host.stdin.write('orchard\n');
+        const { value } = await lines.next();
+        assert.equal(JSON.parse(value).topic, 'orchard');
+      }
+    }
     const engine = browser.browserType().name(), suffix = engine + ' ' + width;
     const writes = [], errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -69,8 +79,6 @@ async function scenario(browser, origin, width) {
     assert(await field.evaluate(node => document.activeElement === node));
     assert.equal(await field.inputValue(), initial);
     await field.fill('A new name for the orchard');
-    await picture('rename');
-    if (preview) return;
     await page.keyboard.press('Escape');
     assert.equal(await field.count(), 0);
     await shown(page, initial);
@@ -80,7 +88,7 @@ async function scenario(browser, origin, width) {
     await page.keyboard.press('Enter');
     assert.match(await notice(page).textContent(), /Enter a title/);
     assert.equal(writes.length, 0);
-    let saved = 'Orchard renamed ' + suffix;
+    let saved = longTitle;
     await field.fill(saved);
     if (phone) await page.getByRole('button', { name: 'Save', exact: true }).tap();
     else await page.keyboard.press('Enter');
@@ -90,7 +98,22 @@ async function scenario(browser, origin, width) {
     assert.equal(writes[0].target.message_id, id);
 
     await fromMenu(page, phone);
-    const typed = 'My unfinished title ' + suffix;
+    assert.equal(await field.inputValue(), longTitle);
+    const layout = await field.evaluate(input => {
+      const rect = input.getBoundingClientRect(), style = getComputedStyle(input);
+      const button = input.form.querySelector('button').getBoundingClientRect();
+      const title = document.getElementById('thread-title');
+      return { height: rect.height, line: parseFloat(style.lineHeight), width: rect.width,
+        font: style.fontSize, titleFont: getComputedStyle(title).fontSize, buttonBelow: button.top > rect.bottom,
+        covered: document.elementFromPoint(rect.left + 8, rect.top + 12) !== input,
+        clipped: input.scrollHeight > input.clientHeight + 1 };
+    });
+    assert(layout.height >= layout.line && layout.height <= 4 * layout.line && layout.buttonBelow &&
+      !layout.covered && !layout.clipped, JSON.stringify(layout));
+    assert.equal(layout.font, layout.titleFont);
+    if (phone) assert(layout.height >= 2 * layout.line && layout.width >= 340);
+    await picture('rename');
+    const typed = longTitle.replace('Winter', 'Spring');
     await field.fill(typed);
     second = await browser.newPage(settings);
     await open(second, origin + '/clew/?topic=orchard&message=' + id);
@@ -100,12 +123,12 @@ async function scenario(browser, origin, width) {
     await second.keyboard.press('Enter');
     await shown(second, saved);
     await shown(page, saved);
-    assert.match(await notice(page).textContent(), /renamed this thread/);
+    assert.equal(await notice(page).textContent(), 'Someone else renamed this to “' + saved + '”. Your title is still here.');
     assert.equal(await field.inputValue(), typed);
     await picture('conflict');
     await page.keyboard.press('Enter');
     assert.equal(writes.length, 1);
-    await gesture(phone, page.getByRole('button', { name: 'Save my title', exact: true }));
+    await gesture(phone, page.getByRole('button', { name: 'Save mine', exact: true }));
     await field.waitFor({ state: 'detached' });
     await shown(page, typed);
     assert.equal(writes.length, 2);
@@ -115,10 +138,13 @@ async function scenario(browser, origin, width) {
     await fromMenu(page, phone);
     const stale = 'Words kept after refusal ' + suffix;
     await field.fill(stale);
+    await second.close();
+    second = await browser.newPage(settings);
+    await open(second, origin + '/clew/?topic=orchard&message=' + id);
+    await shown(second, typed);
     const view = origin + '/api/view';
-    let release;
-    const paused = new Promise(resolve => { release = resolve; });
-    const hold = async route => { await paused; await route.continue(); };
+    const paused = [];
+    const hold = route => { paused.push(route); };
     await page.route(view, hold);
     try {
       await fromMenu(second, phone);
@@ -136,13 +162,55 @@ async function scenario(browser, origin, width) {
       assert.equal(receipt.error?.code, 'REVISION_CONFLICT');
       assert.equal(await field.inputValue(), stale);
     } finally {
-      release();
       await page.unroute(view, hold);
+      for (const route of paused) {
+        try { await route.continue(); }
+        catch (error) {
+          // Command invalidation can cancel a background read while held.
+          if (!error.message.includes('Route is already handled!')) throw error;
+        }
+      }
     }
     await shown(page, saved);
-    assert(await page.getByRole('button', { name: 'Save my title', exact: true }).isEnabled());
+    assert(await page.getByRole('button', { name: 'Save mine', exact: true }).isEnabled());
     await gesture(phone, page.getByRole('button', { name: 'Cancel', exact: true }));
     await shown(page, saved);
+
+    if (!phone) {
+      // Make the same desktop visit short enough to hold its title.
+      await page.setViewportSize({ width, height: 650 });
+      await page.evaluate(() => window.scrollTo(0, Math.min(420, document.body.scrollHeight - innerHeight)));
+      const held = page.locator('#held-more');
+      await held.waitFor({ timeout: 6500 });
+      for (const exit of ['Cancel', 'Escape', 'Save']) {
+        const before = await page.evaluate(() => {
+          const inset = document.querySelector('#held .held-line').getBoundingClientRect().bottom;
+          for (const row of document.querySelectorAll('#messages .message-card[data-id]:not([hidden])')) {
+            const { top, bottom, height } = row.querySelector('.message-words').getBoundingClientRect();
+            if (height && Math.min(bottom, innerHeight) - Math.max(top, inset) >= Math.min(24, height)) {
+              return { id: row.dataset.id, top, scroll: scrollY };
+            }
+          }
+        });
+        assert(before, 'A message is readable below the held title');
+        const menuButton = await held.boundingBox();
+        await page.mouse.click(menuButton.x + menuButton.width / 2, menuButton.y + menuButton.height / 2);
+        await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+        await field.waitFor({ timeout: 6500 });
+        if (exit === 'Cancel') {
+          await field.fill(longTitle);
+          await picture('held');
+        }
+        if (exit === 'Save') await field.fill('Orchard inventory after the winter pruning');
+        if (exit === 'Escape') await page.keyboard.press('Escape');
+        else await page.getByRole('button', { name: exit, exact: true }).click();
+        await field.waitFor({ state: 'detached' });
+        await held.waitFor({ timeout: 6500 });
+        const after = await page.locator('#messages [data-id="' + before.id + '"] .message-words')
+          .evaluate(node => ({ top: node.getBoundingClientRect().top, scroll: scrollY }));
+        assert(Math.abs(after.top - before.top) <= 1, 'Reading position after ' + exit + ' ' + JSON.stringify({ before, after }));
+      }
+    }
 
     const threads = page.locator('#phone-nav button[aria-controls=all-threads]');
     if (phone) await gesture(phone, threads);
@@ -154,7 +222,8 @@ async function scenario(browser, origin, width) {
     await page.locator('#messages[data-thread-id="' + nextId + '"]').waitFor({ state: 'attached' });
     assert.equal(await field.count(), 0);
     assert.deepEqual(errors, []);
-    console.log(suffix + ' title, menu, empty, cancel, save, concurrent rename, list click');
+    console.log(suffix + ' title, menu, wrapping, empty, cancel, save, conflict, stale revision, list click' +
+      (phone ? '' : ', held-title return'));
   } finally {
     await second?.close();
     await page.close();

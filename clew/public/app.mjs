@@ -13654,6 +13654,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
   const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
+  const page = doc.getElementById('clew');
   const questions = doc.getElementById('thread-asks'), home = doc.getElementById('cover-home');
   let anchor, timer, queued, restoredY, restoring = false;
   // When reading a cover, save the page offset instead of making the
@@ -13747,7 +13748,8 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     });
   }
   const resize = new win.ResizeObserver(() => {
-    if (queued || !anchor || signal.aborted) return;
+    // Changing the title editor's height must not scroll the field under a held header.
+    if (queued || !anchor || signal.aborted || page?.hasAttribute('data-thread-renaming')) return;
     const words = row(anchor.id);
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
   });
@@ -13779,7 +13781,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
-      const place = initial ? resume : pin === undefined ? visible() : pin;
+      const place = initial ? resume : pin === undefined && !page?.hasAttribute('data-thread-renaming') ? visible() : pin;
       restoring = true;
       try {
         const result = render();
@@ -18269,10 +18271,16 @@ async function open(timing, write, replyTo, searchTarget, transfer, renameTo) {
     messages.removeAttribute('aria-busy');
     notice.failed();
   };
+  let place;
   const menus = mountMenus(page, signal, session, {
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, room: () => room,
+    renamePlace() {
+      const inset = get('held').firstElementChild.getBoundingClientRect().bottom;
+      const anchor = place?.visible(inset);
+      if (anchor) return draw => place.paint(draw, false, null, anchor);
+    },
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
@@ -18293,7 +18301,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, renameTo) {
     reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
     return reload();
   }
-  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
+  place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;

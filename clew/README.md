@@ -134,10 +134,11 @@ the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
 Double-click a desktop thread title or choose Rename in its menu to edit the
-title in place. Return saves a nonempty title and Escape cancels. On phones,
-use the menu and the Save or Cancel buttons. If the title changes elsewhere,
-the editor keeps the typed words and asks for an explicit save against the
-current title.
+title in place. The field wraps up to four lines. Return saves a nonempty
+title and Escape cancels. On phones, use the menu and the Save or Cancel
+buttons. If the title changes elsewhere, the editor shows the current title
+alongside the typed words and offers Save mine. Editing from the held title
+returns to the same reading position when the editor closes.
 
 ## Reply
 

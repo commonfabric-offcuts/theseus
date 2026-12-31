@@ -65,7 +65,7 @@ function sameMessage(item, next) {
     next.acts?.cover_revision === item.acts?.cover_revision;
 }
 
-export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate }) {
+export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, renamePlace }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -82,7 +82,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     if (available(item) && !item.whisper && item.topic_id === page.dataset.topic &&
         (!position?.root_id || position.root_id === id) && Number.isSafeInteger(revision) && revision >= 0 &&
         threadId(doc.getElementById('thread-title')) === id) return { revision };
-  }, refresh);
+  }, refresh, renamePlace);
   let removeNotice;
   const actions = menuActions(session, signal, current, tell, refresh, list, undo => {
     removeNotice?.();
@@ -134,7 +134,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
       if (choice === 'rename') {
         if (threadId(doc.getElementById('thread-title')) === id && doc.getElementById('all-threads').hidden) {
-          return rename.begin(id);
+          return rename.begin(id, anchor);
         }
         const url = new URL('/clew/?' + address, win.location.href);
         if (session.windowView) url.hash = win.location.hash;

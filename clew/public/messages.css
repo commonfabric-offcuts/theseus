@@ -473,33 +473,46 @@ html { overflow-anchor: none; }
   padding: 0;
   clip-path: inset(50%);
 }
-#clew[data-thread-renaming] :is(#thread-line, #close-thread) { visibility: hidden; }
-.thread-rename {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin: 0;
-}
-.thread-rename input, .thread-rename button {
+#clew[data-thread-renaming] :is(#thread-line, #close-thread, #held) { visibility: hidden; }
+#clew[data-thread-renaming] #thread-head > .thread-rename { visibility: visible; }
+.thread-rename { margin: 0; }
+.thread-rename button {
   border: 1px solid var(--way);
   border-radius: 6px;
   background: var(--room);
   color: var(--ink);
   padding: 5px 8px;
 }
-.thread-rename input {
-  flex: 1 1 12ch;
-  min-width: 0;
+.thread-rename textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 25px;
+  max-height: 100px;
+  field-sizing: content;
+  resize: none;
+  padding: 0;
+  border: 0;
+  outline: 1px solid var(--way);
+  outline-offset: 3px;
+  border-radius: 2px;
+  background: var(--room);
+  color: var(--ink);
   font: inherit;
   font-weight: 600;
   font-size: 20px;
   line-height: 25px;
+  letter-spacing: -.018em;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
 }
-#thread-rename-notice { flex-basis: 100%; color: var(--read); overflow-wrap: anywhere; }
+.thread-rename-actions { display: flex; gap: 6px; margin-top: 8px; }
+.thread-rename .thread-rename-save { background: var(--ink); color: var(--room); border-color: var(--ink); }
+.thread-rename .thread-rename-save:disabled { opacity: .55; }
+#thread-rename-notice { margin-top: 8px; color: var(--read); overflow-wrap: anywhere; }
 #thread-rename-notice:empty, #clew[data-new-thread] .thread-rename { display: none; }
 @media (max-width: 760px) {
-  .thread-rename :is(input, button) { min-height: 44px; }
+  .thread-rename button { min-height: 44px; }
 }
 /* Cover the connector only where it exists. On smaller screens the sticky
    phone navigation must stay above the scrolling thread menu. */

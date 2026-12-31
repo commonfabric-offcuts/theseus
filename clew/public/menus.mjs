@@ -2041,7 +2041,7 @@ function windowView(session, life, navigate) {
   return { ticket, bind };
 }
 
-function mountThreadRename(page, signal, { api, bootstrap }, current, find, refresh) {
+function mountThreadRename(page, signal, { api, bootstrap }, current, find, refresh, renamePlace) {
   const doc = page.ownerDocument;
   const title = doc.getElementById('thread-title');
   const { instance_id } = bootstrap;
@@ -2050,12 +2050,24 @@ function mountThreadRename(page, signal, { api, bootstrap }, current, find, refr
 
   function close(restore = false) {
     if (!editor) return;
-    editor.form.remove();
+    const { form, from, returnFocus, resize, restorePlace } = editor;
+    const draw = () => {
+      resize?.disconnect();
+      form.remove();
+      delete page.dataset.threadRenaming;
+      title.classList.remove('renaming');
+      title.tabIndex = 0;
+    };
     editor = null;
-    delete page.dataset.threadRenaming;
-    title.classList.remove('renaming');
-    title.tabIndex = 0;
-    if (restore) title.focus({ preventScroll: true });
+    if (restore && restorePlace) restorePlace(draw);
+    else draw();
+    if (restore) {
+      const win = doc.defaultView;
+      if (from && !restorePlace) win.scrollTo({ ...from, behavior: 'instant' });
+      const focus = () => (returnFocus?.isConnected ? returnFocus : title).focus({ preventScroll: true });
+      if (from) win.requestAnimationFrame(() => { if (current() && !editor) focus(); });
+      else focus();
+    }
   }
 
   function update() {
@@ -2065,10 +2077,11 @@ function mountThreadRename(page, signal, { api, bootstrap }, current, find, refr
     if (!latest) {
       notice.textContent = 'This thread is unavailable. Your typed title is still here.';
     } else if (latest.revision !== revision) {
-      notice.textContent = 'Someone renamed this thread. Your title is kept. The current title is “' + title.textContent + '”.';
+      const words = 'Someone else renamed this to “' + title.textContent + '”. Your title is still here.';
+      if (notice.textContent !== words) notice.textContent = words;
     }
     save.disabled = !latest || latest.revision < editor.requiredRevision;
-    save.textContent = latest && latest.revision !== revision ? 'Save my title' : 'Save';
+    save.textContent = latest && latest.revision !== revision ? 'Save mine' : 'Save';
     form.dataset.conflict = String(Boolean(latest && latest.revision !== revision));
   }
 
@@ -2111,7 +2124,7 @@ function mountThreadRename(page, signal, { api, bootstrap }, current, find, refr
       state.attempt = null;
       if (receipt.error.code === 'REVISION_CONFLICT') {
         state.requiredRevision = request.expected.name_revision + 1;
-        notice.textContent = 'Someone renamed this thread. Your title is kept. Checking the current title…';
+        notice.textContent = 'Someone else renamed this. Your title is still here. Checking the current title…';
         void refresh();
       } else {
         notice.textContent = receipt.error.message || 'Couldn’t rename this thread. Your title is kept.';
@@ -2130,28 +2143,36 @@ function mountThreadRename(page, signal, { api, bootstrap }, current, find, refr
     }
   }
 
-  function begin(id) {
+  function begin(id, returnFocus) {
     if (!current() || title.hidden || page.hasAttribute('data-new-thread')) return;
     if (editor) return editor.input.focus();
     const latest = find(id);
     if (!latest) return;
-    if (doc.defaultView.getComputedStyle(title).visibility === 'hidden') doc.defaultView.scrollTo(0, 0);
+    const win = doc.defaultView;
+    const from = win.getComputedStyle(title).visibility === 'hidden' ? { left: win.scrollX, top: win.scrollY } : null;
+    const restorePlace = from && renamePlace?.();
     const form = doc.createElement('form');
     form.className = 'thread-rename';
-    const input = doc.createElement('input');
+    const input = doc.createElement('textarea');
+    input.rows = 1;
     input.value = title.textContent;
     input.enterKeyHint = 'done';
     input.setAttribute('aria-label', 'Thread title');
     input.setAttribute('aria-describedby', 'thread-rename-notice');
     const save = doc.createElement('button'), cancel = doc.createElement('button');
+    save.className = 'thread-rename-save';
     save.textContent = 'Save';
     cancel.type = 'button';
     cancel.textContent = 'Cancel';
     const notice = doc.createElement('div');
     notice.id = 'thread-rename-notice';
     notice.setAttribute('role', 'status');
-    form.append(input, save, cancel, notice);
-    const state = editor = { id, revision: latest.revision, requiredRevision: latest.revision, form, input, save, cancel, notice };
+    const buttons = doc.createElement('div');
+    buttons.className = 'thread-rename-actions';
+    buttons.append(save, cancel);
+    form.append(input, notice, buttons);
+    const state = editor = { id, revision: latest.revision, requiredRevision: latest.revision,
+      form, input, save, cancel, notice, from, returnFocus, restorePlace };
     form.addEventListener('submit', event => {
       event.preventDefault();
       void submit(state);
@@ -2161,9 +2182,11 @@ function mountThreadRename(page, signal, { api, bootstrap }, current, find, refr
       if (event.key === 'Escape' && !state.saving) {
         event.preventDefault();
         close(true);
-      } else if (event.key === 'Enter' && event.target === input && form.dataset.conflict === 'true') {
+      } else if (event.key === 'Enter' && event.target === input) {
         event.preventDefault();
-        save.focus();
+        if (event.repeat) return;
+        if (form.dataset.conflict === 'true') save.focus();
+        else form.requestSubmit(save);
       }
     });
     cancel.addEventListener('click', () => close(true));
@@ -2171,7 +2194,23 @@ function mountThreadRename(page, signal, { api, bootstrap }, current, find, refr
     page.dataset.threadRenaming = '';
     title.classList.add('renaming');
     title.tabIndex = -1;
-    input.focus();
+    if (from) win.scrollTo({ top: 0, behavior: 'instant' });
+    if (!win.CSS.supports('field-sizing', 'content')) {
+      const fit = () => {
+        input.style.height = 'auto';
+        input.style.height = input.scrollHeight + 'px';
+      };
+      let width;
+      state.resize = new win.ResizeObserver(([entry]) => {
+        if (width === entry.contentRect.width) return;
+        width = entry.contentRect.width;
+        fit();
+      });
+      state.resize.observe(form);
+      input.addEventListener('input', fit);
+      fit();
+    }
+    input.focus({ preventScroll: true });
     input.select();
   }
   signal.addEventListener('abort', () => close(), { once: true });
@@ -2233,7 +2272,7 @@ function sameMessage(item, next) {
     next.acts?.cover_revision === item.acts?.cover_revision;
 }
 
-function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate }) {
+function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, renamePlace }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -2250,7 +2289,7 @@ function mountMenus(page, signal, session, { reply, refresh, list, room, life, n
     if (available(item) && !item.whisper && item.topic_id === page.dataset.topic &&
         (!position?.root_id || position.root_id === id) && Number.isSafeInteger(revision) && revision >= 0 &&
         threadId(doc.getElementById('thread-title')) === id) return { revision };
-  }, refresh);
+  }, refresh, renamePlace);
   let removeNotice;
   const actions = menuActions(session, signal, current, tell, refresh, list, undo => {
     removeNotice?.();
@@ -2302,7 +2341,7 @@ function mountMenus(page, signal, session, { reply, refresh, list, room, life, n
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
       if (choice === 'rename') {
         if (threadId(doc.getElementById('thread-title')) === id && doc.getElementById('all-threads').hidden) {
-          return rename.begin(id);
+          return rename.begin(id, anchor);
         }
         const url = new URL('/clew/?' + address, win.location.href);
         if (session.windowView) url.hash = win.location.hash;
