@@ -111,6 +111,11 @@ changes can reload affected pages. Counts update from projections. A reorder
 waits for the pointer to leave. The list never reads message history to count
 arrivals.
 
+Selecting a topic keeps its name in line with its neighbors. On desktop
+the connector stops 9 px before the name. Each folder level steps in 14 px.
+Long topic names yield space to the Ask tag or unread count. The outcome
+check covers these positions and phone taps at two levels of nesting.
+
 After the draft guard succeeds, `outline.select()` highlights the pressed
 link and sets the title before the opening answers. The reader owns the
 opening receipt. Keep topic links in `#outline`, person and conversation
