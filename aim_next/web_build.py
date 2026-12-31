@@ -276,7 +276,7 @@ class Build:
         return name
 
 
-def load(web_root) -> Build:
+def load(web_root, *, content_urls: bool = True) -> Build:
     """Reads every public file under web_root once and names the build they make."""
     root = Path(web_root).resolve()
     files = {}
@@ -301,7 +301,7 @@ def load(web_root) -> Build:
     # The archive can replace a source module or add a chunk. Content URLs
     # and preload hints must both describe the bytes the stamped path serves.
     module_sources = {**files, **startup}
-    content_modules = _content_modules(module_sources)
+    content_modules = _content_modules(module_sources) if content_urls else {}
     index_builder = None
     if index is not None and ENTRY in index:
         if index.count(ENTRY) != 1:
@@ -316,25 +316,31 @@ def load(web_root) -> Build:
             raise ValueError("index.html names its entry script, and must name %s once, before any stylesheet" % BOOT)
         if "</script" in boot.lower():
             raise ValueError("%s cannot be written inline: it holds </script" % BOOT)
-        # Import maps do not chain. Both absolute imports and relative ones
-        # resolved beside a content URL must point straight to the same bytes.
-        # Retain the stamped fallback for unknown absolute imports, so an old
-        # document cannot silently import a file added by a later release.
-        imports = {"/": PREFIX + stamp + "/", PREFIX: PREFIX, CONTENT_PREFIX: CONTENT_PREFIX}
-        imports.update({"/" + name: path for path, name in content_modules.items()})
-        imports.update({CONTENT_PREFIX + name: path for path, name in content_modules.items()})
+        imports = {"/": PREFIX + stamp + "/", PREFIX: PREFIX}
+        if content_urls:
+            # Import maps do not chain. Both absolute and relative imports
+            # beside a content URL must point straight to the same bytes.
+            imports[CONTENT_PREFIX] = CONTENT_PREFIX
+            imports.update({"/" + name: path for path, name in content_modules.items()})
+            imports.update({CONTENT_PREFIX + name: path for path, name in content_modules.items()})
+            module_urls = imports
+            marker = '<meta name="aim-next-build" content="%s">' % stamp
+        else:
+            # Only /b/<stamp>/ selects the companion build on the server.
+            # Its prefix map handles imports. HTML tags need direct URLs.
+            module_urls = {"/" + name: imports["/"] + name for name in module_sources if Path(name).suffix in MODULES}
+            marker = ""
         text = json.dumps({"imports": imports}, separators=(",", ":"), sort_keys=True).replace("<", r"\u003c")
         script_hashes = tuple("sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") for script in (boot, text))
         raw_index = index
         entries = tuple(tag[2].decode("utf-8") for tag in module_tags)
 
         def build_index() -> bytes:
-            hints = modulepreloads(module_sources, imports, entries)
-            setup = ('<meta name="aim-next-build" content="%s"><script type="importmap">%s</script>%s'
-                     % (stamp, text, hints)).encode("utf-8")
+            hints = modulepreloads(module_sources, module_urls, entries)
+            setup = (marker + '<script type="importmap">%s</script>%s' % (text, hints)).encode("utf-8")
 
             def named_module(tag):
-                path = imports[tag[2].decode("utf-8")]
+                path = module_urls[tag[2].decode("utf-8")]
                 script = tag[1] + html.escape(path, quote=True).encode("utf-8") + tag[3]
                 return setup + script if tag.start() == first_module else script
 
@@ -348,3 +354,14 @@ def load(web_root) -> Build:
     return Build(stamp=stamp, files=files, script_hashes=script_hashes, startup_modules=startup,
                  content_modules=content_modules,
                  _index_value=index, _index_builder=index_builder)
+
+
+def load_clew(web_root) -> Optional[Build]:
+    """Only the checkout's own web root has a companion page. Never search a caller's sibling directories."""
+    checkout = Path(__file__).resolve().parents[1]
+    public_root = checkout / "clew" / "public"
+    if Path(web_root).resolve() != checkout / "web":
+        return None
+    if public_root.resolve() != public_root or not (public_root / "index.html").is_file():
+        return None
+    return load(public_root, content_urls=False)
