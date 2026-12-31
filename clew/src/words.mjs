@@ -3,14 +3,22 @@ import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
 import { drawPassages, formatWords } from '../../web/message-format.mjs';
 
+const expandedWords = new WeakMap();
+export const copyableWords = (host, item) => item.preview ? expandedWords.get(host) : item.body;
+
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
 function spacePassages(host) {
   // Previews and quotes can group different markers in one list. Size
   // each hanging indent on its own row without measuring layout.
-  for (const marker of host.querySelectorAll('.md-marker')) {
-    const glyph = marker.textContent;
-    if (/^\d/.test(glyph)) marker.parentElement.style.setProperty('--marker-digits', glyph.length - 1);
+  for (const node of host.querySelectorAll('.md-marker, .md-code > .inline-code-copy')) {
+    if (node.matches('.inline-code-copy')) {
+      node.parentElement.after(node);
+    } else {
+      const glyph = node.textContent;
+      if (glyph === '•') node.classList.add('md-bullet');
+      else if (/^\d/.test(glyph)) node.parentElement.style.setProperty('--marker-digits', glyph.length - 1);
+    }
   }
   let leading = true;
   for (const passage of host.children) {
@@ -135,6 +143,7 @@ export function drawWords(host, item, session, onExpanded) {
       }
       retire();
       retire = paint(host, { ...item, ...source, preview: false }, session);
+      expandedWords.set(host, source.body);
       onExpanded?.();
     } catch {
       if (signal.aborted) return;
@@ -144,6 +153,7 @@ export function drawWords(host, item, session, onExpanded) {
   }, { signal });
   return () => {
     controller.abort();
+    expandedWords.delete(host);
     retire();
   };
 }

@@ -5047,6 +5047,7 @@ const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.
 const latinLetter = key => /^[a-z]$/i.test(key ?? '');
 const commandLetter = (event, letter, mac) => (latinLetter(event.key) ? event.key.toLowerCase() === letter : event.code === 'Key' + letter.toUpperCase()) &&
   !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+const copyKey = (event, mac) => commandLetter(event, 'c', mac);
 
 // A field the person types words into: a textarea, an editable element, or an
 // input that takes typed text. A checkbox, radio, button, range, colour or
@@ -14655,14 +14656,22 @@ function lineImage(line) {
   return image && { name: image[1], id: image[2] };
 }
 
+const expandedWords = new WeakMap();
+const copyableWords = (host, item) => item.preview ? expandedWords.get(host) : item.body;
+
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
 function spacePassages(host) {
   // Previews and quotes can group different markers in one list. Size
   // each hanging indent on its own row without measuring layout.
-  for (const marker of host.querySelectorAll('.md-marker')) {
-    const glyph = marker.textContent;
-    if (/^\d/.test(glyph)) marker.parentElement.style.setProperty('--marker-digits', glyph.length - 1);
+  for (const node of host.querySelectorAll('.md-marker, .md-code > .inline-code-copy')) {
+    if (node.matches('.inline-code-copy')) {
+      node.parentElement.after(node);
+    } else {
+      const glyph = node.textContent;
+      if (glyph === '•') node.classList.add('md-bullet');
+      else if (/^\d/.test(glyph)) node.parentElement.style.setProperty('--marker-digits', glyph.length - 1);
+    }
   }
   let leading = true;
   for (const passage of host.children) {
@@ -14787,6 +14796,7 @@ function drawWords(host, item, session, onExpanded) {
       }
       retire();
       retire = paint(host, { ...item, ...source, preview: false }, session);
+      expandedWords.set(host, source.body);
       onExpanded?.();
     } catch {
       if (signal.aborted) return;
@@ -14796,6 +14806,7 @@ function drawWords(host, item, session, onExpanded) {
   }, { signal });
   return () => {
     controller.abort();
+    expandedWords.delete(host);
     retire();
   };
 }
@@ -15909,6 +15920,15 @@ function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
   };
 }
 
+async function copyText(text, tell) {
+  try {
+    await navigator.clipboard.writeText(text);
+    tell('Copied');
+  } catch {
+    tell('Couldn’t copy. Check clipboard access.');
+  }
+}
+
 // Concurrent dynamic imports can issue separate requests in WebKit.
 let readerModule;
 function loadReader() {
@@ -15937,6 +15957,7 @@ function choices(win, bootstrap, topicId) {
 
 function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, revealed) {
   const doc = host.ownerDocument, win = doc.defaultView;
+  const mac = onMac(win.navigator);
   const single = choices(win, bootstrap, topicId);
   const note = doc.createElement('div');
   note.className = 'fold-note';
@@ -16102,6 +16123,18 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     }
     click = null;
     openReader(card);
+  }, { signal });
+  doc.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
+        !copyKey(event, mac) || !lit?.isConnected || lit.closest('[hidden], [inert], [data-new-thread]') ||
+        menus.open || doc.querySelector('dialog[open]') || selectedText() ||
+        event.target.closest?.('textarea, input, select, [contenteditable], [role="textbox"]')) return;
+    const item = items?.get(lit.dataset.id);
+    if (!item || item.removal || item.withheld || item.withdrawal || item.acts?.trashed || item.stack_position?.trashed) return;
+    const text = copyableWords(wordsOf(lit), item);
+    event.preventDefault();
+    if (text === undefined) return tell('Open the full message before copying.');
+    if (typeof text === 'string' && text.trim()) void copyText(text, words => { if (!signal.aborted) tell(words); });
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
@@ -19021,4 +19054,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { opaquePersonId as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
+export { fenceEnd as $, copyText as A, same$1 as B, pendingReturn as C, rememberReturn as D, rails as E, threadId as F, menuRouteHash as G, dossierMenuRoute as H, dayStart as I, nextDayStart as J, spokenTime as K, imageTypes as L, fileAttachmentType as M, fileDigest as N, shownTime as O, writtenLink as P, actorName as Q, messagePreview as R, watchDays as S, initials as T, faceTone as U, actorChoice as V, sourcePosition as W, rangeOf as X, drawWords as Y, mountReply as Z, fenceOpen as _, listLineParts as a, opaquePersonId as a0, paintActorChoice as a1, appendOutside as a2, sourceSpan as a3, atomicLinkSpan as a4, inlineSpanAt as a5, listIndentColumns as a6, hasBlockMarker as a7, parseBlocks as a8, caretRangeOf as a9, nameForId as aA, cells as aa, paintEdges as ab, inheritSourceSpan as ac, markSourceDecoration as ad, drawnText as ae, formatWords as af, caretPosition as ag, rejectedPaste as ah, WRITING_FIELDS as ai, RecoveryJournal as aj, imageBarrier as ak, editorKey as al, restoreEditor as am, Editor as an, EditorSession as ao, Uploads as ap, WaitingWrites as aq, isBusy as ar, SharedReadTiming as as, unconfirmed as at, timingCall as au, pngPicture as av, shownSize as aw, afterPaint as ax, RuntimeAuthority as ay, actorId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
