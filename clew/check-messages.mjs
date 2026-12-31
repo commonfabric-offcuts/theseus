@@ -129,6 +129,9 @@ export async function checkMessages(browser, origin) {
     await page.locator('#reply[data-journal]').waitFor({ state: 'attached' });
     story = true;
     await page.reload();
+    const history = page.locator('#messages button.stack-run[aria-expanded=false]');
+    await rows.nth(8).waitFor({ state: 'attached' });
+    if (await history.isVisible()) await history.click();
     await rows.nth(8).waitFor();
     await page.locator('#outline a[aria-current=page]').waitFor();
     const byline = 'maple outside, Sam’s agent';

@@ -7,6 +7,7 @@ import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
 import { readingPlace } from './reading-place.mjs';
 import { threadHistory } from './history.mjs';
+import { mountFolds } from './folds.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, holdReply, replyTarget } from './reply.mjs';
 
@@ -127,7 +128,8 @@ async function open(timing) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const paging = threadHistory({ api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
+  const fold = mountFolds(messages, signal, session, topicId, place);
+  const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;

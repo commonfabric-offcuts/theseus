@@ -174,3 +174,10 @@ sequence numbers also include other topics. Numeric page boundaries allow
 the backwards-only dossier cursor to refill an evicted page on the way
 down. The browser test walks every message back to the end. Set
 `CLEW_LONG_HISTORY=1` to include a 1,250-message thread as well.
+
+`check-folds.mjs` runs with the entry checks at 1440, 1280 and 390 px.
+It holds back the total while opening and closing the same button, then
+checks the day, count, reading position, keyboard, taps, Reader and writer.
+`check-history.mjs` also traverses gaps inside the expanded history.
+The tab stores up to 300 manual fold choices per reader and topic by
+message ID. The message text stays in the existing reader.

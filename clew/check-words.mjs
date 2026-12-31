@@ -74,7 +74,17 @@ export async function checkWords(browser, origin) {
       } });
     });
     await page.goto(origin + '/clew/?topic=orchard');
-    const body = page.locator('.message-words').first();
+    // Open the first-paragraph view before exercising controls inside
+    // the rest of a message, including a clipped source preview.
+    const open = async index => {
+      const words = page.locator('#messages .message-words').nth(index);
+      await words.waitFor();
+      await words.evaluate(node => {
+        if (node.closest('.message-card').dataset.foldLines === 'intro') node.click();
+      });
+      return words;
+    };
+    const body = await open(0);
     await body.locator('.message-picture img').waitFor();
     await body.locator('.message-picture img').evaluate(img => img.decode());
     assert.deepEqual(reads, [{ media_id: picture.id, source_ref: { kind: 'message', id: source } }]);
@@ -101,7 +111,7 @@ export async function checkWords(browser, origin) {
       if (process.env.CLEW_PICTURES) await page.screenshot({
         path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-words-' + width + '.png') });
     }
-    const excerpt = page.locator('.message-words').nth(1);
+    const excerpt = await open(1);
     assert.equal(expansions, 0);
     const targets = () => excerpt.locator('a').evaluateAll(links => links.map(link => link.href));
     assert.equal(Buffer.byteLength(preview), 1024);

@@ -87,6 +87,27 @@ export async function checkHistory(browser, origin, arrive) {
       });
       await page.goto(origin + '/clew/?topic=orchard');
       await page.locator('#outline a[aria-current=page]').waitFor();
+      const fold = page.locator('#messages button.stack-run');
+      if (size > 300) {
+        await fold.waitFor();
+        const line = await fold.elementHandle();
+        const top = (await fold.boundingBox()).y;
+        assert.equal(await fold.locator('strong').textContent(), (size - 3).toLocaleString('en-US') + ' earlier messages');
+        assert.equal(await page.locator('.history-gap:visible').count(), 0);
+        await fold.click();
+        await words(size - 2).waitFor();
+        await frame();
+        assert.equal(await line.getAttribute('aria-expanded'), 'true');
+        assert.equal((await fold.boundingBox()).y, top);
+        await fold.click();
+        await words(size - 3).waitFor({ state: 'hidden' });
+        assert.equal(await line.getAttribute('aria-expanded'), 'false');
+        assert.equal(await page.locator('.history-gap:visible').count(), 0);
+        assert.equal((await fold.boundingBox()).y, top);
+        await fold.click();
+        await words(size - 2).waitFor();
+        assert.equal(pageReads, 1);
+      }
       await earlier.waitFor();
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
       await page.evaluate(() => document.fonts.ready);
@@ -97,7 +118,7 @@ export async function checkHistory(browser, origin, arrive) {
         browser.browserType().name() + '-history-' + size + '.png') });
       assert.equal(await earlier.innerText(), 'Load more messages');
       const original = await y(1);
-      await earlier.click();
+      if (size === 5) await earlier.click();
       await words(size - 2).waitFor();
       await frame();
       assert.equal(await y(1), original, 'Opening history displaced the first row');

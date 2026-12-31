@@ -20,11 +20,11 @@ export function admitHistory(views, page, root, cursor) {
   return page.next_cursor;
 }
 
-export function threadHistory({ api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
+export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map();
-  let current, root, loading, epoch = 0;
+  let current, source, root, loading, epoch = 0;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
       { signal, readClass }), bootstrap.instance_id);
@@ -85,7 +85,7 @@ export function threadHistory({ api, bootstrap, signal, topicId, messageId, plac
     const opener = requested?.stack_position?.root_id;
     if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
   }
-  function layout(thread) {
+  function layout(thread, target) {
     const rows = thread ? gaps.breaks(thread.messages) : [];
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const keep = new Set();
@@ -111,6 +111,7 @@ export function threadHistory({ api, bootstrap, signal, topicId, messageId, plac
       button.remove();
       buttons.delete(id);
     }
+    fold(current, source, target, { buttons, open: () => rows.length && earlier(rows[0], true) });
   }
   function update(views, opening, initial) {
     const target = initial ? place.resume?.id || messageId || place.replyId : null;
@@ -118,14 +119,18 @@ export function threadHistory({ api, bootstrap, signal, topicId, messageId, plac
       const thread = paint(views, target);
       const row = opening.feed.dossiers.find(d => d.root_id === thread?.id);
       current = views;
+      // The opening can also contain a draft and full messages. Keep only
+      // the count evidence when paging has evicted those records.
+      source = { commit: opening.commit, rows: new Map(opening.feed.dossiers.map(
+        ({ root_id, message_cursor, reply_total }) => [root_id, { message_cursor, reply_total }])) };
       root = thread?.id;
       ++epoch;
       if (thread) gaps.opening(thread, row, views.membershipRevision);
-      layout(thread);
+      layout(thread, target);
       return thread;
     }, initial, target);
   }
-  async function earlier(gap) {
+  async function earlier(gap, fromFold = false) {
     if (loading || signal.aborted) return;
     const before = epoch, button = buttons.get(gap.left);
     loading = gap;
@@ -138,7 +143,7 @@ export function threadHistory({ api, bootstrap, signal, topicId, messageId, plac
       if (before !== epoch) return;
       const next = admitHistory(current, page, root, gap.cursor);
       gaps.loaded(gap.cursor, page.items, next != null);
-      place.paint(() => layout(paint(current)));
+      place.paint(() => layout(paint(current)), false, null, fromFold ? null : undefined);
     } catch (error) {
       if (!signal.aborted && before === epoch) {
         button.textContent = 'Retry loading messages';

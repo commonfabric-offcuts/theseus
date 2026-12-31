@@ -96,9 +96,9 @@ export function readingPlace(host, bootstrap, topic, signal) {
     bottom.style.height = adjust.style.height = '';
   }, { once: true });
   return {
-    resume, visible, remember, replyId, rememberReply,
-    paint(render, initial = false, target = null) {
-      const place = initial ? resume : visible();
+    resume, visible, remember, replyId, rememberReply, settled,
+    paint(render, initial = false, target = null, pin = undefined) {
+      const place = initial ? resume : pin === undefined ? visible() : pin;
       restoring = true;
       try {
         const result = render();
