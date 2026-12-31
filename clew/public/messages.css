@@ -1,14 +1,24 @@
 .message-card { margin: 0; }
-.message-card + .message-card { padding-top: 12px; }
-.message-card + .message-card.pause { padding-top: 34px; }
-.message-day {
-  border-top: 1px solid var(--hair);
-  margin-bottom: 20px;
-  font-size: 16px;
+.message-card[data-space="5"] { padding-top: 5px; }
+.message-card[data-space="6"] { padding-top: 6px; }
+.message-card[data-space="12"] { padding-top: 12px; }
+.message-card[data-space="22"] { padding-top: 22px; }
+.message-card[data-space="34"] { padding-top: 34px; }
+.message-card[data-space="48"] { padding-top: 48px; }
+.message-card[data-space="58"] { padding-top: 58px; }
+.message-divider {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  margin-bottom: 14px;
+  color: var(--read);
+  font-size: 14px;
   line-height: 22px;
-  font-weight: 650;
 }
-.message-day:empty { display: none; }
+.message-day { font-size: 16px; font-weight: 650; color: var(--ink); }
+.message-day:empty, .message-wait:empty { display: none; }
+.message-day:empty + .message-wait { width: 100%; border-top: 1px solid var(--hair); }
 .message-meta {
   position: relative;
   display: flex;
@@ -48,8 +58,8 @@
 .message-face[data-tone="r"] { background: var(--face-r); }
 .message-face[data-tone="b"] { background: var(--face-b); }
 .message-face[data-tone="y"] { background: var(--face-y); }
-.message-name { min-width: 0; }
-.message-name .delegated-for { color: var(--read); font-weight: 400; }
+.message-name { min-width: 0; color: var(--ink); }
+.message-detail { color: var(--read); font-weight: 400; }
 .message-words {
   box-sizing: border-box;
   width: fit-content;
@@ -61,10 +71,10 @@
   white-space: pre-wrap;
   line-height: 24px;
 }
-.message-card:not(.own) .message-words, .message-card.credited .message-words { margin-top: 5px; }
+.message-card:not(.own, .continued, .taken) .message-words, .message-card.credited .message-words { margin-top: 5px; }
 .unread .message-words, .unread .message-link, .message-words strong { color: var(--ink); }
 .own .message-meta { justify-content: flex-end; }
-.own:not(.credited) .message-link { top: 10px; }
+.own:not(.credited) .message-link, .continued .message-link { top: 10px; }
 .own .message-words {
   margin-left: auto;
   background: var(--own);
@@ -74,5 +84,17 @@
 
 @media (max-width: 760px) {
   .message-link { position: static; width: auto; font-size: 13px; }
-  .own .message-words { margin-top: 5px; max-width: 88%; }
+  .own .message-words { max-width: 88%; }
+  .message-meta:not([hidden]) + .message-words { margin-top: 5px; }
+}
+
+.message-card.taken .message-words {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  background: none;
+  box-shadow: none;
+  color: var(--read);
+  font-size: 14px;
+  line-height: 22px;
 }

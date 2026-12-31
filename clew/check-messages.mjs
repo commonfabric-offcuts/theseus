@@ -15,19 +15,33 @@ const samples = [
   ['sol', 9, 34, 'Withheld words'],
 ];
 
-async function sample(route) {
+const run = [
+  ['maple', 8, 28, 'I checked the window.'],
+  ['maple', 8, 28, 'It opens all the way.'],
+  ['maple', 8, 29, 'There is room for a shelf.'],
+  ['reader', 8, 30, 'Even with the latch?'],
+  ['sol', 8, 35, 'Yes, if we move it up.'],
+  ['reader', 8, 50, 'By how much?'],
+  ['rowan', 9, 20, 'Three centimeters.'],
+  ['maple', 11, 25, 'That works.'],
+  ['maple', 9, 31, 'Removed words'],
+];
+
+async function sample(route, story) {
   if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
   const response = await route.fetch();
   const json = await response.json();
   const items = [...json.feed.items].sort((a, b) => a.seq - b.seq);
   assert(items.length >= samples.length);
-  samples.forEach(([author_id, hour, minute, body], index) => {
+  const entries = story ? run : samples;
+  entries.forEach(([author_id, hour, minute, body], index) => {
     const when = new Date();
-    if (index < 3) when.setDate(when.getDate() - 1);
+    if (index < (story ? 8 : 3)) when.setDate(when.getDate() - 1);
     Object.assign(items[index], { author_id, body, sent_ms: when.setHours(hour, minute, 0, 0),
       author_kind: author_id === 'reader' ? 'human' : 'agent', unread: index === 2,
-      reply_basis: null, writer_id: index === 7 ? 'maple' : null, withheld: index === 8,
-      removal: index === 6 ? { kind: 'retracted' } : null, whisper: false });
+      reply_basis: null, writer_id: !story && index === 7 ? 'maple' : null, withheld: !story && index === 8,
+      outside: story && index < 3, outside_owner: story && index < 3 ? 'Sam' : null,
+      removal: index === (story ? 8 : 6) ? { kind: 'retracted' } : null, whisper: false });
   });
   await route.fulfill({ response, json });
 }
@@ -57,7 +71,8 @@ export async function checkMessages(browser, origin) {
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.message));
-    await page.route(origin + '/api/view', sample);
+    let story = false;
+    await page.route(origin + '/api/view', route => sample(route, story));
     await page.goto(origin + '/clew/?topic=orchard');
     await page.locator('#outline a[aria-current=page]').waitFor();
     const rows = page.locator('#messages > .message-card');
@@ -67,7 +82,7 @@ export async function checkMessages(browser, origin) {
     assert.equal(await rows.first().locator('.message-name').textContent(), 'maple');
     assert.equal(await rows.first().locator('.message-face').textContent(), 'MA');
     assert.equal(await rows.nth(1).locator('.message-face').isVisible(), false);
-    assert.match(await rows.nth(6).textContent(), /Person.*Message retracted/);
+    assert.equal(await rows.nth(6).locator('.message-words').textContent(), 'Person took a message back');
     assert.match(await rows.nth(7).textContent(), /maple for reader/);
     assert.doesNotMatch(await rows.allTextContents().then(list => list.join(' ')), /Removed words|Withheld words|p-a{32}/);
     const href = new URL(await rows.first().locator('.message-link').getAttribute('href'), origin);
@@ -94,7 +109,7 @@ export async function checkMessages(browser, origin) {
       near(g.own.height, width === 1440 ? 45 : 69, 'own height');
       near(g.own.y - g.peer.y - g.peer.height, phone ? 61 : 34, 'long pause');
       near(g.ownLink.y - g.own.y, phone ? -27 : 10, 'own time');
-      near(g.day.height, 23, 'day');
+      near(g.day.height, 22, 'day');
       near(g.short.y - g.bold.y - g.bold.height, phone ? 61 : 34, 'pause on second day');
       near(g.nextFace.y - g.short.y - g.short.height, 12, 'short pause');
       assert.equal(g.peer.color, 'rgb(163, 174, 172)');
@@ -103,6 +118,53 @@ export async function checkMessages(browser, origin) {
       measures.push({ width, ...g });
       if (process.env.CLEW_PICTURES) await page.screenshot({
         path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-rows-' + width + '.png') });
+    }
+    story = true;
+    await page.reload();
+    await rows.nth(8).waitFor();
+    await page.locator('#outline a[aria-current=page]').waitFor();
+    const byline = 'maple outside, Sam’s agent';
+    assert.equal(await rows.first().locator('.message-name').innerText(), byline);
+    assert.equal(await rows.first().getAttribute('aria-label'), byline);
+    assert.equal(await rows.nth(1).locator('.message-meta').isVisible(), false);
+    assert.equal(await rows.nth(2).locator('.message-link').isVisible(), true);
+    assert.equal(await rows.nth(2).locator('.message-name').isVisible(), false);
+    assert.equal(await rows.nth(2).locator('.message-face').isVisible(), false);
+    assert.equal(await rows.nth(7).locator('.message-wait').innerText(), '2 hr 5 min later');
+    assert.equal(await rows.nth(8).locator('.message-day').innerText(), 'Today');
+    assert.match(await rows.nth(8).locator('.message-wait').innerText(), /hr 6 min later$/);
+    assert.equal(await rows.nth(8).locator('.message-meta').isVisible(), false);
+    assert.equal(await rows.nth(8).locator('.message-words').innerText(), 'maple took a message back');
+    for (const width of [1440, 1280, 390]) {
+      await page.setViewportSize({ width, height: 1100 });
+      const details = await rows.evaluateAll(async cards => {
+        await document.fonts.ready;
+        const box = (i, selector) => cards[i].querySelector(selector).getBoundingClientRect();
+        const style = (i, selector) => getComputedStyle(cards[i].querySelector(selector));
+        return {
+          spaces: cards.slice(0, 9).map(card => parseFloat(getComputedStyle(card).paddingTop)),
+          waitGap: box(7, '.message-meta').top - box(7, '.message-wait').bottom,
+          sameLine: Math.abs(box(8, '.message-day').top - box(8, '.message-wait').top),
+          rule: style(7, '.message-wait').borderTopWidth,
+          dayRule: style(8, '.message-wait').borderTopWidth,
+          removedHeight: box(8, '.message-words').height,
+          removedColor: style(8, '.message-words').backgroundColor,
+          outside: style(0, '.message-detail').fontWeight,
+          spill: document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+      assert.deepEqual(details.spaces, [6, 5, 5, 12, 22, 34, 48, 58, 58]);
+      assert.equal(details.waitGap, 14);
+      assert(details.sameLine < 3);
+      assert.equal(details.rule, '1px');
+      assert.equal(details.dayRule, '0px');
+      assert.equal(details.removedHeight, 22);
+      assert.equal(details.removedColor, 'rgba(0, 0, 0, 0)');
+      assert.equal(details.outside, '400');
+      assert.equal(details.spill, 0);
+      measures.push({ width, ...details });
+      if (process.env.CLEW_PICTURES) await page.screenshot({
+        path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-run-' + width + '.png') });
     }
     assert.deepEqual(errors, []);
     return measures;

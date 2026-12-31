@@ -5241,41 +5241,12 @@ function leaveFormattedText() {
   for (const observer of observers) observer.begin();
 }
 
-function element(doc, tag, className, text) {
-  const node = doc.createElement(tag);
-  node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
 function outsideOwner(person) {
   if (person?.outside !== true) return '';
   const owner = person.outside_owner;
   if (!owner) return 'Outside agent';
   if (/ agent$/i.test(owner)) return owner;
   return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
-}
-
-function outsideMark(doc, person) {
-  if (person?.outside !== true) return null;
-  const mark = element(doc, 'span', 'outside-provenance');
-  mark.append(element(doc, 'span', 'outside-tag', 'OUTSIDE'),
-    element(doc, 'span', 'outside-owner', outsideOwner(person)));
-  return mark;
-}
-
-function appendOutside(node, person) {
-  const previous = node.querySelector?.(':scope > .outside-provenance');
-  const owner = outsideOwner(person);
-  if (previous?.dataset.owner === owner) return;
-  if (!owner) {
-    previous?.remove();
-    return;
-  }
-  const mark = outsideMark(node.ownerDocument, person);
-  mark.dataset.owner = owner;
-  if (previous) previous.replaceWith(mark);
-  else node.append(mark);
 }
 
 // The stored author still owns the message and its reply path. Only its byline
@@ -5286,21 +5257,6 @@ function delegationLabel(item, nameOf) {
   if (!item.writer_id) return null;
   const principal = item.author_id ?? item.author;
   return principal === 'tony' ? 'Tony' : nameOf(principal);
-}
-
-function delegatePill(doc, principal) {
-  const pill = doc.createElement('span');
-  pill.className = 'delegated-for';
-  pill.textContent = `for ${principal}`;
-  return pill;
-}
-
-function paintByline(node, item, nameOf) {
-  const writer = messageWriter(item);
-  node.textContent = nameOf(writer);
-  const principal = delegationLabel(item, nameOf);
-  if (principal) node.append(' ', delegatePill(node.ownerDocument, principal));
-  appendOutside(node, item);
 }
 
 const pending = new WeakMap();
@@ -7486,6 +7442,7 @@ function mark(host, added) {
 
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
 
@@ -7504,14 +7461,41 @@ function faceTone(id) {
   return tones[(value >>> 0) % tones.length];
 }
 
-function separation(sent, previous, now) {
-  const start = dayStart(sent);
-  if (previous != null && dayStart(previous) === start) {
-    return { day: '', pause: sent - previous >= 10 * 60000 };
-  }
+function calendarDay(sent, now) {
   const today = dayStart(now);
-  const day = start === today ? 'Today' : nextDayStart(sent) === today ? 'Yesterday' : date.format(sent);
-  return { day, pause: false };
+  if (dayStart(sent) === today) return 'Today';
+  if (nextDayStart(sent) === today) return 'Yesterday';
+  const year = new Date(sent).getFullYear();
+  return dayFormat.format(sent).replace(',', '') + (year === new Date(now).getFullYear() ? '' : ' ' + year);
+}
+
+function bylineDetail(item, nameOf) {
+  const details = [];
+  if (item.outside) {
+    details.push('outside');
+    if (item.outside_owner) details.push(outsideOwner(item));
+  }
+  const principal = delegationLabel(item, nameOf);
+  if (principal) details.push('for ' + principal);
+  if (item.whisper) details.push('whisper');
+  return details.join(', ');
+}
+
+function separation(item, previous, now) {
+  const sent = item.sent_ms;
+  const day = !previous || dayStart(sent) !== dayStart(previous.sent_ms) ? calendarDay(sent, now) : '';
+  const minutes = previous ? Math.max(0, Math.floor((sent - previous.sent_ms) / 60000)) : 0;
+  const wait = minutes < 60 ? '' : Math.floor(minutes / 60) + ' hr' +
+    (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' later';
+  // Separate changes in attribution or privacy even for the same writer.
+  const run = !day && !wait && !item.removal && !previous.removal &&
+    item.author_id === previous.author_id && messageWriter(item) === messageWriter(previous) &&
+    Boolean(item.whisper) === Boolean(previous.whisper) && item.outside === previous.outside &&
+    item.outside_owner === previous.outside_owner;
+  const sameMinute = run && Math.floor(sent / 60000) === Math.floor(previous.sent_ms / 60000);
+  const space = !previous ? 6 : day || wait ? 58 : minutes < 2 ? (run ? 5 : 12)
+    : minutes < 10 ? 22 : minutes < 30 ? 34 : 48;
+  return { day, wait, run, sameMinute, space };
 }
 
 function row(doc, id, topic) {
@@ -7522,7 +7506,9 @@ function row(doc, id, topic) {
   };
   const card = make('article', 'message-card');
   card.dataset.id = id;
-  const day = make('div', 'message-day'), meta = make('header', 'message-meta');
+  const divider = make('div', 'message-divider'), day = make('span', 'message-day');
+  const wait = make('span', 'message-wait'), meta = make('header', 'message-meta');
+  divider.append(day, wait);
   const link = make('a', 'message-link'), time = doc.createElement('time');
   link.href = '/clew/?' + new URLSearchParams({ topic, message: id });
   link.append(time);
@@ -7530,17 +7516,27 @@ function row(doc, id, topic) {
   face.setAttribute('aria-hidden', 'true');
   const words = make('div', 'message-words');
   meta.append(link, face, name);
-  card.append(day, meta, words);
-  return { card, day, link, time, face, name, words };
+  card.append(divider, meta, words);
+  return { card, divider, day, wait, meta, link, time, face, name, words };
 }
 
 function paintRow(entry, item, reader, nameOf, gap) {
-  const { card, day, link, time, face, name, words } = entry;
+  const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
   const unread = !own && item.unread === true;
   card.classList.toggle('own', own);
   card.classList.toggle('unread', unread);
-  card.classList.toggle('pause', gap.pause);
+  card.classList.toggle('continued', gap.run);
+  card.classList.toggle('taken', Boolean(item.removal));
+  if (entry.space !== gap.space) {
+    entry.space = gap.space;
+    card.dataset.space = String(gap.space);
+  }
+  const hideDivider = !gap.day && !gap.wait;
+  const hideMeta = Boolean(item.removal) || gap.sameMinute;
+  if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
+  if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
+  if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
   if (day.textContent !== gap.day) day.textContent = gap.day;
   if (entry.sent !== item.sent_ms) {
     entry.sent = item.sent_ms;
@@ -7549,30 +7545,38 @@ function paintRow(entry, item, reader, nameOf, gap) {
     link.title = date.format(entry.sent) + ' · ' + time.textContent;
   }
   const writer = messageWriter(item);
-  const credit = JSON.stringify([own, item.author_id, writer, nameOf(writer), nameOf(item.author_id), item.writer_id,
+  const credit = JSON.stringify([own, gap.run, Boolean(item.removal), item.author_id, writer, nameOf(writer), nameOf(item.author_id), item.writer_id,
     item.outside, item.outside_owner, item.whisper]);
   if (entry.credit !== credit) {
     entry.credit = credit;
-    face.hidden = own;
-    name.hidden = own && !item.writer_id && !item.whisper && !item.outside;
+    face.hidden = own || gap.run || Boolean(item.removal);
+    name.hidden = gap.run || Boolean(item.removal) || (own && !item.writer_id && !item.whisper && !item.outside);
     card.classList.toggle('credited', own && !name.hidden);
-    if (!own) {
+    if (!face.hidden) {
       face.textContent = initials(nameOf(writer));
       face.dataset.tone = faceTone(writer);
     }
+    const detail = bylineDetail(item, nameOf);
+    const who = own && !item.writer_id ? 'You' : nameOf(writer);
     if (!name.hidden) {
-      paintByline(name, item, nameOf);
-      if (item.whisper) name.append(' · Whisper');
+      name.textContent = who;
+      if (detail) {
+        const tail = card.ownerDocument.createElement('span');
+        tail.className = 'message-detail';
+        tail.textContent = ' ' + detail;
+        name.append(tail);
+      }
     } else name.replaceChildren();
-    card.setAttribute('aria-label', name.hidden ? 'You' : name.textContent);
+    card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
   }
-  const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis]);
+  const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
+    item.removal && nameOf(writer)]);
   if (entry.style === style && entry.body === item.body) return;
   entry.style = style;
   entry.body = item.body;
   if (item.removal || item.withheld) {
-    words.textContent = item.withheld ? 'Message unavailable' :
-      item.removal.kind === 'retracted' ? 'Message retracted' : 'Message removed';
+    words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
+      ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
     drawPassages(words, item.body, card.ownerDocument, { replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent' });
     if (item.withdrawal) words.append('\n', item.withdrawal.note || 'Question withdrawn');
@@ -7587,7 +7591,7 @@ function mountCards(host, signal) {
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
     const now = Date.now();
     for (const { day, sent } of cards.values()) {
-      if (day.textContent) day.textContent = separation(sent, null, now).day;
+      if (day.textContent) day.textContent = calendarDay(sent, now);
     }
   } }), { once: true });
   return (views, target) => {
@@ -7606,10 +7610,10 @@ function mountCards(host, signal) {
         entry = row(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
-      paintRow(entry, item, views.reader, nameOf, separation(item.sent_ms, previous, now));
+      paintRow(entry, item, views.reader, nameOf, separation(item, previous, now));
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
-      previous = item.sent_ms;
+      previous = item;
     }
     if (target) cards.get(target)?.card.scrollIntoView({ block: 'center' });
   };

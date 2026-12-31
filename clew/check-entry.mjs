@@ -215,8 +215,8 @@ async function exercise(browser, origin, probe, nextBody) {
     assert(scope.changes >= scope.otherPosts);
     assert.equal(await opened('orchard'), orchard);
     if (probe) await page.evaluate(body => window.speedtest.arm(body, false), nextBody);
-    const held = await page.locator(card).last().evaluateHandle(node => {
-      const link = node.querySelector('.message-link');
+    const held = await page.locator(card + ' .message-link:visible').first().evaluateHandle(link => {
+      const node = link.closest('.message-card');
       link.focus({ preventScroll: true });
       return { link, words: node.querySelector('.message-words').firstChild };
     });
