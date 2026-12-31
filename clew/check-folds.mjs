@@ -120,6 +120,20 @@ export async function checkFolds(browser, origin) {
           assert.equal((await words(n).boundingBox()).y, top);
         };
         await idle(8, true);
+        // Hiding history to write must not count as scrolling to its end.
+        const beforeNew = (await words(8).boundingBox()).y;
+        await page.keyboard.press('Alt+d');
+        const newThread = page.getByRole('textbox', { name: 'Write a new thread' });
+        await newThread.waitFor();
+        assert(await row.isHidden());
+        await page.locator('#reply [data-add]').focus();
+        await page.waitForTimeout(360);
+        assert.equal(await row.getAttribute('aria-expanded'), 'true');
+        await newThread.press('Escape');
+        await page.locator('#reply[data-journal=ready] textarea[aria-label="Write a reply"]').waitFor();
+        await frames();
+        assert.equal(await row.getAttribute('aria-expanded'), 'true');
+        assert.equal((await words(8).boundingBox()).y, beforeNew);
         await words(8).evaluate(node => getSelection().selectAllChildren(node));
         await idle(19, true);
         await page.evaluate(() => getSelection().removeAllRanges());

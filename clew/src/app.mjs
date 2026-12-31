@@ -9,7 +9,8 @@ import { readingPlace } from './reading-place.mjs';
 import { threadHistory } from './history.mjs';
 import { mountFolds } from './folds.mjs';
 import { mountCards } from './cards.mjs';
-import { mountReply, holdReply, replyTarget } from './reply.mjs';
+import { holdReply, replyTarget } from './reply.mjs';
+import { mountWriting } from './new-thread.mjs';
 
 const get = id => document.getElementById(id);
 const page = get('clew'), rail = get('outline'), messages = get('messages'), reply = get('reply');
@@ -36,6 +37,7 @@ function leave() {
   delete reply.dataset.journal;
   messages.replaceChildren();
   reply.replaceChildren();
+  get('current-thread').textContent = '';
   title.textContent = document.title = 'Clew';
 }
 
@@ -63,7 +65,7 @@ function links(items, current) {
   }));
 }
 
-async function open(timing) {
+async function open(timing, write) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -131,16 +133,30 @@ async function open(timing) {
   const fold = mountFolds(messages, signal, session, topicId, place);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
-  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
+  let deferred, currentMessages;
+  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed });
+  function changed(update) {
+    // Live can see a new root before Send has a receipt. Leave the reader
+    // in place until Close or a confirmed navigation, keeping only one update.
+    if (page.hasAttribute('data-new-thread')) {
+      deferred = update;
+      return;
+    }
+    const { views, opening, initial } = update;
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
+    // Set the actions' height before paging records the first visible line.
+    // Adding New afterwards would look like a late header pushing it down.
+    page.dataset.topic = topicId;
+    if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+    currentMessages = views.messages;
     const thread = paging.update(views, opening, initial);
+    get('current-thread').textContent = thread?.title ?? '';
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
-    page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
@@ -150,24 +166,28 @@ async function open(timing) {
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
-    if (views.messages.size && !selection.id) {
-      reply.dataset.journal = 'read-only';
-      reply.textContent = 'No public message to reply to in this thread.';
-      timing?.report(session, signal, opening);
-      return;
-    }
     if (!messageId) place.rememberReply(selection.id);
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
-      views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
-      timing?.report(session, signal, opening);
-    }, error => {
-      timing?.report(session, signal, null, error);
-      if (signal.aborted) return;
-      reply.dataset.journal = 'unavailable';
-      reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
+    const priorThread = thread?.id;
+    const writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+      // A reopened reply uses the current window. Never retain the first
+      // history page in the writer after it has been replaced.
+      messages: () => currentMessages, selection, commit: opening.commit }, {
+      write, remember: place.remember,
+      resume() {
+        if (deferred) changed(deferred);
+        deferred = null;
+      },
+      published(id, target) {
+        if (signal.aborted || location.href !== visitURL) return;
+        const destination = new URL(visitURL);
+        destination.searchParams.set('message', id);
+        void navigate(destination.href, { previous: target || priorThread });
+      },
     });
-  } });
+    keepReply = writer.keep;
+    writer.ready.then(() => timing?.report(session, signal, opening),
+      error => timing?.report(session, signal, null, error));
+  }
   const confirmed = () => {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || get('retry').hidden) return;
@@ -184,7 +204,7 @@ async function open(timing) {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-async function navigate(href) {
+async function navigate(href, { write = false, previous } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -198,8 +218,17 @@ async function navigate(href) {
     return;
   }
   if (life.signal.aborted || step !== navigation) return;
+  if (previous && history.state?.clewReply?.id !== previous) {
+    // Keep the original URL and its reading position when the reply was
+    // recorded. For an unpinned visit, Back still needs a destination.
+    const from = new URL(visitURL);
+    if (!from.searchParams.has('message')) {
+      from.searchParams.set('message', previous);
+      history.replaceState(history.state, '', from);
+    }
+  }
   if (href) history.pushState(null, '', href);
-  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
