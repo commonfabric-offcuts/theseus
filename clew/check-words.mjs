@@ -18,6 +18,10 @@ const text = [
 export async function checkWords(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const reads = [], errors = [];
+  const prefix = 'https://example.org/complete ';
+  const cut = ' https://example.org/documents/part';
+  const preview = prefix + 'a'.repeat(1024 - prefix.length - cut.length) + cut;
+  const expanded = preview + '-two The end in **bold**.';
   let source, instance, second, expansions = 0;
   page.setDefaultTimeout(8000);
   page.on('pageerror', error => errors.push(error.message));
@@ -38,7 +42,7 @@ export async function checkWords(browser, origin) {
         return route.fulfill({ json: {
           instance_id: instance, source_ref: args, topic_id: second.topic_id,
           revision: expansions === 1 ? second.revision + 1 : second.revision,
-          body: expansions === 1 ? 'Wrong revision' : 'The end in **bold**.',
+          body: expansions === 1 ? 'Wrong revision' : expanded,
         } });
       }
       if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
@@ -47,7 +51,7 @@ export async function checkWords(browser, origin) {
       instance = json.instance_id;
       const sorted = [...json.feed.items].sort((a, b) => a.seq - b.seq);
       const first = sorted[0];
-      second = Object.assign(sorted[1], { body: 'The end', preview: true,
+      second = Object.assign(sorted[1], { body: preview, preview: true,
         reply_to: first.id, stack_position: first.stack_position });
       json.feed.items = [first, second];
       json.feed.newest_seq = second.seq;
@@ -88,6 +92,10 @@ export async function checkWords(browser, origin) {
     }
     const excerpt = page.locator('.message-words').nth(1);
     assert.equal(expansions, 0);
+    const targets = () => excerpt.locator('a').evaluateAll(links => links.map(link => link.href));
+    assert.equal(Buffer.byteLength(preview), 1024);
+    assert.deepEqual(await targets(), [prefix.trim()]);
+    assert((await excerpt.textContent()).includes(cut.trim()));
     await excerpt.getByRole('button', { name: 'Read more' }).click();
     await excerpt.getByText('Couldn’t load message. Try again').waitFor();
     assert.doesNotMatch(await excerpt.textContent(), /Wrong revision/);
@@ -96,6 +104,7 @@ export async function checkWords(browser, origin) {
     assert.equal(await excerpt.locator('strong').innerText(), 'bold');
     assert.equal(await excerpt.locator('.message-more').count(), 0);
     assert.equal(expansions, 2);
+    assert.deepEqual(await targets(), [prefix.trim(), cut.trim() + '-two']);
     await page.locator('#outline a[data-topic-id=trail]').click();
     await page.locator('#clew[data-topic=trail]').waitFor();
     assert(await page.evaluate(url => window.released.includes(url), pictureUrl));

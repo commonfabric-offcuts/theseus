@@ -1,7 +1,7 @@
 import { isPictureAttachment } from '../../web/api.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
-import { drawPassages } from '../../web/message-format.mjs';
+import { drawPassages, formatWords } from '../../web/message-format.mjs';
 
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
@@ -80,7 +80,7 @@ function paint(host, item, { api, bootstrap }) {
     observer.observe(frame);
     return frame;
   }
-  drawPassages(host, item.body, doc, {
+  const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
     struck: item.struck, images: { of: lineImage, node: picture },
     afterDraw() {
@@ -89,7 +89,13 @@ function paint(host, item, { api, bootstrap }) {
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
     },
-  });
+  };
+  if (item.preview) {
+    // Only the partial formatter knows that the final URL, ID, or
+    // Markdown token may continue beyond the opening's byte boundary.
+    formatWords(host, item.body, { ...options, partial: true, copyFences: 'feed' });
+    options.afterDraw();
+  } else drawPassages(host, item.body, doc, options);
   return () => {
     controller?.abort();
     observer?.disconnect();

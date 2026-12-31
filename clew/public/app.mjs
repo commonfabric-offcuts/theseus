@@ -3621,7 +3621,7 @@ function learnReactions(messages, answer) {
 const actsOf = item => item?.acts ?? {};
 
 // Each act and the revision Core counts it by.
-const REVISIONS = { level: 'level_revision', trashed: 'trash_revision', aside: 'aside_revision', starred: 'star_revision', dealt: 'deal_revision', folded: 'fold_revision', placed: 'place_revision', name: 'name_revision', joined: 'join_revision', cover: 'cover_revision', cover_refresh: 'cover_refresh_revision', message_refresh: 'message_refresh_revision' };
+const REVISIONS$1 = { level: 'level_revision', trashed: 'trash_revision', aside: 'aside_revision', starred: 'star_revision', dealt: 'deal_revision', folded: 'fold_revision', placed: 'place_revision', name: 'name_revision', joined: 'join_revision', cover: 'cover_revision', cover_refresh: 'cover_refresh_revision', message_refresh: 'message_refresh_revision' };
 
 // What Core holds of a message's acts, from what the page knew and an answer
 // it read or was given since: each act as the later of the two by its
@@ -3641,7 +3641,7 @@ function compareCoverReads(a, b) {
 function laterActs(known, answer) {
   if (!answer) return known ?? {};
   const acts = { ...(known ?? {}), ...answer };
-  for (const [field, revision] of Object.entries(REVISIONS)) {
+  for (const [field, revision] of Object.entries(REVISIONS$1)) {
     if (!known || !(revision in known)) continue;
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
@@ -5513,6 +5513,20 @@ function feedCopyBounds(anchor, control, chatPreview) {
   return { left, top, right: left + width, bottom: top + height };
 }
 
+// Only CSS limits the words. One observer per document reports new and
+// resized previews together, without a scroll listener or a layout read
+// during classification. Keep the choice on the visible card alone.
+const previews = new WeakMap();
+
+// A change to display rules or deleted text can change overflow without
+// changing the size of the capped box. Rejoin the next batch in that case.
+function refreshChatWords(words) {
+  const entry = previews.get(words.parentElement);
+  if (entry?.words !== words) return;
+  entry.observer.unobserve(words);
+  entry.observer.observe(words);
+}
+
 // What a character is to the reading of a message's words, as CommonMark
 // 0.31.2 says ("Characters and lines"): whitespace, punctuation, or part of a
 // word. The marks a line reads (message-format.mjs) and where an address or a
@@ -6044,6 +6058,28 @@ function linkNode(doc, words, link, mark = node => node, card = false) {
     return mark(reference);
   }
   return named(link) ? topicLink(doc, words, link, mark, card) : mark(anchor(doc, words, link));
+}
+
+// text as nodes: its words, with each link an anchor. place(node, start,
+// end): told which characters of text each node stands for, an anchor that
+// takes a bare id's place once its topic is named among them.
+function wordNodes(text, { doc = globalThis.document, partial = false, place = null, idOffsets = null, idSource = null, collapse = false } = {}) {
+  text = String(text ?? '');
+  const nodes = [];
+  let at = 0;
+  const placed = (start, end) => node => { place?.(node, start, end); return node; };
+  for (const link of webLinks(text, { partial })) {
+    // Literal views keep the Markdown marks. Consult the message parser
+    // only if both an ID and syntax that can hide one occur in this text.
+    if (link.bare) {
+      if (idOffsets && idOffsets.get(link.start) !== link.end) continue;
+    }
+    if (link.start > at) nodes.push(placed(at, link.start)(doc.createTextNode(text.slice(at, link.start))));
+    nodes.push(linkNode(doc, text.slice(link.start, link.end), link, placed(link.start, link.end)));
+    at = link.end;
+  }
+  if (at < text.length || !nodes.length) nodes.push(placed(at, text.length)(doc.createTextNode(text.slice(at))));
+  return nodes;
 }
 
 function outsideOwner(person) {
@@ -7288,16 +7324,16 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
     return wrap;
   }
   if (block.kind === 'quote') {
-    const inner = block.blocks ? block.blocks.map((b, k) => blockNode(b, doc, cut, meter, copyFences, html, linkLabelRanges)) : inline(block.words);
+    const inner = block.blocks ? block.blocks.map((b, k) => blockNode(b, doc, cut && k === block.blocks.length - 1, meter, copyFences, html, linkLabelRanges)) : inline(block.words);
     return el(doc, 'span', 'md-block md-quote', inner, span);
   }
   if (block.kind === 'list') {
     return el(doc, 'span', 'md-block md-list', block.items.map((item, n) => {
       const glyph = item.task ? MARKS[item.task] : /\d/.test(item.marker) ? item.marker : '•';
       const marker = el(doc, 'span', 'md-marker', [placed(doc.createTextNode(glyph), { start: item.start, end: item.words.left })], { start: item.start, end: item.words.left });
-      const last = cut;
+      const last = cut && n === block.items.length - 1;
       const content = item.paragraphs ? item.paragraphs.map((part, k) =>
-        sentencePart(el(doc, 'span', 'sentence-paragraph', inline(part.words, last), { start: part.start, end: part.end }), part))
+        sentencePart(el(doc, 'span', 'sentence-paragraph', inline(part.words, last && k === item.paragraphs.length - 1), { start: part.start, end: part.end }), part))
         : inline(item.words, last);
       const words = el(doc, 'span', 'md-item-words', content, { start: item.words.left, end: item.words.end() });
       const row = el(doc, 'span', `md-item${item.task ? ' md-task' : ''}${item.task === 'done' ? ' md-done' : ''}`, [marker, words], { start: item.start, end: item.end });
@@ -7321,7 +7357,7 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
     const prefix = Math.min(to, start > block.start ? block.words.indexAt(start) : address);
     const question = block.words.slice(prefix, to);
     children = prefix ? inline(block.words.slice(0, prefix), false) : [];
-    const words = inline(question, cut);
+    const words = inline(question, cut && to === block.words.text.length);
     if (words.length === 1 && words[0].tagName === 'STRONG') children.push(words[0]);
     else if (words.length) children.push(el(doc, 'strong', 'ask-body-question', words, { start: question.left, end: question.end() }));
     if (to < block.words.text.length) children.push(...inline(block.words.slice(to)));
@@ -7374,6 +7410,22 @@ function basisMark(presentation, doc) {
   decorate(mark); return mark;
 }
 
+function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false, askBlock, notebook = false, images = null } = {}) {
+  const basis = notebook ? null : replyBasisPresentation(text, { replyBasis, agentReply });
+  const words = Mapped.of(String(text ?? ''), notebook);
+  const parsed = blocksOf(basis?.headingEnd ? words.slice(basis.headingEnd) : words, partial, 0, meter, images);
+  const blocks = displayBlocks(parsed, displayRules, { partial, meter });
+  if (!blocks.length) return notebook ? [] : wordNodes(String(text ?? ''), { doc, partial });
+  const nodes = blocks.map((block, n) => {
+    if (block.kind === 'image')
+      return el(doc, 'span', 'md-block md-image', [images.node(block.image, doc)], { start: block.start, end: block.end });
+    if (askBlock && block.kind === 'paragraph' && block.start < askBlock.end && block.end > askBlock.start)
+      block = { ...block, askQuestion: askBlock };
+    return blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges);
+  });
+  return basis ? [basisMark(basis, doc), ...nodes] : nodes;
+}
+
 function addFenceCopy(doc, wrap, text, external) {
   const control = fenceCopyButton(doc, text);
   if (external && wrap.style?.setProperty) pairFeedFence(wrap, control);
@@ -7420,13 +7472,118 @@ function wireCodeWords(host, { doc = host.ownerDocument, editable = false, exter
   visit(host);
 }
 
+function placeInlineReplyMarker(preview, marker) {
+  const quote = preview.querySelector(':scope > .md-quote');
+  const line = quote?.querySelector(':scope > .md-p') ?? quote ?? preview.querySelector(':scope > .md-p') ?? preview;
+  if (line.firstChild !== marker) line.prepend(marker);
+}
+
+// Separate a card's plain title only where the first line already ends in
+// literal text. Never cut across a link, emphasis or another Markdown span.
+// Keep the body's mapped text and inline nodes at their original offsets.
+function separateCardTitle(doc, nodes, text) {
+  const first = nodes[0], span = SOURCE.get(first);
+  const newline = text.indexOf('\n');
+  if (newline <= 0 || span?.start !== 0 || !first.classList?.contains('md-p')) return false;
+  const end = text[newline - 1] === '\r' ? newline - 1 : newline;
+  if (!end || span.end < end) return false;
+  if (span.end === end) return true;
+  const [lead, ...tail] = first.childNodes;
+  const words = SOURCE.get(lead)?.words;
+  if (!words || words.text.indexOf('\n') !== end || words.text.slice(0, end) !== text.slice(0, end)) return false;
+  if (words.text.length > end + 1) tail.unshift(sliceFormattedText(doc, lead, end + 1));
+  nodes.splice(0, 1,
+    el(doc, 'span', 'md-block md-p', [sliceFormattedText(doc, lead, 0, end)], {start: 0, end}),
+    el(doc, 'span', 'md-block md-p', tail, {start: newline + 1, end: span.end}));
+  return true;
+}
+
+// Inline Chat paragraphs need a selectable space. Map its two edges to
+// the original break so a quote still points into the authored words.
+function spaceChatParagraphs(host, active) {
+  let previous;
+  for (const node of Array.from(host.childNodes)) {
+    const span = SOURCE.get(node);
+    const paragraph = node.classList?.contains('md-p') && span;
+    if (previous && paragraph && previous.end < span.start) {
+      node.before(placed(host.ownerDocument.createTextNode(' '),
+        { start: previous.end, end: span.start, chatGap: true }));
+    }
+    previous = paragraph;
+  }
+}
+
+function formatWords(host, text, options = {}) {
+  if (deferFencePaint(host, () => formatWords(host, text, options))) return host;
+  // The card's leading context button is outside the message's source words.
+  const marker = host.classList.contains('message-preview') && host.querySelector?.('.reply-echo-marker');
+  const doc = host.ownerDocument ?? globalThis.document;
+  const nodes = formatNodes(text, { doc, ...options });
+  if (options.cardTitleLine) host.classList.toggle('deck-title-line', separateCardTitle(doc, nodes, text));
+  // A textarea preserves literal blank lines. Use those same breaks for a
+  // message's unformatted own paragraphs, retaining their source offsets.
+  const plainFlow = options.editablePlain === true && !options.displayRules?.length && nodes.length > 0 &&
+    (nodes.length > 1 || nodes[0].textContent !== text) && nodes.every(node => {
+    if (!node.classList?.contains('md-p') || node.children.length) return false;
+    // A plain ID can still turn into a link. Preserve its original text node.
+    for (const child of node.childNodes) if (SOURCE.get(child)?.bareId) return false;
+    const { start, end } = SOURCE.get(node);
+    return node.textContent === text.slice(start, end);
+  });
+  host.classList.toggle('edit-plain-flow', plainFlow);
+  const keepParagraphBreaks = options.preservePlainBreaks === true;
+  if (keepParagraphBreaks) {
+    // The two block lines already provide the first newline. Give the
+    // remaining blank rows actual line boxes, like the editable blank rows.
+    for (let index = 1; index < nodes.length; index++) {
+      const previous = nodes[index - 1], next = nodes[index];
+      if (!previous.classList?.contains('md-p') || !next.classList?.contains('md-p')) continue;
+      const between = text.slice(SOURCE.get(previous).end, SOURCE.get(next).start);
+      const blankRows = between.split('\n').length - 2;
+      if (blankRows > 0 && !between.trim()) {
+        const blankLines = ' ' + '\\A  '.repeat(blankRows - 1);
+        next.style.setProperty('--deck-blank-lines', '"' + blankLines + '"');
+        next.style.setProperty('--deck-blank-margin', blankRows + 'lh');
+      }
+    }
+  }
+  const chat = host.parentElement?.dataset?.chatBubble && host.classList.contains('message-preview');
+  host.replaceChildren(...(plainFlow && !chat ? [literalTextAt(doc, text, 0)] : nodes));
+  if (chat) {
+    spaceChatParagraphs(host);
+    refreshChatWords(host);
+  }
+  if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
+  if (options.broadcastWords) paintBroadcastWords(host, text, doc);
+  if (marker) placeInlineReplyMarker(host, marker);
+  if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
+  host.classList.add('formatted');
+  const drawing = { ...options };
+  DRAWN.set(host, { text: String(text ?? ''), options: drawing });
+  if (options.displayRules !== undefined) MESSAGE_DRAWINGS.set(host, drawing);
+  else MESSAGE_DRAWINGS.delete(host);
+  DISPLAY_RULES.set(host, options.displayRules ?? []);
+  if (options.revision === undefined) REVISIONS.delete(host); else REVISIONS.set(host, options.revision);
+  return host;
+}
+
 // The text a host's words were drawn from (formatWords, drawPassages), which
 // the positions its nodes know are positions in; undefined for a host neither drew.
 const DRAWN = new WeakMap();
+const MESSAGE_DRAWINGS = new WeakMap();
 // The rules of the actual drawing, updated only when a deferred paint applies.
 // Copy must follow the words on screen, rather than a preference changed while
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
+// The revision of a message those words are (formatWords' revision), when the
+// one who drew them said: a quote of them names it (docs/message-edit.md).
+const REVISIONS = new WeakMap();
+
+// Split words drawn by the formatter without losing their original offsets.
+function sliceFormattedText(doc, node, start, end) {
+  const words = SOURCE.get(node)?.words?.slice(start, end);
+  return words ? placed(doc.createTextNode(words.text), { words }) : null;
+}
 
 function literalTextAt(doc, text, offset) {
   return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
@@ -7900,7 +8057,7 @@ function paint(host, item, { api, bootstrap }) {
     observer.observe(frame);
     return frame;
   }
-  drawPassages(host, item.body, doc, {
+  const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
     struck: item.struck, images: { of: lineImage, node: picture },
     afterDraw() {
@@ -7909,7 +8066,13 @@ function paint(host, item, { api, bootstrap }) {
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
     },
-  });
+  };
+  if (item.preview) {
+    // Only the partial formatter knows that the final URL, ID, or
+    // Markdown token may continue beyond the opening's byte boundary.
+    formatWords(host, item.body, { ...options, partial: true, copyFences: 'feed' });
+    options.afterDraw();
+  } else drawPassages(host, item.body, doc, options);
   return () => {
     controller?.abort();
     observer?.disconnect();
