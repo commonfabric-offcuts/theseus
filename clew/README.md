@@ -183,6 +183,15 @@ Writing, attachments and operation IDs stay in their existing stores.
 Whispers and saved choices that this public field cannot display require
 the full editor.
 
+Clew holds one Web Lock per writer destination through each scoped draft
+check and save or send. When another tab sends, the next edit can use a
+verified empty successor. A competing draft pauses autosave while typing
+continues. Show it and Copy expose only supported public text. Before
+sending over it, Clew writes that text to the writer’s recovery journal
+and reads it back. If verification fails, the writer can cancel or explicitly
+accept losing the other draft. A different browser profile, device or client
+does not share the lock and can still write between the check and the command.
+
 ## Opening records
 
 Clew uses the shared opening recorder. It starts a cold visit before bootstrap
@@ -236,6 +245,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"

@@ -256,8 +256,12 @@ export async function showReader(dialog, room, host, first, signal, track) {
   }
   let edit;
   room.keepingEdit = live => live?.id === item.id && live.topic_id === item.topic_id &&
-    !live.removal && !live.withdrawal && !live.withheld && live.author_id === room.bootstrap.actor &&
-    (Boolean(edit) || live.revision === item.revision && live.body === item.body);
+    !live.removal && !live.withdrawal && !live.withheld && live.author_id === item.author_id &&
+    (edit && live.author_id === room.bootstrap.actor ||
+      // Answering a question repaints the card. Keep the other draft
+      // within reach while the source itself is still unchanged.
+      live.revision === item.revision && live.body === item.body &&
+      (live.author_id === room.bootstrap.actor || writer?.editor.journalExtras?.clewCopies?.length));
   signal.addEventListener('abort', () => { delete room.keepingEdit; }, { once: true });
   const action = button('Edit', startEdit, 'room-edit-button');
   function offerEdit() {

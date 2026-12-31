@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { RecoveryJournal } from '../web/journal.mjs';
+import { openWriter, restoreReply } from './src/writer.mjs';
+import { replyDraft } from './src/reply-draft.mjs';
+
+const bootstrap = { instance_id: 'island', actor: 'reader',
+  authority: { authority_id: 'one', authority_epoch: 'epoch', continuity: 'initial' } };
+const ref = { kind: 'message', id: 'post' };
+const base = { id: 'draft', generation: 'first', revision: 1,
+  body: '', source_ref: ref, attachments: [], addressees: [], quotes: [] };
+const state = draft => ({ instance_id: 'island', source_available: true, source_ref: ref, draft,
+  destination: { topic_id: 'garden' }, destination_available: true,
+  submissions: { instance_id: 'island', items: [], reply_through: 0 } });
+const next = { ...base, generation: 'second', revision: 2 };
+const locks = { request(key, { signal }, work) { assert.match(key, /^clew-reply:/); signal.throwIfAborted(); return work(); } };
+
+async function setup(live) {
+  const store = new Map(), abort = new AbortController();
+  const journal = new RecoveryJournal({ get: id => store.get(id), put: row => store.set(row.id, row) }, 'writer');
+  journal.resumeUnsaved = async () => null;
+  const log = { reads: 0, writes: [], remote: state(base), confirms: 0 };
+  const api = {
+    async view(name, args) {
+      assert.equal(name, 'editor_state');
+      assert.deepEqual(args, { topic_id: 'garden', source_ref: ref, limit: 1, unsent: true });
+      log.reads++;
+      return log.read ? log.read() : log.remote;
+    },
+    async command(envelope) {
+      const { instance_id, kind, operation_id } = envelope;
+      log.writes.push(envelope);
+      const result = { instance_id, operation_id, kind, recorded: true };
+      if (log.refuse) return { ...result, status: 'rejected', error: { code: log.refuse() } };
+      return { ...result, status: 'committed', result: {
+        draft_id: 'draft', generation: log.remote.draft.generation, draft_revision: log.remote.draft.revision + 1 } };
+    },
+  };
+  const session = await openWriter({ bootstrap, api, journal, topicId: 'garden', signal: abort.signal,
+    target: { topic_id: 'garden', id: ref.id, author_id: 'gardener' }, commit: 1, live });
+  const guard = replyDraft(session, abort.signal, notice => { log.notice = notice; },
+    () => { log.confirms++; return log.allow; }, locks);
+  const e = session.editor;
+  e.edit({ body: 'mine', caret: { start: 2, end: 2 } });
+  return { e, session, guard, log, journal, abort };
+}
+
+test('a recorded revision conflict rereads once and saves the same writing against an empty successor', async () => {
+  const { e, log, guard } = await setup();
+  log.refuse = () => {
+    log.refuse = null;
+    log.remote = state(next);
+    return 'REVISION_CONFLICT';
+  };
+  await guard.save();
+  assert.equal(log.reads, 3);
+  assert.equal(log.writes.length, 2);
+  assert.notEqual(log.writes[0].operation_id, log.writes[1].operation_id);
+  assert.deepEqual(e.draft.caret, { start: 2, end: 2 });
+  assert.deepEqual(e.draft.addressees, ['gardener']);
+  assert.equal(e.draft.body, 'mine');
+  assert.equal(e.draft.generation, 'second');
+  assert.equal(e.conflict, null);
+  assert.equal(e.dirty, false);
+});
+
+test('a persistent refusal stops and hard conflicts remain hard', async () => {
+  for (const code of ['REVISION_CONFLICT', 'INVALID_ARGUMENT']) {
+    const { e, log, guard } = await setup();
+    log.refuse = () => code;
+    await guard.save();
+    assert.equal(log.writes.length, code === 'REVISION_CONFLICT' ? 2 : 1);
+    assert.equal(e.conflict.error.code, code);
+    assert.equal(Boolean(e.sendConflict), code !== 'REVISION_CONFLICT');
+    assert.equal(e.draft.body, 'mine');
+  }
+});
+
+test('typing during a slow recheck keeps the latest edit and caret, navigation cancels it', async () => {
+  for (const retired of [false, true]) {
+    const { e, guard, log, abort } = await setup();
+    log.remote = state(next);
+    log.read = () => {
+      e.edit({ body: 'mine too', caret: { start: 3, end: 7 } });
+      if (retired) abort.abort();
+      return log.remote;
+    };
+    await guard.save();
+    assert.equal(log.writes.length, retired ? 0 : 1);
+    assert.equal(e.draft.generation, retired ? 'first' : 'second');
+    assert.deepEqual(e.draft.caret, { start: 3, end: 7 });
+    assert.equal(e.draft.body, 'mine too');
+  }
+});
+
+test('only the same source, destination, instance and valid empty identity can resume', async () => {
+  for (const response of [{ ...state(next), instance_id: 'elsewhere' }, { ...state(next), destination_available: false },
+    { ...state(next), source_ref: { ...ref, id: 'wrong' } }, { ...state(next), destination: { topic_id: 'elsewhere' } },
+    { ...state(next), submissions: { instance_id: 'elsewhere', items: [], reply_through: 1 } },
+    state({ ...next, generation: '' }), state({ ...next, revision: 0 }), state({ ...next, source_ref: null }),
+    state({ ...next, attachments: null }), state({ ...next, addressees: ['someone'] }), state(null)]) {
+    const { e, log, guard } = await setup();
+    log.remote = response;
+    await guard.save();
+    assert.deepEqual(log.writes, []);
+    assert.equal(e.draft.generation, 'first');
+    assert.equal(e.draft.body, 'mine');
+  }
+});
+
+test('an occupied draft stops autosave, private or unsupported content never reaches the preview or Send', async () => {
+  for (const patch of [{ whisper: true }, { intent: 'ask' }, { quotes: [{}] }, { attachments: [{}] },
+    { exchange_id: 'x' }, { reply_to: 'other' }, { pencil_destination: {} }, { wiki_subject: 'title' }]) {
+    const { e, log, guard } = await setup();
+    log.remote = state({ ...next, body: 'private', ...patch });
+    await guard.save();
+    await guard.send();
+    assert.equal(log.notice.reason, 'occupied');
+    assert(!log.notice.body);
+    assert.equal(e.draft.body, 'mine');
+    assert.equal(log.confirms, 0);
+    assert.deepEqual(log.writes, []);
+    assert(!JSON.stringify(e.snapshot()).includes('private'));
+  }
+});
+
+test('a public backup survives a text-only journal round trip before preparation', async () => {
+  const { e, guard, log, session, journal } = await setup();
+  log.remote = state({ ...base, revision: 2, body: 'theirs' });
+  await guard.save();
+  assert.equal(log.notice.body, 'theirs');
+  assert.deepEqual(log.writes, []);
+  session.send = async () => {
+    const row = await journal.own(e.key);
+    assert.deepEqual(row.snapshot.clewCopies, ['theirs']);
+    assert.equal(row.snapshot.draft.body, 'mine');
+    return 'prepared';
+  };
+  assert.equal(await guard.send(), 'prepared');
+  const restored = await restoreReply(e.context, state(next), journal);
+  assert.deepEqual(restored.editor.snapshot().clewCopies, ['theirs']);
+  assert.equal(restored.editor.draft.body, 'mine');
+  assert.equal(log.confirms, 0);
+});
+
+test('a failed backup readback requires explicit confirmation and leaves both texts intact on Cancel', async () => {
+  const { e, guard, log, session, journal } = await setup();
+  log.remote = state({ ...base, revision: 2, body: 'theirs' });
+  journal.own = async () => null;
+  session.send = async () => 'sent';
+  assert.equal(await guard.send(), undefined);
+  assert.equal(log.confirms, 1);
+  assert.equal(e.draft.body, 'mine');
+  assert.equal(log.notice.body, 'theirs');
+  log.allow = true;
+  assert.equal(await guard.send(), 'sent');
+  assert.equal(log.confirms, 2);
+});
+
+test('session recovery never binds automatically or resumes over another draft', async () => {
+  const { session, e, log, guard } = await setup();
+  session.recovery = { phase: 'ready', remote: { ...next, body: 'other' } };
+  await guard.save();
+  await guard.send();
+  let checked = false;
+  session.retryAuthority = async () => { checked = true; };
+  await guard.recover();
+  assert(checked);
+  assert.deepEqual(log.writes, []);
+  assert.equal(e.draft.generation, 'first');
+  assert.equal(e.draft.body, 'mine');
+});
+
+test('first input pins the last observed commit until a new reply starts', async () => {
+  const live = { seq: 19 };
+  const { e } = await setup(live);
+  assert.deepEqual(e.replyEdit, { through: 0, commit: 19 });
+  live.seq++;
+  e.edit({ body: 'still mine' });
+  assert.equal(e.replyEdit.commit, 19);
+  e.edit({ body: '' });
+  e.edit({ body: 'new words' });
+  assert.equal(e.replyEdit.commit, 20);
+});
+
+test('a different cycle needs a matching committed public send and its actual successor', async () => {
+  const previous = { instance_id: 'island', topic_id: 'garden', source_ref: ref, send_status: 'committed',
+    id: 'submission', send_operation_id: 'operation', draft_id: base.id, draft_generation: base.generation,
+    draft_revision: 1, body: 'theirs', attachments: [], authority: { authority_id: 'one', authority_epoch: 'epoch' },
+    send_receipt: { instance_id: 'island', kind: 'message.send', operation_id: 'operation', status: 'committed',
+      result: { submission_id: 'submission', message_id: 'message' } } };
+  for (const patch of [{ send_receipt: null }, { draft_id: 'other' }, { source_ref: { kind: 'topic', id: 'garden' } },
+    { draft_revision: 2 }, { attachments: null }, { draft_generation: 'second' }, { send_operation_id: 'other' },
+    { authority: { authority_id: 'different', authority_epoch: 'epoch' } }, { body: 'mine' }, {}]) {
+    const { e, guard, session, log } = await setup();
+    log.remote = state(next);
+    log.remote.submissions.reply_through = 7;
+    const reads = [];
+    session.api.view = async (name, args) => {
+      reads.push([name, args]);
+      if (name === 'editor_state') return log.remote;
+      if (name === 'submissions') return { instance_id: 'island', reply_through: 7, through: 7, items: [previous] };
+      return { ...previous, ...patch };
+    };
+    await guard.save();
+    assert.deepEqual(reads.slice(1), [
+      ['submissions', { topic_id: 'garden', source_ref: ref, cursor: 6, limit: 1 }],
+      ['submission', { submission_id: 'submission' }],
+    ]);
+    if (Object.keys(patch).length) {
+      assert.equal(log.notice.reason, patch.body ? 'sent' : 'read');
+      assert.equal(e.draft.reply_through, 0);
+      assert.deepEqual(log.writes, []);
+    } else {
+      assert.equal(log.notice, null);
+      assert.equal(e.draft.reply_through, 7);
+      assert.equal(log.writes.length, 1);
+    }
+  }
+});
+
+test('explicit recheck after a refused read clears the notice without saving an unchanged draft', async () => {
+  const { guard, log, e } = await setup();
+  e.ackVersion = e.localVersion;
+  log.read = () => { throw Error('busy'); };
+  await guard.send();
+  assert.equal(log.notice.reason, 'read');
+  log.read = null;
+  await guard.save(true);
+  assert.equal(log.notice, null);
+  assert.deepEqual(log.writes, []);
+});
