@@ -338,10 +338,11 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+    // Use the long synthetic messages before exercise posts its short replies.
+    for (const mode of ['topic', 'list']) await refreshFailure(browser, origin, engine.name(), 390, mode);
     await exercise(browser, origin, engine.name(), 1440, 'out');
     await exercise(browser, origin, engine.name(), 390, 'other');
     for (const width of [1440, 390]) await refreshFailure(browser, origin, engine.name(), width);
-    for (const mode of ['topic', 'list']) await refreshFailure(browser, origin, engine.name(), 390, mode);
   } finally {
     await browser?.close();
     if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');
