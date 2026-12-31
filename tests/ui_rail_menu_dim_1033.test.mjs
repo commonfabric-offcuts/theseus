@@ -72,3 +72,24 @@ for (const kind of ['topic', 'outcome']) test('2052 ' + kind + ' hold menu follo
     }
   }
 });
+
+test('Dim retry distinguishes loading choices from saving them and keeps the visible action', () => {
+  const { dimming, outline } = fixture();
+  dimming.host.replaceChildren(); // Exercise the settings control with no topic rows.
+  const foot = outline.doc.createElement('div');
+  outline.doc.getElementById = id => id === 'settings-dialog' ? foot : null;
+  let retries = 0;
+  dimming.sync = { key: 'reader', error: 'Interrupted', retry: () => ++retries };
+  for (const [pending, label] of [[null, 'Retry loading Dim choices'], [{}, 'Retry Dim save']]) {
+    dimming.sync.pending = pending;
+    RailDimming.prototype.paint.call(dimming);
+    const button = foot.querySelector('.rail-dim-retry');
+    assert.equal(button.textContent, 'Retry');
+    assert.equal(button.getAttribute('aria-label'), label);
+    button.onclick();
+  }
+  assert.equal(retries, 2);
+  dimming.sync.error = null;
+  RailDimming.prototype.paint.call(dimming);
+  assert.equal(foot.querySelector('.rail-dim-retry'), null);
+});

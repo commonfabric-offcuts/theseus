@@ -204,7 +204,7 @@ export class ImageRailMenu {
     (rail.knowledgeResources?.nextElementSibling ?? rail.host).append(this.noticeNode);
     if (undo) {
       const button = rail.doc.createElement('button'); button.type = 'button'; button.textContent = 'Undo';
-      button.onclick = async () => { button.disabled = true; try { await undo(); if (rail.handles === handles) { this.notice('Message action undone.'); handles?.menuChanged?.(); } } catch (error) { if (rail.handles === handles) this.notice(error.message, undo); } };
+      button.onclick = async () => { button.disabled = true; try { await undo(); if (rail.handles === handles) { this.notice('Message action undone.'); handles?.menuChanged?.(); } } catch (error) { if (rail.handles === handles) this.notice(error, undo); } };
       this.noticeNode.append(' ', button);
     }
   }
@@ -229,8 +229,8 @@ export class ImageRailMenu {
       if (!current() || serial !== this.serial) return;
       const perform = action => {
         if (!current() || serial !== this.serial) return;
-        try { Promise.resolve(action()).catch(error => { if (current()) this.notice(error.message); }); }
-        catch (error) { if (current()) this.notice(error.message); }
+        try { Promise.resolve(action()).catch(error => { if (current()) this.notice(error); }); }
+        catch (error) { if (current()) this.notice(error); }
       };
       const active = () => current() && serial === this.serial;
       const read = inline ? () => verifiedImage(handles, image, active)
@@ -258,6 +258,6 @@ export class ImageRailMenu {
       if (this.menu) this.menu.root.style.zIndex = String(Math.max(
         Number(rail.win.getComputedStyle(this.menu.root).zIndex) || 0,
         (Number(rail.win.getComputedStyle(rail.host).zIndex) || 0) + 1));
-    } catch (error) { if (serial === this.serial && current()) this.notice(error.message); }
+    } catch (error) { if (serial === this.serial && current()) this.notice(error); }
   }
 }

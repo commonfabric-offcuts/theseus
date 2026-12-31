@@ -26,7 +26,7 @@ export function linkBrowser(doc, url) {
 
 export function linkURL(raw) {
   if (typeof raw !== 'string' || /[\s\x00-\x1f\x7f\\]/u.test(raw)) throw Error('Use an HTTP or HTTPS address without spaces.');
-  let url; try { url = new URL(raw); } catch { throw Error('Enter the whole HTTP or HTTPS address.'); }
+  let url; try { url = new URL(raw); } catch (cause) { throw Error('Enter the whole HTTP or HTTPS address.', { cause }); }
   if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) throw Error('Use an HTTP or HTTPS address without a username or password.');
   // Older URL implementations leave a literal caret in a path. Core's write
   // identity encodes it, so a preview and its saved removal still share a key.

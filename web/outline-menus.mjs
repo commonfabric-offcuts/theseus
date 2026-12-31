@@ -603,7 +603,7 @@ export class OutlineMenus {
           kind === 'retry' ? 'Topic read unavailable. Reopen to retry.' : 'Could not check topic. Reopen to retry.';
         provisional.settle(accessChanged ? [] : null, words);
       } else if (home) this.notice(error, row);
-      else if (!reportScriptFault(error)) this.notice(`The menu could not be opened: ${error.message}`);
+      else if (!reportScriptFault(error)) this.notice(Error(`The menu could not be opened: ${error.message}`, { cause: error }));
     }
     finally { if (serial === this.serial) this.pending = null; }
   }
@@ -751,7 +751,7 @@ export class OutlineMenus {
       if (await act() === false && this.outline.handles === handles) this.notice('The action was not performed because the destination did not open.');
     } catch (error) {
       if (this.outline.handles === handles && !error.checking && !reportScriptFault(error))
-        this.notice(`The action could not be performed: ${error.message}`);
+        this.notice(Error(`The action could not be performed: ${error.message}`, { cause: error }));
     }
   }
 }

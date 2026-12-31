@@ -111,7 +111,7 @@ export class SeatAddition {
     await this.checkAuthority();
     const request = copy(this.row.request); let receipt;
     try { receipt = await this.api.command(copy(request)); }
-    catch (error) { this.notice = `Seat request is unconfirmed: ${error.message} Check or retry the same request.`; throw Error(this.notice); }
+    catch (error) { this.notice = `Seat request is unconfirmed: ${error.message} Check or retry the same request.`; throw Error(this.notice, { cause: error }); }
     if (revisionRetry && receipt?.recorded === true && receipt.status === 'rejected' && receipt.error?.code === 'REVISION_CONFLICT' &&
         receipt.instance_id === request.instance_id && receipt.operation_id === request.operation_id && receipt.kind === request.kind &&
         Number.isSafeInteger(receipt.error.current_versions?.workspace_revision)) {
@@ -159,7 +159,7 @@ export class SeatAddition {
       await this.checkAuthority();
       let answer;
       try { answer = await this.api.view('operation', { operation_id: request.operation_id }, { readClass: 'foreground' }); }
-      catch (error) { this.notice = `Seat request remains unconfirmed: ${error.message}`; throw Error(this.notice); }
+      catch (error) { this.notice = `Seat request remains unconfirmed: ${error.message}`; throw Error(this.notice, { cause: error }); }
       if (answer?.recorded === true) return this.settle(copy(request), answer);
       if (answer?.instance_id !== request.instance_id || answer.operation_id !== request.operation_id || answer.recorded !== false || answer.status !== 'unknown') {
         this.notice = 'Seat request remains unconfirmed. Its confirmation could not be read safely.'; throw Error(this.notice);

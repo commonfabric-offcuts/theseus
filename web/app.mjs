@@ -7998,8 +7998,11 @@ async function foldReaderMessage(source) {
     await feed.setFold(item, true, { focus: false });
     await closeReaderAfterAction(presentation);
   } catch (error) {
-    if (registry.isCurrent(presentation) && reader.presentation === presentation)
-      reader.notice(feed.notices.get(error.envelope?.operation_id)?.words ?? error);
+    if (registry.isCurrent(presentation) && reader.presentation === presentation) {
+      const words = feed.notices.get(error.envelope?.operation_id)?.words;
+      if (words == null) reader.notice(error);
+      else reader.notice(Error(words, { cause: error }));
+    }
   }
 }
 // The command uses the revision of the source displayed with this button.

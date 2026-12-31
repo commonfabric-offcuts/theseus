@@ -95,7 +95,7 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
     if (error.code === 'LINK_SUPERSEDED') return null;
     const code = error?.details?.error?.code ?? error?.code;
     if (confirm && (unavailableTopicLink(error) || code === 'PAGE_DELETED')) throw Object.assign(
-      Error(`This ${pageId ? 'page' : 'topic'} could not be found or is not available to you. Stayed here.`), { code: 'LINK_DESTINATION_UNAVAILABLE' });
+      Error(`This ${pageId ? 'page' : 'topic'} could not be found or is not available to you. Stayed here.`, { cause: error }), { code: 'LINK_DESTINATION_UNAVAILABLE' });
     if (confirm && ['INVALID_ARGUMENT', 'INVALID_SOURCE', 'INVALID_FRESHNESS_VIEW'].includes(code)) throw invalid();
     throw error;
   }

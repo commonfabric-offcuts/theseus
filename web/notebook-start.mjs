@@ -26,7 +26,7 @@ export class NotebookLinkStart {
     this.pending??={v:1,instance_id:this.bootstrap.instance_id,operation_id:crypto.randomUUID(),kind:'message.post',target:{topic_id:destination.topicId},
       expected:{authority:{authority_id,authority_epoch}},args:{body:title+'\n\n'+this.link,attachments:[],addressees:[]}};
     const request=this.pending;let receipt;
-    try{receipt=await this.api.command(structuredClone(request));}catch(error){throw Error('Not confirmed. Press Return to try the same writing again.');}
+    try{receipt=await this.api.command(structuredClone(request));}catch(error){throw Error('Not confirmed. Press Return to try the same writing again.', { cause: error });}
     const exact=receipt?.instance_id===request.instance_id&&receipt.operation_id===request.operation_id&&receipt.kind===request.kind;
     if(!exact||receipt.recorded!==true)throw Error('Not confirmed. Press Return to try the same writing again.');
     if(receipt.status!=='committed'){this.pending=null;throw Error(receipt.error?.message??'The dossier was not started.');}

@@ -56,29 +56,40 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
   // The selected dossier menu shares one icon between Update N covers and its pending state.
   const coversGlyph = 'dossier-set-menu.mjs: refresh';
   assert.deepEqual(said.filter(words => words === coversGlyph), [coversGlyph]);
-  // Item 738 explicitly adds a cover rewrite act. No module-wide exemption:
-  // every permitted instruction, import, selector and storage identifier is exact.
+  // Covers and messages share a request owner. The templates also match
+  // references to its refresh object, including when the action says Update.
+  // Keep selectors, imports, storage keys and visible words exact.
   assert.deepEqual(said.filter(words => words !== failedView && words !== coversGlyph && words !== wheelhouseGlyph && words !== pinImport &&
     !railRead.includes(words) && !imageActions.includes(words) && !coverHelp.includes(words) && !healthReport.includes(words)), [
     "app.mjs: ./cover-refresh.mjs",
-    "cover-refresh.mjs: aim-next-cover-refresh:${JSON.stringify([binding.instance_id, binding.actor, root])}",
-    "cover-refresh.mjs: The saved refresh request could not be read safely.",
-    "cover-refresh.mjs: The cover request is not confirmed. Press refresh to retry the same request.",
-    "cover-refresh.mjs: cover-refresh",
+    "app.mjs: ./outcome-refresh.mjs",
+    "app.mjs: ./recorded-refresh.mjs",
+    'app.mjs: a, button, input, textarea, select, img, [contenteditable], [role="button"], .image-thumb, .feed-fence-copy, .message-bar, .stack-head, .fold-line, .replied-mark, .note-corner, .cover-refresh-glyph, .stack-new-action',
+    "cover-refresh.mjs: aim-next-${target.type === 'cover' ? 'cover' : 'message'}-refresh:${JSON.stringify([binding.instance_id, binding.actor, target.id])}",
+    "cover-refresh.mjs: message.refresh",
     "cover-refresh.mjs: [data-cover-refresh]",
-    "cover-refresh.mjs: Awaiting ${context.nameOf(refresh.recipient)}’s new cover. Open the request",
+    "cover-refresh.mjs: refresh-request-line",
+    "cover-refresh.mjs: ${name(refresh.completed_by)} ${cover ? 'refreshed the cover' : 'updated this message'}",
+    "cover-refresh.mjs: ${name(refresh.by)} asked ${name(refresh.recipient)} to ${cover ? (target.first ? 'write a cover' : 'refresh the cover') : 'update this message'}",
+    "cover-refresh.mjs: cover-refresh",
+    "cover-refresh.mjs: Asked ${context.nameOf(refresh.recipient)} to write a cover${open}",
+    "cover-refresh.mjs: Awaiting ${context.nameOf(refresh.recipient)}’s new cover${open}",
+    "cover-refresh.mjs: Asked ${context.nameOf(refresh.recipient)} to update this message${open}",
     "cover-refresh.mjs: Ask the writer to refresh this cover",
     "cover-refresh.mjs: cover-refresh-glyph",
     "cover-refresh.mjs: refresh",
-    "cover-refresh.mjs: This saved refresh belongs to an earlier instance binding. It is kept for reconciliation.",
-    "cover-refresh.mjs: ${why.why ?? NOT_TAKEN[why.kind] ?? 'The connection was interrupted'}. The request is not confirmed; press refresh to retry it.",
-    "cover-refresh.mjs: The cover request could not be confirmed. Press refresh to retry the same request.",
-    "cover-refresh.mjs: The cover refresh was refused; the cover is kept.",
-    "cover-refresh.mjs: ${receipt.error?.message ?? 'The request is not confirmed'}. Press refresh to retry it.",
     "cover-refresh.mjs: cover-refresh-status",
+    "cover-refresh.mjs: refresh",
     "dossier-cover.mjs: ./cover-refresh.mjs",
-    "freshness.mjs: Refreshing this topic after a history change.",
-    "message-menu.mjs: a, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph"
+    "dossier-cover.mjs: ${context.nameOf(cover.by)} refreshed the cover · ",
+    "message-menu.mjs: a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star",
+    "message-palette.mjs: cover-refresh",
+    "outline-rail.mjs: ./sidebar-refresh.mjs",
+    "reader.mjs: ./cover-refresh.mjs",
+    "reply-stacks.mjs: ./cover-refresh.mjs",
+    "reply-stacks.mjs: .cover-refresh-glyph",
+    "stack-feed.mjs: ./cover-refresh.mjs",
+    "stack-menu-items.mjs: cover-refresh"
   ]);
   assert.doesNotMatch(source('index.html').replace(/<[^>]*>/g, ' '), /\brefresh/i, 'no Refresh in the page\'s own text');
   // The words that took Refresh's place are there.
