@@ -145,7 +145,8 @@
   text-overflow: ellipsis;
 }
 .clew-search-name-label { color: var(--ink); }
-.clew-search-thread-name .clew-search-name-label { max-width: 42%; }
+.clew-search-thread-name .clew-search-name-label { flex: 0 0 auto; max-width: 42%; }
+.clew-search-name-excerpt { flex: 1 1 auto; }
 .clew-search-sheet:not(.clew-search-names-active) .clew-search-row[aria-selected="true"] .clew-search-bubble,
 .clew-search-sheet:not(.clew-search-names-active) .clew-search-name[aria-selected="true"] {
   outline: 2px solid var(--ink);

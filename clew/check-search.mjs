@@ -98,7 +98,9 @@ async function run(browser, data, width) {
     assert(sourceReads.every(([, readClass]) => readClass === 'background'));
     const lateMatchSourceReads = sourceReads.length;
     const lateMatchReads = loaded.length - requestCount + lateMatchSourceReads;
-    assert.equal(await matchedThread.locator('.clew-search-name-label').textContent(), 'trail');
+    const topicLabel = matchedThread.locator('.clew-search-name-label');
+    assert.equal(await topicLabel.textContent(), 'trail');
+    assert.equal(await topicLabel.evaluate(node => node.scrollWidth <= node.clientWidth), true);
     assert.equal(await matchedThread.locator('.clew-search-name-line').evaluate(node =>
       node.getBoundingClientRect().height < 30 && node.scrollWidth <= node.clientWidth), true);
     await shot('typing');
