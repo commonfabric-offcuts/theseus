@@ -16,11 +16,11 @@ async function check(page) {
   const frames = () => page.evaluate(() => new Promise(done =>
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
   const snapshot = () => page.evaluate(() => window.speedtest.snapshot());
-  const pending = async reason => {
+  const pending = async (reason, completed = 0) => {
     await frames();
     const state = await snapshot();
     assert.equal(state.fault, undefined);
-    assert.equal(state.folds.length, 0, reason);
+    assert.equal(state.folds.length, completed, reason);
   };
   const open = async (side, prefix = '', suffix = '') => {
     await page.goto('about:blank');
@@ -59,6 +59,41 @@ async function check(page) {
   assert.equal(closed.fault, undefined);
   assert.deepEqual(closed.folds.map(r => [r.open, r.before, r.after, r.sameButton, r.shift, !!r.lostAnchor]),
     [[true,1,2,true,0,false], [false,2,1,true,0,false]]);
+
+  await open('clew');
+  await below(row('one') + row('two'));
+  await page.waitForFunction(() => window.speedtest.folds[0]?.settled);
+  await page.locator('[data-id="two"]').evaluate(n => n.parentElement.append(n));
+  await below(row('late'));
+  await button.evaluate(b => { b.onclick = () => b.setAttribute('aria-expanded', 'false'); });
+  await page.click(await page.evaluate(() => window.speedtest.opened()));
+  await pending('aria alone cannot close visible history', 1);
+  await page.locator('[data-id="one"]').evaluate(n => n.remove());
+  await pending('only part of the history closed', 1);
+  await page.locator('[data-id="late"]').evaluate(n => {
+    const replacement = n.cloneNode(true);
+    n.parentElement.append(replacement);
+    n.remove();
+  });
+  await pending('a moved replacement still shows the same message', 1);
+  await page.locator('[data-id="late"]').evaluate(n => n.remove());
+  await pending('a message from the first paint moved before refolding', 1);
+  await page.locator('main').evaluate((el, html) => el.insertAdjacentHTML('beforeend', html), row('arrival'));
+  await page.locator('[data-id="two"]').evaluate(n => { n.style.display = 'none'; });
+  await page.waitForFunction(() => window.speedtest.folds[1]?.settled);
+  const delayed = await snapshot();
+  assert.equal(delayed.fault, undefined);
+  assert.deepEqual(delayed.folds.map(r => [r.open, r.before, r.after, r.sameButton, r.shift]),
+    [[true,1,3,true,0], [false,4,2,true,0]]);
+
+  await open('clew');
+  await below(row('history'));
+  await page.waitForFunction(() => window.speedtest.folds[0]?.settled);
+  await page.click(await page.evaluate(() => window.speedtest.opened()));
+  await page.waitForFunction(() => window.speedtest.folds[1]);
+  await button.evaluate(b => { b.nextElementSibling.hidden = false; });
+  await page.waitForFunction(() => window.speedtest.folds[1].settled);
+  assert.equal((await snapshot()).fault, 'fold content reverted', 'reject history restored during settling');
 
   await open('clew', '', row('history','style="display:none"'));
   await pending('an unpainted card does not count');

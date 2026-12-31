@@ -84,7 +84,7 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
   // switch. Attach the input and fold observers to the incoming page.
   function observeIncoming() {
     sampleRecords();
-    let openedButton;
+    let openedButton, run;
     state.opened = () => {
       if (!openedButton?.isConnected || openedButton.getAttribute('aria-expanded') !== 'true') {
         throw new Error('Opened fold was replaced or closed');
@@ -108,8 +108,11 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
         const y = button.getBoundingClientRect().top;
         const shown = cards().filter(sized);
         const open = button.getAttribute('aria-expanded') === 'false';
-        pendingFold = {button, start, sameButton: button === openedButton, y, before: shown.length, open,
-          known: open && side === 'clew' ? new Set(shown.map(n => n.dataset.id)) : null};
+        if (side === 'clew') {
+          if (open) run = {known: new Set(shown.map(n => n.dataset.id)), history: new Set()};
+          else if (!run || !rememberHistory(button, run)) state.fault = 'Missing history before refold';
+        }
+        pendingFold = {button, start, sameButton: button === openedButton, y, before: shown.length, open, run};
       }
     }, true);
     window.addEventListener('keydown', e => {
@@ -132,18 +135,32 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
       });
     }, true);
   }
-  function revealed({button, known}) {
-    if (!known) return sized(button.previousElementSibling) &&
-      !button.previousElementSibling.classList.contains('stack-run-more');
-    // Clew keeps the button above its run. Stop at the first laid-out
-    // message so a later arrival cannot stand in for the hidden history.
+  // Clew keeps the button above its run. A later arrival beyond the
+  // next fold or previously laid-out message is outside this run.
+  function* historyCards(button, run) {
     for (let n = button.nextElementSibling; n; n = n.nextElementSibling) {
       if (n.matches(fold)) break;
       if (!n.matches(card) || !sized(n)) continue;
-      return n.dataset.id && !known.has(n.dataset.id) && visible(n) &&
-        n.getBoundingClientRect().top >= button.getBoundingClientRect().bottom;
+      if (!n.dataset.id || run.known.has(n.dataset.id)) break;
+      yield n;
     }
-    return false;
+  }
+  function rememberHistory(button, run) {
+    // Capture at first paint and again before refolding for late rows.
+    let found = false;
+    for (const n of historyCards(button, run)) {
+      run.history.add(n.dataset.id);
+      found = true;
+    }
+    return found;
+  }
+  function foldReady({button, open, run}) {
+    if (!run) return !open || (sized(button.previousElementSibling) &&
+      !button.previousElementSibling.classList.contains('stack-run-more'));
+    const first = historyCards(button, run).next().value;
+    if (open) return visible(first) && first.getBoundingClientRect().top >= button.getBoundingClientRect().bottom;
+    // A moved or recreated message can still be laid out elsewhere.
+    return !first && !cards().some(n => run.history.has(n.dataset.id) && sized(n));
   }
   const measureShift = (row, node, y) => {
     // Only live updates may reacquire a card by ID. Follow the original fold button.
@@ -151,13 +168,20 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
     if (!sized(node)) { row.lostAnchor = true; return; }
     row.shift = Math.max(row.shift ?? 0, Math.abs(node.getBoundingClientRect().top - y));
   };
-  const settle = (row, node, y) => {
+  const checkContent = change => {
+    if (change.button.getAttribute('aria-expanded') !== String(change.open)) state.fault = 'fold reverted';
+    if (change.run && !foldReady(change)) state.fault = 'fold content reverted';
+  };
+  const settle = (row, node, y, change) => {
     measureShift(row, node, y);
     const end = now() + 1250;
     const sample = () => {
       measureShift(row, node, y);
       if (now() < end) requestAnimationFrame(sample);
-      else row.settled = true;
+      else {
+        if (change?.run) checkContent(change);
+        row.settled = true;
+      }
     };
     requestAnimationFrame(sample);
   };
@@ -200,10 +224,10 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
   function checkFold() {
     const change = pendingFold;
     if (!change || change.button.getAttribute('aria-expanded') !== String(change.open)) return;
-    if (change.open && !revealed(change)) {
-      // A style change can show a card without another observed mutation.
-      // Sample only while waiting for Clew to lay out the expanded history.
-      if (change.known && change.frame == null) {
+    if (!foldReady(change)) {
+      // A style change can show or hide a card without another observed mutation.
+      // Sample only while Clew is changing the history layout.
+      if (change.run && change.frame == null) {
         change.frame = requestAnimationFrame(() => {
           change.frame = null;
           if (pendingFold === change) checkFold();
@@ -215,10 +239,10 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
     painted(() => {
       const row = {open: change.open, sameButton: change.sameButton, ms: now() - change.start, before: change.before,
           after: cards().filter(sized).length};
-      if (change.button.getAttribute('aria-expanded') !== String(change.open)) state.fault = 'fold reverted';
-      if (change.known && !revealed(change)) state.fault = 'revealed message disappeared';
+      checkContent(change);
+      if (change.run && change.open) rememberHistory(change.button, change.run);
       state.folds.push(row);
-      settle(row, change.button, change.y);
+      settle(row, change.button, change.y, change);
     });
   }
   new MutationObserver(changed).observe(document.body, {subtree: true, childList: true,
