@@ -1853,23 +1853,29 @@ async function keep(room, current) {
     other === room.keep && current() ? position(room, state) : null;
 }
 
-function blocked(host, ticket, signal) {
-  const note = document.createElement('div'), link = document.createElement('a');
+function windowNote(host, signal, ...parts) {
+  const note = document.createElement('div');
   note.className = 'window-note';
   note.setAttribute('role', 'alert');
-  link.href = address(ticket);
-  link.target = '_blank';
-  link.rel = 'noopener';
-  link.textContent = 'Open in a tab';
   const close = document.createElement('button');
   close.textContent = '×';
   close.setAttribute('aria-label', 'Dismiss');
   close.onclick = () => note.remove();
-  link.onclick = () => setTimeout(() => note.remove(), 0);
-  note.append('Your browser blocked the window', link, close);
+  note.append(...parts, close);
   host.querySelector('.window-note')?.remove();
   host.append(note);
   signal.addEventListener('abort', () => note.remove(), { once: true });
+  return note;
+}
+
+function blocked(host, ticket, signal) {
+  const link = document.createElement('a');
+  link.href = address(ticket);
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'Open in a tab';
+  const note = windowNote(host, signal, 'Your browser blocked the window', link);
+  link.onclick = () => setTimeout(() => note.remove(), 0);
   link.focus({ preventScroll: true });
 }
 
@@ -1998,6 +2004,7 @@ function windowView(session, life, navigate) {
     page.addEventListener('input', selection, { signal });
     back.addEventListener('click', async () => {
       if (!current() || back.disabled) return;
+      page.querySelector('.window-note')?.remove();
       back.disabled = true;
       const saved = await keep(room, current);
       if (!saved || !current()) { back.disabled = false; return; }
@@ -2020,7 +2027,7 @@ function windowView(session, life, navigate) {
         if (data === 'received') return window.close();
         page.inert = false;
         back.disabled = false;
-        document.getElementById('reader-status').textContent = 'Couldn’t return the draft. Keep this window open and try again.';
+        windowNote(page, signal, 'Couldn’t return the draft. Keep this window open and try again.');
       };
       publish(saved, true);
     }, { signal });

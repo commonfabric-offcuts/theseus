@@ -76,7 +76,7 @@ async function delayedChild(browser, origin) {
 // Open an unvisited row directly in a window. The opener cannot leave
 // while its own file is only in memory. A later visit must still find the
 // popup's file even though no draft.save ever reached the server.
-async function refusedReturn(browser, origin, native) {
+async function refusedReturn(browser, origin, native, quota = false) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   context.setDefaultTimeout(7000);
   const page = await context.newPage();
@@ -111,6 +111,7 @@ async function refusedReturn(browser, origin, native) {
     assert(first && !await writer(page, id));
     await row.press('Shift+F10');
     const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
+    if (quota) await child.setViewportSize({ width: 480, height: 640 });
     const saved = child.waitForEvent('requestfailed', req => {
       if (req.url() !== origin + '/api/command') return false;
       const command = req.postDataJSON();
@@ -137,6 +138,38 @@ async function refusedReturn(browser, origin, native) {
     const openerTarget = await page.locator('#reply').getAttribute('data-reply-target');
     await upload(page, 'parent.txt');
     await page.getByText(/Bytes not saved on this device/).first().waitFor();
+    if (quota) {
+      await page.evaluate(() => {
+        const set = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key.startsWith('clew-window-return:')) {
+            Storage.prototype.setItem = set;
+            throw new DOMException('Full', 'QuotaExceededError');
+          }
+          return set.call(this, key, value);
+        };
+      });
+      const messages = child.locator('#messages');
+      const back = child.locator('#bring-back');
+      await child.bringToFront();
+      await child.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const before = await messages.boundingBox();
+      await back.click();
+      const note = child.locator('.window-note[role=alert]');
+      await note.waitFor();
+      assert.match(await note.textContent(), /Couldn’t return the draft/);
+      assert(await back.isEnabled());
+      assert.equal(await ready(child).inputValue(), body);
+      assert.deepEqual(await messages.boundingBox(), before);
+      const box = await note.boundingBox();
+      const action = await back.boundingBox();
+      assert(box.y >= action.y + action.height && box.y + box.height <= (await ready(child).boundingBox()).y);
+      assert(box.x >= 0 && box.x + box.width <= 480 && box.y + box.height <= 640);
+      if (CLEW_PICTURES) await child.screenshot({
+        path: join(CLEW_PICTURES, browser.browserType().name() + '-storage.png') });
+      await note.getByRole('button', { name: 'Dismiss' }).click();
+      await note.waitFor({ state: 'detached' });
+    }
     if (native) await child.close();
     else await child.locator('#bring-back').click();
     await page.getByText(/Wait for the file to save on this device/).first().waitFor();
@@ -163,7 +196,7 @@ async function refusedReturn(browser, origin, native) {
       drafts.push({ ...draft, thread, name });
     }
     assert.deepEqual(sent, []);
-    console.log(JSON.stringify({ engine: browser.browserType().name(), native, drafts, sends: sent.length }));
+    console.log(JSON.stringify({ engine: browser.browserType().name(), native, quota, drafts, sends: sent.length }));
   } finally { await context.close(); }
 }
 
@@ -647,6 +680,7 @@ try {
         // Run before check() stores its own attachment on this same server.
         await refusedReturn(browser, origin, false);
         await refusedReturn(browser, origin, true);
+        await refusedReturn(browser, origin, false, true);
         const result = await check(browser, origin, width);
         await delayedChild(browser, origin);
         await siblingFile(browser, origin, false);

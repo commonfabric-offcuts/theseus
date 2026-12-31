@@ -413,6 +413,7 @@ button:enabled, a[href] { cursor: pointer; }
   font-size: 15px;
   box-shadow: 0 10px 32px #0005;
 }
+#clew[data-thread-window] .window-note { top: 70px; bottom: auto; }
 .window-note a { font-weight: 650; }
 .window-note button { font-size: 20px; }
 @media (min-width: 580px) and (max-width: 760px) {
