@@ -495,6 +495,7 @@ export class Api {
     this.peopleCheck = null;
     this.peopleCheckVersion = 0;
     this.viewsInFlight = new Map();
+    this.viewVersion = 0;
     // Told when the server refused this Api's session, as a restarted server
     // does: the page renews its session then (app.mjs).
     this.refused = () => {};
@@ -507,6 +508,7 @@ export class Api {
       let resume;
       const ready = new Promise(resolve => { resume = resolve; });
       this.peopleCheckVersion++;
+      this.invalidateViews();
       this.peopleCheck = { ready, resume, version: this.peopleCheckVersion };
     } else {
       const check = this.peopleCheck;
@@ -803,7 +805,7 @@ export class Api {
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
-  invalidateViews() { this.viewsInFlight.clear(); }
+  invalidateViews() { this.viewVersion++; this.viewsInFlight.clear(); }
 
   holdOpeningReads() {
     const holds = this.openingReadHolds ??= new Set();
