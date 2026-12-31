@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { watchNavigation } from './fixtures/type_navigation.mjs';
 import { checkWordSpacing, compareType, freshOpening, paintedFamily, typeGrid, typeSamples } from './fixtures/instrument_sans.mjs';
 
 const [output, engine = 'chromium', mode = 'candidate'] = process.argv.slice(2);
@@ -14,7 +15,7 @@ const exited = once(fixture, 'exit');
 const lines = createInterface({ input: fixture.stdout })[Symbol.asyncIterator]();
 let errors = '', browser;
 fixture.stderr.on('data', chunk => { errors += chunk; });
-const report = { engine, mode, openings: [], fresh: [], grid: [], pageErrors: [] };
+const report = { engine, mode, openings: [], fresh: [], grid: [], searches: [], navigations: [], pageErrors: [] };
 const typography = locator => locator.evaluate(el => {
   const style = getComputedStyle(el);
   return { family: style.fontFamily, size: style.fontSize, weight: style.fontWeight,
@@ -42,7 +43,7 @@ try {
     let context, page;
     try {
       const pageErrors = [], fontRequests = [], external = [];
-      let navigating = false;
+      let navigate;
       // Browsers may report old cached faces as requests on the next page.
       // Carry just the saved preferences across a switch, leaving the HTTP cache behind.
       const reopen = async () => {
@@ -51,7 +52,7 @@ try {
         context = await browser.newContext({ ...options, storageState });
         page = await context.newPage();
         page.setDefaultTimeout(12000);
-        page.on('pageerror', error => pageErrors.push({ message: error.message, navigating }));
+        navigate = watchNavigation(page, engine, origin, pageErrors);
         page.on('request', request => {
           const url = new URL(request.url());
           if (url.protocol.startsWith('http') && url.origin !== origin) external.push(url.origin);
@@ -60,8 +61,8 @@ try {
       };
       await reopen();
       const go = async path => {
-        navigating = true;
-        try { await page.goto(origin + '/?' + path); } finally { navigating = false; }
+        const counts = await navigate(origin + '/?' + path);
+        report.navigations.push({ width, colorScheme, path, ...counts });
         await page.locator('body[data-ready=true]').waitFor();
       };
       const shot = async (target, type, surface) => {
@@ -83,7 +84,24 @@ try {
         await press(page.locator('#settings-open'));
         const dialog = page.locator('#settings-dialog');
         const section = group === 'Type' ? 'Reading' : 'Appearance';
-        await press(dialog.locator('[data-section="' + section + '"]'));
+        const checkSearch = async when => {
+          const back = dialog.locator('.settings-back');
+          if (await back.isVisible()) await press(back);
+          const terms = ['typeface', 'monospace', 'serif'];
+          if (mode !== 'control') terms.push(...expectedTypes);
+          const hint = await dialog.locator('#pref-type').textContent();
+          const hit = dialog.locator('.settings-results button').filter({ has: page.locator('strong', { hasText: /^Type$/ }) });
+          for (const term of terms) {
+            await dialog.locator('input[type=search]').fill(term);
+            assert.equal(await hit.count(), 1, term + ' ' + when + ' selecting ' + name);
+            assert.equal(await hit.locator('span').innerText(), hint);
+          }
+          await press(hit);
+          assert.ok(await dialog.locator('[data-pref=type].settings-match').isVisible());
+          report.searches.push({ width, colorScheme, name, when, terms, hint });
+        };
+        if (group === 'Type') await checkSearch('before');
+        else await press(dialog.locator('[data-section="' + section + '"]'));
         const controls = dialog.getByRole('group', { name: group, exact: true });
         const choice = controls.getByRole('button', { name, exact: true });
         const beforeChoice = fontRequests.length;
@@ -105,6 +123,7 @@ try {
             await shot(dialog, name, 'settings');
           }
         }
+        if (group === 'Type') await checkSearch('after');
         await press(dialog.locator('.settings-close:visible'));
         if (mobile && await page.locator('#rail-close').isVisible()) await page.locator('#rail-close').tap();
         return beforeChoice;
@@ -286,10 +305,7 @@ try {
       }
       assert.deepEqual(external, []);
       report.pageErrors.push({ width, colorScheme, errors: pageErrors });
-      const failures = engine === 'webkit' ? pageErrors.filter(({ message, navigating }) =>
-        message !== 'ResizeObserver loop completed with undelivered notifications.'
-          && !(navigating && /\/api\/(?:view|command) due to access control checks\.$/.test(message))) : pageErrors;
-      assert.deepEqual(failures, []);
+      assert.deepEqual(pageErrors, []);
     } finally {
       await context?.close();
     }

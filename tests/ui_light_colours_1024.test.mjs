@@ -28,6 +28,22 @@ function switches(saved = new Map(), blocked = false) {
   return {root,saved,group,button:(label,attr="lightColour")=>{const b=group(attr)?.children.find(n=>n.textContent===label);assert.ok(b,`the switch has ${label}`);return b;},replaceFoot(){foot.remove();foot=new Node('footer');root.append(foot);observers.forEach(fn=>fn());return foot;}};
 }
 
+test('Type search keeps all face names and previous terms across selection and remount', () => {
+  const f = switches();
+  const names = ['System', 'Instrument Sans', 'Terminal', 'Editorial'];
+  const check = () => {
+    const terms = f.group('type').dataset.searchTerms;
+    for (const text of [...names, 'typeface', 'monospace', 'serif']) assert.ok(terms?.includes(text), text);
+  };
+  check();
+  for (const name of names) {
+    f.button(name, 'type').click();
+    check();
+    f.replaceFoot();
+    check();
+  }
+});
+
 test('Type keeps Instrument Sans on this device and System removes the override', () => {
   const key = 'theseus-type';
   const f = switches();

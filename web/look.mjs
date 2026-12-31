@@ -142,7 +142,12 @@ function mount() {
       s.el = document.createElement('span');
       s.el.className = 'look-switch'; s.el.dataset.switch = s.attr; s.el.setAttribute('role', 'group'); s.el.setAttribute('aria-label', s.label);
       s.el.setAttribute('aria-describedby', 'pref-' + row);
-      if (s.attr === 'type') s.el.dataset.choiceCount = String(s.choices.length);
+      if (s.attr === 'type') {
+        s.el.dataset.choiceCount = String(s.choices.length);
+        // The visible hint changes with the selection. Keep the previous wording and every choice searchable.
+        const formerHint = "The typeface for words: the Mac's own, monospace, or a reading serif.";
+        s.el.dataset.searchTerms = [formerHint, ...s.choices.map(([, label]) => label)].join(' · ');
+      }
       for (const [value, label, tip] of s.choices) {
         const button = document.createElement('button');
         button.type = 'button'; button.dataset.value = value;
