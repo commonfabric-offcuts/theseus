@@ -199,6 +199,7 @@ export async function checkHistory(browser, origin, arrive) {
       await page.locator('#outline a[data-topic-id=orchard][aria-current=page]').waitFor();
       assert.equal((await confirmed).status(), 200);
       assert.equal(await page.evaluate(() => history.state.clew.top), before);
+      await page.waitForLoadState('networkidle');
       await page.reload();
       await words(16).waitFor();
       await frame();

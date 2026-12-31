@@ -124,9 +124,10 @@ export async function checkMessages(browser, origin) {
       if (process.env.CLEW_PICTURES) await page.screenshot({
         path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-rows-' + width + '.png') });
     }
-    // Finish the first editor read before replacing the fixture. WebKit
+    // Finish the editor read and receipts before replacing the fixture. WebKit
     // reports a cancelled view as a page error if it races navigation.
     await page.locator('#reply[data-journal]').waitFor({ state: 'attached' });
+    await page.waitForLoadState('networkidle');
     story = true;
     await page.reload();
     await rows.nth(8).waitFor();

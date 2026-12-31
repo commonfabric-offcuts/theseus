@@ -146,6 +146,7 @@ async function exercise(page, origin, post) {
   const id = await long.getAttribute('data-id');
   await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
   await page.locator('#outline a[aria-current=page]').waitFor();
+  await page.waitForLoadState('networkidle');
   await page.goto(topic + '&message=' + encodeURIComponent(id));
   await page.locator('#reply[data-journal]').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#reply').getAttribute('data-journal'), 'ready', await page.locator('#reply').textContent());

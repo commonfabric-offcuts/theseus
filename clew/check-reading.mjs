@@ -127,6 +127,7 @@ async function check(page, name, { origin, messages }, ask) {
   assert.deepEqual(numbers().at(-1), [10,10]);
   assert.equal(await line.innerText(), '6 new');
   assert.deepEqual(await ask('unread'), [3,8]);
+  await page.waitForLoadState('networkidle');
   await page.reload();
   await page.locator('#thread-end:not([hidden])').waitFor();
   await badge(2);
@@ -149,6 +150,7 @@ async function check(page, name, { origin, messages }, ask) {
       status: 'rejected', error: { code: 'FORBIDDEN' } } });
   });
   await page.setViewportSize({ width: 1280, height: 2400 });
+  await page.waitForLoadState('networkidle');
   await page.goto(origin + '/clew/?topic=meadow');
   await badgeForMeadow(14);
   const cards = page.locator('#messages .message-card');
