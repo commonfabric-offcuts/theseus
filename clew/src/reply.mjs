@@ -177,7 +177,7 @@ export async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
-  mountMentions(field, options, target);
+  const mentions = mountMentions(field, options, target);
   const recipients = find('.reply-to strong');
   if (newThread) {
     field.rows = 3;
@@ -289,7 +289,8 @@ export async function mountReply(host, options) {
     if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
     await submit();
   }
-  async function submit() {
+  function submit() { return mentions.whenChecked(sendDraft); }
+  async function sendDraft() {
     if (busy || composing || signal.aborted) return;
     const prior = pendingReply(editor);
     if (!prior && send.disabled) return;
@@ -322,6 +323,7 @@ export async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    mentions.cancelSubmit();
     if (options.close) return void options.close();
     if (newThread) return newThread.close();
     setWriting(false);

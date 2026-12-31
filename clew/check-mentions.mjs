@@ -74,6 +74,42 @@ async function exercise(browser, width, surface, board) {
       field = panel.locator('textarea');
     }
     await field.waitFor();
+    if (surface === 'slow') {
+      await field.fill('@br');
+      await page.getByRole('option').filter({ hasText: 'briar' }).first().waitFor();
+      const held = [], released = [];
+      let early = false;
+      await page.route('**/api/view', async route => {
+        const { name } = route.request().postDataJSON();
+        if (['topic', 'workspace_members'].includes(name) && !held.includes(name)) {
+          held.push(name);
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          if (posts.length) early = true;
+          released.push(name);
+        }
+        await route.continue();
+      });
+      await page.keyboard.press('Enter');
+      assert.equal(await field.inputValue(), '@briar ');
+      await page.keyboard.type('can you');
+      assert.equal(await field.inputValue(), '@briar can you');
+      const sent = page.waitForResponse(response => response.url() === origin + '/api/command' &&
+        response.request().postDataJSON().kind === 'message.send', { timeout: 12000 });
+      await field.press('Meta+Enter');
+      const receipt = await (await sent).json();
+      assert.equal(receipt.status, 'committed');
+      assert.deepEqual(released, ['topic', 'workspace_members']);
+      assert.equal(early, false, 'Send must wait for both roster reads');
+      assert.deepEqual(posts, ['submission.prepare', 'message.send']);
+      assert.deepEqual(prepared, ['@briar can you']);
+      host.stdin.write('sent ' + receipt.result.message_id + '\n');
+      const saved = JSON.parse((await lines.next()).value);
+      assert.equal(saved.body, '@briar can you');
+      assert(saved.addressees.includes('briar'), JSON.stringify(saved));
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({ pass: true, engine, width, surface, held, saved }));
+      return;
+    }
     await field.fill('Please ask ');
     await frames(page);
     const top = async () => Math.round((await field.boundingBox()).y);
@@ -207,7 +243,7 @@ try {
   for (const type of [chromium, webkit]) {
     const browser = await type.launch(type === chromium ? { executablePath: AIM_CHROME } : {});
     try {
-      for (const width of [1440, 390, 1280]) for (const surface of CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window']) {
+      for (const width of [1440, 390, 1280]) for (const surface of CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window','slow']) {
         if (!first) host.stdin.write('fresh\n');
         first = false;
         const { value } = await lines.next();

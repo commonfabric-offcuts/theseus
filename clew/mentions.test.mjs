@@ -95,42 +95,6 @@ test('For you rereads the topic on reopening and discards an earlier answer', as
 });
 
 const human = { actor_id: 'p-' + 'a'.repeat(32), name: 'Pat', kind: 'human' };
-for (const [pat, token, newcomer, scope] of [
-  [human, 'Pat', 'pat', 'team'],
-  [{ actor_id: 'pat', kind: 'agent' }, 'pat', 'Pat', 'team'],
-  [human, 'Pat', 'pat', 'topic'],
-]) test(`a late ${scope} member ${newcomer} invalidates the displayed @${token} on pick`, async () => {
-  const doc = miniDocument(), field = doc.createElement('textarea');
-  const header = { topic: { id: 'garden', workspace_id: 'outcome' }, participants: [pat] };
-  Object.assign(field, { ownerDocument: doc, value: '@pa', selectionStart: 3, selectionEnd: 3 });
-  field.focus();
-  let collide = false, repainted;
-  const calls = [];
-  const picker = mountMentions(field, {
-    signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
-    api: { async view(name, { workspace_id, topic_id, cursor }) {
-      calls.push([name, workspace_id ?? topic_id, cursor]);
-      if (name === 'topic') return { instance_id: 'test', ...header,
-        participants: collide && scope === 'topic' ? [pat, { actor_id: newcomer }] : [pat] };
-      return { instance_id: 'test', items: cursor ? [{ actor_id: newcomer }] : [pat],
-        next_cursor: collide && scope === 'team' && !cursor ? 'second' : null };
-    } },
-  });
-  assert.deepEqual(picker.members(), []);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(tokens(header.participants, [pat]), [token]);
-  assert.equal(picker.members()[0].id, pat.actor_id);
-  collide = true;
-  picker.query = picker.current();
-  picker.paint = id => { repainted = id; };
-  picker.insert = () => assert.fail('inserted a stale mention');
-  await picker.pick({ isConnected: true, dataset: { actorId: pat.actor_id, label: token, token } });
-  assert.equal(repainted, pat.actor_id);
-  assert.equal(field.value, '@pa');
-  const read = [['topic', 'garden', undefined], ['workspace_members', 'outcome', undefined]];
-  assert.deepEqual(calls, [...read, ...read, ...(scope === 'team' ? [['workspace_members', 'outcome', 'second']] : [])]);
-});
-
 test('even a public fallback must be one complete unambiguous handle', () => {
   const agent = actor_id => ({ actor_id, kind: 'agent' });
   assert.deepEqual(tokens([agent('pat')]), [], 'no team, no verified handle');
@@ -142,33 +106,81 @@ test('even a public fallback must be one complete unambiguous handle', () => {
   }
 });
 
-test('an older team check cannot insert after another choice or a dismissal', async () => {
+function setupPick(person, token, view) {
   const doc = miniDocument(), field = doc.createElement('textarea');
-  Object.assign(field, { ownerDocument: doc, value: '@', selectionStart: 1, selectionEnd: 1 });
-  field.focus();
-  const checks = [], inserted = [];
-  const participants = [{ actor_id: 'pat' }, { actor_id: 'sam' }];
-  const picker = mountMentions(field, {
-    signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
-    api: { view: kind => kind === 'workspace_members' ? { instance_id: 'test', items: participants, next_cursor: null } :
-      new Promise(resolve => checks.push(() => resolve({
-        instance_id: 'test', topic: { id: 'garden', workspace_id: 'outcome' }, participants,
-      }))) },
+  const controller = new AbortController();
+  Object.assign(field, {
+    root: true, ownerDocument: doc, value: '@pa', selectionStart: 3, selectionEnd: 3,
+    setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+    setRangeText(text, a, b) {
+      this.value = this.value.slice(0, a) + text + this.value.slice(b);
+      this.setSelectionRange(a + text.length, a + text.length);
+    },
+    dispatchEvent() { picker.track(); picker.update(); },
   });
-  const row = id => ({ isConnected: true, dataset: { actorId: id, token: id, label: id } });
-  picker.insert = text => inserted.push(text);
-  picker.query = picker.current();
-  const first = picker.pick(row('pat')), second = picker.pick(row('sam'));
-  checks[0]();
-  await first;
-  assert.deepEqual(inserted, []);
-  checks[1]();
-  await second;
-  assert.deepEqual(inserted, ['@sam ']);
-  picker.query = picker.current();
-  const dismissed = picker.pick(row('pat'));
-  picker.close();
-  checks[2]();
-  await dismissed;
-  assert.deepEqual(inserted, ['@sam ']);
+  field.focus();
+  const picker = mountMentions(field, {
+    signal: controller.signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden', api: { view },
+  });
+  picker.snapshot = { roster: [person], team: [person] };
+  picker.paint = () => {};
+  picker.insert = text => {
+    field.setRangeText(text, field.selectionStart, field.selectionEnd);
+    field.dispatchEvent();
+  };
+  const row = { isConnected: true, dataset: { actorId: person.actor_id, token, label: picker.members()[0].choiceLabel() } };
+  picker.update();
+  const checked = picker.pick(row);
+  assert.equal(field.value, '@' + token + ' ');
+  return { picker, field, checked, controller };
+}
+
+for (const [pat, token, newcomer, scope] of [
+  [human, 'Pat', 'pat', 'team'],
+  [{ actor_id: 'pat', kind: 'agent' }, 'pat', 'Pat', 'team'],
+  [human, 'Pat', 'pat', 'topic'],
+]) test(`a late ${scope} member ${newcomer} retracts only @${token} and stops Send`, async () => {
+  const calls = [];
+  const { picker, field, checked } = setupPick(pat, token, async (name, { workspace_id, topic_id, cursor }) => {
+    calls.push([name, workspace_id ?? topic_id, cursor]);
+    if (name === 'topic') return { instance_id: 'test', topic: { id: 'garden', workspace_id: 'outcome' },
+      participants: scope === 'topic' ? [pat, { actor_id: newcomer }] : [pat] };
+    return { instance_id: 'test', items: cursor ? [{ actor_id: newcomer }] : [pat],
+      next_cursor: scope === 'team' && !cursor ? 'second' : null };
+  });
+  picker.insert('can you');
+  const sent = picker.whenChecked(() => assert.fail('sent an ambiguous name'));
+  await Promise.all([checked, sent]);
+  assert.equal(field.value, '@ can you');
+  assert.equal(field.selectionStart, 1);
+  assert.equal(picker.query.filter, '');
+  assert.deepEqual(calls, [['topic', 'garden', undefined], ['workspace_members', 'outcome', undefined],
+    ...(scope === 'team' ? [['workspace_members', 'outcome', 'second']] : [])]);
 });
+
+test('failed verification keeps the name, with just one send for the submitted draft', async () => {
+  const { picker, field } = setupPick(human, 'Pat', async () => { throw Error('offline'); });
+  picker.insert('can you');
+  const sent = [];
+  const send = () => sent.push(field.value);
+  const first = picker.whenChecked(send), second = picker.whenChecked(send);
+  assert.deepEqual(sent, []);
+  await Promise.all([first, second]);
+  assert.deepEqual(sent, ['@Pat can you']);
+});
+
+for (const action of ['close', 'replace', 'undo', 'abort', 'prefix']) {
+  test(`a pending check respects subsequent edits and dismissal: ${action}`, async () => {
+    const { picker, field, checked, controller } = setupPick(human, 'Pat', async name => name === 'topic'
+      ? { instance_id: 'test', topic: { id: 'garden', workspace_id: 'outcome' }, participants: [human] }
+      : { instance_id: 'test', items: action === 'undo' ? [] : [{ actor_id: 'pat' }], next_cursor: null });
+    const sent = picker.whenChecked(() => assert.fail('sent a modified or dismissed draft'));
+    if (action === 'abort') controller.abort();
+    if (action === 'close') picker.cancelSubmit();
+    if (action === 'replace') { field.setSelectionRange(0, 4); picker.insert('@Sam'); }
+    if (action === 'prefix') { field.setSelectionRange(0, 0); picker.insert('Ask '); }
+    if (action === 'undo') { picker.insert('x'); field.setSelectionRange(5, 6); picker.insert(''); }
+    await Promise.all([checked, sent]);
+    assert.equal(field.value, { replace: '@Sam ', prefix: 'Ask @ ', close: '@ ', abort: '@Pat ', undo: '@Pat ' }[action]);
+  });
+}

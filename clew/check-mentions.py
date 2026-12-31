@@ -36,7 +36,13 @@ def main():
     while True:
         with running(checkout, scratch, list(placeholders())) as (server, board):
             print(json.dumps(dict(origin=server.origin, instance=board.instance, **seed(board))), flush=True)
-            if sys.stdin.readline().strip() != "fresh":
+            line = sys.stdin.readline().strip()
+            if line.startswith("sent "):
+                messages = board.view("topic_messages", {"topic_id": "orchard", "message_ids": [line.split()[1]]})
+                item, = messages["items"]
+                print(json.dumps({key: item[key] for key in ("body", "addressees")}), flush=True)
+                line = sys.stdin.readline().strip()
+            if line != "fresh":
                 break
 
 
