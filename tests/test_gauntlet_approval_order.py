@@ -130,6 +130,23 @@ class ApprovalOrder(base987.Admission987):
                 self.assertFalse(report.get('passed_waiters'))
                 self.assertEqual(landing_path_reading.reading(report, self.base, proposed, {})['blocking_waiters'], [42])
 
+    def test_approval_order_retry_classifies_only_the_fresh_waiters(self):
+        from tools.landing import admission_preflight, landing_path_reading
+
+        proposed = self.proposed_merge(self.base, self.head, 987)
+        stale = self.page([self.own(), self.waiter(42, OWN - 1)], [987, 42], cursor=100)
+        moved = dict(self.page(), relevant_versions={'pipeline': 2})
+        fresh = self.page([self.own(), self.waiter(41, OWN - 1), self.waiter(42, OWN + 1)], [987, 41, 42])
+        fresh['relevant_versions']['pipeline'] = 3
+        self.pages([stale, moved, fresh])
+        report = admission_preflight.preflight(deploy, self.config, self.repo, proposed, [987])
+        self.assertEqual(report['status'], 'refused')
+        self.assertEqual(report['refusal'], TODAY % 'p-41 (items 41)')
+        self.assertEqual(report['pipeline_revision'], 3)
+        self.assertEqual(report['passed_waiters'], self.PASSED)
+        self.assertEqual(landing_path_reading.reading(report, self.base, proposed, {})['blocking_waiters'], [41])
+        self.assertEqual((self.root / 'cursors').read_text().splitlines(), ['0', '100', '0'])
+
     def test_approval_order_equal_time_refuses(self):
         self.publish([self.own(), self.waiter(42, OWN)])
         self.assertEqual(self.refused(), TODAY % 'p-42 (items 42)')
@@ -151,14 +168,20 @@ class ApprovalOrder(base987.Admission987):
         return page
 
     def test_approval_order_open_ordinary_release_still_refuses(self):
+        # Core only records a train for a judged Combine.
         release = {'kind': 'release', 'id': 'r-7', 'items': [50], 'release_number': 7, 'version': 3,
-                   'stage': {'stage_id': 'checks'}, 'train_sources': [], 'train_candidate': 'c' * 40,
+                   'stage': {'stage_id': 'checks'}, 'train_sources': None, 'train_candidate': None,
                    'freeze': {'judged': False, 'base_commit': 'a' * 40, 'head_commit': 'b' * 40, 'files': ['web/a'],
                               'piece_revision': 2, 'by': 'scratch-builder', 'at_ms': OWN + 5,
                               'source_piece_id': 'p-50', 'source_piece_version': 4},
                    'approval': {'at_ms': OWN + 9, 'seq': 9}}
         self.pages({0: self.release_page([self.own()], [987], release)})
         self.assertEqual(self.refused(), TODAY % 'r-7 (items 50)')
+
+        # A claimed train without sources is malformed and must also refuse.
+        release.update(train_sources=[], train_candidate='c' * 40)
+        self.pages({0: self.release_page([self.own()], [987], release)})
+        self.assertIn('missing or unapproved items', self.refused())
 
     def test_approval_order_unreadable_own_approval_refuses_as_today(self):
         missing, early, unclassified = self.own(None), self.own(), self.own()
