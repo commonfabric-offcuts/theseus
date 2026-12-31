@@ -105,9 +105,41 @@ async function checkAttachments(page, box, frame) {
   const released = sources => page.evaluate(list => list.every(url => window.revoked.has(url)), sources);
   assert(urls.every(url => url.startsWith('blob:')) && urls[0] !== urls[1]);
   assert(!await released(urls));
-  await page.locator('#reply input[type=file]').setInputFiles({
-    name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment') });
-  await page.getByText('field.txt · Ready', { exact: false }).last().waitFor();
+  // Delay the actual local capture, then the separate network operation.
+  // The warning ends between the two, even though both happen inside add().
+  const leaving = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  assert.equal(await leaving(), false);
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function (...args) {
+      if (this.name === 'field.txt') {
+        Blob.prototype.arrayBuffer = read;
+        await new Promise(resolve => { window.releaseFile = resolve; });
+      }
+      return read.apply(this, args);
+    };
+  });
+  const transfer = Promise.withResolvers();
+  const hold = async route => {
+    if (route.request().postDataJSON().kind === 'media.begin') await transfer.promise;
+    await route.continue();
+  };
+  await page.route('**/api/command', hold);
+  try {
+    await page.locator('#reply input[type=file]').setInputFiles({
+      name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment') });
+    await page.waitForFunction(() => window.releaseFile);
+    assert.equal(await leaving(), true, 'warn until the selected file is stored locally');
+    const uploading = page.waitForRequest(r => r.url().endsWith('/api/command') && r.postDataJSON().kind === 'media.begin');
+    await page.evaluate(() => window.releaseFile());
+    await uploading;
+    assert.equal(await leaving(), false, 'a network upload alone needs no departure warning');
+  } finally {
+    transfer.resolve();
+    await page.evaluate(() => window.releaseFile?.());
+    await page.unroute('**/api/command', hold);
+  }
+  await page.locator('#reply .reply-files').getByText('field.txt · Ready', { exact: false }).last().waitFor({ state: 'attached' });
   assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.src)), urls);
   await page.getByRole('button', { name: 'Remove field.txt' }).click();
   await page.locator('[aria-controls=topic-panel]').click();
