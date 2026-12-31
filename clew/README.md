@@ -73,6 +73,18 @@ Set `CLEW_PICTURES` to a directory to save all three widths.
 
 ## Outcomes, topics and folders
 
+**New** in the Topics column opens an inline name field for the displayed outcome.
+Return or Create starts a topic using a title-only private opening, or creates
+a top-level folder. Escape returns focus to New. Only a confirmed topic goes
+through the normal draft handoff and opens the New thread writer. A missing
+receipt retains the exact request in this tab for Retry, scoped to that
+outcome. The command module loads only on submission.
+
+Run `node clew/check-new-topic.mjs "$FIXTURE" "$SCRATCH"` with the disposable
+fixture and browser settings below. The check covers 1440, 1200, 1199 and 390
+pixels in each browser, including a refused folder name and a lost topic
+confirmation. Set `CLEW_PICTURES` to save the views.
+
 An outcome circle switches the list beside it. The outcome name opens its
 conversation. The current thread and draft stay in place until a link opens
 another visit. With a topic selected, list reads begin after the first card

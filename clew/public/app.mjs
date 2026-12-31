@@ -92,6 +92,99 @@ function afterPaint(win, read) {
   };
 }
 
+// The form belongs to the selected outcome, which can differ from the
+// conversation in the reader. Only a confirmed topic goes through navigate.
+function mountNewTopic(session, signal, openTopic, refresh) {
+  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
+  const field = document.getElementById('topic-name'), choices = form.elements.kind;
+  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
+  const pending = new Map();
+  let workspace, active;
+
+  function dismiss(restore = false) {
+    active = null;
+    form.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    form.reset();
+    if (restore) button.focus({ preventScroll: true });
+  }
+  function paint() {
+    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
+    field.setAttribute('aria-label', field.placeholder);
+    // An uncertain request may have committed. Confirm it before accepting
+    // a different name, even after switching outcomes and coming back.
+    field.readOnly = Boolean(active?.busy || active?.send);
+    for (const radio of choices) radio.disabled = field.readOnly;
+    submit.disabled = Boolean(active?.busy) || !field.value.trim();
+    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
+    note.textContent = active?.error || '';
+  }
+  button.addEventListener('click', () => {
+    if (!form.hidden) return dismiss(true);
+    active = pending.get(workspace);
+    field.value = active?.name ?? '';
+    choices.value = active?.folder ? 'folder' : 'topic';
+    paint();
+    form.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    field.focus({ preventScroll: true });
+  }, { signal });
+  form.addEventListener('input', () => {
+    if (!field.readOnly) active = null;
+    paint();
+  }, { signal });
+  form.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss(true);
+    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  }, { signal });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const name = field.value.trim();
+    if (!workspace || form.hidden || active?.busy || !name) return;
+    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
+    pending.set(workspace, attempt);
+    attempt.busy = true;
+    attempt.error = '';
+    paint();
+    let id;
+    try {
+      if (!attempt.send) {
+        const { creation } = await import('./create.mjs');
+        attempt.send = creation(session, signal, attempt);
+      }
+      id = await attempt.send();
+    } catch (error) {
+      if (signal.aborted) return;
+      attempt.busy = false;
+      if (error.refused || !attempt.send) {
+        pending.delete(attempt.workspace);
+        attempt.send = null;
+        attempt.error = 'Couldn’t create it. Check the name and try again.';
+      } else attempt.error = 'Creation not confirmed. Retry to check.';
+      if (active === attempt) paint();
+      return;
+    }
+    pending.delete(attempt.workspace);
+    if (signal.aborted || workspace !== attempt.workspace) return;
+    void refresh();
+    if (active !== attempt) return;
+    dismiss(attempt.folder);
+    if (!attempt.folder) openTopic(id);
+  }, { signal });
+  return {
+    dismiss,
+    workspace(id) {
+      if (id === workspace) return;
+      dismiss();
+      workspace = id;
+      button.hidden = !id;
+    },
+  };
+}
+
 // Diagnostic labels only. Refresh keys can contain private IDs after the colon.
 // Keep the wire vocabulary in sync with aim_next/request_trace.py.
 const resources = new Set([
@@ -2950,6 +3043,8 @@ function connector(rail, signal) {
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const size = new ResizeObserver(schedule);
   for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
+  // A short list can move without resizing when the name field opens.
+  size.observe(get$1('topic-form'));
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
   words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
@@ -2973,7 +3068,7 @@ function connector(rail, signal) {
   };
 }
 
-function panels(signal) {
+function panels(signal, dismiss) {
   const page = get$1('clew'), narrow = matchMedia('(max-width: 1199px)');
   const phone = get$1('phone-nav');
   const targets = [get$1('topic-panel')];
@@ -2982,6 +3077,7 @@ function panels(signal) {
   let open;
   function close(restore = false) {
     if (!open) return;
+    dismiss();
     const trigger = open;
     open = null;
     delete page.dataset.panel;
@@ -3033,9 +3129,11 @@ function panels(signal) {
   return { close, reveal };
 }
 
-function mountOutline(session, signal, expired) {
+function mountOutline(session, signal, openTopic, expired) {
   const rail = get$1('outline'), retry = get$1('retry-topics'), more = get$1('more-topics');
-  const links = new Map(), join = connector(get$1('topic-scroll'), signal), { close, reveal } = panels(signal);
+  const links = new Map(), join = connector(get$1('topic-scroll'), signal);
+  const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
+  const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
   let menus, choices = [];
   const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
@@ -3094,6 +3192,7 @@ function mountOutline(session, signal, expired) {
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, changes: directory.changed,
     paint(items, name, hasMore) {
+      creation.workspace(name ? list.id : null);
       const previous = new Map(choices.map(item => [key(item), item]));
       choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
         const prior = previous.get(key(item));
@@ -3158,6 +3257,7 @@ function mountOutline(session, signal, expired) {
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
     select(id) {
+      creation.dismiss();
       close();
       current = id;
       if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text$3(get$1('topic-path'), '');
@@ -16432,7 +16532,7 @@ async function open(timing, write, replyTo) {
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
-    status.textContent = views.messages.size ? '' : 'No messages yet.';
+    status.textContent = views.messages.size ? '' : 'Nothing here yet';
     get('retry').hidden = true;
     if (!initial) return;
     offerForYou(views.topic.workspace_id, signal);
@@ -16481,7 +16581,7 @@ async function open(timing, write, replyTo) {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || get('retry').hidden) return;
     get('retry').hidden = true;
-    status.textContent = messages.childElementCount ? '' : 'No messages yet.';
+    status.textContent = messages.childElementCount ? '' : 'Nothing here yet';
   };
   reload = () => read().then(confirmed, failed);
   await reload();
@@ -16580,7 +16680,11 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
-  outline = mountOutline(session, signal, error => {
+  outline = mountOutline(session, signal, id => {
+    const url = new URL('/clew/', location.origin);
+    url.searchParams.set('topic', id);
+    void navigate(url.href, { write: true });
+  }, error => {
     if (!denied(error)) return false;
     expired();
     return true;
