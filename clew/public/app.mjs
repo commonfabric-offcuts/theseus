@@ -2746,7 +2746,7 @@ class ClewOpening extends TopicOpeningTiming {
   }
 
   report({ api, bootstrap, confirmedBuild }, signal, opening, error) {
-    const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking &&
+    const current = () => api.openingTiming === this && !signal.aborted && !api.signedOut && !api.peopleChecking &&
       Boolean(build) && build === bootstrap.clew_build && build === confirmedBuild();
     if (!current() || this.finished) return;
     if (error) {
@@ -7838,13 +7838,17 @@ function leave() {
   title.textContent = document.title = 'Clew';
 }
 
-function expired() {
-  if (life.signal.aborted) return;
-  life.abort();
+function unavailable() {
   leave();
   rail.replaceChildren();
   page.hidden = true;
   get('load-error').hidden = false;
+}
+
+function expired() {
+  if (life.signal.aborted) return;
+  life.abort();
+  unavailable();
 }
 
 function links(items, current) {
@@ -7865,6 +7869,10 @@ async function open(timing) {
   visit = new AbortController();
   const { signal } = visit;
   api.openingTiming = timing;
+  if (!get('load-error').hidden) {
+    get('load-error').hidden = true;
+    page.hidden = Boolean(api.peopleChecking);
+  }
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
@@ -7872,8 +7880,16 @@ async function open(timing) {
   const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
   const failed = error => {
     if (signal.aborted) return;
-    timing?.report(session, signal, null, error);
+    // A denied destination ends the visit, not the authenticated session.
+    // Clear it synchronously. Only this opening can report until Back or
+    // another navigation replaces it. Losing access after paint still expires.
+    if (!page.dataset.topic && readFailure(error).kind === 'forbidden' && error?.status !== 401) {
+      unavailable();
+      timing?.report(session, life.signal, null, error);
+      return;
+    }
     if (denied(error)) return expired();
+    timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
     status.textContent = 'Couldn’t refresh this topic.';
     get('retry').hidden = false;
@@ -7956,7 +7972,7 @@ function navigate(href) {
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden; },
+  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;

@@ -51,6 +51,11 @@ and a switch on navigation. The first card mark follows insertion into the
 message list. Completion waits for the reply journal. A superseded visit
 cannot finish. A visit without a topic has no opening to report.
 
+When Core refuses a destination, clear the view and writer immediately.
+The authenticated session can send one refusal record without the destination
+or success milestones. A new visit, expired session or changed authority
+cancels that report.
+
 Clew labels its diagnostic reads with `X-AIM-Page: clew`. The authenticated
 bootstrap returns an extra `clew_build` only for this page. A record requires
 that stamp to match the running module and the latest confirmed session.

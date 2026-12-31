@@ -26,7 +26,7 @@ export class ClewOpening extends TopicOpeningTiming {
   }
 
   report({ api, bootstrap, confirmedBuild }, signal, opening, error) {
-    const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking &&
+    const current = () => api.openingTiming === this && !signal.aborted && !api.signedOut && !api.peopleChecking &&
       Boolean(build) && build === bootstrap.clew_build && build === confirmedBuild();
     if (!current() || this.finished) return;
     if (error) {
