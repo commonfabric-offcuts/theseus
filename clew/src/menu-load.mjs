@@ -62,13 +62,14 @@ export function mountMenus(page, signal, session, actions) {
   // Escape, a different press or a new editing gesture supersedes the request.
   const forget = () => { pending = null; };
   for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, forget, { signal, capture: true });
-  function finish(id, key) {
+  function finish(id, key, source) {
     if (!id || !current()) return;
-    if (live) return live.finish(id, key);
+    const row = actions.threadRows.get(source);
+    if (live) return live.finish(id, key, source, row);
     const prior = messages?.get(id);
     const focus = selected();
     pending = () => {
-      if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key);
+      if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
     };
     start();
   }
@@ -80,10 +81,11 @@ export function mountMenus(page, signal, session, actions) {
         page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
         doc.documentElement.matches('.show-team, .show-knowledge, .show-threads') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
-    const id = event.target.closest('a[data-thread-id]')?.dataset.threadId || selected();
+    const source = event.target.closest('a[data-thread-id]');
+    const id = source?.dataset.threadId || selected();
     if (!id) return;
     event.preventDefault();
-    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread');
+    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread', source);
   }, { signal, capture: true });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {

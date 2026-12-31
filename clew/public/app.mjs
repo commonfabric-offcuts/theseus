@@ -10725,6 +10725,8 @@ function threadList(doc, signal, session, preview) {
     const away = session.away?.(views.topic.id, row.id);
     const selected = !away && row.id === active && !page.hasAttribute('data-new-thread');
     const node = selected && key === 'Open' && !wide ? current : element((wide === 'topic' ? 'topic:' : wide ? 'full:' : '') + key + ':' + row.id, 'a');
+    if (key === 'Open') session.threadRows.set(node, row);
+    if (node === current) node.tabIndex = -1;
     if (node !== current) {
       node.dataset.threadId = row.id;
       node.setAttribute('aria-keyshortcuts', 'Shift+F10');
@@ -10777,9 +10779,9 @@ function threadList(doc, signal, session, preview) {
     const rows = [...all.values()].sort(newest).map(row => link(row, 'Open', 'topic'));
     const empty = !rows.length && !hasMore;
     if (hasMore) rows.push(pager('Open', 'topic'));
-    reconcile(openRows, rows);
     finished.hidden = !empty || !(totals.Done || totals.Archived);
     newThread.hidden = !empty || doc.getElementById('new-thread').hidden;
+    reconcile(openRows, rows);
     const past = [];
     if (empty) for (const group of ['Done', 'Archived']) {
       if (!totals[group]) continue;
@@ -10845,13 +10847,23 @@ function threadList(doc, signal, session, preview) {
   function reconcile(nav, visible) {
     // Keep focused controls and the selected line's measurement node stable.
     const keep = new Set(visible), focus = doc.activeElement;
+    // A filing receipt can remove the focused link before its command
+    // callback runs. Pick its surviving neighbour in the same list.
+    let replacement;
+    if (focus?.parentNode === nav && !keep.has(focus) && session.threadRows.has(focus)) {
+      const prior = [...nav.children], index = prior.indexOf(focus);
+      const survives = node => keep.has(node) && session.threadRows.has(node);
+      replacement = prior.slice(index + 1).find(survives) || prior.slice(0, index).reverse().find(survives) ||
+        visible.find(node => session.threadRows.has(node)) || (!newThread.hidden && !topic.hidden ? newThread : doc.getElementById('new-thread'));
+    }
     for (const node of [...nav.children]) if (!keep.has(node)) node.remove();
     let before = nav.firstElementChild;
     for (const node of visible) {
       if (before !== node) nav.insertBefore(node, before);
       before = node.nextElementSibling;
     }
-    if (focus?.isConnected && nav.contains(focus) && focus !== doc.activeElement) focus.focus({ preventScroll: true });
+    if (replacement) replacement.focus();
+    else if (focus?.isConnected && nav.contains(focus) && focus !== doc.activeElement) focus.focus({ preventScroll: true });
   }
   // A refresh starts from the new cursor, but keeps the entire visible
   // snapshot until all previously requested pages can be swapped together.
@@ -15716,13 +15728,14 @@ function mountMenus(page, signal, session, actions) {
   // Escape, a different press or a new editing gesture supersedes the request.
   const forget = () => { pending = null; };
   for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, forget, { signal, capture: true });
-  function finish(id, key) {
+  function finish(id, key, source) {
     if (!id || !current()) return;
-    if (live) return live.finish(id, key);
+    const row = actions.threadRows.get(source);
+    if (live) return live.finish(id, key, source, row);
     const prior = messages?.get(id);
     const focus = selected();
     pending = () => {
-      if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key);
+      if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
     };
     start();
   }
@@ -15734,10 +15747,11 @@ function mountMenus(page, signal, session, actions) {
         page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
         doc.documentElement.matches('.show-team, .show-knowledge, .show-threads') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
-    const id = event.target.closest('a[data-thread-id]')?.dataset.threadId || selected();
+    const source = event.target.closest('a[data-thread-id]');
+    const id = source?.dataset.threadId || selected();
     if (!id) return;
     event.preventDefault();
-    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread');
+    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread', source);
   }, { signal, capture: true });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
@@ -18346,7 +18360,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     messages.removeAttribute('aria-busy');
     notice.failed();
   };
-  const menus = mountMenus(page, signal, session, {
+  const threadRows = new WeakMap();
+  const menus = mountMenus(page, signal, session, { threadRows,
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
@@ -18382,7 +18397,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
     message: actor => writer?.message(actor), navigate: href => navigate(href),
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed,
+  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
@@ -18758,4 +18773,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { opaquePersonId as $, same$1 as A, rememberReturn as B, pendingReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
+export { opaquePersonId as $, same$1 as A, rememberReturn as B, pendingReturn as C, threadId as D, rails as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };

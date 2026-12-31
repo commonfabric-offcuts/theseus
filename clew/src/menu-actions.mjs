@@ -81,12 +81,13 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     } catch { tell('Couldn’t copy. Check clipboard access.'); }
   }
   const link = args => location.origin + '/clew/?' + new URLSearchParams(args);
-  function message(item, key, messages, pinned) {
+  function message(item, key, messages, pinned, observed) {
     const { id, topic_id, acts, stack_position: position } = item;
     if (key === 'link') return copy(link({ topic: topic_id, message: id }));
     if (key === 'text') return item.preview ? tell('Open the full message before copying.') : copy(item.body);
     const target = { message_id: id };
-    const intent = key === 'star' ? !acts?.starred : key === 'pin' ? !pinned : undefined;
+    const intent = key === 'star' ? !acts?.starred : key === 'pin' ? !pinned :
+      key === 'reopen' ? position?.aside_revision : undefined;
     return apply(key, id, async () => {
       switch (key) {
         case 'star': return command('message.star', target, { starred: !acts.starred }, { star_revision: acts.star_revision });
@@ -99,11 +100,18 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
           return command('message.mark', target, { marked: true }, { mark_revision: page.mark.mark_revision });
         }
         case 'pin': return command('topic_pin.set', { topic_id, message_id: id }, { kind: 'dossier', pinned: !pinned });
+        case 'reopen': {
+          if (position?.root_id !== id || !position.below || position.aside_keep || !Number.isFinite(position.order_key))
+            throw Error('No filed thread');
+          return command('stack.aside', target, { through: null, key: position.order_key },
+            { aside_revision: position.aside_revision, place_revision: position.place_revision });
+        }
         case 'mark-done':
         case 'aside': {
           if (position?.root_id !== id || position.below && !position.aside_keep) throw Error('No active thread');
-          let through = item.seq;
-          for (const member of messages.values()) {
+          let through = observed ?? item.seq;
+          if (through < item.seq) throw Error('Stale thread');
+          if (observed == null) for (const member of messages.values()) {
             if (member.topic_id === topic_id && member.stack_position?.root_id === id) through = Math.max(through, member.seq);
           }
           if (!revision(through)) throw Error('Missing boundary');

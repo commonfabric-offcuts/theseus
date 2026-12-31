@@ -39,7 +39,14 @@ def prepare(board, suffix):
     last = board.post(none, "Prepare the new planting beds")
     for label in ["North", "East", "South", "West", "Center", "Southwest", "Entrance", "Fence"]:
         board.post(none, label + " bed\n\n" + "We can move the young plants after the rain. " * 8, last)
-    return dict(active=active, prior=prior, kept=kept, latest=latest, none=none, last=last, former=former, only=only,
+    many = empty("many", "Nursery")
+    oldest = board.post(many, "Additional beds")
+    board.post(many, "Latest reply to a thread outside the opening", oldest, ["reader"])
+    through = board.ledger[-1]["seq"]
+    second = board.post(many, "Storage")
+    for n in range(30):
+        board.post(many, "Section " + str(n + 1))
+    return dict(many=many, oldest=oldest, second=second, through=through, active=active, prior=prior, kept=kept, latest=latest, none=none, last=last, former=former, only=only,
                 done=done[::-1], archive=archive[::-1], never=empty("never", "Summer picnic"))
 
 

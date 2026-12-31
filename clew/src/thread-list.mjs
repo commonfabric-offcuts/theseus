@@ -49,6 +49,8 @@ export function threadList(doc, signal, session, preview) {
     const away = session.away?.(views.topic.id, row.id);
     const selected = !away && row.id === active && !page.hasAttribute('data-new-thread');
     const node = selected && key === 'Open' && !wide ? current : element((wide === 'topic' ? 'topic:' : wide ? 'full:' : '') + key + ':' + row.id, 'a');
+    if (key === 'Open') session.threadRows.set(node, row);
+    if (node === current) node.tabIndex = -1;
     if (node !== current) {
       node.dataset.threadId = row.id;
       node.setAttribute('aria-keyshortcuts', 'Shift+F10');
@@ -101,9 +103,9 @@ export function threadList(doc, signal, session, preview) {
     const rows = [...all.values()].sort(newest).map(row => link(row, 'Open', 'topic'));
     const empty = !rows.length && !hasMore;
     if (hasMore) rows.push(pager('Open', 'topic'));
-    reconcile(openRows, rows);
     finished.hidden = !empty || !(totals.Done || totals.Archived);
     newThread.hidden = !empty || doc.getElementById('new-thread').hidden;
+    reconcile(openRows, rows);
     const past = [];
     if (empty) for (const group of ['Done', 'Archived']) {
       if (!totals[group]) continue;
@@ -169,13 +171,23 @@ export function threadList(doc, signal, session, preview) {
   function reconcile(nav, visible) {
     // Keep focused controls and the selected line's measurement node stable.
     const keep = new Set(visible), focus = doc.activeElement;
+    // A filing receipt can remove the focused link before its command
+    // callback runs. Pick its surviving neighbour in the same list.
+    let replacement;
+    if (focus?.parentNode === nav && !keep.has(focus) && session.threadRows.has(focus)) {
+      const prior = [...nav.children], index = prior.indexOf(focus);
+      const survives = node => keep.has(node) && session.threadRows.has(node);
+      replacement = prior.slice(index + 1).find(survives) || prior.slice(0, index).reverse().find(survives) ||
+        visible.find(node => session.threadRows.has(node)) || (!newThread.hidden && !topic.hidden ? newThread : doc.getElementById('new-thread'));
+    }
     for (const node of [...nav.children]) if (!keep.has(node)) node.remove();
     let before = nav.firstElementChild;
     for (const node of visible) {
       if (before !== node) nav.insertBefore(node, before);
       before = node.nextElementSibling;
     }
-    if (focus?.isConnected && nav.contains(focus) && focus !== doc.activeElement) focus.focus({ preventScroll: true });
+    if (replacement) replacement.focus();
+    else if (focus?.isConnected && nav.contains(focus) && focus !== doc.activeElement) focus.focus({ preventScroll: true });
   }
   // A refresh starts from the new cursor, but keeps the entire visible
   // snapshot until all previously requested pages can be swapped together.

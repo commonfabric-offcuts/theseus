@@ -106,6 +106,7 @@ export function threadWindows(session, life, navigate) {
       if (entry.ticket.closed) {
         if (document.getElementById('messages').dataset.threadId === entry.ticket.root)
           void topicPage(session, navigate, entry.ticket, entry.ticket.closed.result);
+        else if (entry.ticket.closed.result) session.windowFiled?.(entry.ticket.closed.result);
         continue;
       }
       if (entry.sent) void navigate(new URL(address(entry.ticket), location.href).href, { transfer: entry.ticket });

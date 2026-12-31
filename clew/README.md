@@ -144,7 +144,15 @@ Clew reads the inclusive active list with `topic_open_dossiers`.
 Shift-Command-Right marks a thread done. Control-Command-Right archives it.
 Only a matching committed receipt closes the selected thread. Undo lasts
 eight seconds and checks the revision before returning to the reading
-position. A change to another thread leaves this one open.
+position. A change to another thread leaves this one open. A popup returns
+its filing notice to the opener. Repeating the shortcut on a filed thread
+offers Reopen or Bring back without sending another filing command.
+
+When filing removes a focused row, the next shortcut acts on the following
+row, then the previous row if needed, then focus moves to New thread.
+Rows loaded by More may have only preview data. Before filing, Clew reads
+the missing root once with `topic_messages` and checks the receipt against
+the row's observed sequence.
 
 With no active threads the page offers New thread and ten rows each of
 Done and Archived, with More for each list. Run `check-topic-page.mjs`
@@ -265,6 +273,7 @@ node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 

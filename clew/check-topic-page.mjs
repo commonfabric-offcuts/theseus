@@ -16,7 +16,8 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
 async function exercise(browser, origin, width, post) {
-  const { active, prior, kept, latest, none, last, archive, done, never, former, only } = await post(String(width));
+  const { active, prior, kept, latest, none, last, archive, done, never, former, only,
+    many, oldest, second, through } = await post(String(width));
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     colorScheme: 'dark', hasTouch: phone, isMobile: phone });
@@ -56,6 +57,18 @@ async function exercise(browser, origin, width, post) {
     await frame();
     await node.press('Shift+F10');
     await press(find('[role=menu] [data-command="' + key + '"]'));
+  }
+  async function closeByKey(popup, shortcut) {
+    // The child can close on keydown before the driver sends keyup.
+    const press = popup.locator('#thread-title').press(shortcut).catch(error => {
+      if (!popup.isClosed() || !/Target page, context or browser has been closed/.test(error.message)) throw error;
+    });
+    await Promise.all([popup.waitForEvent('close', { timeout: 8000 }), press]);
+    assert(browser.isConnected() && !page.isClosed());
+  }
+  async function untilFocused(node) {
+    await node.waitFor();
+    await page.waitForFunction(element => document.activeElement === element, await node.elementHandle());
   }
   const focused = node => node.evaluate(element => element === document.activeElement);
   try {
@@ -108,7 +121,7 @@ async function exercise(browser, origin, width, post) {
     await checkTopic();
     await row(only).waitFor();
     assert.equal(writes.length, 0);
-    await go(none);
+    await go(none, last);
     await ready(last);
     const draft = 'Keep these notes about the garden.';
     await box.fill(draft);
@@ -172,6 +185,38 @@ async function exercise(browser, origin, width, post) {
     await go(none, done.at(-1));
     await ready(done.at(-1));
     assert.match(await find('#thread-people').innerText(), /^Done/);
+    for (const [id, shortcut, words, label] of [
+      [last, 'Shift+Meta+ArrowRight', 'Already done', 'Reopen'],
+      [archive.at(-1), 'Control+Meta+ArrowRight', 'Already archived', 'Bring back'],
+    ]) {
+      if (id === last) {
+        await go(none);
+        await checkTopic();
+        await press(row(last));
+      } else await go(none, id);
+      await ready(id);
+      const count = writes.length;
+      const title = find('#thread-title:visible, #held-more:visible').first();
+      await title.press(shortcut);
+      await toast.getByText(words).waitFor();
+      assert.equal(writes.length, count);
+      if (width === 1440) await picture(id === last ? 'already-done' : 'already-archived');
+      await title.press('Shift+F10');
+      const restore = find('[role=menu] [data-command=reopen]').filter({ hasText: label });
+      await restore.waitFor();
+      if (id === last) {
+        await page.keyboard.press('Escape');
+        await press(toast.getByText(label));
+      } else await press(restore);
+      await find('#thread-people').filter({ hasText: /^(Done|Archived) ·/ }).waitFor({ state: 'hidden' });
+      assert.equal(writes.length, count + 1);
+      assert.equal(writes.at(-1).args.through, null);
+      assert(Number.isInteger(writes.at(-1).expected.place_revision));
+      await ready(id);
+      await press(arrow);
+      await checkTopic();
+      await find('#topic-active a[data-thread-id="' + id + '"]').waitFor();
+    }
     await go(never);
     await checkTopic();
     assert(await focused(create));
@@ -195,15 +240,140 @@ async function exercise(browser, origin, width, post) {
       await press(undo);
       await other.waitFor();
       await ready(latest);
+      // A popup for a different thread must return its receipt without
+      // replacing the opener's selection or draft, including on Undo.
+      const [alternate] = await Promise.all([page.waitForEvent('popup'), menu('window', other)]);
+      const otherWindow = watchPage(alternate);
+      await alternate.locator('#reply[data-journal=ready] textarea').waitFor();
+      await closeByKey(alternate, 'Shift+Meta+ArrowRight');
+      await toast.getByText('Marked done').waitFor();
+      await ready(latest);
+      assert.equal(await box.inputValue(), draft);
+      await press(undo);
+      await other.waitFor();
+      await ready(latest);
+      assert.equal(await box.inputValue(), draft);
+      assert.deepEqual(otherWindow.failures(), []);
       const [child] = await Promise.all([page.waitForEvent('popup'), menu('window')]);
       const monitor = watchPage(child);
       await child.locator('#reply[data-journal=ready] textarea').waitFor();
-      await Promise.all([child.waitForEvent('close'), child.locator('#thread-title').press('Meta+ArrowRight')]);
+      await closeByKey(child, 'Meta+ArrowRight');
       await checkTopic();
       await press(row(latest));
       await ready(latest);
       assert.equal(await box.inputValue(), draft);
       assert.deepEqual(monitor.failures(), []);
+    }
+    // One focus, three consecutive presses, including Today's Keep row.
+    await go(active, latest);
+    await ready(latest);
+    await press(arrow);
+    await checkTopic();
+    await row(kept).waitFor();
+    if (!phone) {
+      const rail = find('#threads a[data-thread-id]');
+      const ids = await order(rail);
+      assert.equal(ids.length, 3);
+      await rail.nth(1).press('Shift+Meta+ArrowRight');
+      await untilFocused(rail.last());
+      assert.equal(await rail.last().getAttribute('data-thread-id'), ids[2]);
+      await press(undo);
+      await rail.nth(2).waitFor();
+    }
+    const activeIds = await order(rows);
+    assert.deepEqual(new Set(activeIds), new Set([latest, prior, kept]));
+    await rows.first().focus();
+    for (const [index, id] of activeIds.entries()) {
+      const next = activeIds[index + 1];
+      await page.keyboard.press('Shift+Meta+ArrowRight');
+      await find('#topic-active a[data-thread-id="' + id + '"]').waitFor({ state: 'detached' });
+      await untilFocused(next ? row(next) : create);
+      assert.equal(writes.at(-1).target.message_id, id);
+    }
+    await find('#topic-finished').filter({ hasText: 'Everything here is done' }).waitFor();
+
+    // No implicit history growth. More only fetched a preview. Its two
+    // oldest threads are outside the original reader message set.
+    await go(many);
+    await arrow.waitFor();
+    await press(arrow);
+    await checkTopic();
+    assert.equal(await row(oldest).count(), 0);
+    const more = find('#topic-active [data-more=Open]');
+    for (let i = 0; i < 3 && !await row(oldest).count(); i++) {
+      await press(more);
+      await find('#topic-active [data-more=Open]:disabled').waitFor({ state: 'hidden' });
+    }
+    await row(oldest).waitFor();
+    const lookup = req => req.url() === origin + '/api/view' &&
+      req.postDataJSON().args?.message_ids?.[0] === oldest;
+    const reads = [];
+    page.on('request', req => { if (lookup(req)) reads.push(req.postDataJSON()); });
+    await page.route(origin + '/api/view', async route => {
+      if (!lookup(route.request())) return route.continue();
+      await route.abort();
+    });
+    const beforeRefusal = writes.length;
+    await row(oldest).press('Shift+Meta+ArrowRight');
+    await find('.fold-note').filter({ hasText: 'Couldn’t confirm this thread' }).waitFor();
+    assert.equal(writes.length, beforeRefusal);
+    assert(await focused(row(oldest)));
+    await page.unrouteAll({ behavior: 'wait' });
+    reads.length = 0;
+    await page.keyboard.press('Shift+Meta+ArrowRight');
+    await row(oldest).waitFor({ state: 'detached' });
+    await untilFocused(row(second));
+    assert.equal(reads.length, 1);
+    assert.equal(writes.at(-1).args.through, through);
+    assert.equal(writes.at(-1).args.done, true);
+    await page.keyboard.press('Control+Meta+ArrowRight');
+    await row(second).waitFor({ state: 'detached' });
+    assert.equal(writes.at(-1).target.message_id, second);
+    assert.equal(writes.at(-1).args.done, undefined);
+    await toast.getByText('Archived').waitFor();
+    if (width === 1440) {
+      // Hold the response after Core has acted. An older Undo must not
+      // consume a newer toast, reopen A or close a new composition.
+      for (const compose of [false, true]) {
+        const root = await rows.first().getAttribute('data-thread-id');
+        await press(rows.first());
+        await ready(root);
+        await find('#thread-title').press('Shift+Meta+ArrowRight');
+        await toast.getByText('Marked done').waitFor();
+        await checkTopic();
+        const gate = Promise.withResolvers(), held = Promise.withResolvers();
+        const isUndo = req => req.url() === origin + '/api/command' && req.postDataJSON().kind === 'stack.aside' &&
+          req.postDataJSON().args.through === null;
+        await page.route(origin + '/api/command', async route => {
+          if (!isUndo(route.request())) return route.continue();
+          const response = await route.fetch();
+          held.resolve();
+          await gate.promise;
+          await route.fulfill({ response });
+        });
+        const reply = page.waitForResponse(response => isUndo(response.request()));
+        try {
+          await press(undo);
+          await Promise.race([held.promise, reply.then(() => { throw Error('Undo was not held'); })]);
+          if (compose) {
+            await page.keyboard.press('Alt+d');
+            await box.fill('Do not replace this new draft');
+          } else {
+            await rows.first().press('Control+Meta+ArrowRight');
+            await toast.getByText('Archived').waitFor();
+          }
+        } finally { gate.resolve(); }
+        await (await reply).finished();
+        await page.unrouteAll({ behavior: 'wait' });
+        await frame();
+        if (compose) assert.equal(await box.inputValue(), 'Do not replace this new draft');
+        else {
+          await checkTopic();
+          assert(await toast.getByText('Archived').isVisible());
+          await press(undo);
+          await toast.waitFor({ state: 'detached' });
+        }
+      }
     }
     assert.deepEqual(visits.failures(), []);
     return { width, phone, duration, before, after, standalone: !phone, filed: writes.length };

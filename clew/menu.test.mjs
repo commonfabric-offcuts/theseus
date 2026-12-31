@@ -150,6 +150,18 @@ test('Archive Undo restores the original position even after an uncertain retry'
   assert.deepEqual(sent.at(-1).args, { through: null, key: 31 });
 });
 
+test('explicit Reopen preserves the confirmed rank and fences both revisions', async () => {
+  const { message, sent, state } = setup();
+  const done = { ...root, stack_position: { ...root.stack_position, below: true,
+    aside_done: { manual: true }, order_key: -5, place_revision: 7 } };
+  state.receipt = request => ({ ...saved(request), result: { ...request.target, topic_id: root.topic_id,
+    ...request.args, changed: true, aside_revision: request.expected.aside_revision + 1 } });
+  const result = await message(done, 'reopen', new Map());
+  assert.equal(result.key, -5);
+  assert.deepEqual(sent.at(-1).expected, { authority, aside_revision: 10, place_revision: 7 });
+  assert.deepEqual(sent.at(-1).args, { through: null, key: -5 });
+});
+
 test('only a confirmed archive offers Undo with the reverse field fence on the same topic', async () => {
   const { topic, sent, state, hints } = setup();
   state.receipt = request => ({ ...saved(request), status: 'rejected', result: null });
