@@ -35,6 +35,13 @@
         </div>
       </div>
       <div id="thread-panel">
+        <section id="pins-rail" aria-label="Pinned pieces" hidden>
+          <div class="pins-bar">
+            <button type="button" data-pins="small" aria-controls="pins-list" aria-expanded="false">Pinned</button>
+            <button type="button" data-pins="large" aria-haspopup="dialog">Open</button>
+          </div>
+          <div id="pins-list"></div>
+        </section>
         <div id="thread-heading"><button type="button" aria-controls="all-threads" aria-expanded="false">Threads</button><button id="new-thread" type="button" aria-label="New thread" aria-keyshortcuts="Meta+N Alt+D Alt+M" hidden>New</button></div>
         <span id="writing-thread">New thread <small>writing</small></span>
         <div id="current-thread" aria-current="page"></div>
@@ -44,6 +51,7 @@
       <div id="topic-path"></div>
       <button id="retry-topics" type="button" hidden>Topic list unavailable. Retry</button>
       <h1 id="topic-title">Clew</h1>
+      <button type="button" id="open-pins" data-pins="large" aria-haspopup="dialog" hidden>Pinned</button>
     </header>
     <section id="all-threads" hidden aria-labelledby="thread-total">
       <button type="button" id="back-to-thread">‹ Back</button>

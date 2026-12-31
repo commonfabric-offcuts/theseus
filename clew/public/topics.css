@@ -385,3 +385,13 @@
 #outline a:focus-visible, #threads a:focus-visible { outline-offset: -2px; }
 /* Let the 44px hit area share the heading's existing vertical padding. */
 #thread-heading #new-thread { margin-block: -12px; }
+
+#open-pins, #pins-rail button {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--read);
+}
+#pins-rail .pins-bar { display: flex; justify-content: space-between; }
+#pins-rail [data-pins="small"] { color: var(--ink); font-weight: 650; }

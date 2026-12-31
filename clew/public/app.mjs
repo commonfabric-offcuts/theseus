@@ -3424,6 +3424,21 @@ function paintDayLabel(label, ms, now) {
   label.dataset.timeDay = dayStart(ms) === dayStart(now) ? 'today' : 'dated';
 }
 
+// A shown time as a <time> element: its words follow the day (repaintTimes).
+function timeNode(ms, doc, { dateYesterday = false, dayLabel } = {}) {
+  const node = doc.createElement('time');
+  node.dataset.ms = String(ms);
+  if (dateYesterday) node.dataset.dateYesterday = '';
+  node.dateTime = new Date(ms).toISOString();
+  const now = clock$1.now();
+  node.textContent = shownTime(ms, now, !dateYesterday);
+  if (dayLabel) {
+    dayLabels.set(node, dayLabel);
+    paintDayLabel(dayLabel, ms, now);
+  }
+  return node;
+}
+
 function shownTimeRange(from, to) {
   if (dayStart(from) !== dayStart(to)) return `${shownTime(from)} – ${shownTime(to)}`;
   const start = hours$1(new Date(from)), end = hours$1(new Date(to));
@@ -11202,6 +11217,33 @@ function interactiveHTML(source, doc = globalThis.document, original = '```html\
   return block;
 }
 
+// Cover text is literal. Consume every kind of fence so an html-looking line
+// inside a different fence never becomes a document. Keep untouched CRLFs.
+function literalHTMLNodes(text, doc = globalThis.document, renderChart = null, literal = (doc, words) => doc.createTextNode(words)) {
+  const lines = [...text.matchAll(/[^\n]*(?:\n|$)/g)].filter(line => line[0]);
+  const nodes = []; let at = 0;
+  const words = line => line[0].replace(/\r?\n$/, '');
+  for (let i = 0; i < lines.length; i++) {
+    const fence = fenceOpen(words(lines[i]), lines[i + 1] ? words(lines[i + 1]) : '');
+    if (!fence || fence.end >= 0) continue;
+    let j = i + 1, end = -1;
+    for (; j < lines.length; j++) if ((end = fenceEnd(words(lines[j]), fence)) >= 0) break;
+    const html = fence.lang.toLowerCase() === 'html';
+    const chart = renderChart && fence.info.toLowerCase() === 'theseus-chart';
+    if (end >= 0 && (html || chart)) {
+      const start = lines[i].index, finish = lines[j].index + words(lines[j]).length;
+      if (at < start) nodes.push(literal(doc, text.slice(at, start), at));
+      const payloadStart = lines[i].index + lines[i][0].length;
+      const payload = text.slice(payloadStart, lines[j].index + end).replace(/\r?\n$/, '');
+      nodes.push(html ? interactiveHTML(payload, doc, text.slice(start, finish)) : renderChart(payload, doc, payloadStart));
+      at = finish;
+    }
+    i = j;
+  }
+  if (at < text.length || !nodes.length) nodes.push(literal(doc, text.slice(at), at));
+  return nodes;
+}
+
 // ---- Words and where each of their characters is in the message
 
 // Text read from a message, with the place in the message of each character.
@@ -13299,9 +13341,17 @@ let runtime = null;
 const requests = new Map(), painters = new WeakMap();
 const configureCoverRefresh = provider => { runtime = provider; };
 const authorityKey = value => JSON.stringify([value?.authority_id, value?.authority_epoch]);
-const storageKey = (binding, target) => `aim-next-${'cover' }-refresh:${JSON.stringify([binding.instance_id, binding.actor, target.id])}`;
-const commandKind = target => 'stack.cover_refresh' ;
-const revisionField = target => 'cover_revision' ;
+const storageKey = (binding, target) => `aim-next-${target.type === 'cover' ? 'cover' : 'message'}-refresh:${JSON.stringify([binding.instance_id, binding.actor, target.id])}`;
+const commandKind = target => target.type === 'cover' ? 'stack.cover_refresh' : 'message.refresh';
+const revisionField = target => target.type === 'cover' ? 'cover_revision' : 'message_revision';
+
+function mayAskForUpdate(item, viewer) {
+  const author = item?.author_id ?? item?.author;
+  return Boolean(item && item.author_kind === 'agent' && typeof author === 'string' && author && author !== viewer);
+}
+const messageTarget = item => ({ type: 'message', id: item.id ?? item.source_ref?.id,
+  revision: item.revision ?? item.current_revision ?? 1,
+  refresh: item.acts?.message_refresh, refresh_revision: item.acts?.message_refresh_revision ?? 0 });
 
 // Exported so focused contracts exercise the very same door used by both UIs.
 function refreshRequest(doc, target) {
@@ -13358,7 +13408,7 @@ function refreshRequest(doc, target) {
       retire(local.request); local.error = '';
     }
     // A late request response cannot revive activity after ordinary edited words arrived.
-    const pending = refresh?.state === 'pending' && true;
+    const pending = refresh?.state === 'pending' && !(target.type === 'message' && local.targetRevision > refresh.observed_revision);
     // An unrelated edit does not confirm the send. Keep the controls
     // disabled for as long as send() must reject a second activation.
     return { refresh, pending, busy: Boolean(local.sending), error: local.error, sendingAt: local.sending?.at };
@@ -13428,6 +13478,39 @@ function refreshRequest(doc, target) {
     }
   };
   return { key, state, send };
+}
+
+const writtenCover = cover => Boolean(cover && (cover.by !== null || cover.stands || cover.payload));
+const coverTarget = cover => ({ type: 'cover', first: !writtenCover(cover), id: cover.root_id, revision: cover.revision,
+  refresh: cover.refresh, refresh_revision: cover.refresh_revision });
+
+// The panel and its menu share one request, including a send started on
+// another copy. Use the press time until Core supplies the request time.
+function pinUpdateButton(doc, target, isCover, existing, current) {
+  const request = refreshRequest(doc, isCover ? coverTarget(target) : messageTarget(target));
+  if (!request) return null;
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'topic-pin-update';
+  button.dataset.coverRefresh = request.key;
+  button.onclick = () => !button.disabled && current(button) && request.send();
+  const draw = () => {
+    const { refresh, pending, busy, sendingAt, error } = request.state();
+    button.disabled = pending || busy;
+    const at = pending ? refresh.at_ms : sendingAt;
+    if (button.disabled && Number.isFinite(at)) {
+      if (button.querySelector('time')?.dataset.ms === String(at)) return;
+      const stamp = timeNode(at, doc);
+      stamp.title = datedTime(at);
+      button.replaceChildren('Asked · ', stamp);
+    } else {
+      const words = button.disabled ? 'Asked' : error ? 'Not sent · Try again' : 'Ask for update';
+      if (button.textContent !== words) button.replaceChildren(words);
+    }
+  };
+  painters.set(button, draw);
+  draw();
+  return button;
 }
 
 // Scroll only the local cover, never the document underneath it.
@@ -16318,6 +16401,42 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
   }
 }
 
+function offerPins(signal, { topicId, workspaceId, place }) {
+  const rail = get('pins-rail'), entry = get('open-pins');
+  rail.hidden = entry.hidden = false;
+  let pins, opening;
+  const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
+  const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
+  signal.addEventListener('abort', () => {
+    rail.hidden = entry.hidden = true;
+    entry.textContent = 'Pinned';
+    busy(false);
+  }, { once: true });
+  for (const button of buttons) {
+    button.addEventListener('click', async () => {
+      if (opening || session.api.peopleChecking) return;
+      try {
+        if (!pins) {
+          busy(true);
+          opening = import('./pinned-pieces.mjs');
+          const module = await opening;
+          signal.throwIfAborted();
+          pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place,
+            navigate: (topic, message) => navigate('/clew/?' + new URLSearchParams({
+              topic, ...(message && { message }),
+            })), current: () => !signal.aborted && !session.api.peopleChecking && !page.hidden });
+        }
+        await pins.toggle(button);
+      } catch {
+        if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
+      } finally {
+        opening = null;
+        if (!signal.aborted) busy(false);
+      }
+    }, { signal });
+  }
+}
+
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
@@ -16424,7 +16543,10 @@ async function open(timing, write, replyTo) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
-    if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+    if (initial) {
+      get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+      offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
+    }
     room.views = views;
     room.commit = opening.commit;
     currentMessages = views.messages;
@@ -16618,4 +16740,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate();
 }).catch(expired);
 
-export { drawWords as A, mountReply as B, listLineParts as a, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };
+export { rails as A, threadId as B, menuRouteHash as C, dossierMenuRoute as D, sourcePosition as E, rangeOf as F, initials as G, faceTone as H, drawWords as I, mountReply as J, listLineParts as a, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, checkedView as g, inlineNodes as h, inlineWords as i, glyph as j, attemptOf as k, laterMenu as l, mountAsk as m, mayReact as n, reactionChips as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, label as s, reactionsOf as t, thumbed as u, orderOf as v, arrangeItems as w, moved as x, toSave as y, same$1 as z };

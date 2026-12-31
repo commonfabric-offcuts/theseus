@@ -132,6 +132,42 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
   }
 }
 
+function offerPins(signal, { topicId, workspaceId, place }) {
+  const rail = get('pins-rail'), entry = get('open-pins');
+  rail.hidden = entry.hidden = false;
+  let pins, opening;
+  const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
+  const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
+  signal.addEventListener('abort', () => {
+    rail.hidden = entry.hidden = true;
+    entry.textContent = 'Pinned';
+    busy(false);
+  }, { once: true });
+  for (const button of buttons) {
+    button.addEventListener('click', async () => {
+      if (opening || session.api.peopleChecking) return;
+      try {
+        if (!pins) {
+          busy(true);
+          opening = import('./pinned-pieces.mjs');
+          const module = await opening;
+          signal.throwIfAborted();
+          pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place,
+            navigate: (topic, message) => navigate('/clew/?' + new URLSearchParams({
+              topic, ...(message && { message }),
+            })), current: () => !signal.aborted && !session.api.peopleChecking && !page.hidden });
+        }
+        await pins.toggle(button);
+      } catch {
+        if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
+      } finally {
+        opening = null;
+        if (!signal.aborted) busy(false);
+      }
+    }, { signal });
+  }
+}
+
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
@@ -238,7 +274,10 @@ async function open(timing, write, replyTo) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
-    if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+    if (initial) {
+      get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+      offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
+    }
     room.views = views;
     room.commit = opening.commit;
     currentMessages = views.messages;

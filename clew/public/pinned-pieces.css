@@ -1,0 +1,134 @@
+#pins-rail {
+  flex: 0 1 auto;
+  min-height: 44px;
+  max-height: 48%;
+  margin-block-end: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.pins-bar, .pins-item-bar, .pins-actions {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#open-pins, .pins-bar button, .pins-piece-name, .pins-actions button,
+.pins-details button, .pins-picker button {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--read);
+  text-align: start;
+}
+
+#open-pins { margin-block-end: 12px; color: var(--read); }
+#open-pins[aria-expanded=true], #open-pins:hover, .pins-bar button:hover, .pins-piece-name:hover, .pins-actions button:hover,
+.pins-details button:hover, .pins-picker button:hover { color: var(--ink); }
+.pins-bar button:disabled, .pins-actions button:disabled { opacity: .65; }
+
+#pins-rail [data-pins="small"], .pins-bar strong, .pins-piece-name {
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.pins-piece-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pins-item-bar time { flex: none; font-size: 13px; color: var(--read); }
+.pins-excerpt, .pins-status { color: var(--read); font-size: 14px; }
+.pins-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pins-details { min-width: 0; overflow-wrap: anywhere; }
+.pins-details img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
+.pins-details .html-frame { width: 100%; border: 0; }
+.pins-details .md-table-wrap { overflow-x: auto; }
+.pins-details .md-table { border-spacing: 0; width: 100%; }
+.pins-details .md-table th, .pins-details .md-table td {
+  padding: 8px 10px 8px 0;
+  border-block-end: 1px solid var(--hair);
+  text-align: start;
+  font-weight: inherit;
+}
+.pin-words p:first-child { margin-block-start: 0; }
+.pin-words + .pin-words { margin-block-start: 1rem; }
+.pins-actions { justify-content: flex-start; flex-wrap: wrap; font-size: 14px; }
+
+.pins-gallery {
+  inset: var(--pins-top, 0px) 0 0 max(0px, var(--edge));
+  margin: 0;
+  padding: 24px 36px 30px clamp(20px, 5.4vw, 78px);
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  background: var(--room);
+  color: var(--ink);
+  overscroll-behavior: contain;
+}
+.pins-gallery::backdrop { background: transparent; }
+.pins-gallery > .pins-bar { flex-wrap: wrap; }
+.pins-gallery h2 {
+  margin: 0 auto 0 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+.pins-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 30px 44px;
+  align-items: start;
+  margin-block-start: 16px;
+}
+.pins-grid .pins-card { min-width: 0; }
+.pins-grid .pins-piece-name { font-size: 22px; }
+.pins-picker { display: grid; gap: 4px; max-height: 35vh; overflow: auto; }
+.pins-picker button { border-bottom: 1px solid var(--hair); }
+
+.pins-beside {
+  position: fixed;
+  inset: 0 auto 0 calc(100% - var(--edge) - 44px);
+  box-sizing: border-box;
+  width: min(390px, var(--edge) + 44px);
+  padding: 14px 14px 30px 40px;
+  background: var(--ground);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.pins-beside-content { margin-top: 12px; }
+@media (min-width: 1200px) and (min-height: 640px) {
+  #clew[data-pins-beside]:not([data-new-thread]) {
+    width: clamp(544px, 100% - 736px, 788px);
+    margin-inline: var(--edge) auto;
+  }
+  #clew[data-pins-beside]:not([data-new-thread]) :is(#thread-panel, #thread-line) { display: none; }
+}
+#clew[data-new-thread] .pins-beside { display: none; }
+
+@media (max-width: 760px) {
+  .pins-gallery {
+    inset-inline-start: 0;
+    padding: max(12px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom));
+  }
+  .pins-grid { grid-template-columns: 1fr; gap: 16px; }
+}
+
+.pins-picker[hidden], .pins-status:empty { display: none; }
+
+.pin-chart {
+  --panel: var(--room);
+  --muted: var(--read);
+  --focus: var(--ink);
+  --chart-1: #6ea8e6;
+  --chart-2: #ef9363;
+  --chart-grid: #2c3936;
+  --chart-ink: #b3c2bf;
+  --chart-forecast: #e8c67f;
+}
