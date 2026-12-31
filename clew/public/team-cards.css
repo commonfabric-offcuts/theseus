@@ -217,6 +217,7 @@
 }
 #clew-team-cards .agent-card-disclosure {
   display: inline-flex;
+  align-items: center;
   justify-content: flex-end;
   padding: 0;
   inline-size: 18px;
