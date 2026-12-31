@@ -35,6 +35,7 @@ async function run(browser, width, surface, scenario) {
   const press = loc => phone ? loc.tap() : loc.click();
   const visits = [], writes = [], receipts = [];
   const topic = surface === 'new-thread';
+  const closed = scenario === 'closed' || scenario === 'closed-after-rejection';
   const url = origin + '/clew/?topic=orchard' + (topic ? '' : '&message=' + ask);
   const command = origin + '/api/command', view = origin + '/api/view';
   let blocked, refused = 0;
@@ -67,7 +68,7 @@ async function run(browser, width, surface, scenario) {
         receipts.push(response.json().then(receipt => ({ page, receipt })));
       }
     });
-    if (scenario === 'closed' && visits.length === 1) {
+    if (closed && visits.length === 1) {
       // Stop at dispatch so closing a WebKit page cannot implicitly
       // continue an intercepted network route and publish the message.
       await page.addInitScript(() => {
@@ -138,12 +139,25 @@ async function run(browser, width, surface, scenario) {
   try {
     const a = await open(peer);
     if (scenario === 'conflict') await a.save(first);
-    if (scenario === 'closed') {
-      await a.fill(first);
-      const prepared = a.wait('submission.prepare');
-      await press(a.root.locator('[data-send]'));
-      await prepared;
-      await a.page.waitForFunction(() => window.sendHeld);
+    if (closed) {
+      const interrupt = async text => {
+        await a.fill(text);
+        const prepared = a.wait('submission.prepare');
+        await press(a.root.locator('[data-send]'));
+        await prepared;
+        await a.page.waitForFunction(() => window.sendHeld);
+      };
+      if (scenario === 'closed-after-rejection') {
+        // Resolve an earlier interrupted attempt as SEND_NOT_RECEIVED.
+        // It stays first in the oldest-first list of unsent submissions.
+        await interrupt(third);
+        await a.reload(true);
+        const resolved = a.wait('submission.resolve');
+        await press(a.root.locator('[data-check]'));
+        await resolved;
+        await a.root.getByText(/Didn't send/).waitFor();
+      }
+      await interrupt(first);
       await a.page.close();
       assert(!writes.some(r => r.kind === 'message.send'));
     }
@@ -153,7 +167,7 @@ async function run(browser, width, surface, scenario) {
       assert.equal(await tab.field.inputValue(), text);
       assert(await tab.field.isEditable());
     };
-    if (scenario === 'closed') {
+    if (closed) {
       await b.fill(first);
       await press(b.root.locator('[data-send]'));
       await b.line.filter({ hasText: /^Not sent yet/ }).waitFor();
@@ -169,7 +183,7 @@ async function run(browser, width, surface, scenario) {
         await b.send();
         assert.deepEqual(submitted(b).map(r => r.args.visible_reply.body), [second]);
       }
-      assert(!writes.some(r => r.kind === 'submission.resolve'));
+      assert.equal(writes.filter(r => r.kind === 'submission.resolve').length, scenario === 'closed-after-rejection' ? 1 : 0);
     } else if (scenario === 'session') {
       // Restore this synthetic writer's journal from a previous runtime.
       // Leave the page, the live session and Core's receipts untouched.
@@ -430,7 +444,7 @@ async function run(browser, width, surface, scenario) {
       }
     }
     const published = (await Promise.all(receipts)).filter(row => row.page === b.page && row.receipt.status === 'committed');
-    assert.equal(published.length, scenario === 'resume' || scenario === 'closed' && topic ? 0 : scenario === 'duplicate' ? 2 : 1);
+    assert.equal(published.length, scenario === 'resume' || closed && topic ? 0 : scenario === 'duplicate' ? 2 : 1);
     assert.deepEqual(visits.flatMap(v => v.failures()), []);
     console.log(JSON.stringify({ engine, width, surface, scenario, refused, publications: published.length }));
   } catch (error) {
@@ -445,6 +459,7 @@ try {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
       await run(browser, 1440, 'reply', 'closed');
+      await run(browser, 1440, 'reply', 'closed-after-rejection');
       await run(browser, 1440, 'new-thread', 'closed');
       await run(browser, 1440, 'reply', 'cycles');
       await run(browser, 1440, 'new-thread', 'cycles');

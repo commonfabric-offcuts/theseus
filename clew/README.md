@@ -192,6 +192,10 @@ and reads it back. If verification fails, the writer can cancel or explicitly
 accept losing the other draft. A different browser profile, device or client
 does not share the lock and can still write between the check and the command.
 
+Before a save or send, Clew checks up to 20 unsent entries alongside the
+draft. Rejected attempts can precede interrupted sends. Each unresolved
+reply must have different words or attachments, and an unfinished New thread
+keeps its reservation. A partial list stops the write and leaves typing enabled.
 Before changing reply cycles, Clew verifies up to 20 intervening submissions
 for that source and compares the current words and attachments with every
 confirmed send. A match, incomplete history or failed read leaves the field

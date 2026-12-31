@@ -53,10 +53,10 @@ async function snapshot(read, session, item) {
 // its original cycle, or leave its writing untouched. A partial page can
 // never authorize a rebind, even when the last publication looks distinct.
 async function interveningSends(read, session, remote, cursor, through, args) {
-  const e = session.editor, limit = 20;
-  const page = await read('submissions', { ...args, cursor, limit });
+  const e = session.editor;
+  const page = await read('submissions', { ...args, cursor });
   if (page.instance_id !== e.context.instanceId || page.reply_through !== through || page.through !== through ||
-      !Array.isArray(page.items) || !page.items.length || page.items.length > limit) return null;
+      !Array.isArray(page.items) || !page.items.length || page.items.length > args.limit) return null;
   if (page.next_cursor != null) return 'limit';
   const topic = e.sourceRef.kind === 'topic', history = [];
   let before = cursor;
@@ -87,7 +87,7 @@ async function interveningSends(read, session, remote, cursor, through, args) {
 // publication for topic drafts. Other profiles/devices do not share it.
 export function replyDraft(session, signal, report, confirmLoss, locks = navigator.locks) {
   const e = session.editor;
-  const args = { topic_id: e.context.topicId, source_ref: e.sourceRef, limit: 1 };
+  const args = { topic_id: e.context.topicId, source_ref: e.sourceRef, limit: 20 };
   async function lock(work, waiting) {
     // A stalled tab cannot keep a second field locked forever. Only the
     // wait for ownership can expire. Never interrupt a dispatched send.
@@ -138,18 +138,28 @@ export function replyDraft(session, signal, report, confirmLoss, locks = navigat
           page?.instance_id !== e.context.instanceId || !Array.isArray(page.items) ||
           !Number.isSafeInteger(page.reply_through) || !(page.reply_through >= local.reply_through) ||
           remote !== null && (!remote?.id || !remote.generation || !Number.isSafeInteger(remote.revision))) return stop('read');
-      const held = page.items.find(item => item.send_status === 'unknown' && item.id !== pending?.id);
-      if (held) {
+      // Unsent is oldest first, including rejected attempts. Only a complete
+      // list from this same draft read can rule out a later interrupted send.
+      if (page.next_cursor === undefined) return stop('read');
+      if (page.next_cursor !== null || page.items.length > args.limit) return stop('limit');
+      const unresolved = [];
+      for (const held of page.items) {
+        if (held.send_status === 'rejected') continue;
+        if (held.send_status !== 'unknown') return stop('read');
+        if (pending && held.id === pending.id && held.send_operation_id === pending.sendOperationId) continue;
         // Message preparation already advanced the cycle. A freshly opened
         // reply can send distinct writing without resolving the other tab’s
         // operation. A topic draft, in contrast, is reserved until publication.
         if (e.sourceRef.kind !== 'message' || page.reply_through !== local.reply_through ||
-            !sameSlot(local, remote) || page.next_cursor != null) return stop('sending');
+            !sameSlot(local, remote)) return stop('sending');
         const frozen = await snapshot(read, session, held);
-        if (!frozen || frozen.send_receipt !== null || sameWriting(local, frozen) ||
+        if (!frozen || frozen.send_receipt !== null ||
             frozen.draft_id !== remote?.id || frozen.draft_generation === remote.generation ||
             !(remote.revision > frozen.draft_revision)) return stop('sending');
+        unresolved.push(frozen);
       }
+      // Typing during a later lookup can match an earlier snapshot.
+      if (unresolved.some(sent => sameWriting(local, sent))) return stop('sending');
       if (page.reply_through !== local.reply_through) {
         if (pending) return stop('sending');
         prior = await interveningSends(read, session, remote, local.reply_through, page.reply_through, args);

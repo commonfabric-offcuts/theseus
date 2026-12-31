@@ -11,7 +11,7 @@ const base = { id: 'draft', generation: 'first', revision: 1,
   body: '', source_ref: ref, attachments: [], addressees: [], quotes: [] };
 const state = draft => ({ instance_id: 'island', source_available: true, source_ref: ref, draft,
   destination: { topic_id: 'garden' }, destination_available: true,
-  submissions: { instance_id: 'island', items: [], reply_through: 0 } });
+  submissions: { instance_id: 'island', items: [], next_cursor: null, reply_through: 0 } });
 const next = { ...base, generation: 'second', revision: 2 };
 const locks = { request(key, { signal }, work) { assert.match(key, /^clew-reply:/); signal.throwIfAborted(); return work(); } };
 
@@ -23,7 +23,7 @@ async function setup(live) {
   const api = {
     async view(name, args) {
       assert.equal(name, 'editor_state');
-      assert.deepEqual(args, { topic_id: 'garden', source_ref: ref, limit: 1, unsent: true });
+      assert.deepEqual(args, { topic_id: 'garden', source_ref: ref, limit: log.reads ? 20 : 1, unsent: true });
       log.reads++;
       return log.read ? log.read() : log.remote;
     },
@@ -255,4 +255,41 @@ test('explicit recheck after a refused read clears the notice without saving an 
   await guard.save(true);
   assert.equal(log.notice, null);
   assert.deepEqual(log.writes, []);
+});
+
+test('no prepare or save on a partial unsent list, even if it starts with a rejected reply', async () => {
+  for (const next_cursor of [7, undefined]) {
+    const { e, guard, log } = await setup();
+    Object.assign(log.remote.submissions, { next_cursor, items: [{ send_status: 'rejected' }] });
+    await guard.save();
+    await guard.send();
+    assert.equal(log.notice.notSent, true);
+    assert.deepEqual(log.writes, []);
+    e.edit({ body: 'still writing' });
+    assert.equal(e.draft.body, 'still writing');
+  }
+});
+
+test('every pending reply must be distinct, including after a rejection and edits during a read', async () => {
+  const held = id => ({ id, send_status: 'unknown', send_operation_id: 'op-' + id, topic_id: 'garden', source_ref: ref });
+  for (const body of ['mine', 'edited', 'distinct']) {
+    const { e, guard, log, session } = await setup();
+    log.remote.submissions.items = [{ send_status: 'rejected' }, held('edited'), held('mine')];
+    const checked = [];
+    session.api.view = async (name, args) => {
+      if (name === 'editor_state') return log.remote;
+      assert.equal(name, 'submission');
+      const id = args.submission_id;
+      checked.push(id);
+      if (id === 'mine') e.edit({ body });
+      return { ...held(id), instance_id: 'island', draft_id: base.id, draft_generation: 'prior-' + id,
+        draft_revision: 0, body: id, attachments: [], send_receipt: null,
+        authority: { authority_id: 'one', authority_epoch: 'epoch' } };
+    };
+    session.send = async () => 'prepared';
+    assert.equal(await guard.send(), body === 'distinct' ? 'prepared' : undefined);
+    assert.deepEqual(checked, ['edited', 'mine']);
+    assert.equal(e.draft.body, body);
+    if (body !== 'distinct') assert.equal(log.notice.reason, 'sending');
+  }
 });
