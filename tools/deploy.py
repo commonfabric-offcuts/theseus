@@ -774,6 +774,12 @@ def resume_rollback(config, evidence, rollback, latest, dry):
         launch = json.loads(releases._read(expected_run / "launch.json", 8192))
         process = json.loads(releases._read(expected_run / "pid.json", 8192))
         checkout = deploy_git(config.live, "status", "--porcelain", "--untracked-files=no")
+        # A dry run or failed backup can have an identical commit and plan.
+        # Only the directory that started this server can supply its verification time.
+        started = json.loads(releases._read(evidence / "07-server.json", releases.MAX_FULL_BYTES))
+        require(started["rollback_evidence"] == str(evidence) and started["run"] == str(expected_run)
+                and type(started["pid"]) is int and started["pid"] == process["pid"],
+                "the rollback evidence does not belong to the serving run")
         supervisor_args, runner_args = supervisor_argv(config), runner_argv(config)
         pids, bare = live_processes(config, supervisor_args, runner_args)
         require(planned["release"] == number and planned["commit"] == sha and planned["measurements"]["rollback"] == mark
@@ -1807,8 +1813,11 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         ready_reported = ready and json.loads(ready).get("status") == "ready"
     except (ValueError, AttributeError):
         ready_reported = False
-    record(evidence, "07-server", {"pid": server.pid, "run": str(server_dir), "ready": ready,
-                                  "unreachable_seconds": server_ready - server_stop if ready_reported else None})
+    server_receipt = {"pid": server.pid, "run": str(server_dir), "ready": ready,
+                      "unreachable_seconds": server_ready - server_stop if ready_reported else None}
+    if rollback:
+        server_receipt["rollback_evidence"] = str(evidence.resolve())
+    record(evidence, "07-server", server_receipt)
     require(ready_reported, "the server did not report ready: %s" % ready)
     # The team is already in place; its setup matches topics by title, which a rename can change, so it does not run again.
     runner = None

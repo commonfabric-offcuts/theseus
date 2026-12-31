@@ -231,6 +231,65 @@ class RollbackCase(ReaderCase):
                          (candidate, verified["deployed_at"]))
         self.assertEqual(self.started, started)
 
+    def test_dry_run_cannot_resume_another_attempt(self):
+        self.check_resume_owner(dry=True)
+
+    def test_interrupted_backup_cannot_resume_another_attempt(self):
+        self.check_resume_owner(dry=False)
+
+    def check_resume_owner(self, *, dry):
+        original = self.evidence
+        other = self.evidence = self.root / "other"
+        if dry:
+            self.assertEqual(self.rollback("--dry-run"), 0, self.output.getvalue())
+        else:
+            with mock.patch.object(deploy, "take_backup", side_effect=OSError("backup interrupted")):
+                self.assertEqual(self.rollback(), 1, self.output.getvalue())
+            self.assertIn("backup interrupted", self.output.getvalue())
+        self.assertTrue((other / "02-release.json").is_file())
+        self.assertFalse((other / "07-server.json").exists())
+        self.assertEqual(self.started, [])
+
+        self.evidence = original
+        self.fail_record = True
+        self.assertEqual(self.rollback(), 1, self.output.getvalue())
+        self.assertIn("the record of release 21 was not written", self.output.getvalue())
+        self.fail_record = False
+        verified = json.loads((original / "10-verify.json").read_text())
+        started = self.started[:]
+        remote = ("ls-remote", "origin", "refs/heads/release/fixture")
+        self.evidence = other
+        self.assertEqual(self.rollback(), 1, self.output.getvalue())
+        self.assertFalse((other / "10-verify.json").exists())
+        self.assertFalse((other / "release-21.json").exists())
+        self.assertEqual([row["release"] for row in self.rows()], [20, 19])
+        self.assertEqual(self.git(*remote).split()[0], self.after)
+
+        self.evidence = original
+        self.assertEqual(self.rollback(), 0, self.output.getvalue())
+        row = self.rows()[0]
+        self.assertEqual((row["release"], row["evidence"], row["deployed_at"]),
+                         (21, str(original), verified["deployed_at"]))
+        self.assertEqual(self.git(*remote).split()[0], row["commit"])
+        self.assertEqual(self.started, started)
+
+    def test_resume_requires_the_server_receipt_for_this_directory_run_and_pid(self):
+        self.fail_record = True
+        self.assertEqual(self.rollback(), 1, self.output.getvalue())
+        self.fail_record = False
+        path = self.evidence / "07-server.json"
+        original = path.read_bytes()
+        receipt = json.loads(original)
+        for change in ({"run": str(self.root / "run-server-01")}, {"pid": receipt["pid"] + 1},
+                       {"rollback_evidence": str(self.root / "other")}):
+            with self.subTest(change=change):
+                path.write_text(json.dumps(dict(receipt, **change)))
+                with mock.patch.object(deploy, "verify_surfaces", side_effect=AssertionError("wrong attempt")):
+                    self.assertEqual(self.rollback(), 1, self.output.getvalue())
+                self.assertEqual([row["release"] for row in self.rows()], [20, 19])
+        path.write_bytes(original)
+        self.assertEqual(self.rollback(), 0, self.output.getvalue())
+
     def test_a_missing_verdict_keeps_the_existing_release(self):
         self.summary.write_text(json.dumps(summary(commit=self.before, failed=["python-units"])))
         self.assertEqual(self.rollback(), 1, self.output.getvalue())

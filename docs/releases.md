@@ -88,9 +88,11 @@ any open release before rolling back so it keeps its own release number.
 If deployment verifies but recording or publication fails, rerun the same
 rollback with its original evidence directory. It finishes from that
 verified run and keeps the original verification time. Recovery checks
-that the same running process holds an unexpired runner lease before and
-after verification. If the runner is still acquiring its lease, retry once
-it has acquired it.
+that the original directory’s server receipt names the current server run
+and process, and that the same running process holds an unexpired runner
+lease before and after verification. A dry run or a failed backup can
+produce an identical commit but cannot resume another attempt. If the
+runner is still acquiring its lease, retry once it has acquired it.
 
 ## The record
 
