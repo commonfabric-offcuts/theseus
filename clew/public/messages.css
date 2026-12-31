@@ -1,4 +1,6 @@
-.message-card { margin: 0; }
+.message-card { margin: 0; scroll-margin-block: 5px; }
+.message-card:focus-visible { outline: none; }
+.message-card:focus-visible > .message-words { outline: 2px solid var(--ink); outline-offset: 2px; }
 .message-card[data-space="5"] { padding-top: 5px; }
 .message-card[data-space="6"] { padding-top: 6px; }
 .message-card[data-space="12"] { padding-top: 12px; }
@@ -204,6 +206,8 @@
 .message-words .md-table-wrap { word-spacing: 0; }
 
 #threads {
+  margin-inline: -5px;
+  padding-inline: 5px;
   display: flex;
   gap: 18px;
   overflow-x: auto;
@@ -219,6 +223,9 @@
   text-overflow: ellipsis;
   text-decoration: none;
   padding: 4px 0;
+  padding-inline: 5px;
+  margin-inline: -5px;
+  border-radius: 4px;
   outline-offset: -2px;
 }
 #threads a:hover, #threads a:focus-visible { color: var(--ink); }

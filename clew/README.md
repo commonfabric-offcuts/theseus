@@ -109,6 +109,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -160,3 +161,25 @@ Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
 styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.
+
+## Keyboard navigation
+
+The session listens once for the shared pane keys. Left and Right move among
+visible topics, messages and other threads. Up, Down, Home and End stay in
+the focused list. The outline returns to the current topic. The feed returns
+to the last focused message, then the oldest unread, then a visible row.
+Moving focus reads only mounted rows. Return on a link uses the existing
+guarded navigation. Menus, text fields and the reply editor keep their keys.
+
+The outline and thread owners can supply `openAll(row)`, `foldAll(row)`
+and `finishThread(id)` to `mountKeys`. Shift-Command-Right acts only when
+the corresponding owner is available. Command-Return on a topic uses
+`#new-thread` here or `navigate(href, { write: true })` elsewhere once
+the composer is installed. This checkout has the navigation links and
+reply editor. Its tests check the other owners' contracts separately.
+
+Run the keyboard check with the placeholder fixture. Set `CLEW_PICTURES`
+to capture focus in each list in Chromium and WebKit at 1440, 1280 and
+390 pixels. An optional third argument supplies another checkout to serve
+with the same driver. The check supplies synthetic unread replies and a
+temporary new-thread button. It never posts a new thread.

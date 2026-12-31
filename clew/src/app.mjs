@@ -5,6 +5,7 @@ import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
+import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, holdReply, replyTarget } from './reply.mjs';
 
@@ -49,6 +50,7 @@ function expired() {
 }
 
 function links(items, current) {
+  const focused = rail.contains(document.activeElement) && document.activeElement.dataset.topicId;
   rail.replaceChildren(...items.map(item => {
     const a = document.createElement('a');
     a.href = '/clew/?' + new URLSearchParams({ topic: item.id });
@@ -57,6 +59,7 @@ function links(items, current) {
     if (item.id === current) a.setAttribute('aria-current', 'page');
     return a;
   }));
+  if (focused) Array.from(rail.children).find(link => link.dataset.topicId === focused)?.focus({ preventScroll: true });
 }
 
 async function open(timing) {
@@ -210,6 +213,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   }, { signal });
   window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
+  mountKeys(page, signal, { navigate });
   page.dataset.ready = 'true';
   navigate();
 }).catch(expired);
