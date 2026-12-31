@@ -180,10 +180,13 @@ down. The browser test walks every message back to the end. Set
 `src/ask.mjs` renders one public Ask from the reader's confirmed record.
 The caller provides the pinned instance and an authority reader, the visit's
 abort signal, the API, and the reply writer. “Answer in your own words” passes
-the exact Ask ID to that writer. Only a matching recorded receipt settles a
-choice, permission answer or snooze. An unconfirmed press stays attached to
-its operation until a lookup or identical retry confirms it. Mounting the
-card needs no API read and never examines topic history.
+the exact Ask ID and a callback to that writer. The writer calls back after
+Core confirms a reply that answers that Ask. Choice, permission and snooze
+use matching recorded receipts. A confirmed answer or snooze replaces the
+card with one line and preserves the reading position when the card is above
+the viewport. An unconfirmed press keeps its operation until a lookup or
+identical retry confirms it. Mounting the card needs no API read and never
+examines topic history.
 
 The isolated `fixtures/ask.html` uses synthetic content and command receipts
 for visual and interaction checks. It sends no requests to Core. Run

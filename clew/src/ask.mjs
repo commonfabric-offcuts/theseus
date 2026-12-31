@@ -42,10 +42,15 @@ export function askResult(receipt, request, ask, firstAttempt = false) {
       if (result.choice?.ordinal !== args.ordinal || result.choice.option !== ask.options[args.ordinal] ||
           typeof result.choice.reply_id !== 'string' || !result.choice.reply_id) return null;
       break;
-    case 'message.answer':
-      if (result.answer !== args.answer || !Number.isSafeInteger(result.answer_revision) ||
-          !(typeof result.reply_id === 'string' && result.reply_id || result.changed === false)) return null;
+    case 'message.answer': {
+      const revision = request.expected.answer_revision;
+      if (result.answer !== args.answer || !Number.isSafeInteger(result.answer_revision)) return null;
+      if (result.changed === false) {
+        if (result.answer_revision !== revision || Object.hasOwn(result, 'reply_id')) return null;
+      } else if (result.changed !== true || result.answer_revision !== revision + 1 ||
+          typeof result.reply_id !== 'string' || !result.reply_id) return null;
       break;
+    }
     case 'ask.snooze':
       if (result.until_ms !== args.until_ms) return null;
       break;
@@ -58,6 +63,13 @@ export function askResult(receipt, request, ask, firstAttempt = false) {
 function dayAt(now, offset, hour) {
   const date = new Date(now);
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset, hour).getTime();
+}
+
+function snoozeTime(until, weekday = true) {
+  return new Intl.DateTimeFormat('en-US', {
+    ...(weekday && { weekday: 'short' }),
+    hour: 'numeric', minute: '2-digit',
+  }).format(until).replace(',', '');
 }
 
 function localTimeValue(date) {
@@ -75,8 +87,12 @@ export function snoozeDeadline(value, now) {
 
 function laterMenu(opener, now, select, signal) {
   const doc = opener.ownerDocument;
-  const button = (label, run) => {
+  const button = (label, run, time = null) => {
     const el = node(doc, 'button', 'clew-ask-link', label);
+    if (time) {
+      el.classList.add('clew-ask-preset');
+      el.append(' ', node(doc, 'span', 'clew-ask-preset-time', time));
+    }
     el.addEventListener('click', run, { signal });
     return el;
   };
@@ -93,14 +109,19 @@ function laterMenu(opener, now, select, signal) {
     dialog.close();
     select(until);
   };
-  const evening = new Date(now).getHours() < 17;
-  const monday = (8 - new Date(now).getDay()) % 7 || 7;
+  const today = new Date(now);
+  const evening = today.getHours() < 17;
+  const weekday = today.getDay();
+  const monday = (8 - weekday) % 7 || 7;
+  const presets = [
+    ['In 1 hour', now + 60 * minute, false],
+    [evening ? 'This evening' : 'Tomorrow evening', dayAt(now, evening ? 0 : 1, 18), !evening],
+    ['Tomorrow', dayAt(now, 1, 9), true],
+    [weekday >= 5 || !weekday ? 'Monday' : 'Next Monday', dayAt(now, monday, 9), true],
+  ];
   dialog.append(
     node(doc, 'h3', '', 'Snooze until'),
-    button('In 1 hour', () => choose(now + 60 * minute)),
-    button(evening ? 'This evening' : 'Tomorrow evening', () => choose(dayAt(now, evening ? 0 : 1, 18))),
-    button('Tomorrow', () => choose(dayAt(now, 1, 9))),
-    button('Monday', () => choose(dayAt(now, monday, 9))),
+    ...presets.map(([label, until, withDay]) => button(label, () => choose(until), snoozeTime(until, withDay))),
     label,
     button('Snooze', () => {
       const until = snoozeDeadline(pick.value, Date.now());
@@ -179,6 +200,37 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
     void submit(false);
   }
 
+  function finish(result, label, until) {
+    if (!alive()) return;
+    const ownsFocus = card.contains(doc.activeElement);
+    const bottom = host.getBoundingClientRect().bottom;
+    const above = bottom <= (win.visualViewport?.offsetTop ?? 0);
+    status.className = 'clew-ask-result';
+    host.replaceChildren(status);
+    if (label) {
+      status.replaceChildren('You chose ', node(doc, 'span', '', label));
+    } else {
+      status.textContent = until === undefined ? 'You answered' : 'Snoozed until ' + snoozeTime(until);
+    }
+    status.title = status.textContent;
+    settled?.(result);
+    // A change above the viewport must move scroll by the same delta as
+    // the following text. If native anchoring already did that, delta is 0.
+    if (above && host.isConnected) {
+      const delta = host.getBoundingClientRect().bottom - bottom;
+      if (delta) {
+        const desired = win.scrollY + delta;
+        const scroll = Math.max(0, Math.ceil(desired));
+        const fraction = scroll - desired;
+        // Browsers round viewport scrolling to whole CSS pixels. Leave
+        // the fractional part in the saved row's block end.
+        if (fraction > 0 && fraction < 1) status.style.paddingBlockEnd = fraction + 'px';
+        win.scrollTo({ top: scroll, behavior: 'instant' });
+      }
+    }
+    if (ownsFocus && status.isConnected) status.focus({ preventScroll: true });
+  }
+
   // A lost response keeps the exact request. Check its receipt before
   // attempting the same operation again, including after a failed check.
   async function submit(rechecking) {
@@ -221,7 +273,7 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
       return;
     }
     pending = null;
-    retry.hidden = true;
+    if (outcome.state !== 'saved') retry.hidden = true;
     pressed.classList.remove('clew-ask-pressed');
     if (optionButtons.includes(pressed)) pressed.setAttribute('aria-pressed', 'false');
     if (outcome.state === 'stale') {
@@ -239,13 +291,9 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
       if (ownsFocus) pressed.focus({ preventScroll: true });
       return;
     }
-    finished = true;
-    choices.hidden = links.hidden = true;
-    status.textContent = request.kind === 'ask.snooze' ? 'Snoozed until ' +
-      new Date(outcome.result.until_ms).toLocaleString() + '.' : 'Answer saved.';
+    const until = request.kind === 'ask.snooze' ? outcome.result.until_ms : undefined;
     paintControls();
-    if (ownsFocus) status.focus({ preventScroll: true });
-    settled?.(outcome.result);
+    finish(outcome.result, until === undefined ? pressed.textContent : null, until);
   }
 
   card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'),
@@ -271,7 +319,10 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
       status.textContent = '';
       paintControls();
       try {
-        await openReply(ask.id);
+        await openReply(ask.id, result => {
+          // The writer calls back only after Core confirms the exact reply.
+          if (result?.answered_ask?.id === ask.id) finish(result);
+        });
       } catch {
         if (alive()) status.textContent = 'Couldn’t open your reply. Try again.';
       }
@@ -293,6 +344,7 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
   card.append(footer);
   signal.addEventListener('abort', () => {
     card.remove();
+    status.remove();
     if (mounted.get(host) === life) mounted.delete(host);
   }, { once: true });
   host.replaceChildren(card);

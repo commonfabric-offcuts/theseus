@@ -9,6 +9,7 @@ const host = byId('ask-card');
 const mark = byId('topic-mark');
 const answer = byId('answer');
 const field = byId('answer-text');
+let confirmAnswer;
 const receipts = new Map();
 const life = new AbortController();
 const fixture = { commands: [], reads: [], results: [], replyIds: [], refreshIds: [],
@@ -19,10 +20,19 @@ window.askFixture = fixture;
 
 const permission = mode.startsWith('permission');
 const plain = mode === 'text';
+const scrolledRetry = mode === 'scrolled-retry';
+if (mode === 'scrolled' || scrolledRetry) {
+  const first = byId('next-message');
+  for (let index = 1; index <= 40; index++) {
+    const row = document.createElement('p');
+    row.textContent = 'Garden note ' + index;
+    first.parentNode.append(row);
+  }
+}
 const ask = {
   id: 'm-garden',
   revision: 3,
-  answerRevision: mode === 'permission' ? undefined : 4,
+  answerRevision: mode === 'permission' ? undefined : 5,
   author: permission ? 'sol' : 'rowan',
   question: permission ? 'South wall before rain so we cut?' : 'A long rail by the south?',
   description: permission || plain ? '' : 'Sand paint and hang them near the old gate while the garden bed.',
@@ -50,8 +60,22 @@ function receipt(request) {
   if (kind === 'message.choose') {
     result.choice = { ordinal: args.ordinal, option: originalOptions[args.ordinal], reply_id: 'r-choice' };
   } else if (kind === 'message.answer') {
-    Object.assign(result, { answer: args.answer, answer_revision: (ask.answerRevision ?? 0) + 1,
-      reply_id: 'r-permission' });
+    const revision = ask.answerRevision ?? 0;
+    const changed = mode !== 'permission-unchanged';
+    Object.assign(result, { answer: args.answer, changed, answer_revision: changed ? revision + 1 : revision });
+    if (changed) result.reply_id = 'r-permission';
+    if (mode === 'permission-invalid') result.answer_revision = 1;
+    if (mode === 'permission-invalid-unchanged') {
+      result.changed = false;
+      result.answer_revision = revision + 1;
+      delete result.reply_id;
+    }
+    if (mode === 'permission-noop-with-reply') {
+      result.changed = false;
+      result.answer_revision = revision;
+    }
+    if (mode === 'permission-missing-flag') delete result.changed;
+    if (mode === 'permission-missing-reply') delete result.reply_id;
   } else if (kind === 'ask.snooze') {
     result.until_ms = args.until_ms;
   }
@@ -71,10 +95,10 @@ const api = {
     const prior = receipts.get(request.operation_id);
     if (prior) return prior;
     const first = fixture.commands.length === 1;
-    if (first && (mode === 'delayed' || mode === 'retired')) {
+    if (first && (mode === 'uncertain' || scrolledRetry)) throw Error('Network disconnected.');
+    if (first ? ['delayed', 'retired', 'scrolled'].includes(mode) : scrolledRetry) {
       await new Promise(resolve => { fixture.release = resolve; });
     }
-    if (first && mode === 'uncertain') throw Error('Network disconnected.');
     let saved = receipt(request);
     if (first && mode === 'permission-stale') throw Object.assign(Error('The question changed.'), {
       details: { ...saved, status: 'rejected', result: null, recorded: false, error: { code: 'QUESTION_CHANGED' } },
@@ -95,7 +119,8 @@ const api = {
 
 const show = () => mountAsk(host, { ask, api, instanceId: 'garden-fixture',
   authority: () => fixture.authority, signal: life.signal,
-  openReply(id) {
+  openReply(id, confirmed) {
+    confirmAnswer = confirmed;
     fixture.replyIds.push(id);
     answer.hidden = false;
     answer.dataset.replyTo = id;
@@ -118,9 +143,9 @@ answer.addEventListener('submit', event => {
     notice.textContent = 'Couldn’t save your reply. Your writing is kept.';
     return;
   }
-  const reply = { message_id: answer.dataset.replyTo, body: field.value };
+  const reply = { message_id: 'r-written', body: field.value };
   if (permission || field.value.includes('?')) fixture.results.push(reply);
-  else settled(reply);
+  else confirmAnswer({ ...reply, answered_ask: { id: answer.dataset.replyTo } });
   field.value = '';
   notice.textContent = 'Answer saved.';
 });
