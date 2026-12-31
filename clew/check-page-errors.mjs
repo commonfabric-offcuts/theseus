@@ -14,10 +14,11 @@ function mainRequest(page, request) {
   catch { return false; }
 }
 
-function duringUnload(row, at, { start, origin, document }) {
+function duringUnload(row, at, errorDocument, { start, origin, document }) {
   const close = time => time >= start && time <= start + interval;
   return row.main && row.type === 'fetch' && row.cancelled && row.status == null &&
-    row.id < document.id && new URL(row.url).origin === origin &&
+    row.afterDocument === document.afterDocument && new URL(row.url).origin === origin &&
+    row.endDocument <= document.id && errorDocument <= document.id &&
     close(document.start) && close(row.end) && close(at);
 }
 
@@ -36,10 +37,14 @@ export function watchPage(page, now = () => performance.now()) {
   const webkit = page.context().browser()?.browserType().name() === 'webkit';
   const requests = [], errors = [], navigations = [];
   const seen = new WeakMap();
+  // Main-frame requests bound the outgoing document even on unmarked
+  // navigations. A later load cannot borrow its predecessor's cancellations.
+  let lastDocument = 0;
   page.on('request', request => {
     const row = { id: requests.length + 1, url: request.url(), method: request.method(),
       type: request.resourceType(), start: now(), end: null, cancelled: false, failed: false,
-      main: mainRequest(page, request) };
+      main: mainRequest(page, request), afterDocument: lastDocument };
+    if (row.main && row.type === 'document') lastDocument = row.id;
     seen.set(request, row);
     requests.push(row);
   });
@@ -47,20 +52,20 @@ export function watchPage(page, now = () => performance.now()) {
     const row = seen.get(response.request());
     if (row) {
       row.status = response.status();
-      row.responded = now();
     }
   });
   function finish(request, failed) {
     const row = seen.get(request);
     if (!row) return;
     row.end = now();
+    row.endDocument = lastDocument;
     row.failed = failed;
     row.cancelled = failed && request.failure()?.errorText === 'cancelled';
   }
   page.on('requestfinished', request => finish(request, false));
   page.on('requestfailed', request => finish(request, true));
   page.on('pageerror', error => {
-    errors.push({ at: now(), address: fetchAddress(error), alone: page.frames().length === 1,
+    errors.push({ at: now(), errorDocument: lastDocument, address: fetchAddress(error), alone: page.frames().length === 1,
       message: /^Fetch API cannot load /.test(error.name) ? 'Fetch failed' : error.message.replace(/https?:\/\/\S+/g, '[URL]') });
   });
 
@@ -80,13 +85,15 @@ export function watchPage(page, now = () => performance.now()) {
   // Classify at assertion time. The failure event can arrive after pageerror.
   function report() {
     const used = new Set(), ignored = [], failures = [];
-    for (const { address, at, alone, message } of errors) {
+    for (const { address, at, errorDocument, alone, message } of errors) {
       const matches = requests.filter(r => address && r.url === address && r.start <= at);
+      // An overlapping refusal still counts if the response body is open
+      // or finishes much later. Only a settled, earlier refusal ages out.
       const near = matches.filter(r => (r.end != null && Math.abs(at - r.end) <= interval) ||
-        (r.status >= 400 && Math.abs(at - r.responded) <= interval));
+        (r.status >= 400 && (r.end == null || r.end >= at - interval)));
       const refused = near.some(r => (r.failed && !r.cancelled) || r.status >= 400);
       if (webkit && alone && !refused) {
-        const candidate = near.find(r => !used.has(r) && navigations.some(n => duringUnload(r, at, n)));
+        const candidate = near.find(r => !used.has(r) && navigations.some(n => duringUnload(r, at, errorDocument, n)));
         if (candidate) {
           used.add(candidate);
           ignored.push({ at, request: describe(candidate) });

@@ -204,7 +204,8 @@ Checks that navigate a page more than once use `watchPage(page)` for
 `goto`, `reload`, `goBack` and `goForward`. Assert that `visits.failures()` is
 empty after the page settles. Each WebKit access-control error needs its
 own exact-URL fetch cancellation from the outgoing main frame, within 50 ms
-of a check-initiated document navigation. Failures include redacted request
+of a check-initiated document navigation. A second document change or a
+refusal still in progress rules out a match. Failures include redacted request
 timings. The loopback reload check verifies 20 cancellations and a real
 refused read. The unit tests replay the extra error WebKit sometimes emits.
 

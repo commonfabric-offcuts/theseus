@@ -150,3 +150,58 @@ test('a refusal with a streaming response already counts before its body finishe
   error();
   assert.equal(visits.failures()[0].requests[0].status, 403);
 });
+
+test('a cancellation belongs only to the document being replaced, even across rapid reloads', async () => {
+  for (const delay of [10, 90]) {
+    const { visits, request, tick, fail, error } = fixture();
+    const old = request();
+    await visits.reload();
+    tick(delay);
+    const outgoing = request(command);
+    await visits.reload();
+    tick(2);
+    fail(old);
+    error();
+    fail(outgoing);
+    error(access(command));
+    assert.deepEqual(visits.trace().ignored.map(row => row.request.endpoint), ['/api/command']);
+    assert.equal(visits.failures().length, 1);
+  }
+});
+
+test('a streaming refusal still vetoes a matching error until its body has finished', async () => {
+  const { page, visits, request, tick, fail, error } = fixture();
+  const denied = request();
+  page.emit('response', { request: () => denied, status: () => 403 });
+  tick(75);
+  const row = request();
+  await visits.reload();
+  fail(row);
+  error();
+  assert.equal(visits.failures()[0]?.requests[0].status, 403);
+  tick(80);
+  page.emit('requestfinished', denied);
+  assert.equal(visits.failures()[0]?.requests[0].status, 403);
+  tick(60);
+  const next = request();
+  await visits.reload();
+  fail(next);
+  error();
+  assert.equal(visits.failures().length, 1);
+  assert.equal(visits.trace().ignored.length, 1);
+});
+
+test('even a rapid document change separates an error and its cancellation', async () => {
+  for (const cancelFirst of [true, false]) {
+    const { visits, request, tick, fail, error } = fixture();
+    const row = request();
+    await visits.reload();
+    if (cancelFirst) fail(row);
+    else error();
+    tick(5);
+    await visits.reload();
+    if (cancelFirst) error();
+    else fail(row);
+    assert.equal(visits.failures().length, 1);
+  }
+});
