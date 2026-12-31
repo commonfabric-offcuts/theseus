@@ -116,7 +116,7 @@ try {
 
     await openMenu();
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
-      ['Back to the feed', 'Unstar', 'Tags…', 'Copy link', 'Move to Trash⌘⌫']);
+      ['Back to the feed', 'Unstar', 'Copy link', 'Move to Trash⌘⌫']);
     await snap('kept-menu');
     await page.keyboard.press('Escape');
     assert.equal(await keptRow.evaluate(button => document.activeElement === button), true);

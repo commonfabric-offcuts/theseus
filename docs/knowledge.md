@@ -976,7 +976,7 @@ by the same view and outcome.
 Use `search` with `workspace_id` and `outcome_knowledge: true` to search
 readable Wiki pages, Notebook pages and current facts. A Wiki page match
 includes `wiki_id`, `wiki_name` and `wiki_topic_id` for the Wiki that opens
-it. The existing outcome tag read supplies the Tags section.
+it.
 
 When a Wiki belongs to another topic, the Conversation cannot compose a
 Tell about that Wiki. On a page from the Wiki's own topic, the keeper link
@@ -985,7 +985,7 @@ the page as its subject.
 
 As on a topic, Knowledge uses the right rail’s space. Search, Wikis and
 All facts precede the Pages, Files and Links boxes. On phones the boxes
-stack in that order. Tags span the full width below them. The Pages box
+stack in that order. The Pages box
 previews three entries in outcome Notebook order and expands in place. The edit
 date follows the reader’s local calendar and includes the year only for
 other years. Files come from the Conversation and Links include the
@@ -1871,6 +1871,14 @@ on each visible message adds the current `workspace_id` and `topic_id` for
 navigation. Only readers who can open the Wiki see the receipt. It can link
 across topics without adding a discussion subject. The chip displays pages,
 section facts and any pending proposals as counted when sent.
+
+To open **See what changed**, pass `run_ask_id` with `wiki_id` to
+`knowledge_wiki`. Core verifies the reader received the scheduled Ask for that Wiki
+and returns `run` with its timestamp, readable pages created or updated
+with facts during the run, and a count of pending proposals at completion.
+Only the first 50 pages are listed. An older receipt without a start time
+shows the recorded totals. A link to a previous revision of a recurring
+Ask must not silently open the next run.
 
 ### Messages about data
 

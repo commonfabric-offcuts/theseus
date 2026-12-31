@@ -171,12 +171,7 @@ async function exercise(page, sample, control, phone) {
     if (otherDossier) assert.equal(sample.sourceVisible, false);
     if (outside && !privateReply) {
       await press(dive);
-      await press(footer.locator('.cover-example-button'));
-      await quiet();
-      sample.tag = await footer.locator('.cover-example [role=status]').innerText();
-      assert.equal(sample.tag, 'Example tag applied.');
-      const tags = await view('dossier_tag_names', { workspace_id: 'w1', message_id: root, prefix: 'Example' });
-      assert.equal(tags.exact.applied, true);
+      await footer.getByText('How this card works', { exact: true }).waitFor();
       assert.equal(await sourceStack.count(), 0);
     }
     await openReply();
@@ -196,7 +191,6 @@ async function exercise(page, sample, control, phone) {
   await frame('open');
   await press(dive);
   await footer.getByText('How this card works', { exact: true }).waitFor();
-  await footer.getByText('Use as example', { exact: true }).waitFor();
   await footer.locator('.cover-revision-line').waitFor();
   if (!phone) await footer.hover();
   await update.waitFor();

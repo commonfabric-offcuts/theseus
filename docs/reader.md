@@ -21,7 +21,10 @@ is not loaded, or the topic's updates are paused), the dossier Core sends with
 the message read as a source says: its first message's id, its name, that
 message as it begins and whether the dossier is that message alone
 (`dossier` in the `source` view, `stacks.source_dossier`; none for a reader
-who reads only that message, sent to them by name). A message of its
+who reads only that message, sent to them by name). If the opening Ask was
+withdrawn by its author, only that reader gets `dossier.first.own_withdrawn`
+set to true. Use the dossier name or “Dossier” in place of any opening
+preview or attachment label. This leaves the source itself intact. A message of its
 own, which nobody answered or named, has the topic's name. A name given while
 the Reader is open shows at once. However long, the title keeps one line, cut
 off with an ellipsis, so the star, the archive button and ✕ keep their place;
@@ -114,7 +117,7 @@ Both file the public dossier. The shortcut leaves writing alone. Wide and
 Stacked appear on desktop. A Notebook page keeps its own menu.
 
 Close the Reader with Esc to use the dossier’s ⋯ for Close, Mark done,
-Archive, Trash, Tags, moving and pinning the dossier or its cover.
+Archive, Trash, moving and pinning the dossier or its cover.
 Dossier shortcuts stay outside the Reader.
 
 The footer follows the header arrows, close and reply. Fold on a starred
@@ -691,6 +694,12 @@ the look, density and typeface. This device remembers whether it is open.
 Layout includes the current Dim view. Colors includes the middle tint
 except in Black. Reading holds the typeface, paragraph display and passage
 lighting. Gestures controls Fold on swipe.
+
+Settings → Reading → Type offers System, Instrument Sans, Terminal and
+Editorial. With no saved choice the page uses System. Instrument Sans changes
+the system sans face while keeping the page’s type sizes, emphasis, code and
+display faces. Its regular and italic fonts load from this Theseus only when
+chosen. The choice stays on this device. Selecting System clears it.
 
 Reset to defaults applies the new-person choices, including Paper, Regular,
 Editorial, Vivid and Broken out. It selects Dim 0 without erasing either

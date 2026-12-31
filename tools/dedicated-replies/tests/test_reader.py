@@ -119,7 +119,7 @@ class Intake(unittest.TestCase):
         sql = "INSERT INTO message ({}) VALUES ({})".format(",".join(fields), ",".join("?" * len(fields)))
         index = self.db.execute(sql, tuple(fields.values())).lastrowid
         for chat in chats:
-            self.db.execute("INSERT INTO chat_message_join VALUES(?,?)", (chat, index))
+            self.db.execute("INSERT INTO chat_message_join(chat_id,message_id) VALUES(?,?)", (chat, index))
         if attachment:
             self.db.execute("INSERT INTO message_attachment_join VALUES(?,10)", (index,))
         self.db.commit()
@@ -201,6 +201,355 @@ class Intake(unittest.TestCase):
         self.db.executemany("INSERT INTO chat_handle_join VALUES(?,?)", [(row, h) for h in members])
         self.db.commit()
         return (row,)
+
+    def feedback(self):
+        files = sorted(self.queue.glob("*.quiet"), key=lambda path: int(path.name.split(".")[1]))
+        events = {}
+        for path in files:
+            data = path.read_bytes()
+            self.assertNotIn(b"quoted sentinel", data)
+            self.assertNotIn(SECRET.encode(), data)
+            event = json.loads(data)
+            self.assertEqual(encoded(event), data)
+            self.assertEqual(event["guid"], path.name.split(".")[0])
+            self.assertNotIn("text", event)
+            events[event["guid"]] = event
+        return events
+
+    def react(self, target, code=2000, prefix="p:0/", **fields):
+        return self.append(body="quoted sentinel", associated_message_guid=prefix + target,
+                           associated_message_type=code, **fields)
+
+    def test_feedback_add_change_remove_and_optional_emoji(self):
+        self.activate()
+        sent = self.now + 1
+        target = self.append(is_from_me=1)
+        self.tick("ready", metadata=True)
+        when = self.now + 1
+        love = self.react(target)
+        like = self.react(target, 2001, "bp:")
+        remove = self.react(target, 3001, "p:12/")
+        self.react(target, 2006)
+        self.tick("ready")
+        result = self.feedback()
+        self.assertEqual(list(result), [love, like, remove])
+        self.assertEqual(result[love], dict(v=3, kind="tapback", alias="sailor", guid=love, generation=1,
+                         sent_ms=when, target_guid=target, target_sent_ms=sent, target_from_me=True,
+                         target_digest=hashlib.sha256(SECRET.encode()).hexdigest(), reaction="love", emoji=None,
+                         removed=False, **{"from": None}))
+        self.assertEqual(result[like], dict(result[love], guid=like, reaction="like"))
+        self.assertEqual(result[remove], dict(result[like], guid=remove, removed=True))
+        self.db.execute("ALTER TABLE message ADD COLUMN associated_message_emoji TEXT")
+        emoji = self.react(target, 2006, associated_message_emoji="👍🏽")
+        undo = self.react(target, 3006, associated_message_emoji="👍🏽")
+        for bad in ("ab", "", "👨‍👨‍👧‍👦", None):
+            self.react(target, 2006, associated_message_emoji=bad)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [love, like, remove, emoji, undo])
+        self.assertEqual(self.feedback()[emoji]["emoji"], "👍🏽")
+        self.assertTrue(self.feedback()[undo]["removed"])
+        for key in self.feedback():
+            write(self.acks / key, key.encode())
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+
+    def test_feedback_group_checks_before_body_and_stop(self):
+        chat = self.group_chat()
+        self.approve(GROUP)
+        before = self.append(is_from_me=1)
+        self.activate()
+        target = self.append(chats=chat)
+        other = self.append()
+        self.tick("ready")
+        valid = self.react(target, chats=chat, handle_id=2)
+        self.react(other, chats=chat)
+        self.react(target, chats=chat, handle_id=3)
+        self.react(target, chats=chat, is_from_me=1)
+        self.react(before)
+        self.react(other, 1000)
+        self.react(other, 2007)
+        for prefix in ("", "p:/", "p:-1/", "p:0/x", "bp:1/", "p:0/\n"):
+            self.react(other, prefix=prefix)
+        self.tick("ready", metadata=True)
+        self.assertEqual(list(self.feedback()), [valid])
+        event = self.feedback()[valid]
+        self.assertEqual((event["from"], event["alias"]), (member(MATE), GROUP["alias"]))
+        self.assertIsNone(event["target_digest"])
+        self.approve()
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+
+    def enable_receipts(self):
+        self.db.executescript("""
+            ALTER TABLE message ADD COLUMN date_read INTEGER DEFAULT 0;
+            ALTER TABLE chat_message_join ADD COLUMN message_date INTEGER;
+            CREATE INDEX recent ON chat_message_join(chat_id, message_date);
+            CREATE INDEX by_message ON chat_message_join(message_id);
+        """)
+
+    def outgoing(self, sent, read, **fields):
+        key = self.append(is_from_me=1, date=apple(sent), date_read=apple(read), **fields)
+        self.db.execute("UPDATE chat_message_join SET message_date=? WHERE message_id IN "
+                        "(SELECT ROWID FROM message WHERE guid=?)", (apple(sent), key))
+        self.db.commit()
+        return key
+
+    def test_feedback_receipt_advances_on_update_and_recovers(self):
+        self.enable_receipts()
+        self.activate()
+        first = self.outgoing(self.now + 1, self.now + 2)
+        second = self.outgoing(self.now + 5, self.now + 5, date_edited=1)
+        self.outgoing(self.now + 6, self.now + 7, chats=(2,))
+        self.outgoing(self.now + 8, self.now + 9, account_guid="wrong")
+        self.outgoing(self.now + 10, self.now + 11, associated_message_type=2001)
+        sent = self.now + 12
+        last = self.outgoing(sent, sent)
+        self.db.execute("UPDATE message SET date_read=0 WHERE guid=?", (last,))
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [first])
+        self.assertNotIn(second, self.feedback())
+        read = self.now + 2
+        self.db.execute("UPDATE message SET date_read=? WHERE guid=?", (apple(read), last))
+        self.db.commit()
+        self.tick("", stop="after_read")
+        self.tick("ready")
+        self.assertEqual(self.feedback()[last], dict(v=4, kind="read", guid=last, alias="sailor",
+                         generation=1, sent_ms=sent, read_ms=read, digest=hashlib.sha256(SECRET.encode()).hexdigest()))
+        self.assertEqual(json.loads(self.ledger("SELECT value FROM state")[0][0])["read_ns"], apple(read))
+        self.tick("ready", metadata=True)
+        self.assertEqual(len(self.feedback()), 2)
+
+    def test_feedback_read_lookback_and_expiry_are_distinct(self):
+        self.enable_receipts()
+        self.activate()
+        self.now += 8 * DAY
+        self.outgoing(self.now - 7 * DAY, self.now + 5)
+        eligible = self.outgoing(self.now - 6 * DAY, self.now + 3)
+        self.tick("lapsed")
+        self.assertEqual(list(self.feedback()), [eligible])
+        self.tick("ready", metadata=True)
+        self.assertEqual(list(self.feedback()), [eligible])
+        self.tick("expired", delta=DAY, expired=eligible, recovered=True, metadata=True)
+        self.assertFalse(self.feedback())
+
+    def test_review_more_recent_photo_does_not_swallow_a_receipt(self):
+        self.enable_receipts()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.outgoing(self.now + 3, self.now + 4, body="\ufffc", attachment=True, cache_has_attachments=1)
+        self.tick("ready")
+        self.assertFalse(self.feedback())
+        self.assertEqual(self.checkpoint()["read_ns"], 0)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [key])
+        self.tick("ready", metadata=True)
+
+    def test_recovery_conflicting_read_stays_local_to_the_guid(self):
+        self.enable_receipts()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready")
+        original = self.feedback()[key]
+        self.outgoing(self.now + 1, self.now + 2, guid=key)
+        self.tick("conflict")
+        self.assertEqual(self.feedback(), {key: original})
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE conflict=1"), [(key,)])
+        fresh = self.append()
+        self.tick("ready")
+        self.assertIn(fresh, self.records())
+
+    def test_recovery_superseded_read_reservation_releases_the_last_slot(self):
+        self.enable_receipts()
+        self.activate()
+        for _ in range(127):
+            self.append()
+        self.tick("ready")
+        self.tick("ready")
+        self.assertEqual(len(self.records()), 127)
+        first = self.outgoing(self.now + 1, self.now + 2)
+        self.tick(None, stop="after_reservation")
+        self.assertFalse(self.feedback())
+        latest = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [latest])
+        self.assertNotIn((first,), self.ledger("SELECT guid FROM events WHERE pending=1"))
+        write(self.acks / latest, latest.encode())
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.ledger("SELECT count(*) FROM events WHERE pending=1"), [(127,)])
+
+    def test_recovery_unpublished_read_still_pins_the_original_bubble(self):
+        self.enable_receipts()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.tick(None, stop="after_reservation")
+        original = self.ledger("SELECT guid,hash FROM events")
+        self.outgoing(self.now + 1, self.now + 2, guid=key, body="different bubble")
+        self.tick("conflict")
+        self.assertFalse(self.feedback())
+        self.assertEqual(self.ledger("SELECT guid,hash FROM events WHERE conflict=1 AND pending<>1"), original)
+        fresh = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [fresh])
+
+    def test_recovery_read_reservation_replays_without_newer_receipt(self):
+        self.enable_receipts()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.tick(None, stop="after_reservation")
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [key])
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=1"), [(key,)])
+
+    def test_review_read_advance_on_same_guid_waits_for_prior_ack(self):
+        self.enable_receipts()
+        self.activate()
+        start = self.now + 2
+        key = self.outgoing(self.now + 1, start)
+        self.tick("ready")
+        later = self.now + 1
+        self.db.execute("UPDATE message SET date_read=? WHERE guid=?", (apple(later), key))
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(self.checkpoint()["read_ns"], apple(start))
+        self.assertEqual(self.feedback()[key]["read_ms"], start)
+        write(self.acks / key, key.encode())
+        self.tick("ready")
+        self.assertEqual(self.feedback()[key]["read_ms"], later)
+        self.assertEqual(self.checkpoint()["read_ns"], apple(later))
+        self.tick("invalidReceipt", metadata=True)
+        self.assertEqual(list(self.feedback()), [key])
+        (self.acks / key).unlink()
+        write(self.acks / key, key.encode())
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+
+    def test_feedback_reader_to_hosted_status_and_next_wake(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        repo = Path(__file__).resolve().parents[3]
+        with patch.object(sys, "path", [str(repo), str(repo / "tests"), *sys.path]):
+            import test_imessage_intake as fixture
+            from aim_next import imessage_reply as reply
+            from tools import imessage_reply_spool as wire
+
+        core = fixture.IntakeFixture()
+        self.addCleanup(core.doCleanups)
+        core.setUp()
+        reply.configure(core.store, person="owner", alias="sailor", recipient=HANDLE)
+        core.spool = replace(core.spool, root=self.queue.parent, group=self.queue.stat().st_gid)
+        relay = core.intake(fixture.RELAY)
+        assistant = core.intake(fixture.ASSISTANT)
+
+        self.enable_receipts()
+        self.activate()
+        source = self.append()
+        self.tick("ready")
+        words = "synthetic 👋🏽 reply"
+        with patch.object(wire, "_now_ms", lambda: self.now), patch.object(reply, "_now_ms", lambda: self.now):
+            relay.receive(source)
+            self.assertEqual(assistant.read(source), self.records()[source])
+            reply.reply(assistant, source, words, [], lambda *a, **k: "sent")
+            target = self.outgoing(self.now + 1, self.now + 2, body=words)
+            heart = self.react(target, date=apple(self.now + 3))
+            self.tick("ready", stop="after_event")
+            self.tick("ready")
+            self.assertEqual(set(self.feedback()), {heart, target})
+            before = core.sql("SELECT id FROM messages")
+            for _ in range(2):
+                with core.spool.directory("replies") as directory:
+                    fixture.scan(relay, directory)
+            self.assertEqual(core.sql("SELECT id FROM messages"), before)
+            self.tick("ready", metadata=True)
+            self.assertFalse(self.feedback())
+            self.assertEqual(list(self.records()), [source])
+            result = reply.status(assistant, source, lambda *a, **k: "sent")["messages"][0]
+            self.assertEqual(result["reactions"][0]["reaction"], "love")
+            self.assertIn("Read at ", result["read"])
+            another = self.append()
+            self.tick("ready")
+            relay.receive(another)
+            context = assistant.read(another)["reply_context"]
+            self.assertEqual(context["reactions"], result["reactions"])
+            self.assertEqual(context["read"], result["read"])
+            self.assertNotIn(words, str(core.sql("SELECT * FROM metadata")))
+
+    def test_feedback_old_checkpoint_stays_text_only_until_new_grant(self):
+        self.enable_receipts()
+        self.activate()
+        state = self.checkpoint()
+        self.assertEqual(state.pop("read_ns"), 0)
+        with sqlite3.connect(self.private / "state.sqlite3") as db:
+            db.execute("UPDATE state SET value=?", (json.dumps(state),))
+        target = self.outgoing(self.now + 1, self.now + 2)
+        self.react(target)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+        self.assertNotIn("read_ns", self.checkpoint())
+        self.configure(generation=2)
+        self.activate()
+        self.react(target)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+        fresh = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [fresh])
+
+    def test_feedback_large_join_needs_reverse_lookup_for_chat_uniqueness(self):
+        self.enable_receipts()
+        self.db.execute("DROP INDEX by_message")
+        self.db.executemany("INSERT INTO chat_message_join(chat_id,message_id) VALUES(2,?)",
+                            ((i,) for i in range(10000, 14097)))
+        self.db.commit()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+        self.assertEqual(self.checkpoint()["read_ns"], 0)
+        self.db.execute("CREATE INDEX by_message ON chat_message_join(message_id)")
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [key])
+
+    def test_feedback_receipt_rejects_automatic_membership_index(self):
+        self.enable_receipts()
+        self.db.execute("DROP INDEX by_message")
+        # A populated history with planner statistics can turn a correlated
+        # scan into SEARCH ... USING AUTOMATIC COVERING INDEX. Building that
+        # temporary index still visits the whole join table.
+        self.db.executemany("INSERT INTO message(ROWID,date) VALUES(?,1)", ((i,) for i in range(1, 4098)))
+        self.db.execute("INSERT INTO chat_message_join SELECT 1,ROWID,date FROM message")
+        self.db.commit()
+        self.activate()
+        read = self.now + 2
+        key = self.outgoing(self.now + 1, read)
+        self.db.execute("ANALYZE")
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(self.checkpoint()["read_ns"], 0)
+        self.assertFalse(self.feedback())
+        self.db.execute("CREATE INDEX by_message ON chat_message_join(message_id)")
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(self.checkpoint()["read_ns"], apple(read))
+        self.assertEqual(list(self.feedback()), [key])
+        self.tick("ready", metadata=True)
+        self.assertEqual(list(self.feedback()), [key])
+
+    def test_feedback_receipt_fallback_limits_rows_without_date_index(self):
+        self.enable_receipts()
+        self.db.execute("DROP INDEX recent")
+        self.activate()
+        self.outgoing(self.now + 1, self.now + 10)
+        # A gap in both ROWID windows simulates unrelated history without
+        # running a full catch-up or filling the private queue.
+        self.db.execute("INSERT INTO message(ROWID,service) VALUES(5000,'unrelated')")
+        self.db.execute("INSERT INTO chat_message_join(ROWID,chat_id,message_id) VALUES(5000,2,5000)")
+        fresh = self.outgoing(self.now + 2, self.now + 3)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [fresh])
 
     def test_direct_and_group_share_cursor_and_distinguish_senders(self):
         chat = self.group_chat(members=(2, 1))

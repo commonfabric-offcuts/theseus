@@ -156,10 +156,7 @@ if __name__ == "__main__":
             command('memory.create', key, {'title': title, 'body': 'Notebook reference.',
                     'attachments': [], 'references': []},
                     {'item_id': key, 'owner_scope': {'kind': 'workspace', 'id': 'w1'}}, {'item_revision': 0})
-        root = command('message.post', 'outcome-knowledge-topic', {'body': 'Tagged Harbor work.'},
-                       {'topic_id': 't1'})['result']['message_id']
-        command('stack.tag', 'outcome-knowledge-tag', {'name': 'Follow-ups', 'applied': True},
-                {'message_id': root}, {'tag_revision': 0})
+        command('message.post', 'outcome-knowledge-topic', {'body': 'Harbor work.'}, {'topic_id': 't1'})
         words = 'Newest outcome Knowledge fact.'
         command('knowledge.add', 'outcome-knowledge-fact', {'subject': 'Another subject', 'words': words, 'sources': []},
                 {'topic_id': conversation})

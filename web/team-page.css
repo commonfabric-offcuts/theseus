@@ -1048,7 +1048,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   height: 26px;
   border: 1.5px dashed;
   border-radius: 6px;
-  font: 700 1rem/1 system-ui, sans-serif;
+  font: 700 1rem/1 var(--look-ui, system-ui, sans-serif);
 }
 .topic-roster-shortcut[data-add=person] > span { border-radius: 50%; }
 .topic-roster-shortcut:disabled { opacity: .6; cursor: default; }
@@ -1965,7 +1965,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 /* Home controls and Links stay on the Black ground on either system appearance. */
 :is(.topic-knowledge, .wiki-filing),
 :root[data-look=black] .topic-knowledge-home > :is(.knowledge-home-head, .knowledge-home-search,
-  .topic-wikis, .knowledge-all-facts, .knowledge-materials, #outcome-knowledge-tags) {
+  .topic-wikis, .knowledge-all-facts, .knowledge-materials) {
   --knowledge-ink: #ebe6de;
   --knowledge-muted: #a29d94;
   --knowledge-paper: #171d20;
@@ -2001,7 +2001,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
    these controls sit directly on that column. */
 @media (prefers-color-scheme: dark) {
   :root[data-look=paper] .topic-knowledge-home > :is(.knowledge-home-head, .knowledge-home-search,
-    .topic-wikis, .knowledge-all-facts, .knowledge-materials, #outcome-knowledge-tags) {
+    .topic-wikis, .knowledge-all-facts, .knowledge-materials) {
     --knowledge-ink: var(--ink);
     --knowledge-muted: #adb7b4;
     --knowledge-paper: var(--panel);
@@ -2025,7 +2025,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .wiki-schedule input[type=time] { box-sizing: border-box; min-width: 0; }
 .wiki-schedule-zone {
   color: var(--knowledge-muted);
-  font: .8rem/1.3 system-ui, sans-serif;
+  font: .8rem/1.3 var(--look-ui, system-ui, sans-serif);
   overflow-wrap: anywhere;
 }
 .wiki-schedule-days { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .3rem; }
@@ -2038,7 +2038,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   border-radius: .55rem;
   background: var(--knowledge-paper);
   color: var(--knowledge-ink);
-  font: 500 .9rem/1 system-ui, sans-serif;
+  font: 500 .9rem/1 var(--look-ui, system-ui, sans-serif);
   cursor: pointer;
 }
 .wiki-schedule .wiki-schedule-days button[aria-pressed=true] {
@@ -2354,7 +2354,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
   display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem;
   min-block-size: 1.5rem; margin-block: .1rem .6rem; color: var(--knowledge-muted);
 }
-.knowledge-home-head .knowledge-eyebrow, #outcome-knowledge-tags h2, .knowledge-materials-head h2 {
+.knowledge-home-head .knowledge-eyebrow, .knowledge-materials-head h2 {
   color: var(--knowledge-muted); font-size: .6875rem; font-weight: 650; letter-spacing: .1em;
   text-transform: uppercase; margin: 0;
 }
@@ -2445,7 +2445,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 .topic-wiki-book::after {
   content: attr(data-initials); position: absolute; inset: 22% 9% auto 24%; padding: 2px 0;
   border-radius: 2px; background: #f3efe6; color: #2a2e2c; text-align: center;
-  font: 700 calc(var(--pin-icon) * .13)/1.1 system-ui, sans-serif; letter-spacing: .02em;
+  font: 700 calc(var(--pin-icon) * .13)/1.1 var(--look-ui, system-ui, sans-serif); letter-spacing: .02em;
 }
 .knowledge-new-wiki .topic-pin-icon {
   background: color-mix(in srgb, var(--knowledge-ink) 7%, transparent); border-radius: .7rem;
@@ -2493,6 +2493,9 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 .knowledge-grid .topic-pin-open:hover { background: transparent; text-decoration: none; }
 .knowledge-grid .topic-pin-open:focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 1px; }
 .knowledge-grid .topic-pin-name { font-weight: 550; }
+.knowledge-page-marks:not(:empty) { display: block; white-space: nowrap; }
+.knowledge-page-marks > .draft-mark:first-child { margin-inline-start: 0; }
+.knowledge-grid .topic-pin-open[aria-selected=true] .draft-mark { color: inherit; border-color: currentColor; }
 .knowledge-empty { padding: .55rem; color: var(--knowledge-muted); font-size: .8125rem; }
 .knowledge-domain {
   display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -2501,7 +2504,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 .knowledge-site {
   display: grid; place-items: center; width: 78%; height: 78%; border-radius: .7rem;
   background: color-mix(in srgb, var(--knowledge-ink) 88%, var(--pin-ground)); color: var(--pin-ground);
-  box-shadow: 0 1px 3px rgb(0 0 0 / .3); font: 700 1.25rem/1 system-ui, sans-serif;
+  box-shadow: 0 1px 3px rgb(0 0 0 / .3); font: 700 1.25rem/1 var(--look-ui, system-ui, sans-serif);
 }
 .knowledge-resource-group .knowledge-add-tile { opacity: 0; transition: opacity 300ms cubic-bezier(.3,.7,.2,1); }
 /* When Add is the first tile after the heading, it is the group's only action. */
@@ -2584,20 +2587,7 @@ body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-
 .topic-knowledge-home[data-view=facts] > .knowledge-all-facts,
 .topic-knowledge-home[data-view=facts] > .knowledge-materials,
 .topic-knowledge-home[data-view=facts] > :is(.topic-wikis, .knowledge-home-search) { display: none; }
-.topic-knowledge-home[data-view=facts] > #outcome-knowledge-tags:not([hidden]),
-[data-outcome-conversation] #things :is(#outcome-references, #outcome-tags) { display: none; }
-#outcome-knowledge-tags > .rail-heading {
-  display: flex; align-items: center; gap: .6rem; min-block-size: 2rem;
-}
-#outcome-knowledge-tags { margin-block: 1.8rem .2rem; }
-#outcome-knowledge-tags:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .9rem; }
-#outcome-knowledge-tags > ul { display: contents; }
-#outcome-knowledge-tags .outcome-tag {
-  min-inline-size: 0; padding: .3rem .4rem; margin-inline: -.4rem; border: 0; border-radius: 6px; color: var(--knowledge-ink);
-}
-#outcome-knowledge-tags .outcome-tag span::before { content: '#'; }
-#outcome-knowledge-tags .outcome-tag small { color: var(--knowledge-muted); }
-#outcome-knowledge-tags .outcome-tag:hover { background: var(--row-hover); }
+[data-outcome-conversation] #things #outcome-references { display: none; }
 .topic-knowledge .knowledge-facts-back[hidden] { display: none; }
 :is(.knowledge-facts-back, .knowledge-section-head > .knowledge-outline) { flex: none; }
 .topic-knowledge :is(.knowledge-facts-back, .knowledge-section-head > .knowledge-outline) { white-space: nowrap; }
@@ -2636,7 +2626,7 @@ body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-
     min-inline-size: 0;
     min-block-size: 1.75rem;
     padding: .2rem .45rem;
-    font: 600 .78125rem/1.2 system-ui, sans-serif;
+    font: 600 .78125rem/1.2 var(--look-ui, system-ui, sans-serif);
     overflow-wrap: anywhere;
   }
 }
@@ -2646,7 +2636,7 @@ body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-
   :is(.topic-knowledge, .pencil-search-detail) .knowledge-card .knowledge-source-list .knowledge-source:is(a, button) { min-block-size: 44px; align-content: center; }
   .knowledge-search-field { block-size: 2.75rem; }
   .topic-knowledge .knowledge-search-field input { min-block-size: 0; font-size: 1rem; }
-  .topic-knowledge .knowledge-home-head .knowledge-tell, #outcome-knowledge-tags .outcome-tag,
+  .topic-knowledge .knowledge-home-head .knowledge-tell,
   .topic-knowledge .knowledge-all-facts { min-block-size: 44px; align-items: center; }
   .knowledge-facts > .knowledge-section-head { flex-wrap: wrap; gap: .1rem .5rem; }
   .topic-knowledge .knowledge-facts-back:not([hidden]) { flex: 1 0 100%; padding-inline: 0; }

@@ -10,8 +10,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size, _revision
 from .delivery import _now_ms
-from .dossier_tags import _act_version, _tag_name
-from .resource_tags import set_resource_tag, settle_resource_tag
+from .dossier_tags import _act_version
+from .resource_tags import settle_resource_tag
 
 
 LINK_SCHEMA = [
@@ -190,74 +190,10 @@ class WorkspaceLinks:
         rows = db.execute("SELECT * FROM workspace_links WHERE workspace_id=?" +
                           (" AND seq<?" if cursor is not None else "") + " ORDER BY seq DESC LIMIT ?",
                           (workspace["id"],) + ((cursor,) if cursor is not None else ()) + (limit + 1,)).fetchall()
-        return self._workspace_link_page(db, actor, workspace, rows, limit)
-
-    def _view_topic_links_by_tag(self, db, actor, args):
-        self._tag_reader(db, actor)
-        topic = self._topic(db, actor, args.get("topic_id"))
-        workspace = self._workspace(db, actor, topic["workspace_id"])
-        _, key = _tag_name(args.get("name"))
-        limit = _page_size(args)
-        visible = [group[0]["seq"] for group in saved_link_groups(db, workspace["id"]).values() if not group[0]["removed"]]
-        rows = db.execute(
-            "SELECT l.*,count(*) OVER () AS total FROM resource_tags g INDEXED BY resource_tags_shown"
-            " CROSS JOIN workspace_links l ON l.seq=CAST(g.target_id AS INTEGER)"
-            " WHERE g.actor_id=:actor AND g.workspace_id=:workspace AND g.topic_id IS NULL"
-            " AND g.name_key=:tag AND g.target_kind='link' AND g.state='applied'"
-            " AND l.workspace_id=:workspace AND l.seq IN (SELECT value FROM json_each(:visible))"
-            " AND (:before IS NULL OR l.seq<:before) ORDER BY l.seq DESC LIMIT :limit",
-            dict(actor=actor, workspace=workspace["id"], tag=key, visible=json.dumps(visible),
-                 before=args.get("cursor"), limit=limit + 1),
-        ).fetchall()
-        fields = {"key": key, "topic_id": topic["id"]}
-        if "cursor" not in args:
-            fields["total"] = rows[0]["total"] if rows else 0
-        return self._workspace_link_page(db, actor, workspace, rows, limit, **fields)
-
-    def _workspace_link_page(self, db, actor, workspace, rows, limit, **fields):
-        marks = None
-        if self._actor_kind(db, actor) == "human":
-            marks = {}
-            for target, key, name, revision in db.execute(
-                "SELECT g.target_id,g.name_key,n.name,g.revision FROM json_each(?) i "
-                "CROSS JOIN resource_tags g ON g.target_kind='link' AND g.target_id=i.value AND g.file_topic_id='' "
-                "JOIN tag_names n USING(actor_id,workspace_id,name_key) "
-                "WHERE g.actor_id=? AND g.workspace_id=? AND g.state='applied' ORDER BY g.name_key",
-                (json.dumps([str(row["seq"]) for row in rows]), actor, workspace["id"]),
-            ):
-                marks.setdefault(target, []).append(dict(key=key, name=name, tag_revision=revision))
-
-        def project(row):
-            item = link_item(row)
-            if marks is not None:
-                item["tags"] = marks.get(str(row["seq"]), [])
-            return item
-
         return _bounded_page({"instance_id": self.instance_id, "workspace_id": workspace["id"],
                               "reader_may_write": self._closed(db, workspace["id"]) is None,
-                              "relevant_versions": {"workspace": workspace["version"]}, **fields},
-                             rows, limit, project, "seq")
-
-    def _tag_link(self, db, actor, workspace, seq):
-        self._workspace(db, actor, workspace)
-        link_sequence(seq)
-        row = db.execute("SELECT * FROM workspace_links WHERE workspace_id=? AND seq=?", (workspace, seq)).fetchone()
-        if row is not None and not row["removed"]:
-            key = comparison_url(row["url"])
-            group = saved_link_groups(db, workspace, {key}).get(key, [])
-            if group and group[0]["seq"] == seq:
-                return row
-        raise Refusal("FORBIDDEN", "No readable saved Link with that sequence")
-
-    def _command_link_tag(self, db, actor, envelope):
-        target = envelope["target"]
-        workspace = target["workspace_id"]
-        row = self._tag_link(db, actor, workspace, target["link_seq"])
-        self._refuse_if_closed(db, actor, workspace)
-        return set_resource_tag(
-            self, db, actor, envelope, kind="link", target_id=str(row["seq"]), workspace=workspace, topic=None,
-            seq=row["seq"], event="link_tags", limit_words="A saved Link holds up to 20 tags. Remove one to add another.",
-        )
+                              "relevant_versions": {"workspace": workspace["version"]}},
+                             rows, limit, link_item, "seq")
 
     def _refresh_link_tags(self, db, workspace, *, actor=None, urls=None):
         params = {"workspace": workspace, "actor": actor}

@@ -5,16 +5,18 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [engine, out] = process.argv.slice(2);
 const before = process.argv.includes('--control');
 const launcher = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE || 'playwright-core')[engine];
 await mkdir(out, { recursive: true });
-const report = { engine, before, results: [], differences: [], errors: [] };
+const build = pencilBuild(['topic-header-bar.mjs', 'for-you-window.mjs', 'stack-look.css']);
+const report = { engine, before, results: [], differences: [], errors: [], rail: [], served: {} };
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 report.version = browser.version();
 
-async function check(width, scenario, owner, ids) {
+async function check(width, scenario, owner, ids, otherAsk) {
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: phone, isMobile: phone,
     colorScheme: phone ? 'dark' : 'light', reducedMotion: 'reduce' });
@@ -23,16 +25,17 @@ async function check(width, scenario, owner, ids) {
   const chip = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
   const press = target => phone ? target.tap() : target.click();
   const future = scenario !== 'action';
-  const visible = !['snoozed', 'scheduled', 'other-outcome'].includes(scenario);
-  const label = scenario === 'ask' ? (phone ? 'For you · 1' : '1 for you')
-    : scenario === 'answer' ? '1 answer for you' : 'For you';
+  const visible = scenario === 'ask' || scenario === 'mixed';
+  const label = scenario === 'mixed' ? '1 for you · 1 answer' : phone ? 'For you · 1' : '1 for you';
+  const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window[role=dialog]');
   const shot = tag => page.screenshot({ path: join(out, width + '-' + scenario + '-' + tag + '.png') });
   // Keep the Core waits and real snoozes. Vary the other projections independently
   // so an unrelated wait or a scheduled event cannot satisfy the live check.
   await page.route('**/api/view', async route => {
     const { name, args } = route.request().postDataJSON();
     const readerPage = name === 'coming_up' && args.scope === 'reader';
-    const counts = scenario === 'answer' && ['topic_opening', 'topic_dossiers', 'topic_dossier_counts'].includes(name);
+    const counts = ['answer', 'mixed'].includes(scenario) &&
+      ['topic_opening', 'topic_dossiers', 'topic_dossier_counts', 'topic_unread'].includes(name);
     if (!readerPage && !counts && !(name === 'for_you' && args.window && args.releases)) return route.continue();
     const response = await route.fetch();
     const json = await response.json();
@@ -48,23 +51,35 @@ async function check(width, scenario, owner, ids) {
         json.total = 0;
       }
     } else if (counts) {
-      const tally = name === 'topic_opening' ? json.feed?.counts : json.counts;
+      const tally = name === 'topic_opening' ? json.feed?.counts : json.counts ?? json.agent_attention;
       if (tally) tally.answer_count = 1;
+      if (scenario === 'mixed') {
+        // Core cannot enumerate the answers for a dossier with a manual wait and an Ask.
+        for (const root of tally?.waiting_roots ?? []) root.answers = null;
+      }
     } else {
       if (!future || scenario === 'scheduled') delete json.snoozed;
       if (['action', 'failed', 'other-outcome'].includes(scenario)) {
         json.action_notices = [{ workspace_id: scenario === 'other-outcome' ? 'w2' : 'w1',
-          topic_id: 't1', root_id: ids.go, reply_id: ids.short, owner: 'agent-a', action_id: 'catalogue',
+          topic_id: scenario === 'action' ? 't1' : 't2', root_id: ids.go, reply_id: ids.short, owner: 'agent-a', action_id: 'catalogue',
           text: 'Send the catalogue', outcome: scenario === 'failed' ? 'failed' : 'done' }];
       } else if (scenario === 'checking') {
         json.checking_count = 1;
-        json.checking = [{ text: 'Print the catalogue?', question_id: ids.go, ask_id: ids.short,
+        json.checking = [{ topic_id: 't2', text: 'Print the catalogue?', question_id: ids.go, ask_id: ids.short,
           author_id: 'agent-a', sent_ms: Date.now() - 60000 }];
       } else if (scenario === 'deadline') {
         json.wiki_deadline_count = 1;
-        json.items.push({ workspace_id: 'w1', topic_id: 't1', title: 'Exhibition',
+        json.items.push({ workspace_id: 'w1', topic_id: 't2', title: 'Exhibition',
           wait: { kind: 'release', text: 'Comment by today' },
           wiki_deadline: { id: 'deadline', date_ms: Date.now(), fact_id: 'catalogue' } });
+      } else if (scenario === 'other-ask') {
+        json.items.push({ ...otherAsk, topic_id: 't2', topic_title: 'Elsewhere' });
+        json.count++;
+      } else if (scenario === 'answer' || scenario === 'mixed') {
+        json.answer_count = 1;
+        json.answers = [{ message_id: ids.short, revision: 1, author_id: 'agent-a', workspace_id: 'w1',
+          topic_id: 't1', topic_title: 'Spring exhibition', question: 'Where is the catalogue?',
+          excerpt: 'The catalogue is on the shelf.', label: 'Archive' }];
       }
     }
     await route.fulfill({ response, json });
@@ -77,6 +92,7 @@ async function check(width, scenario, owner, ids) {
     ]);
     await page.locator('body[data-ready=true]').waitFor();
     await chip.waitFor({ state: 'attached' });
+    report.served[width] ??= await verifyPencilBuild(page, build);
     const data = await upcoming.json();
     assert.equal(data.total > 0, future);
     if (future) assert.equal(data.items[0].kind, scenario === 'scheduled' ? 'action' : 'snooze');
@@ -90,20 +106,27 @@ async function check(width, scenario, owner, ids) {
       report.results.push(step);
       if (shown !== visible || actual !== step.expected) report.differences.push(step);
       if (round === 1) await shot('header');
-      if (!visible && !before && phone) {
+      if (!visible && !before) {
         await chip.evaluate(element => element.click());
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-        assert.equal(await page.locator('#for-you-sheet[open]').count(), 0);
+        assert.equal(await panel.isVisible(), false);
+        assert.notEqual(await chip.getAttribute('aria-expanded'), 'true');
       }
       if (!shown || !visible) continue;
+      if (phone) {
+        step.tap = await chip.evaluate(button => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          const hit = [1, height / 2, height - 1].every(offset =>
+            button.contains(document.elementFromPoint(x + width / 2, y + offset)));
+          return { width, height, hit };
+        });
+        assert.ok(step.tap.hit && step.tap.width >= 44 && step.tap.height >= 44, JSON.stringify(step));
+      }
       await press(chip);
-      const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window[role=dialog]');
       await panel.waitFor();
       if (!phone) await panel.and(page.locator('[data-folded=false]')).waitFor();
       assert.equal(await chip.getAttribute('aria-expanded'), 'true');
-      if (scenario === 'action' || scenario === 'failed') await panel.locator('.for-you-action-notice').waitFor();
-      if (scenario === 'checking') await panel.locator('.for-you-checking summary').waitFor();
-      if (scenario === 'deadline') await panel.locator('.for-you-deadline').waitFor();
+      await panel.locator(`[data-dossier="${ids.go}"]`).waitFor();
       if (round === 1) await shot('opened');
       if (phone) {
         await press(panel.getByRole('button', { name: 'Close For you', exact: true }));
@@ -116,20 +139,29 @@ async function check(width, scenario, owner, ids) {
       await panel.waitFor({ state: 'hidden' });
       assert.equal(await chip.getAttribute('aria-expanded'), 'false');
     }
-    if (scenario === 'snoozed') {
+    if (!visible && scenario !== 'other-outcome') {
       if (phone) {
         await press(page.locator('#rail-open'));
         await press(page.locator('#rail .ol-for-you'));
       } else {
         await press(page.locator('.wh-upcoming-more').first());
       }
-      const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window[role=dialog]');
-      const fold = panel.locator('.for-you-snoozed');
-      await fold.locator('h3 button[aria-expanded=true]').filter({ hasText: 'Coming up · 5' }).waitFor();
-      assert.equal(await fold.locator('.snoozed-row:visible').count(), 5);
-      assert.equal(await panel.locator('.for-you-list-row').count(), 0);
+      await panel.waitFor();
+      if (scenario === 'snoozed' || scenario === 'scheduled') {
+        const fold = panel.locator('.for-you-snoozed');
+        const total = scenario === 'scheduled' ? 1 : 5;
+        await fold.locator('h3 button[aria-expanded=true]').filter({ hasText: 'Coming up · ' + total }).waitFor();
+        assert.equal(await fold.locator('.snoozed-row:visible').count(), total);
+        assert.equal(await panel.locator('.for-you-list-row').count(), 0);
+      }
+      if (scenario === 'action' || scenario === 'failed') await panel.locator('.for-you-action-notice').waitFor();
+      if (scenario === 'checking') await panel.locator('.for-you-checking summary').waitFor();
+      if (scenario === 'deadline') await panel.locator('.for-you-deadline').waitFor();
+      if (scenario === 'answer') await panel.locator('.for-you-answer').filter({ hasText: 'on the shelf' }).waitFor();
+      if (scenario === 'other-ask') await panel.locator(`[data-dossier="${otherAsk.root_id}"]`).waitFor();
       if (!before) assert.equal(await chip.isHidden(), true);
-      await shot('coming-up');
+      report.rail.push({ width, scenario });
+      await shot('rail');
     }
   } catch (error) {
     await shot('failure');
@@ -148,12 +180,15 @@ try {
     const { control, exit, errors } = fixtureControl(server);
     try {
       const { owner, ids } = await control({ method: 'ready' });
+      const otherAsk = (await control({ method: 'view' })).items.find(row => row.root_id === ids.go);
+      assert.ok(otherAsk);
       const until = await control({ method: 'snooze', card: 'go', hours: 2 });
       assert.equal(await control({ method: 'rest' }), 5);
-      for (const scenario of ['snoozed', 'scheduled', 'other-outcome', 'action', 'failed', 'checking', 'deadline', 'answer'])
-        await check(width, scenario, owner, ids);
+      for (const scenario of ['snoozed', 'scheduled', 'other-outcome', 'action', 'failed', 'checking', 'deadline', 'answer', 'other-ask'])
+        await check(width, scenario, owner, ids, otherAsk);
       await control({ method: 'wake', card: 'go', until });
       await check(width, 'ask', owner, ids);
+      await check(width, 'mixed', owner, ids);
     } finally {
       server.stdin.end();
       assert.deepEqual(await exit, { code: 0, signal: null }, errors());

@@ -157,7 +157,7 @@ try {
           assert.deepEqual(colors.slice(2), colors.slice(0, 2));
           const order = await panel.evaluate(element => [
             '.knowledge-home-search', '.topic-wikis', '.knowledge-materials-head',
-            '.knowledge-resources', '.knowledge-all-facts', '#outcome-knowledge-tags',
+            '.knowledge-resources', '.knowledge-all-facts',
           ].map(selector => element.querySelector(selector).getBoundingClientRect().toJSON()));
           assert.ok(order.every((box, i) => box.width > 0 && (!i || box.top >= order[i - 1].bottom - 1)), JSON.stringify(order));
           assert.ok(Math.abs(order[5].width - order[3].width) < 2);
@@ -211,7 +211,6 @@ try {
           await assertKnowledgeWidth(page, 'Reopened');
           await panel.getByRole('button', { name: /^All facts/ }).click();
           assert.equal(await boxes.isVisible(), false);
-          assert.equal(await panel.locator('#outcome-knowledge-tags').isVisible(), false);
           assert.equal(await panel.locator('.knowledge-row').first().locator('.knowledge-fact-words').textContent(), seeded.newest);
           await panel.getByRole('button', { name: 'Actions for ' + seeded.fact_words, exact: true }).click();
           await page.getByRole('menu', { name: 'Fact actions' }).getByRole('menuitem', { name: 'Correct…' }).click();

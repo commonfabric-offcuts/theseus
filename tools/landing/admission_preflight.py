@@ -143,10 +143,20 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
         return report
 
     try:
-        guard.admit(config, candidate, read)
+        decision = guard.admit(config, candidate, read)
+        # This read has no authenticated producer. Any waiter it passed
+        # relied on approval order, which never applies to protected runs.
+        if protected_lookahead:
+            require(not decision['passed_waiters'], 'Protected lookahead cannot pass waiters by approval order')
+        report['passed_waiters'] = []
         report['status'] = 'ready for early checks'
     except read_errors as error:
         report['refusal'] = str(error)
+        # A refusal may have cleared some waiters before finding a blocker.
+        # Older installed guards have no such evidence. Protected reads never
+        # clear a waiter by source approval order, even on mixed refusals.
+        decision = (getattr(error, 'waiter_decision', None)
+                    if isinstance(error, guard.Refused) and not protected_lookahead else None)
     if not guarded:
         return report
 
@@ -168,6 +178,11 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
                     blocked.append({'piece_id': piece['id'], 'items': sorted(pending),
                                     'unclassified': freeze is None, 'approval': piece.get('approval')})
         report['observed_waiters'] = blocked
+        if decision and decision.get('passed_waiters'):
+            if decision.get('pipeline_revision') != report['pipeline_revision']:
+                report.update(status='refused', refusal='The pipeline changed while verifying passed waiters')
+                return report
+            report['passed_waiters'] = decision['passed_waiters']
         if blocked and len(items) == 1:
             report['protected_verdict'] = 'would read with producer context'
     except read_errors as error:
@@ -180,7 +195,7 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
         try:
             report['verified_sources'] = guard._sources(config, pieces, waiting, items, candidate,
                                                         read, git, parents[2])
-            if protected_lookahead:
+            if protected_lookahead and report['refusal'] is None:
                 require(items == set(planned), 'Protected lookahead ranges must match the planned items')
                 observed = guard.lookahead_facts(repo, config.release_branch, candidate, report['verified_sources'])
                 if check_lookahead:

@@ -38,7 +38,6 @@ try {
   };
   for (const { id: topic } of topics.slice(0, 2)) {
     const archived = await post(topic, 'Previous observations');
-    await act(topic, 'stack.tag', archived, { name: 'Survey', applied: true });
     const trashed = await post(topic, 'Discarded observations');
     await act(topic, 'stack.trash', trashed, { trashed: true });
     if (topic === topics[0].id) {
@@ -115,7 +114,6 @@ try {
         const sources = [
           ['section', '.things-sec[data-key=dossiers] > summary'],
           ['Archived', '.shelf-dossier'],
-          ['tag', '.tag-switch'],
           ['Trash', '.archive-trash > summary'],
         ];
         if (!empty) sources.splice(1, 0, ['Open dossiers', '[data-open-dossier]']);

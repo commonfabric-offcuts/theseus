@@ -30,9 +30,7 @@ try {
   const post = (body, args) => commit({ method: 'agent_message', source: 'topic', read: true,
     divergence_reason: 'Independent phone rail fixture', body, ...args });
   const dossier = await post('Trail conditions');
-  const tagged = await post('Route checkpoints');
-  await commit({ method: 'stack_act', kind: 'stack.tag', message_id: tagged.message_id,
-    args: { name: 'Trail', applied: true } });
+  const checkpoint = await post('Route checkpoints');
   const archived = await post('Earlier notes');
   const archiveSource = await control({ method: 'agent_view', actor, name: 'topic_messages',
     args: { topic_id, message_ids: [archived.message_id] } });
@@ -123,8 +121,7 @@ try {
   const pageRow = rail.locator('a[data-page-id="phone-route"]');
   const openRow = rail.locator(`[data-open-dossier="${dossier.message_id}"]`);
   const archivedRow = rail.locator(`.shelf-dossier[data-id="${archived.message_id}"]`);
-  const trail = rail.locator('.tag-switch[data-tag-key="trail"]');
-  const taggedRow = rail.locator(`[data-open-dossier="${tagged.message_id}"]`);
+  const checkpointRow = rail.locator(`[data-open-dossier="${checkpoint.message_id}"]`);
   const linkRows = links.map(title => rail.getByRole('treeitem', { name: title, exact: true }));
   await bar.waitFor({ state: 'hidden' });
   await showSection('details[data-key=notebook]');
@@ -136,12 +133,11 @@ try {
 
   for (const [name, row, section] of [
     ['Open dossier', openRow, 'details[data-key=dossiers]'], ['Archived dossier', archivedRow],
-    ['Tagged dossier', taggedRow, 'details[data-key=dossiers]'],
+    ['Second open dossier', checkpointRow, 'details[data-key=dossiers]'],
     ['Notebook page', pageRow, 'details[data-key=notebook]'],
     ['Image', photo, 'details[data-key=images]'], ['PDF', pdf], ['Download', file],
     ['Saved link', linkRows[0], 'details[data-key=previews]'],
   ]) {
-    if (row === taggedRow) await trail.tap();
     if (section) await showSection(section);
     assert.equal(await row.getAttribute('aria-selected'), null);
     const callout = await row.evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-touch-callout'));
@@ -157,7 +153,6 @@ try {
     assert.equal(await rail.getAttribute('aria-multiselectable'), null);
     assert.equal(await page.locator('html[data-things-open]').count(), 1);
     report.cases.push({ name, callout, done: [hit.width, hit.height] });
-    if (row === taggedRow) await trail.tap();
   }
   const navigate = () => context.pages().length;
   const tabs = navigate();

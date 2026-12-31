@@ -676,6 +676,15 @@ The five-release downtime check uses these readings.
 A deployment that restarts the runner stops it before the server, by the
 PIDs their own run records captured, waiting on each exit. The runner runs under its supervisor (`bin/aim-next-runner supervise`, see [effects-runner.md](effects-runner.md)), so the deploy stops the supervisor, which passes the stop on and exits after its runner; a bare runner started before supervision is found and stopped directly. A runner is found by its own arguments (`aim-next-runner --profile … --runner-id … --routes …`), however its interpreter and checkout path are spelled, so one a killed supervisor left behind is seen and refused. It takes any stopped backup with the code that wrote the database, fast-forwards the live checkout to `SHA`, runs `bin/aim-next-admin migrate`, restarts the server and waits for its ready line, restarts the runner under its supervisor and waits for the runner to acquire its guard, and then checks the reader, `/api/bootstrap` and the CLI. It writes each record to `release-N.json` in `EVIDENCE_DIR`. When the reader answers 200, the CLI exits 0 and both processes are still running, it writes the records into the instance in order with the new code's `bin/aim-next-admin record-release`, this release's stamped with that moment, and keeps them and each write's result in `11-release.json`. A release that does not verify is not recorded: the refusal says the commit is live and gives the commands that record it once it works (the next deploy also records it, from its server's run record). A record the instance refuses stops the deploy with the release live, and nothing after it is tried; the refusal gives the commands for it and every record after it, which are safe to run again. Each step writes `NN-step.json` into `EVIDENCE_DIR`, and the first failure stops the run (exit 1, `refused: <why>`). It refuses before stopping anything when the live processes are not exactly one server and at most one runner (a supervisor with at most one runner of its own, or one bare runner), matching their run records, or when the live checkout has tracked changes or `SHA` is not a fast-forward of its HEAD. It also stops after the stop step if a runner was running and did not end with `"status": "stopped"`: a paused runner needs a deliberate resume. `--dry-run` writes `00-release-check`, `00-plan`, `01-live`, `02-checkout`, `02-checks` (with an outcome) and `02-release` and leaves running processes and Core records unchanged: it posts nothing and writes no run. Hosted source preflight may populate the private source cache. It exits 1 when a check got worse or the release check has not passed, after showing the live processes, checkout and checks.
 
+If a reader still holds the shared authority lock after the stop, deploy retries only
+`migrate` and only on exit 75 with a retryable `AUTHORITY_BUSY` response. It waits
+up to half a second between attempts. The 30-second window starts before the first
+attempt and limits new starts. An in-flight migration always runs to completion.
+Each attempt appends its exit code, stdout and stderr to `06-migration-attempts.jsonl`
+before any wait. Only the terminal result appears in `06-migrate.json` and the
+`06-migrate` output line. Exhaustion, malformed output and other failures leave
+both services stopped.
+
 The restarted server serves the new release as a new build (`aim_next/web_build.py`). A page a person opened on the old release keeps its modules until its next move, which loads the place on the new build, or, while its writing is not yet safe or has changed as the move waited, stays and says "Theseus updated." with Reload ([rails.md](rails.md#one-build-per-document)). A page loading as the server restarts, its `index.html` from the old server and its modules asked of the new one or of none, loads afresh on the new build, or says it could not open the page, with Reload; it does not stay blank.
 
 After a new release verifies and its records are written, the deploy fast-forwards the config's `release_branch` on the live checkout's `origin` remote to the shipped `SHA`. It fetches that exact branch to read its old head and refuses if that head is not an ancestor of `SHA` (or the branch cannot be read). The push uses an explicit `--force-with-lease=refs/heads/BRANCH:OLD_HEAD` as a compare-and-swap: the remote must still name that exact fetched head. Together with the ancestry check this permits only a fast-forward; no unconditional force or `+` refspec is used. It never creates a missing branch, including one deleted between fetch and push. Any intervening move, including a rewind or a move within the shipped history, refuses rather than overwriting the operator's change. It then reads the exact branch back with `git ls-remote`, not a local ref: success requires that read-back to equal `SHA`, including when the branch was already there. `12-release-branch.json` keeps `branch`, `remote`, `old_head`, `new_head`, `read_back`, `moved` and `success`, and any refusal with the git results. A failure exits 1 with the verified release still live and its immutable release record kept. A new release with no `release_branch` writes that the branch was not moved and why; no branch is guessed. A dry run, a refused or unverified deploy, a failed release-record write, and a restart of the live commit never contact or move the remote branch.
@@ -1172,6 +1181,27 @@ writes the Release pipeline page from `tools/pipeline/items.json`, the edits eac
 `python3 tools/deploy.py admit SHA --config CONFIG` checks admission before a hosted judged run. The landing launcher calls `tools.deploy.admit(config, SHA)` before merge or combine. Direct-summary deployment checks again before its reporting and stop steps.
 
 The [installed guard](../tools/gauntlet_admission.py) reads the protected GitHub Verdict when producer context is supplied for a multi-item judged bundle, an approved blocking waiter, or explicit Dev lookahead. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter or lookahead, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
+
+A single judged item can pass ordinary work approved strictly after its
+own frozen source. The guard checks that the candidate lands that source
+and that the frozen files match its diff. Ties, earlier approvals, missing
+approval times, unclassified work and open ordinary releases still block.
+After Combine, the release must name the same source and carry its exact
+freeze. The source version can advance when the piece leaves Wait.
+Bundles and protected lookahead keep their existing rules. Neither freezing
+nor verifying a protected lookahead can pass waiters by approval order.
+Plain preflight records the passed waiters alongside all observed waiters,
+including when another waiter blocks the candidate. The landing path lists
+only the remaining blockers. If the pipeline revision changes between the
+two reads, preflight refuses and keeps all newly observed blockers.
+
+With producer evidence and at least one blocker, the guard can waive
+the success requirement only on Dev. Every blocker must qualify by
+approval order and the protected Verdict must explicitly conclude
+`failure`. The guard still authenticates the producer attempt, Verdict,
+PR associations and candidate tree. Before discarding the failed producer
+context, it verifies that the frozen source was approved at or before the
+producer's start. The result lists the work passed in `passed_waiters`.
 
 Dev lookahead adds `--lookahead-artifact FILE` alongside `--producer-run`,
 `--verdict-check` and `--pr`. The JSON file names the refreshed protected

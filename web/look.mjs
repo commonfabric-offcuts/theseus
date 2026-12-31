@@ -2,7 +2,7 @@
 // in localStorage (with no storage it holds for the page) and set as a data attribute on <html>:
 // - Bookends | Paper | Black (data-look; look.css), with independent agent pills and cards.
 // - Highlight: the same position in the palette for the chosen pill style.
-// - System | Terminal | Editorial (data-type; look.css): reading and interface type on this device.
+// - System | Instrument Sans | Terminal | Editorial (data-type and data-ui-type in look.css): reading and interface type on this device.
 // - Quiet | Vivid (data-agent-colors; agent-colors.css): how strongly agents' cards and names are tinted.
 // - Light on | Light off (data-pointer-light; pointer-light.mjs, 1010): pointer passages, independent of keyboard outlines.
 // - Fold on swipe (data-fold-on-swipe): in one dossier, opt in to folding individual messages.
@@ -17,6 +17,7 @@ const HIGHLIGHTS = {
   soft: ['Salmon', 'Apricot', 'Butter', 'Sage', 'Sky', 'Lavender', 'White'],
 };
 const DEFAULT_HIGHLIGHT = '2';
+const instrumentSans = ['instrument-sans', 'Instrument Sans', 'A clean sans with more character'];
 const SWITCHES = [
   { key: 'theseus-look', attr: 'look', label: 'Look', choices: [
     ['', 'Bookends', 'Black rail and Notebook, the conversation lit between them'], ['paper', 'Paper', 'The Notebook is paper'],
@@ -28,7 +29,8 @@ const SWITCHES = [
   { key: 'theseus-agent-cards', attr: 'agentCards', label: 'Agent cards and folders', choices: [
     ['', 'Color', 'Use agent colours for cards and folders'], ['grey', 'Grey', 'Use grey agent cards and folders']] },
   { key: 'theseus-type', attr: 'type', label: 'Type', choices: [
-    ['', 'System', 'The Mac’s system type'], ['terminal', 'Terminal', 'One monospace size, like a terminal'],
+    ['', 'System', 'The Mac’s system type'], instrumentSans,
+    ['terminal', 'Terminal', 'One monospace size, like a terminal'],
     ['editorial', 'Editorial', 'A reading serif for words']] },
   { key: 'theseus-agent-colors', attr: 'agentColors', label: 'Agent colors', choices: [
     ['', 'Quiet', 'Agents in deep, even tints that sit low on the page'], ['vivid', 'Vivid', 'Agents in lighter, more colorful tints']] },
@@ -55,6 +57,16 @@ for (const s of SWITCHES) {
 }
 const apply = s => {
   if (s === highlight) return;
+  // Even an unused data-type makes Chromium consider Terminal's page-wide
+  // rules on every keystroke. Keep the UI-only face off that selector path.
+  if (s.attr === 'type') {
+    if (s.value === instrumentSans[0]) {
+      delete root.dataset.type;
+      root.dataset.uiType = s.value;
+      return;
+    }
+    delete root.dataset.uiType;
+  }
   if (s.value) root.dataset[s.attr] = s.value;
   else delete root.dataset[s.attr];
 };
@@ -75,8 +87,25 @@ const fitLook = () => {
   root.dataset.highlight = palette()[Number(highlight.value)].toLowerCase();
 };
 SWITCHES.forEach(apply);
+// A saved face may start its regular Latin request as the page applies the choice.
+if (root.dataset.uiType === instrumentSans[0] && document.head) {
+  const sheet = document.querySelector('link[href*="/look.css"]');
+  if (sheet) {
+    const link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = 'font';
+    link.type = 'font/woff2';
+    link.crossOrigin = 'anonymous';
+    link.href = new URL('./fonts/instrument-sans/instrument-sans-latin-normal.woff2', sheet.href).href;
+    document.head.append(link);
+  }
+}
 fitLook();
 const paint = s => {
+  if (s.typeHelp) {
+    const text = s.value === instrumentSans[0] ? instrumentSans[2] : s.typeSummary;
+    if (s.typeHelp.textContent !== text) s.typeHelp.textContent = text;
+  }
   if (s === highlight && s.el) {
     const labels = palette();
     const family = labels === HIGHLIGHTS.soft ? 'Soft · with grey pills' : 'Strong · with agent pills';
@@ -104,11 +133,21 @@ function mount() {
     const row = s.attr === 'lightColour' ? 'pointerLight' : s.attr;
     const host = foot.querySelector(`[data-pref="${row}"]`) ?? foot;
     if (s.el?.parentElement === host) continue;
+    if (s.attr === 'type') {
+      s.typeHelp = host.querySelector('#pref-type');
+      s.typeSummary ??= s.typeHelp?.textContent;
+    }
     for (const copy of foot.querySelectorAll(`.look-switch[data-switch="${s.attr}"]`)) copy.remove();
     if (!s.el) {
       s.el = document.createElement('span');
       s.el.className = 'look-switch'; s.el.dataset.switch = s.attr; s.el.setAttribute('role', 'group'); s.el.setAttribute('aria-label', s.label);
       s.el.setAttribute('aria-describedby', 'pref-' + row);
+      if (s.attr === 'type') {
+        s.el.dataset.choiceCount = String(s.choices.length);
+        // The visible hint changes with the selection. Keep the previous wording and every choice searchable.
+        const formerHint = "The typeface for words: the Mac's own, monospace, or a reading serif.";
+        s.el.dataset.searchTerms = [formerHint, ...s.choices.map(([, label]) => label)].join(' · ');
+      }
       for (const [value, label, tip] of s.choices) {
         const button = document.createElement('button');
         button.type = 'button'; button.dataset.value = value;

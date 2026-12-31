@@ -183,12 +183,9 @@ class HideQuietCase(StackCase):
         self.assertNotIn("error", view, view)
         return {row["message_id"] for row in view["items"]}
 
-    def test_hide_keeps_tags_and_search_without_counting_as_archived(self):
+    def test_hide_keeps_search_without_counting_as_archived(self):
         hidden = self.post("Hawthorn hidden notes")
         archived = self.post("Hawthorn archived notes")
-        for root in (hidden, archived):
-            self.committed(self.command("stack.tag", {"name": "Plans", "applied": True},
-                                        {"message_id": root}, {"tag_revision": 0}))
         self.committed(self.hide(hidden))
         self.committed(self.command("stack.aside", {"through": self.position(archived)["order_tie"]},
                                     {"message_id": archived}, {"aside_revision": 0}))
@@ -203,16 +200,14 @@ class HideQuietCase(StackCase):
             return {row["id"]: row["archived"] for row in group["results"]}
 
         self.assertEqual(found("Hawthorn", "dossier"), {hidden: False, archived: True})
-        self.assertEqual(found("tag:Plans Hawthorn", "dossier"), {hidden: False, archived: True})
         self.assertEqual(found("Hawthorn", "archived"), {archived: True})
         self.assertEqual(found("tag:Archived", "dossier"), {archived: True})
 
-        shelf = read("dossier_archive_by_tag", name="Plans")
+        shelf = read("dossier_archive")
         self.assertEqual([item["message_id"] for item in shelf["items"]], [archived])
         self.assertEqual(shelf["remaining"], 0)
-        opened = read("topic_open_dossiers_by_tag", name="Plans")
-        self.assertEqual([(item["root_id"], item.get("kept")) for item in opened["items"]], [(hidden, True)])
-        self.assertEqual(read("dossier_topic_tags")["items"][0]["count"], 2)
+        opened = read("topic_open_dossiers")
+        self.assertEqual([(item["root_id"], item.get("kept")) for item in opened["items"] if item["root_id"] in (hidden, archived)], [(hidden, True)])
 
     def test_undo_back_to_feed_restores_the_hidden_row_and_its_order(self):
         root = self.post("Hidden")

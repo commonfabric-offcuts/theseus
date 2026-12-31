@@ -71,6 +71,31 @@ function returnShown(el, doc, { inertPreview = false } = {}) {
 
 export { returnShown as visibleInViewport };
 
+// The shell survives moves between pages with and without a feed. Remember
+// input there so both Return listeners see the same prior keyboard action.
+// Enter itself can give a pointer-focused element :focus-visible.
+const returnInputs = new WeakMap();
+export function returnInput(doc, listen = (target, ...args) => target.addEventListener(...args)) {
+  let input = returnInputs.get(doc);
+  if (input) return input;
+  input = { keyboard: undefined };
+  returnInputs.set(doc, input);
+  listen(doc, 'pointerdown', () => { input.keyboard = false; }, true);
+  listen(doc, 'keydown', event => {
+    if (!event.isComposing && !['Enter', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) input.keyboard = true;
+  }, true);
+  return input;
+}
+
+// The outcome name paints its ring on the enclosing row. A lit card can
+// suppress either outline even while the link still matches :focus-visible.
+export function railLinkRing(link, doc) {
+  if (link !== doc.activeElement || !link.matches(':focus-visible') || !returnShown(link, doc)) return false;
+  const ring = link.matches('.ol-name') && link.parentElement?.matches('.ol-row') ? link.parentElement : link;
+  const style = doc.defaultView.getComputedStyle(ring);
+  return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+}
+
 // null: leave the key to writing/pop-ups or an actually ringed control;
 // { entry, dossier? }: this message or the dossier's existing Reply owner;
 // {}: this page's pencil sheet.
@@ -93,15 +118,20 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   // Pinned cards and covers also own Return outside the message list.
   if (at?.matches?.('.topic-pin-update, .message-changes-toggle, .message-edit-history-button, .message-edit-history button')) return null;
   if (at?.matches?.('.cover-actions button, .cover-actions a[href]')) return null;
-  if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href], .cover-example-button, .cover-settled-rule, .cover-wait-more') && host.contains(at)) return null;
+  if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href], .cover-settled-rule, .cover-wait-more') && host.contains(at)) return null;
   if (at?.matches?.('.cover-evidence-toggle, .dossier-source-status a[href], .dossier-source-status button') && host.contains(at)) return null;
   if (at?.matches?.('.stack-record-toggle, .stack-cover-changes, .stack-cover-history-control, .stack-cover-revision-summary, .stack-pending-elsewhere') && host.contains(at)) return null;
   if (at?.matches?.('.stack-pending-question, .stack-pending-question > button') && host.contains(at)) return null;
   if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker, .stack-edit-marker, .stack-record-edit, .edit-echo-earlier') && host.contains(at)) return null;
   if (at?.closest?.('.archive-trash, .archive-shelf-head') && at.matches?.('button')) return null;
-  if (at?.matches?.('.archive-shelf-more, .kept-dossier-toast button, .tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
+  if (at?.matches?.('.archive-shelf-more, .kept-dossier-toast button')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
-  if (at?.matches?.('#rail [data-href], .ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
+  // Check links first. A People strip button is both a link and a tile.
+  if (at?.matches?.('#rail [data-href]')) {
+    if (controls && railLinkRing(at, doc)) return null;
+    return visibleFeedSelection(doc, host, shown) ?? {};
+  }
+  if (at?.matches?.('.ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
   // The rail holds focus here while rechecking access. Return must do nothing.
   if (at?.matches?.('#things .rail-pins[data-verifying]') || at?.matches?.('#things .rail-pins > h3')) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&

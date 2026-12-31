@@ -19,8 +19,8 @@ function syncLoadedStar(loaded, source) {
 }
 
 export class NotebookRailMenu {
-  constructor({ loaded, open, layout, mode, current, changed, notice, noticeLine, tag = null, copy = copyText, show = openNotebookMenu }) {
-    Object.assign(this, { loaded, open, layout, mode, current, changed, notice, noticeLine, copy, show, tag });
+  constructor({ loaded, open, layout, mode, current, changed, notice, noticeLine, copy = copyText, show = openNotebookMenu }) {
+    Object.assign(this, { loaded, open, layout, mode, current, changed, notice, noticeLine, copy, show });
   }
   items(source, choose, doc, row) {
     const id = source.source_ref.id, loaded = this.loaded(id);
@@ -35,13 +35,6 @@ export class NotebookRailMenu {
     // A loaded writer can predate the menu's permission read.
     const choices = items.filter(item => item.key !== 'delete' || source.reader_may_delete && !source.deleted)
       .map(item => ({ ...item, act: () => choose(item.key, item.label) }));
-    const target = row?.railTagResource?.target;
-    if (this.tag && !source.deleted && source.owner_scope.kind === 'topic' && target?.page_id === id &&
-        target.topic_id === source.owner_scope.id) {
-      const beforeStart = choices.findIndex(item => item.place === 'start');
-      choices.splice(beforeStart < 0 ? choices.length : beforeStart, 0,
-        { key: 'tags', label: 'Tags…', glyph: 'dossier', act: () => choose('tags', 'Tags…') });
-    }
     return choices;
   }
   copyWords(source, {doc, handles, notice = this.notice} = {}) {
@@ -52,7 +45,6 @@ export class NotebookRailMenu {
   }
   async act(source, key, label, row, commands, handles, notice) {
     if (!this.current(handles)) return false;
-    if (key === 'tags') return this.tag?.(row) ?? false;
     const id = source.source_ref.id, loaded = this.loaded(id);
     syncLoadedStar(loaded, source);
     const invoke = async (page, choice) => {

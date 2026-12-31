@@ -97,7 +97,7 @@ try {
     };
   }, { token, instance_id, topic_id, ids, assets: report.assets });
   for (const value of [true, false]) {
-    await act('stack.tag', root, { name: 'Shore', applied: value }, 'tag-' + value);
+    await act('message.star', root, { starred: !value }, 'root-star-' + value);
     const star = await act('message.star', ids.at(-1), { starred: value }, 'star-' + value);
     const refresh = (legacy, hidden) => page.evaluate(args => window.refresh(...args), [star.acts_version, legacy, hidden]);
     phase = 'refresh-' + value;
@@ -110,7 +110,7 @@ try {
     assert.ok(calls.every(r => r.lane === 'background'));
     assert.equal(actual.acts[ids.at(-1)].starred, value);
     assert.equal(actual.acts[ids.at(-1)].star_revision, value ? 1 : 2);
-    assert.deepEqual(actual.acts[root].tags.map(t => t.name), value ? ['Shore'] : []);
+    assert.equal(actual.acts[root].starred, !value);
     phase = 'paged-' + value;
     assert.deepEqual(actual, await refresh(true));
     phase = 'privacy-' + value;

@@ -1,3 +1,4 @@
+import { foldHeading } from './for-you-fold.mjs';
 import { canRunUpcoming, upcomingTarget, upcomingTime } from './coming-up.mjs';
 import { followPlainLink, routeHref } from './topic-navigation.mjs';
 import { choiceControls, snoozeOwner } from './ask-choice-controls.mjs';
@@ -30,22 +31,9 @@ export function holdPressedWake(host, port) {
 
 function mount(host, key) {
   const doc = host.ownerDocument;
-  const heading = doc.createElement('h3'), toggle = doc.createElement('button');
-  heading.className = 'for-you-group';
-  toggle.type = 'button';
-  heading.append(toggle);
   const list = doc.createElement('div');
-  function fold(folded) {
-    list.hidden = folded;
-    toggle.setAttribute('aria-expanded', String(!folded));
-  }
-  let folded = false;
-  try { folded = doc.defaultView.localStorage.getItem(key) === 'folded'; } catch { /* Storage is optional. */ }
-  fold(folded);
-  toggle.onclick = () => {
-    fold(!list.hidden);
-    try { doc.defaultView.localStorage.setItem(key, list.hidden ? 'folded' : 'open'); } catch { /* Keep this visit. */ }
-  };
+  const { heading, toggle, folded } = foldHeading(doc, key, hidden => { list.hidden = hidden; });
+  list.hidden = folded;
   host.replaceChildren(heading, list);
   const view = { host, key, toggle, list, rows: new Map() };
   rendered.set(host, view);
