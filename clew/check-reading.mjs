@@ -298,9 +298,11 @@ async function check(page, name, { origin, messages }, ask) {
   const start = await position();
   const visibleGap = page.locator('#messages .history-gap:visible');
   const url = origin + '/api/view';
-  await page.evaluate(installClock);
+  // Let the first three retries run in real time. The scroll fold and
+  // opening measurements also use 250 and 1500 ms and must finish normally.
+  await page.evaluate(installClock, { longOnly: true });
   let count = 15;
-  for (const [n, outcome] of [[36, 'short'], [36, 'error'], [120, 'sustained']]) {
+  for (const [n, outcome] of [[36, 'short'], [120, 'error'], [120, 'sustained']]) {
     const update = Promise.withResolvers(), history = Promise.withResolvers();
     let fail = outcome === 'error', busy = !fail, refusals = 0;
     const hold = async route => {
@@ -338,14 +340,10 @@ async function check(page, name, { origin, messages }, ask) {
         const delay = async () => {
           await page.waitForFunction(() => window.refusals.delays().length > 0);
           const delays = await page.evaluate(() => window.refusals.delays());
-          assert.equal(delays.length, 1);
+          assert.equal(delays.length, 1, 'expected a single backoff, saw ' + delays);
           assert.equal(await visibleGap.last().textContent(), 'Loading messages');
           return delays[0];
         };
-        for (const ms of [250, 750, 1500]) {
-          assert.equal(await delay(), ms);
-          await advance(ms);
-        }
         const next = await delay();
         assert.equal(refusals, 4);
         assert(next >= 3000 && next < 4000);
@@ -355,7 +353,7 @@ async function check(page, name, { origin, messages }, ask) {
         } else {
           // Still refused just before the deadline. Wake the existing
           // delay with the gap's Retry once the warning appears.
-          await advance(29999 - 2500);
+          await advance(29999);
           await delay();
           await advance(1);
           busy = false;
@@ -384,7 +382,7 @@ async function check(page, name, { origin, messages }, ask) {
     }
   }
   assert.deepEqual(visits.failures(), []);
-  console.log(JSON.stringify({ name, garden, scrolled, bursts: [36, 36, 120], lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
+  console.log(JSON.stringify({ name, garden, scrolled, bursts: [36, 120, 120], lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
     omitted, remainingAfterPaging: [], expanded: preview.seq, otherThread: [3,8] }));
 }
 
