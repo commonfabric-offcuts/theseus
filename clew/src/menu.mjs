@@ -22,7 +22,7 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
     button.dataset.command = key;
     button.setAttribute('role', 'menuitem');
     button.tabIndex = -1;
-    if (disabled) button.disabled = true;
+    if (disabled) button.setAttribute('aria-disabled', 'true');
     buttons.push(button);
     if (shortcut) {
       const hint = make('span', 'menu-hint', shortcut);
@@ -57,7 +57,8 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
     if (restore && restoreTo.isConnected) restoreTo.focus({ preventScroll: true });
   };
   const activate = button => {
-    if (!buttons.includes(button) || button.disabled || !current()) return close();
+    if (!buttons.includes(button) || !current()) return close();
+    if (button.hasAttribute('aria-disabled')) return;
     close(true);
     choose(button.dataset.command);
   };
@@ -74,7 +75,7 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
   });
   menu.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    const enabled = buttons.filter(b => !b.disabled);
+    const enabled = buttons;
     const at = enabled.indexOf(doc.activeElement);
     const key = event.key;
     if (key === 'Tab') return close(true);
@@ -109,13 +110,19 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
     menu.style.left = Math.max(8, Math.min(left, win.innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.style.top = Math.max(8, Math.min(top, win.innerHeight - menu.offsetHeight - 8)) + 'px';
   }
-  focus(buttons.find(b => !b.disabled));
+  focus(buttons[0]);
   function confirm(key, text) {
     const button = buttons.find(b => b.dataset.command === key);
     if (signal.aborted || !button) return;
-    if (!text) { button.disabled = true; button.parentElement.remove(); return; }
+    if (!text) {
+      const at = buttons.indexOf(button), active = doc.activeElement === button;
+      buttons.splice(at, 1);
+      button.parentElement.remove();
+      if (active) focus(buttons[at] ?? buttons[0]);
+      return;
+    }
     button.textContent = text;
-    button.disabled = false;
+    button.removeAttribute('aria-disabled');
   }
   return { close, confirm, get open() { return !signal.aborted; }, current };
 }

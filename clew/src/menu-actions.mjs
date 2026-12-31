@@ -7,7 +7,7 @@ import { arrangeItems, moved, orderOf, toSave } from '../../web/outline-order.mj
 // uncertain attempts across same-page visits, scoped to this reader and pin.
 const attempts = new Map(), flights = new Set();
 const revision = n => Number.isSafeInteger(n) && n >= 0;
-export function menuActions({ bootstrap, api }, signal, current, tell, refresh, list) {
+export function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, archived) {
   const { instance_id, actor } = bootstrap;
   const { authority_id, authority_epoch } = bootstrap.authority;
   const authority = { authority_id, authority_epoch };
@@ -32,10 +32,13 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       const answer = await api.command(request, { signal, whileBusy: current });
       if (answer?.operation_id !== request.operation_id || answer.instance_id !== instance_id ||
           answer.kind !== request.kind || answer.recorded !== true ||
-          !['committed', 'refused'].includes(answer.status) || answer.status === 'committed' && answer.error) throw Error('No receipt');
+          !(answer.status === 'committed' && !answer.error ||
+            answer.status === 'rejected' && answer.error?.code && answer.result === null)) throw Error('No receipt');
       attempts.delete(scope);
       if (!current()) return;
-      tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
+      if (answer.status === 'committed' && key === 'archive' && request.args.archived) {
+        archived(() => topic({ id, archived: true }, 'archive'));
+      } else tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
       if (topics) void list();
       void refresh();
     } catch {

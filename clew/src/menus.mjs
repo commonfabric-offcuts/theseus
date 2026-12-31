@@ -1,3 +1,4 @@
+import { showDossierUndo } from '../../web/dossier-undo-notice.mjs';
 import { fileDossierKey } from '../../web/pane-keys.mjs';
 import { openWikiFiling } from '../../web/wiki-filing.mjs';
 import { topicMenuItems } from '../../web/topic-menu-items.mjs';
@@ -70,7 +71,11 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     if (tools) tools.tell(text);
     else doc.getElementById('reader-status').textContent = text;
   };
-  const actions = menuActions(session, signal, current, tell, refresh, list);
+  let removeNotice;
+  const actions = menuActions(session, signal, current, tell, refresh, list, undo => {
+    removeNotice?.();
+    removeNotice = showDossierUndo(doc, 'Archived', undo, undefined, 'Undo');
+  });
   function file(root, anchor) {
     if (!root || sheet?.open) return;
     filing = root;
@@ -96,10 +101,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
         (!root || sameMessage(root, filingRoot(item, messages, bootstrap.actor_kind))));
     const choose = choice => {
       if (!valid()) return;
-      if (topic) {
-        if (choice === 'archive' && !fresh?.archived && !win.confirm('Archive “' + fresh.title + '”?')) return;
-        return actions.topic(fresh ?? topic, choice);
-      }
+      if (topic) return actions.topic(fresh ?? topic, choice);
       if (choice === 'pin' && pinned === undefined) return;
       if (choice === 'reply') return reply(id);
       if (choice === 'fold') return tools.toggle(card);
@@ -118,7 +120,9 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     };
     if (key) { event.preventDefault(); return choose(key); }
     const topicChoices = (source, includeUnavailable = false) =>
-      topicMenuItems(source, { actor: bootstrap.actor, includeUnavailable });
+      topicMenuItems(source, { actor: bootstrap.actor, includeUnavailable }).map(({ key, label }) => ({
+        key, label: label.replace('Mark Done', 'Mark done').replace('Copy Link', 'Copy link').replace('Back to Active', 'Back to active'),
+      }));
     const groups = topic ? [topicChoices(topic, true).map(t => ({ ...option(t.key, t.label),
       disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor);
     if (!groups[0].length) return;
@@ -150,11 +154,41 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
       }).catch(() => shown.confirm('pin', null));
     }
   }
+  const narrow = win.matchMedia('(max-width: 760px)');
+  let hold, held;
+  function cancelHold() {
+    if (hold) win.clearTimeout(hold.timer);
+    hold = null;
+  }
+  page.addEventListener('pointerdown', event => {
+    cancelHold();
+    held = null;
+    const row = event.target.closest(rails);
+    if (!narrow.matches || !row || row.id === 'thread-title' || !event.isPrimary || event.button) return;
+    const timer = win.setTimeout(() => {
+      cancelHold();
+      if (!current() || !row.isConnected || !narrow.matches) return;
+      held = row;
+      open(event);
+    }, 460);
+    hold = { timer, x: event.clientX, y: event.clientY };
+  }, { signal });
+  doc.addEventListener('pointermove', event => {
+    if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 8) cancelHold();
+  }, { signal, passive: true });
+  for (const type of ['pointerup', 'pointercancel', 'scroll']) doc.addEventListener(type, cancelHold, { signal, capture: true });
   page.addEventListener('click', event => {
+    if (held?.contains(event.target) && event.detail) {
+      held = null;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
     if (event.target.closest('.message-actions') ||
-        rail && event.detail && event.clientX >= rail.getBoundingClientRect().right - 44) open(event);
+        rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
+          event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
   // Respect an earlier selection, and leave native link and text tools alone.
@@ -163,6 +197,8 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     secondary = event.button === 2 && doc.getSelection()?.isCollapsed ? event.target : null;
   }, { signal });
   page.addEventListener('contextmenu', event => {
+    if (held?.contains(event.target)) return event.preventDefault();
+    cancelHold();
     const picked = secondary === event.target;
     secondary = null;
     if (!picked && doc.getSelection()?.isCollapsed === false || event.target.closest('input, textarea, select, [contenteditable], .message-words a, .message-link, .md-code, .md-pre')) return;
@@ -187,6 +223,8 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     if (sheet?.open && (!current() || !sameMessage(filing, messages?.get(filing.id)))) sheet.close();
   }
   function dismiss() {
+    cancelHold();
+    removeNotice?.();
     menu?.close();
     if (sheet?.open) sheet.close();
   }

@@ -7,7 +7,8 @@ const root = { id: 'root', seq: 4, topic_id: 'garden', acts: { starred: false, s
   stack_position: { root_id: 'root', aside_revision: 10 } };
 const child = { id: 'child', seq: 7, topic_id: 'garden', stack_position: { root_id: 'root' } };
 const authority = { authority_id: 'east', authority_epoch: 2 };
-const saved = request => ({ ...request, status: 'committed', recorded: true });
+const saved = ({ instance_id, operation_id, kind }) =>
+  ({ instance_id, operation_id, kind, status: 'committed', recorded: true, result: {}, affected: [] });
 function setup() {
   const sent = [], hints = [];
   const state = { live: true, view: {}, receipt: saved, lists: 0, refreshes: 0 };
@@ -17,7 +18,7 @@ function setup() {
     command(request) { sent.push(request); return state.receipt(request); },
   };
   const actions = menuActions({ bootstrap, api }, new AbortController().signal, () => state.live,
-    hint => hints.push(hint), () => state.refreshes++, () => state.lists++);
+    hint => hints.push(hint), () => state.refreshes++, () => state.lists++, undo => { state.undo = undo; });
   return { ...actions, sent, hints, state };
 }
 
@@ -84,15 +85,18 @@ test('duplicate presses share one flight and only an identical action recovers t
   assert.equal(hints.at(-1), 'Saved');
 });
 
-test('a recorded refusal is final and never shown as saved', async () => {
+test('a recorded Star rejection refreshes the card and the next press uses a new operation and revision', async () => {
   const { message, sent, hints, state } = setup();
-  state.receipt = request => ({ ...saved(request), status: 'refused', error: { code: 'CONFLICT' } });
-  await message(root, 'pin', null, false);
-  assert.match(hints.at(-1), /Couldn’t save/);
+  state.receipt = request => ({ ...saved(request), status: 'rejected', result: null,
+    error: { code: 'REVISION_CONFLICT', message: 'Star changed', retryable: false } });
+  await message({ ...root, acts: { starred: false, star_revision: 1 } }, 'star');
   state.receipt = saved;
-  await message(root, 'pin', null, false);
+  await message({ ...root, acts: { starred: false, star_revision: 3 } }, 'star');
+  assert.deepEqual(sent.map(r => r.expected.star_revision), [1, 3]);
   assert.notEqual(sent[0].operation_id, sent[1].operation_id);
-  assert.equal(hints.at(-1), 'Saved');
+  assert.match(hints[0], /Couldn’t save/);
+  assert.equal(hints[1], 'Saved');
+  assert.equal(state.refreshes, 2);
 });
 
 test('closing a thread fences the last seen member of this root only', async () => {
@@ -109,4 +113,20 @@ test('closing a thread fences the last seen member of this root only', async () 
     assert.deepEqual(r.target, { message_id: root.id });
     assert.deepEqual(r.expected, { authority, aside_revision: 10 });
   }
+});
+
+test('only a confirmed archive offers Undo with the reverse field fence on the same topic', async () => {
+  const { topic, sent, state, hints } = setup();
+  state.receipt = request => ({ ...saved(request), status: 'rejected', result: null });
+  await topic({ id: 'orchard' }, 'archive');
+  assert.match(hints[0], /Unconfirmed/);
+  assert.equal(state.undo, undefined);
+  state.receipt = saved;
+  await topic({ id: 'orchard' }, 'archive');
+  assert.equal(sent[1], sent[0]);
+  await state.undo();
+  assert.deepEqual(sent.map(r => r.expected.topic_fields.archived), [false, false, true]);
+  assert.deepEqual(sent.map(r => r.args.archived), [true, true, false]);
+  assert(sent.every(r => r.target.topic_id === 'orchard'));
+  assert.equal(state.lists, 2);
 });

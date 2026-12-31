@@ -429,9 +429,7 @@ html { overflow-anchor: none; }
 /* Rail controls share their link's existing hit area and focus stop. */
 #threads a[data-thread-id], #outline a[data-topic-id]:not([data-conversation]) {
   position: relative;
-  padding-right: 44px;
-  min-width: 90px;
-  box-sizing: border-box;
+  -webkit-touch-callout: none;
 }
 #thread-title::after, #threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after {
   content: '⋯' / '';
@@ -443,6 +441,40 @@ html { overflow-anchor: none; }
   color: var(--read);
   text-align: center;
 }
+#threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after {
+  width: 18px;
+  background: var(--room);
+  opacity: 0;
+}
+@media (min-width: 761px) {
+  /* Borrow the inline list's existing gap. A short name stays legible,
+     and the following name starts in the same place. */
+  #threads > a[data-thread-id], #outline > a[data-topic-id]:not([data-conversation]) {
+    padding-right: 18px;
+    margin-right: -18px;
+  }
+  #threads a[data-thread-id]:is(:hover, :focus-visible)::after,
+  #outline a[data-topic-id]:not([data-conversation]):is(:hover, :focus-visible)::after { opacity: 1; }
+}
+.toast-tray {
+  position: fixed;
+  z-index: 5;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.release-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border-radius: 8px;
+  padding: 4px 12px;
+  background: var(--room);
+  border: 1px solid var(--way);
+}
+.release-toast button { min-height: 44px; min-width: 44px; background: none; color: var(--ink); border: 0; font: inherit; cursor: pointer; }
 .clew-menu, .wiki-filing {
   box-sizing: border-box;
   position: fixed;
@@ -483,14 +515,16 @@ html { overflow-anchor: none; }
 .menu-choices button { padding-inline: 8px; flex: none; font-weight: 600; justify-content: center; }
 .clew-menu button:hover, .clew-menu button:focus-visible, .wiki-filing button:hover { background: var(--hover); }
 .clew-menu button:focus-visible { outline: 1px solid var(--way); outline-offset: -1px; }
-.clew-menu button:disabled, .wiki-filing button:disabled { color: var(--read); cursor: default; }
+.clew-menu button[aria-disabled=true], .wiki-filing button:disabled { color: var(--read); cursor: default; }
 .wiki-filing { padding: 18px; width: min(560px, 100vw - 24px); overflow-wrap: anywhere; }
 .wiki-filing::backdrop { background: var(--ground); opacity: .65; }
 .wiki-filing-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; }
 .wiki-filing button, .wiki-filing select { max-width: 100%; border: 1px solid var(--way); }
 .wiki-filing label { display: block; margin-block: 8px; }
 @media (max-width: 760px) {
-  #thread-title, #threads a[data-thread-id], #outline a[data-topic-id] { min-height: 44px; }
+  #thread-title, #threads a[data-thread-id], #outline a[data-topic-id] { box-sizing: border-box; min-height: 44px; min-width: 44px; }
+  #threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after { content: none; }
+  #threads a[data-thread-id], #outline a[data-topic-id] { -webkit-user-select: none; user-select: none; }
   .clew-menu {
     inset: auto 0 0;
     width: 100%;
