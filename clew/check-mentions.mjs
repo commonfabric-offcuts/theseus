@@ -1,0 +1,187 @@
+// Exercise real fields and commands on a disposable topic in both engines.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+
+const src = fileURLToPath(new URL('../', import.meta.url));
+const [fixture, scratch, checkout = src] = process.argv.slice(2);
+const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES, CLEW_CONTROL } = process.env;
+assert(fixture && scratch && AIM_CHROME?.endsWith('/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
+const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
+const host = spawn('/usr/bin/python3', ['-IB', join(src, 'clew/check-mentions.py'), fixture, checkout, scratch],
+  { stdio: ['pipe', 'pipe', 'inherit'] });
+const stopped = once(host, 'exit');
+const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
+const frames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+async function exercise(browser, width, surface, board) {
+  const { origin, instance, own } = board;
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.match(instance, /^synthetic-/);
+  const phone = width === 390;
+  const engine = browser.browserType().name();
+  const context = await browser.newContext({ viewport: { width, height: phone ? 520 : 900 }, hasTouch: phone, isMobile: phone });
+  context.setDefaultTimeout(6000);
+  const errors = [], posts = [];
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  context.on('request', request => {
+    if (request.url() !== origin + '/api/command') return;
+    const command = request.postDataJSON();
+    if (['submission.prepare', 'message.send', 'message.post', 'message.edit'].includes(command.kind)) posts.push(command.kind);
+  });
+  let page = await context.newPage();
+  try {
+    // Narrow layouts offer a tab instead. Open the standalone view at
+    // desktop width, then resize the actual child to the test viewport.
+    if (surface === 'window' && phone) await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin + '/clew/?topic=orchard&message=' + own);
+    const reply = () => page.locator('#reply[data-journal=ready] textarea');
+    await reply().waitFor();
+    if (surface === 'window') {
+      await frames(page);
+      await page.locator('#thread-title:visible, #held-more:visible').first().press('Enter');
+      [page] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
+      await page.setViewportSize({ width, height: phone ? 520 : 900 });
+      await reply().waitFor();
+    }
+    let field = reply();
+    if (surface === 'new') {
+      if (phone) await page.locator('#phone-nav [aria-controls=all-threads]').tap();
+      await page.locator('#new-thread').click();
+      field = page.locator('#reply textarea[aria-label="Write a new thread"]');
+    } else if (surface === 'reader' || surface === 'edit') {
+      const card = page.locator('.message-card[data-id="' + own + '"]');
+      await card.evaluate(el => { el.tabIndex = -1; el.focus(); });
+      await page.keyboard.press('Shift+F10');
+      await page.locator('[role=menu] [data-command=reader]').click();
+      const room = page.locator('dialog.room[open]');
+      field = room.locator('.room-side textarea');
+      await field.waitFor();
+      if (surface === 'edit') {
+        await room.getByRole('button', { name: 'Edit', exact: true }).click();
+        field = room.locator('textarea.message-edit-field');
+      }
+    } else if (surface === 'ask') {
+      await page.locator('#topic-views [data-knowledge]').click();
+      const panel = page.locator('#knowledge');
+      await panel.locator('.wkr').filter({ hasText: 'North fence' }).click();
+      await panel.locator('[data-key=add-Ask]').click();
+      field = panel.locator('textarea');
+    }
+    await field.waitFor();
+    await field.fill('Please ask ');
+    await frames(page);
+    const top = async () => Math.round((await field.boundingBox()).y);
+    const focused = () => field.evaluate(el => el === document.activeElement);
+    const before = await top();
+    await page.keyboard.type('@');
+    await frames(page);
+    const list = page.getByRole('listbox', { name: 'People to mention' });
+    const rows = list.getByRole('option');
+    const identifiers = await rows.evaluateAll(all => all.map(row => row.dataset.actorId));
+    const first = ['ask', 'new'].includes(surface) ? 'amber' : 'worker';
+    const visible = await top();
+    console.log(JSON.stringify({ engine, surface, width, before, visible, identifiers, area: await list.boundingBox() }));
+    if (CLEW_CONTROL) {
+      assert.equal(identifiers.length, 0);
+      assert.equal(await field.inputValue(), 'Please ask @');
+      return;
+    }
+    assert.equal(identifiers.length, 12, 'twelve available names');
+    assert.equal(identifiers[0], first);
+    assert(!identifiers.includes('reader'));
+    assert.deepEqual(identifiers.slice(1), identifiers.slice(1).sort());
+    assert.equal(await list.locator('.message-face').count(), 12);
+    const area = await list.boundingBox();
+    assert(area.y >= -1 && area.y + area.height <= visible + 1);
+    assert(phone ? area.height === 44 : area.height <= 216);
+    assert(await rows.first().evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), 'first choice must be reachable');
+    assert(Math.abs(visible - before) <= 1, 'opening moved the line');
+    if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, surface].join('-') + '.png') });
+    await page.keyboard.press('ArrowUp');
+    const active = list.locator('[aria-selected=true]');
+    assert.equal(await active.getAttribute('data-actor-id'), identifiers.at(-1));
+    assert(await active.evaluate(row => {
+      const r = row.getBoundingClientRect(), box = row.parentElement.getBoundingClientRect();
+      return r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+    }), 'wraparound selection must scroll fully into view');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await active.getAttribute('data-actor-id'), identifiers[1]);
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Escape');
+    assert.equal(await list.count(), 0);
+    assert(await focused());
+    await frames(page);
+    assert(Math.abs(await top() - before) <= 1, 'closing moved the line');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('@wo');
+    await page.keyboard.press('Enter');
+    assert.equal(await field.inputValue(), 'Please ask @worker ');
+    await page.keyboard.type('@am');
+    await page.keyboard.press('Tab');
+    assert.equal(await field.inputValue(), 'Please ask @worker @amber ');
+    await page.keyboard.type('@');
+    await page.keyboard.press('Meta+Enter');
+    assert.equal(await rows.count(), 12);
+    if (phone) await rows.first().tap();
+    else await rows.first().click();
+    assert(await focused(), 'the first tap must leave focus in the editor');
+    assert.equal(await field.inputValue(), 'Please ask @worker @amber @' + first + ' ');
+    assert.equal(await list.count(), 0);
+    if (surface === 'reply') {
+      await field.fill('mail@wo');
+      assert.equal(await list.count(), 0);
+      await field.fill('Try @nobody-here');
+      assert.equal(await list.count(), 0);
+      await field.fill('Try @old, please');
+      await field.evaluate(el => el.setSelectionRange(4, 8));
+      await page.keyboard.type('@wo');
+      assert.equal(await rows.count(), 1);
+      await page.keyboard.press('Enter');
+      assert.equal(await field.inputValue(), 'Try @worker, please');
+      assert.equal(await field.evaluate(el => el.selectionStart), 11);
+      await field.fill('@');
+      await rows.first().waitFor();
+      await page.keyboard.press('Escape');
+      await page.keyboard.type('abc');
+      assert.equal(await field.inputValue(), '@abc');
+      assert.equal(await list.count(), 0);
+    }
+    assert.deepEqual(posts, []);
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ pass: true, engine, width, surface }));
+  } catch (error) {
+    if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, surface, 'failure'].join('-') + '.png') }).catch(() => {});
+    console.error({ engine, width, surface, errors, posts }, error.stack);
+    throw error;
+  } finally { await context.close(); }
+}
+
+try {
+  let first = true, failed = 0;
+  for (const type of [chromium, webkit]) {
+    const browser = await type.launch(type === chromium ? { executablePath: AIM_CHROME } : {});
+    try {
+      for (const width of [1440, 390, 1280]) for (const surface of CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window']) {
+        if (!first) host.stdin.write('fresh\n');
+        first = false;
+        const { value } = await lines.next();
+        if (!value) throw Error('Disposable board failed to start');
+        try { await exercise(browser, width, surface, JSON.parse(value)); }
+        catch { failed++; }
+      }
+    } finally { await browser.close(); }
+  }
+  assert.equal(failed, 0, 'mention cases failed');
+} finally {
+  host.stdin.end();
+  await stopped;
+}

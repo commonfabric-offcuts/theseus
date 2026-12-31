@@ -1,4 +1,5 @@
 import { nameForId } from '../../web/actor-names.mjs';
+import { mountMentions } from './mentions.mjs';
 import { PencilInput } from '../../web/pencil-keys.mjs';
 import { holdsWriting, keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
@@ -176,6 +177,7 @@ export async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
+  mountMentions(field, options, target);
   const recipients = find('.reply-to strong');
   if (newThread) {
     field.rows = 3;

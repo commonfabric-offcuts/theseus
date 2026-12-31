@@ -469,7 +469,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
-    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
+    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch, participants,
   });
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
@@ -479,7 +479,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
-  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+  function participants() { return room.views?.participants ?? []; }
+  const room = { ...session, topicId, refresh, signal, place, more: menus.more, participants,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
@@ -571,7 +572,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
-      messages: () => currentMessages, selection, commit: opening.commit }, {
+      messages: () => currentMessages, participants, selection, commit: opening.commit }, {
       write, remember: place.remember, closePanels: outline.close,
       resume() {
         if (deferred) changed(deferred);

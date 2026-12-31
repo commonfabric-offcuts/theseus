@@ -118,3 +118,52 @@
 #new-thread-title { margin: 0; font-size: 20px; line-height: 25px; letter-spacing: -.018em; font-weight: 600; }
 #clew[data-new-thread] #reply { margin-top: 32px; }
 #clew[data-new-thread] textarea { min-height: 72px; }
+
+/* Completion stays in the writing layout. Never position a menu over text. */
+.mention-pick {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(36px * var(--choice-rows, 6));
+  min-width: 0;
+  margin: 0 0 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+}
+.mention-pick[hidden] { display: none; }
+:is(#reply, #knowledge, .for-you-write, .room) .mention-pick button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  padding: 0 10px;
+  border-radius: 8px;
+  min-height: 36px;
+  font: 500 15px/22px var(--type);
+  text-align: start;
+  white-space: nowrap;
+  color: var(--ink);
+  background: transparent;
+}
+:is(#reply, #knowledge, .for-you-write, .room) .mention-pick button:is(:hover, [aria-selected=true]) {
+  background: var(--peer);
+  box-shadow: inset 0 0 0 1px var(--ownEdge);
+}
+@media (max-width: 760px) {
+  .mention-pick {
+    flex-direction: row;
+    gap: 4px;
+    height: 44px;
+    max-height: none;
+    padding-inline: 10px;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, transparent, black 10px, black calc(100% - 10px), transparent);
+  }
+  :is(#reply, #knowledge, .for-you-write, .room) .mention-pick button {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}

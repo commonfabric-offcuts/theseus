@@ -1,3 +1,4 @@
+import { mountMentions } from './mentions.mjs';
 import { writtenLink } from '../../web/links.mjs';
 import { actorName } from '../../web/actor-names.mjs';
 import { shownTime } from '../../web/times.mjs';
@@ -48,7 +49,7 @@ const fields = {
 };
 const publish = { File: 'Post file to topic', Ask: 'Post question to topic' };
 
-function addForm(parent, kind, preset, writes, finish, current) {
+function addForm(parent, kind, preset, writes, finish, current, options) {
   const form = node(parent, 'form', 'knowledge-form');
   node(form, 'h2', '', preset.title || action[kind]);
   if (kind === 'Link') node(form, 'p', '', 'This link will be visible across the outcome.');
@@ -62,6 +63,12 @@ function addForm(parent, kind, preset, writes, finish, current) {
       if (type !== 'file') input.value = values[key] ?? '';
       input.name = key;
       input.required = key !== 'keeps';
+      if (kind === 'Ask') {
+        input.id = 'knowledge-question';
+        label.htmlFor = input.id;
+        form.append(input);
+        mountMentions(input, options);
+      }
       inputs.push(input);
     }
   }
@@ -209,7 +216,9 @@ export async function openKnowledge(host, options) {
     editor.hidden = false;
     status.textContent = '';
     host.scrollTop = 0;
+    const visit = new AbortController();
     dismiss = addForm(editor, kind, preset, writes, result => {
+      visit.abort();
       dismiss = null;
       editor.hidden = true;
       editor.replaceChildren();
@@ -232,7 +241,7 @@ export async function openKnowledge(host, options) {
       const key = writes.pending() ? 'check' : 'add-' + kind;
       const opener = (selected ? detail : results).querySelector('[data-key="' + key + '"]');
       (result || !opener ? input : opener).focus({ preventScroll: !writes.pending() });
-    }, current);
+    }, current, { ...options, signal: AbortSignal.any([signal, visit.signal]) });
   }
   function add(parent, kind, short = false, preset = {}) {
     if (!writable()) return;

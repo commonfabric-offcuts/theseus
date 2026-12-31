@@ -522,3 +522,19 @@ browser environment as the entry checks. The driver adds and removes
 synthetic members and publishes an addressed message on a disposable
 loopback board per engine and width. Set `CLEW_PICTURES` to an existing
 directory to capture Feed, List and Add.
+
+## Inline mentions
+
+Type @ in a reply, New thread, Reader, a thread window, a message edit or
+a Knowledge question. Participants who wrote in the current thread appear
+first. The topic roster supplies every name. Arrow keys move through them,
+Return or Tab inserts the selected name, and Escape dismisses the list.
+Picking a name edits only the text. The shared composer rules determine
+the mention token and Core still resolves recipients on send.
+
+Run `node clew/check-mentions.mjs FIXTURE SCRATCH [CHECKOUT]` with the
+entry checks’ browser environment. It creates a disposable loopback board
+with twelve choices. Set `CLEW_PICTURES` to an existing directory to
+capture both engines. The phone viewport leaves 520 px above the keyboard.
+Use `CLEW_CONTROL=1` only to reproduce the missing picker on Release 1282.
+Verify keyboard retention separately with an iPhone or iOS simulator.
