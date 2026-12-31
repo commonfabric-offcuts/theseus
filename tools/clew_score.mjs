@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {quietSettings} from './clew_quiet.mjs';
 import {weight} from './clew_probe.mjs';
 
 export const topics = ['harbor', 'orchard', 'trail'];
@@ -56,7 +57,16 @@ export function metrics(row, timed = true) {
   for (const mark of [p.press, p.answer, p.shown, p.ready]) duration(mark);
   const clock = calibration(p);
   if (timed) {
-    assert(duration(row.before) < 2.5 && duration(row.after) < 2.5, 'Machine not quiet');
+    const {maxBusyPercent, waitSeconds} = row.quiet;
+    assert.deepEqual(row.quiet, quietSettings(maxBusyPercent, waitSeconds));
+    const {samples, waitedMs} = row.preflight;
+    assert(Number.isSafeInteger(samples) && samples > 0 && samples * row.quiet.sampleSeconds <= waitSeconds &&
+      Math.round(duration(waitedMs) / 1000) <= waitSeconds, 'Invalid preflight interval');
+    assert(duration(row.preflight.busyPercent) < maxBusyPercent, 'Machine not quiet before case');
+    // Record the case including its browser work. Only preflight gates it.
+    assert(duration(row.busyPercent) <= 100, 'Invalid busy percentage');
+    duration(row.before);
+    duration(row.after);
     assert.equal(p.record.visible_at_start, true);
     assert.equal(p.record.hidden_ms, 0);
     duration(p.record.cards_shown_ms);
@@ -100,11 +110,12 @@ export function score(rows, baseline = null) {
   const id = identity(first);
   if (baseline) {
     assert.equal(baseline.mode, 'dry');
+    assert.deepEqual(first.quiet, baseline.quiet, 'Calibration quiet settings differ');
     assert.equal(first.builds.today, baseline.builds.today, 'Calibration uses a different current page');
     assert.equal(baseline.verdict, 'calibration', 'Resolve the calibration clock disagreement');
     assert.deepEqual(id, baseline.identity, 'Calibration engine, viewport, samples or harness differ');
   }
-  const report = {mode: first.mode, identity:id, builds:first.builds, checkout:first.checkout, topics:{}, failures:[], held:[]};
+  const report = {mode: first.mode, quiet:first.quiet, identity:id, builds:first.builds, checkout:first.checkout, topics:{}, failures:[], held:[]};
   let cursor = 0;
   for (const topic of topics) {
     const pairs = [];
@@ -115,6 +126,7 @@ export function score(rows, baseline = null) {
         assert.deepEqual([row.topic,row.pair,row.arm,row.side], [topic,i,arm,baseline && arm === 'B' ? 'clew' : 'today']);
         assert.deepEqual(row.builds, first.builds);
         assert.equal(row.mode, first.mode);
+        assert.deepEqual(row.quiet, first.quiet, 'Quiet settings changed during run');
         assert.equal(row.checkout, first.checkout);
         assert.deepEqual(identity(row), id);
         const openingId = row.probe.record.id;
@@ -149,6 +161,7 @@ export function score(rows, baseline = null) {
     const recordOnTime = pairs.filter(({B}) => B.clock.recordToFrame <= 300).length;
     if (calibration.thresholdDifferences) report.held.push(topic + ' opening clocks disagree at 300 ms');
     report.topics[topic] = {onTime, recordOnTime, moved, weights, stats, calibration};
+    if (!baseline) report.topics[topic].openingSpreadMs = median(pairs.map(({A,B}) => Math.abs(B.opening - A.opening)));
   }
   report.verdict = report.held.length ? 'held' : !baseline ? 'calibration' : first.engine !== 'safari' ? 'diagnostic' :
     report.failures.length ? 'fail' : 'pass';

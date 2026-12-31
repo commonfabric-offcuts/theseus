@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {busyPercent, quietSettings, waitForQuiet} from '../tools/clew_quiet.mjs';
 import {weight} from '../tools/clew_probe.mjs';
 import {order, compare, score, counts, metrics, topics} from '../tools/clew_score.mjs';
 
@@ -14,7 +15,8 @@ const series = (mode, engine = 'safari') => topics.flatMap(topic =>
     const side = mode === 'compare' && arm === 'B' ? 'clew' : 'today';
     const resources = assets(side);
     const update = {settled:true, shift:0, ms:40, answer:6500};
-    return {mode, pair, arm, side, engine, topic, version:'26', checkout:'abc', harness:'def',
+    return {mode, pair, arm, side, engine, topic,
+      quiet:quietSettings(), preflight:{busyPercent:5, samples:1, waitedMs:3000}, busyPercent:35, version:'26', checkout:'abc', harness:'def',
       build:builds[side], builds:{...builds}, machine:'machine', shape:'random', topics:counts, before:1, after:1, resources, finalResources:[...resources], weight:weight(resources, side, builds[side]),
       probe:{
         timeOrigin:1000, press:0, answer:20, shown:320, ready:500 + (arm === 'B' ? 3 : 0), maxCards:300, returned:10, loaded:10, maxLoaded:40, samples:50,
@@ -73,7 +75,8 @@ test('2177 refuse incomplete, contaminated or reordered measurements', () => {
   for (const change of [
     r => delete r.probe.loaded, r => r.probe.maxLoaded = 301, r => r.probe.samples = 1,
     r => r.probe.folds[1].sameButton = false, r => r.probe.updates[0].answer = r.probe.keys[63].input - 1,
-    r => r.builds.today = 'unrelated', r => r.after = 2.5, r => r.before = 2.5, r => r.probe.hidden = true, r => r.probe.returned = 301,
+    r => r.builds.today = 'unrelated', r => r.after = -1, r => r.preflight.busyPercent = 15,
+    r => r.busyPercent = 101, r => r.preflight.samples = 0, r => r.preflight.waitedMs = 65000, r => r.quiet.waitSeconds = 30, r => r.probe.hidden = true, r => r.probe.returned = 301,
     r => delete r.probe.record.visible_at_start, r => r.probe.record.hidden_ms = 1, r => r.probe.keys.pop(),
     r => r.probe.record.reads = [], r => r.probe.committed = false, r => r.probe.fault = 'input lost',
     r => r.probe.updates[0].answer = 50000, r => r.probe.folds[0].settled = false,
@@ -131,4 +134,74 @@ test('2177 reject another current-page calibration and hold a 15 vs 12 split at 
   assert.equal(report.topics.harbor.recordOnTime,12);
   assert.equal(report.verdict,'held');
   assert.deepEqual(report.held,['harbor opening clocks disagree at 300 ms']);
+});
+
+const cpu = (user, idle, sys = 0, nice = 0, irq = 0) => ({times:{user, idle, sys, nice, irq}});
+
+test('2177 count busy ticks across every core, including system, nice and IRQ', () => {
+  const before = [cpu(100,200), cpu(50,7)];
+  assert.equal(busyPercent(before, [cpu(109,250,3,2,1), cpu(50,42)]), 15);
+  assert.throws(() => busyPercent([], []));
+  assert.throws(() => busyPercent(before, before.slice(1)));
+  assert.throws(() => busyPercent(before, before));
+  assert.throws(() => busyPercent(before, [cpu(99,300), cpu(250,207)]));
+  assert.throws(() => busyPercent(before, [cpu(100,300), cpu(NaN,207)]));
+});
+
+function samples(values) {
+  let elapsed = 0, user = 0, idle = 0;
+  return {
+    now: () => elapsed,
+    read: () => [cpu(user, idle)],
+    sleep: async ms => {
+      assert.equal(ms, 3000);
+      elapsed += ms;
+      const busy = values.shift();
+      assert.notEqual(busy, undefined, 'read beyond supplied samples');
+      user += busy;
+      idle += 100 - busy;
+    },
+  };
+}
+
+test('2177 refuse exactly 15%, take a new full sample and stop by the deadline with the last reading', async () => {
+  const settings = quietSettings();
+  assert.deepEqual(settings, {maxBusyPercent:15, waitSeconds:60, sampleSeconds:3});
+  const pass = {};
+  const start = await waitForQuiet(settings, pass, samples([15,90,14]));
+  assert.deepEqual(pass, {busyPercent:14, samples:3, waitedMs:9000});
+  assert.deepEqual(start, [cpu(119,181)]);
+  const stop = {};
+  await assert.rejects(waitForQuiet(settings, stop, samples(Array(20).fill(15))), /15.000% busy/);
+  assert.deepEqual(stop, {busyPercent:15, samples:20, waitedMs:60000});
+  const custom = {};
+  await assert.rejects(waitForQuiet(quietSettings('10','6'), custom, samples([12,10,0])), /under 10% within 6 seconds/);
+  assert.deepEqual(custom, {busyPercent:10, samples:2, waitedMs:6000});
+  const stalled = samples([2]);
+  stalled.now = (() => { let time = 0; return () => time++ * 65000; })();
+  await assert.rejects(waitForQuiet(settings, {}, stalled), /within 60 seconds/);
+  for (const n of ['NaN', 0, -2, 101, Infinity]) assert.throws(() => quietSettings(n));
+  for (const n of [0, 2, 4.5, Infinity, 'bad']) assert.throws(() => quietSettings(15,n));
+});
+
+test('2177 accept high in-case utilization and load, report line 1 spread separately, and bind both limits', () => {
+  const rows = series('dry');
+  for (const row of rows) {
+    row.before = 2.5;
+    row.after = 5.78;
+    row.busyPercent = 100;
+    if (row.topic === 'harbor' && row.arm === 'A') row.probe.shown += row.pair <= 7 ? 5 : 31;
+  }
+  const report = score(rows);
+  assert.equal(report.verdict, 'calibration');
+  assert.equal(report.topics.harbor.openingSpreadMs, 31);
+  assert.equal(report.topics.trail.openingSpreadMs, 0);
+  assert.deepEqual(report.quiet, quietSettings());
+  for (const settings of [quietSettings(14,60),quietSettings(15,30)]) {
+    const comparison = series('compare');
+    for (const row of comparison) row.quiet = settings;
+    assert.throws(() => score(comparison, report), /Calibration quiet settings differ/);
+    for (const row of rows) row.quiet = settings;
+    assert.deepEqual(score(rows).quiet, settings);
+  }
 });

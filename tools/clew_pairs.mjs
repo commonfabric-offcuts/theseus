@@ -5,10 +5,10 @@ import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {fstatSync, readdirSync, statSync} from 'node:fs';
 import {appendFile, mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises';
-import {getPriority, hostname, loadavg, userInfo} from 'node:os';
+import {cpus, getPriority, hostname, loadavg, userInfo} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
-import {setTimeout as delay} from 'node:timers/promises';
+import {busyPercent, quietSettings, waitForQuiet} from './clew_quiet.mjs';
 import {parseArgs} from 'node:util';
 import {runCase} from './clew_case.mjs';
 import {chromium, safari} from './clew_drivers.mjs';
@@ -19,7 +19,7 @@ const {values} = parseArgs({options: {
   mode: {type:'string', default:'smoke'}, engine: {type:'string', default:'chromium'},
   scratch: {type:'string'}, shapes: {type:'string'}, checkout: {type:'string'},
   baseline: {type:'string'}, topic: {type:'string'}, 'sample-only': {type:'boolean'},
-  selectors: {type:'string'},
+  selectors: {type:'string'}, 'max-busy-percent': {type:'string'}, 'wait-seconds': {type:'string'},
 }});
 const {mode, engine} = values;
 const timed = ['dry','compare'].includes(mode);
@@ -38,7 +38,7 @@ const clean = () => {
   assert.equal(git('status', '--porcelain', '--untracked-files=all', '--', 'web', 'aim_next', 'clew'), '', 'Page or Core differs from commit');
 };
 clean();
-const limit = timed ? 2.5 : 12;
+const quiet = quietSettings(values['max-busy-percent'], values['wait-seconds']);
 const running = statSync(join(process.env.THESEUS_LOCK_DIR || join(userInfo().homedir, '.local/share/theseus/locks'), 'landing-running'));
 const inherited = readdirSync('/dev/fd').some(fd => {
   try {
@@ -47,17 +47,28 @@ const inherited = readdirSync('/dev/fd').some(fd => {
   } catch { return false; }
 });
 assert(inherited && getPriority() >= 15 && process.env.THESEUS_LANE_SEAT, 'Use lane_lock.py run --background with THESEUS_LANE_SEAT');
-assert(loadavg()[0] < limit, 'Wait for load below ' + limit);
 const selectors = {path:'/clew/', ...(values.selectors && JSON.parse(await readFile(values.selectors, 'utf8')))};
 const baseline = values.baseline ? score((await readFile(values.baseline, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line))) : null;
-if (baseline) assert.equal(baseline.verdict, 'calibration', 'Resolve the calibration clock disagreement');
+if (baseline) {
+  assert.equal(baseline.verdict, 'calibration', 'Resolve the calibration clock disagreement');
+  assert.deepEqual(baseline.quiet, quiet, 'Calibration quiet settings differ');
+}
 const digest = createHash('sha256');
-for (const name of ['fixture.py','shapes.py','probe.mjs','drivers.mjs','case.mjs','score.mjs','pairs.mjs']) {
+for (const name of ['fixture.py','shapes.py','probe.mjs','drivers.mjs','case.mjs','quiet.mjs','score.mjs','pairs.mjs']) {
   digest.update(await readFile(join(dir, 'clew_' + name)));
 }
 const harness = digest.digest('hex');
 const out = await mkdtemp(join(await realpath(values.scratch), mode + '-' + engine + '-'));
 console.log(out);
+const admission = {quiet};
+try {
+  await waitForQuiet(quiet, admission);
+} catch (error) {
+  admission.error = error.message;
+  throw error;
+} finally {
+  await writeFile(join(out,'admission.json'), JSON.stringify(admission) + '\n');
+}
 const flags = ['-IB', join(dir,'clew_fixture.py'), '--checkout', source, '--scratch', out,
   '--shapes', await realpath(values.shapes), '--paired'];
 if (values['sample-only']) flags.push('--sample-only');
@@ -81,26 +92,32 @@ async function measure(topic, pair, arm) {
   const build = builds[side];
   assert(build && (side === 'today' || build !== builds.today), 'Expected a separate stamp for each page');
   const row = {mode, engine, machine, checkout, harness, shape, build, builds, topics, topic, pair, arm, side, nice:getPriority()};
-  let browser;
+  row.quiet = quiet;
+  row.preflight = {};
+  let browser, start;
   try {
-    // Let boot work clear before starting a case. Never retry a slow sample.
-    for (let i = 0; i < (timed ? 24 : 6) && loadavg()[0] >= limit; ++i) await delay(5000);
+    // The browser's own CPU work belongs in the case, outside the gate.
+    start = await waitForQuiet(quiet, row.preflight);
     row.before = loadavg()[0];
-    assert(row.before < limit, 'Load too high before case');
     browser = await (engine === 'safari' ? safari : chromium)();
     row.version = browser.version;
     await runCase(browser, info, topic, side, send, row, side === 'clew' ? selectors : {});
+    row.busyPercent = busyPercent(start, cpus());
     row.after = loadavg()[0];
     row.summary = metrics(row, timed);
   } catch (error) {
     row.error = error.message;
+    if (start && row.busyPercent == null) {
+      try { row.busyPercent = busyPercent(start, cpus()); }
+      catch (sample) { row.cpuError = sample.message; }
+    }
     throw error;
   } finally {
     row.after ??= loadavg()[0];
     try { await browser?.close(); }
     finally { await appendFile(join(out,'cases.ndjson'), JSON.stringify(row) + '\n'); }
   }
-  console.log(topic, pair, arm, side, row.before, row.after, row.summary.opening);
+  console.log(topic, pair, arm, side, row.preflight.busyPercent, row.busyPercent, row.before, row.after, row.summary.opening);
   rows.push(row);
 }
 try {
@@ -116,7 +133,7 @@ try {
 }
 clean();
 assert(!process.exitCode, 'Fixture failed to close');
-const report = timed ? score(rows, baseline) : {verdict:mode + ' only', cases:rows.length};
+const report = timed ? score(rows, baseline) : {verdict:mode + ' only', cases:rows.length, quiet};
 await writeFile(join(out,'report.json'), JSON.stringify(report,null,2) + '\n');
 console.log(report.verdict);
 if (['fail', 'held'].includes(report.verdict)) process.exitCode = 1;
