@@ -78,7 +78,7 @@ async function sample(page, name, width, height, retina = false) {
 }
 
 async function board(page, origin, single = false, layout) {
-  const sizes = layout === 'sizes';
+  const sizes = layout === 'sizes' || layout === 'sizes-error';
   const small = sizes ? await sample(page, 'Key', 24, 16) : await sample(page, 'Key', 48, 32);
   const map = layout === 'own' ? await sample(page, 'Piers', 48, 32) : await sample(page, 'Piers', 1200, 800);
   const screen = sizes ? await sample(page, 'Screen', 300, 900) : await sample(page, 'Screen', 360, 180, true);
@@ -148,6 +148,7 @@ async function board(page, origin, single = false, layout) {
     const { file, bytes } = media.find(m => m.file.id === args.media_id);
     assert.deepEqual(args.source_ref, { kind: 'message', id: !sizes && file === screen.file ? second.id : first.id });
     if (sizes || file === map.file) await gate.promise;
+    if (layout === 'sizes-error' && file === small.file) return route.fulfill({ status: 404 });
     return route.fulfill({ body: bytes, contentType: 'image/png', headers: {
       'X-AIM-Media': JSON.stringify({ ...file, instance_id: instance, media_id: file.id }),
     } });
@@ -245,7 +246,8 @@ async function checkSizes(page, origin, engine, width) {
   const { gate } = await board(page, origin, false, 'sizes');
   const card = page.locator('#messages > .message-card').first();
   const words = card.locator('.message-words');
-  const slots = words.locator('[data-picture]');
+  const buttons = words.locator('button[data-picture]');
+  const slots = buttons.locator('.picture-slot');
   const tail = words.getByText('The map ends here.', { exact: true });
   const press = target => width === 390 ? target.tap() : target.click();
   const bounds = () => slots.evaluateAll(elements => elements.map(slot => slot.getBoundingClientRect().toJSON()));
@@ -257,7 +259,7 @@ async function checkSizes(page, origin, engine, width) {
     await page.evaluate(() => document.fonts.ready);
     await tail.evaluate(node => node.scrollIntoView({ block: 'end' }));
     await frames(page);
-    assert.equal(await slots.locator('img').count(), 0);
+    assert.equal(await words.locator('img').count(), 0);
     before = await bounds();
     line = await tail.boundingBox();
     assert.equal(before.length, 3);
@@ -292,13 +294,24 @@ async function checkSizes(page, origin, engine, width) {
 
   // A wide Feed frame still opens the viewer and returns to the same card.
   for (let repeat = 0; repeat < 2; repeat++) {
-    await press(slots.first());
+    await press(buttons.first());
     const viewer = page.locator('dialog.picture-viewer[open]');
     await viewer.locator('img[alt="Piers.png"]:visible').evaluate(image => image.decode());
     assert.equal(await viewer.locator('.picture-count').innerText(), '1 of 3');
     await page.keyboard.press('Escape');
     await viewer.waitFor({ state: 'detached' });
   }
+  const tiny = buttons.last();
+  await tiny.scrollIntoViewIfNeeded();
+  const hit = await tiny.boundingBox();
+  assert(hit.width >= 44 && hit.height >= 44, 'Tiny picture keeps a 44 px target at native image size');
+  if (width === 390) await page.touchscreen.tap(hit.x + hit.width - 3, hit.y + hit.height / 2);
+  else await tiny.click();
+  const tinyViewer = page.locator('dialog.picture-viewer[open]');
+  await tinyViewer.locator('img[alt="Key.png"]:visible').evaluate(image => image.decode());
+  await page.keyboard.press('Escape');
+  await tinyViewer.waitFor({ state: 'detached' });
+
   await openActions(page, card);
   await page.locator('[role=menu] [data-command=reader]').click();
   const reader = page.locator('dialog.room[open] .room-words');
@@ -313,6 +326,26 @@ async function checkSizes(page, origin, engine, width) {
   await viewer.waitFor({ state: 'detached' });
   assert.deepEqual(visits.failures(), []);
   console.log(engine.name(), width, 'wide, tall and tiny frames stayed in place', before.map(({ width, height }) => [width, height]));
+}
+
+async function checkUnavailablePicture(page, origin) {
+  const visits = watchPage(page);
+  const { gate } = await board(page, origin, false, 'sizes-error');
+  gate.resolve();
+  await visits.goto(origin + '/clew/?topic=orchard');
+  const tiny = page.locator('button[data-picture=media-Key]');
+  const problem = tiny.getByText('Picture unavailable', { exact: true });
+  await problem.waitFor();
+  assert(await tiny.isDisabled());
+  assert.equal(await tiny.getAttribute('aria-label'), 'Key.png · Picture unavailable');
+  assert(await problem.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const button = node.closest('button').getBoundingClientRect();
+    return Array.from(range.getClientRects()).every(ink =>
+      ink.left >= button.left && ink.right <= button.right && ink.top >= button.top && ink.bottom <= button.bottom);
+  }), 'The whole unavailable notice fits in the button');
+  assert.equal(await tiny.locator('img').count(), 0);
 }
 
 async function checkZoom(page, photo, box, phone) {
@@ -616,6 +649,12 @@ for (const engine of [chromium, webkit]) {
       sizes.setDefaultTimeout(7000);
       try { await checkSizes(sizes, origin, engine, width); }
       finally { await sizes.close(); }
+      if (width === 390) {
+        const unavailable = await browser.newPage(options);
+        unavailable.setDefaultTimeout(7000);
+        try { await checkUnavailablePicture(unavailable, origin); }
+        finally { await unavailable.close(); }
+      }
       for (const [reader, layout] of [[false, 'own'], [false, 'long'], [true, 'long'], [true, 'short']]) {
         const selection = await browser.newPage(options);
         selection.setDefaultTimeout(7000);

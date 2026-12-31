@@ -71,8 +71,8 @@ export async function decodedPicture(doc, url, blob) {
 }
 
 export function sizeFrame(frame, width, height) {
-  frame.style.width = Math.min(600, width, 420 * width / height) + 'px';
-  frame.style.aspectRatio = width + ' / ' + height;
+  frame.style.setProperty('--picture-width', Math.min(600, width, 420 * width / height) + 'px');
+  frame.style.setProperty('--picture-ratio', width + ' / ' + height);
   frame.classList.add('picture-sized');
 }
 
@@ -136,7 +136,7 @@ export function showPicture(frame, file, picture, place) {
   const before = open && (scrolled || line) && frame.getBoundingClientRect();
   if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
-  frame.replaceChildren(image);
+  frame.querySelector('.picture-slot').replaceChildren(image);
   // Keep the reading line below a picture near the top of the view.
   // A picture farther down must not drag the preceding words upward.
   if (!before?.height || (!line && before.top >= win.innerHeight / 3)) return;

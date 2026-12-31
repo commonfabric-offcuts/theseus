@@ -55,8 +55,12 @@ function paint(host, item, { api, bootstrap, place }) {
     if (picture) showPicture(frame, file, picture, place);
     else {
       frame.disabled = true;
-      frame.querySelector('.picture-placeholder').textContent = file.name + ' · Picture unavailable';
-      frame.removeAttribute('aria-label');
+      frame.querySelector('.picture-slot').replaceChildren();
+      const error = doc.createElement('span');
+      error.className = 'picture-error';
+      error.textContent = 'Picture unavailable';
+      frame.setAttribute('aria-label', file.name + ' · Picture unavailable');
+      frame.append(error);
     }
   }
   function picture({ id, name }) {
@@ -71,7 +75,10 @@ function paint(host, item, { api, bootstrap, place }) {
     const label = doc.createElement('span');
     label.className = 'picture-placeholder';
     label.textContent = file.name;
-    frame.append(label);
+    const slot = doc.createElement('span');
+    slot.className = 'picture-slot';
+    slot.append(label);
+    frame.append(slot);
     frame.dataset.picture = file.id;
     // Known dimensions reserve the final frame. For older media without
     // them, showPicture preserves the reader's position while sizing it.

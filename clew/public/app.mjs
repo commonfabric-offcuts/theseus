@@ -14732,8 +14732,8 @@ async function decodedPicture(doc, url, blob) {
 }
 
 function sizeFrame(frame, width, height) {
-  frame.style.width = Math.min(600, width, 420 * width / height) + 'px';
-  frame.style.aspectRatio = width + ' / ' + height;
+  frame.style.setProperty('--picture-width', Math.min(600, width, 420 * width / height) + 'px');
+  frame.style.setProperty('--picture-ratio', width + ' / ' + height);
   frame.classList.add('picture-sized');
 }
 
@@ -14797,7 +14797,7 @@ function showPicture(frame, file, picture, place) {
   const before = open && (scrolled || line) && frame.getBoundingClientRect();
   if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
-  frame.replaceChildren(image);
+  frame.querySelector('.picture-slot').replaceChildren(image);
   // Keep the reading line below a picture near the top of the view.
   // A picture farther down must not drag the preceding words upward.
   if (!before?.height || (!line && before.top >= win.innerHeight / 3)) return;
@@ -14863,8 +14863,12 @@ function paint(host, item, { api, bootstrap, place }) {
     if (picture) showPicture(frame, file, picture, place);
     else {
       frame.disabled = true;
-      frame.querySelector('.picture-placeholder').textContent = file.name + ' · Picture unavailable';
-      frame.removeAttribute('aria-label');
+      frame.querySelector('.picture-slot').replaceChildren();
+      const error = doc.createElement('span');
+      error.className = 'picture-error';
+      error.textContent = 'Picture unavailable';
+      frame.setAttribute('aria-label', file.name + ' · Picture unavailable');
+      frame.append(error);
     }
   }
   function picture({ id, name }) {
@@ -14879,7 +14883,10 @@ function paint(host, item, { api, bootstrap, place }) {
     const label = doc.createElement('span');
     label.className = 'picture-placeholder';
     label.textContent = file.name;
-    frame.append(label);
+    const slot = doc.createElement('span');
+    slot.className = 'picture-slot';
+    slot.append(label);
+    frame.append(slot);
     frame.dataset.picture = file.id;
     // Known dimensions reserve the final frame. For older media without
     // them, showPicture preserves the reader's position while sizing it.

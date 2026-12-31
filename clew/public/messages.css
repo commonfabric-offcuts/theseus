@@ -195,15 +195,25 @@
 .message-picture[data-picture] {
   appearance: none;
   position: relative;
-  width: 360px;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  width: max(44px, var(--picture-width, 360px));
   max-width: 100%;
+  min-height: 44px;
   overflow: hidden;
   padding: 0;
   border: 0;
   background: transparent;
   text-align: start;
 }
-.message-picture[data-picture]:not(.picture-sized) { min-height: 44px; }
+.message-picture[data-picture]:disabled { min-width: min(100%, 144px); }
+.message-picture .picture-slot {
+  display: block;
+  position: relative;
+  width: min(100%, var(--picture-width, 360px));
+  aspect-ratio: var(--picture-ratio, auto);
+}
 .message-picture[data-picture]:enabled { cursor: zoom-in; }
 .message-picture :is(img, .picture-error),
 .message-picture.picture-sized .picture-placeholder {
