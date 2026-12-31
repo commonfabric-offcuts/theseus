@@ -52,6 +52,8 @@ field resumes the last reply in this tab or addresses the newest available
 public message. An empty topic uses its topic draft. Tap the compact field
 to expand it. Text wraps and grows from two lines, including restored text.
 Enter inserts a line break and Command-Enter sends. Paste images or pick files.
+Pictures appear above their names while uploading and when a draft reopens.
+Each selection has its own preview and Remove button, even for identical names.
 Use Check confirmation and Continue upload to recover interrupted attachments.
 Close or Escape keeps the draft. Check send looks up an interrupted submission.
 
@@ -142,9 +144,11 @@ invalid and duplicate cookies, passive probes and alternating people.
 The reply check uses fresh placeholder boards in Chromium and WebKit.
 It tests taps, a reduced viewport, the last line of a long message, 30 keys
 around a live arrival, an edit in the same turn as a topic switch with the
-previous save receipt delayed, draft growth and restoration, image paste,
+previous save receipt delayed, draft growth and restoration, two pasted
+pictures with the same name, their layout and recovery after Back,
 file attachment and removal, a simulated refusal, and two real sends. The
 second send loses its receipt and must recover without an extra post.
 Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
-styles and capture all three widths. The reduced viewport represents
+styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
+directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.

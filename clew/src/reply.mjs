@@ -1,7 +1,46 @@
 import { openJournal } from '../../web/journal.mjs';
 import { keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
+import { readInTurn } from '../../web/image-pick.mjs';
+import { imageTypes } from '../../web/upload-state.mjs';
 import { checkReply, openWriter, pendingReply } from './writer.mjs';
+
+// A selection keeps its picture while the upload status and buttons change.
+// Restored drafts may need a media read. Queue those with the other images
+// and never install a late response into a new selection or visit.
+function replyPictures(uploads, signal) {
+  const pictures = new Map();
+  function discard(id) {
+    const image = pictures.get(id);
+    pictures.delete(id);
+    if (image.src) URL.revokeObjectURL(image.src);
+  }
+  signal.addEventListener('abort', () => pictures.forEach((_, id) => discard(id)), { once: true });
+  return rows => {
+    const ids = new Set();
+    for (const { id, rejected, file, checkingRetained } of rows) {
+      if (file || rejected || checkingRetained) continue;
+      const entry = uploads.find(id);
+      if (!imageTypes.has(entry.file?.type ?? entry.ready_descriptor?.content_type)) continue;
+      ids.add(id);
+      if (pictures.has(id)) continue;
+      const image = document.createElement('img');
+      image.alt = '';
+      image.decoding = 'async';
+      pictures.set(id, image);
+      const current = () => pictures.get(id) === image;
+      const unavailable = () => { image.alt = 'Preview unavailable'; };
+      image.onerror = unavailable;
+      readInTurn(() => current() ? uploads.preview(id) : null).then(blob => {
+        if (!current()) return;
+        if (blob) image.src = URL.createObjectURL(blob);
+        else unavailable();
+      }).catch(unavailable);
+    }
+    for (const id of pictures.keys()) if (!ids.has(id)) discard(id);
+    return pictures;
+  };
+}
 
 // Only compensate a refresh while writing in view. Someone scrolling back
 // through the source should stay where they are, even with the keyboard up.
@@ -131,16 +170,31 @@ export async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
+  const previews = replyPictures(uploads, signal);
   let fileState;
   function showFiles() {
     const rows = imageChoices(uploads, !field.readOnly);
     const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));
     if (next === fileState) return;
     fileState = next;
+    const pictures = previews(rows);
     files.replaceChildren(...rows.map(({ id, text, actions, needsAttention, rejected }) => {
       const row = document.createElement('div');
-      row.append(text);
       const name = rejected ? 'failed paste' : text.slice(0, text.lastIndexOf(' · '));
+      const picture = pictures.get(id);
+      if (picture) {
+        row.className = 'reply-picture';
+        row.append(picture);
+      }
+      const caption = document.createElement('span');
+      if (rejected) caption.textContent = text;
+      else {
+        const state = document.createElement('span');
+        state.className = 'reply-file-status';
+        state.textContent = picture && uploads.adding.has(id) ? ' · Uploading' : text.slice(name.length);
+        caption.append(name, state);
+      }
+      row.append(caption);
       for (const { method, label } of actions) {
         if (!needsAttention && method !== 'remove') continue;
         const button = document.createElement('button');

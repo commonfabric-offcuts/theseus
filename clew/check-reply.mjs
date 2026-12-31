@@ -14,6 +14,122 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
+async function checkAttachments(page, box, frame) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await box.fill('I found the blue boat.');
+  await frame();
+  const paste = type => box.evaluate((el, type) => {
+    const event = new Event('paste', { cancelable: true, bubbles: true });
+    const data = new DataTransfer();
+    data.setData('text/plain', 'Clipboard text');
+    if (type === 'empty') data.items.add(new File([], 'boat.png', { type: 'image/png' }));
+    if (type === 'pictures') for (const width of [144, 360]) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = 96;
+      const context = canvas.getContext('2d');
+      context.fillStyle = width === 144 ? '#a3d7f3' : '#ffc599';
+      context.fillRect(0, 0, width, 96);
+      context.fillStyle = width === 144 ? '#326a93' : '#654d67';
+      context.fillRect(0, 64, width, 32);
+      context.fillStyle = '#fff';
+      context.beginPath();
+      context.moveTo(width / 2, 10);
+      context.lineTo(width / 2, 59);
+      context.lineTo(width / 2 - 35, 59);
+      context.fill();
+      const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), ch => ch.charCodeAt(0));
+      data.items.add(new File([bytes], 'boat.png', { type: 'image/png' }));
+    }
+    Object.defineProperty(event, 'clipboardData', { value: data });
+    const result = el.dispatchEvent(event);
+    if (type === 'pictures') {
+      const list = document.querySelector('.reply-files');
+      window.pasteHeights = new Set([list.offsetHeight]);
+      window.pasteObserver = new ResizeObserver(() => window.pasteHeights.add(list.offsetHeight));
+      window.pasteObserver.observe(list);
+    }
+    return result;
+  }, type);
+  assert(await paste('text'), 'text paste stays native');
+  assert.equal(await paste('empty'), false);
+  assert(await page.locator('[data-send]').isDisabled());
+  await page.getByRole('button', { name: 'Remove failed paste' }).click();
+  await box.focus();
+  assert.equal(await paste('pictures'), false);
+  const images = page.locator('.reply-files img');
+  const ready = page.locator('.reply-files > div').filter({ hasText: 'boat.png · Ready' });
+  await ready.nth(1).waitFor();
+  assert.equal(await images.count(), 2, 'same-name pictures need separate previews');
+  const decoded = async () => {
+    await page.locator('.reply-files img[src]').nth(1).waitFor();
+    await images.evaluateAll(nodes => Promise.all(nodes.map(img => img.decode())));
+  };
+  await decoded();
+  await frame();
+  const heights = await page.evaluate(() => {
+    window.pasteObserver.disconnect();
+    return [...window.pasteHeights];
+  });
+  assert.equal(heights.length, 1, 'the paste should grow once: ' + heights);
+  assert.equal(await box.inputValue(), 'I found the blue boat.');
+  for (const width of [390, 1280, 1440, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.locator('.reply-box').evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await frame();
+    const [one, two] = await images.evaluateAll(nodes => nodes.map(img => {
+      const { x, y, width, height } = img.getBoundingClientRect(), style = getComputedStyle(img);
+      return { x, y, width, height, radius: style.borderRadius, fit: style.objectFit };
+    }));
+    assert.deepEqual([one.width, two.width, one.height, two.height], [108, 160, 72, 72]);
+    assert.equal(two.fit, 'cover');
+    assert.equal(one.radius, '8px');
+    if (width === 320) assert(two.y > one.y + one.height);
+    else assert.deepEqual([two.x - one.x - one.width, two.y - one.y], [8, 0]);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+    if (process.env.CLEW_PASTE_CAPTURES) {
+      const engine = page.context().browser().browserType().name();
+      await page.screenshot({ path: join(process.env.CLEW_PASTE_CAPTURES, engine + '-' + width + '-paste.png') });
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const urls = await images.evaluateAll(nodes => nodes.map(img => img.src));
+  // Blob URLs are allowed for images, not fetch. Observe the actual
+  // revocations on this disposable page, forwarding each to the browser.
+  await page.evaluate(() => {
+    const revoke = URL.revokeObjectURL;
+    window.revoked = new Set();
+    URL.revokeObjectURL = url => { window.revoked.add(url); revoke(url); };
+    window.restoreRevoke = () => { URL.revokeObjectURL = revoke; };
+  });
+  const released = sources => page.evaluate(list => list.every(url => window.revoked.has(url)), sources);
+  assert(urls.every(url => url.startsWith('blob:')) && urls[0] !== urls[1]);
+  assert(!await released(urls));
+  await page.locator('#reply input[type=file]').setInputFiles({
+    name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment') });
+  await page.getByText('field.txt · Ready', { exact: false }).last().waitFor();
+  assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.src)), urls);
+  await page.getByRole('button', { name: 'Remove field.txt' }).click();
+  await page.locator('#outline a[data-topic-id=trail]').click();
+  await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+  assert.equal(await images.count(), 0);
+  assert(await released(urls), 'retired visit kept its image URLs');
+  await page.goBack();
+  await ready.nth(1).waitFor();
+  await decoded();
+  assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.naturalWidth)), [144, 360]);
+  const restored = await images.evaluateAll(nodes => nodes.map(img => img.src));
+  const remove = page.getByRole('button', { name: 'Remove boat.png' });
+  await remove.first().click();
+  await images.nth(1).waitFor({ state: 'detached' });
+  assert.equal(await images.first().evaluate(img => img.naturalWidth), 360);
+  assert(await released([restored[0]]) && !await released([restored[1]]));
+  await remove.click();
+  await page.locator('.reply-files:empty').waitFor({ state: 'attached' });
+  assert(await released(restored), 'removed preview kept its image URL');
+  await page.evaluate(() => window.restoreRevoke());
+}
+
 async function exercise(page, origin, post) {
   const errors = [], sent = [];
   page.setDefaultTimeout(8000);
@@ -218,33 +334,8 @@ async function exercise(page, origin, post) {
   await box.evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Enter', metaKey: true, isComposing: true, bubbles: true })));
   assert.equal(await box.inputValue(), letters + '\n');
-  await page.locator('#reply input[type=file]').setInputFiles({
-    name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment') });
-  await page.getByText('field.txt · Ready', { exact: false }).last().waitFor();
-  await page.getByRole('button', { name: 'Remove field.txt' }).click();
-  await page.locator('.reply-files:empty').waitFor({ state: 'attached' });
-  const paste = type => box.evaluate((el, type) => {
-    const event = new Event('paste', { cancelable: true, bubbles: true });
-    const data = new DataTransfer();
-    data.setData('text/plain', 'Clipboard text');
-    if (type !== 'text') {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 2;
-      const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), ch => ch.charCodeAt(0));
-      data.items.add(new File(type === 'empty' ? [] : [bytes], 'boat.png', { type: 'image/png' }));
-    }
-    Object.defineProperty(event, 'clipboardData', { value: data });
-    return el.dispatchEvent(event);
-  }, type);
-  assert(await paste('text'), 'text paste stays native');
-  assert.equal(await paste('empty'), false);
-  assert(await page.locator('[data-send]').isDisabled());
-  await page.getByRole('button', { name: 'Remove failed paste' }).click();
-  assert.equal(await paste('picture'), false);
-  await page.getByText('boat.png · Ready', { exact: false }).last().waitFor();
-  assert.equal(await box.inputValue(), letters + '\n');
-  await page.getByRole('button', { name: 'Remove boat.png' }).click();
-  await page.locator('.reply-files:empty').waitFor({ state: 'attached' });
+  await checkAttachments(page, box, frame);
+  await box.fill(letters + '\n');
   let reject = true;
   await page.route(origin + '/api/command', async route => {
     const { instance_id, operation_id, kind, args } = route.request().postDataJSON();
