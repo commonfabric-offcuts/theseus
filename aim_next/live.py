@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import Future
 import os
 from pathlib import Path
 import sqlite3
@@ -9,6 +10,7 @@ from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
 from .health import committed_browser_light
 from .live_attention import LiveAttention
+from .live_pages import LIVE_PAGE_LIMIT, LivePages
 from . import delivery, request_trace
 from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
 from .store import StoreOpenError, _connect
@@ -98,11 +100,12 @@ class LiveFeed:
     same moment.
     """
 
-    def __init__(self, db_path, companions=(), max_streams=16, runner_gone=None, health_due=None, actor=None):
+    def __init__(self, db_path, companions=(), max_streams=LIVE_PAGE_LIMIT, runner_gone=None, health_due=None, actor=None):
         self.db_path = Path(db_path)
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(max_streams)
-        self.wakers = {}  # each stream's read end: its write end
+        self.wakers = {}  # read end -> (write end, uses a page slot)
+        self.session_reads = {}  # current commit only, one per already authenticated session
         self.seq = None  # until the thread's first read
         self.light = None  # what is red at self.seq, or None when Core kept none for it
         self.actor = actor
@@ -118,6 +121,9 @@ class LiveFeed:
         self.runner_pid = None  # the runner process whose exit this feed asked the kernel for
         self.health_due = health_due
         self.due_told = None  # the moment Core has been asked to settle
+        # Publish before watching the directory so startup cannot itself
+        # look like a WAL creation to the feed's first wait.
+        self.pages = LivePages(self.db_path, max_streams)
         self.stop_read, self.stop_write = os.pipe()
         self.watch = None
         try:
@@ -302,7 +308,8 @@ class LiveFeed:
         return not stopped
 
     def _wake_all(self):
-        for waker in self.wakers.values():
+        self.session_reads.clear()
+        for waker, _ in self.wakers.values():
             try:
                 os.write(waker, b"!")
             except (BlockingIOError, BrokenPipeError):
@@ -334,35 +341,82 @@ class LiveFeed:
         with self.lock:
             return self.seq, self.light, self.outcomes, self.browser_versions, self.attention, self.ended
 
-    def subscribe(self):
+    def session_snapshot(self, seq, person, reader, read):
+        """Share the authorized snapshot for one commit wake, never a connection or cookie."""
+        key = person.person_id, person.session_id
+        with self.lock:
+            if self.ended:
+                raise session_refusal()
+            current = self.seq == seq
+            if current:
+                pending = self.session_reads.get(key)
+                if pending is None:
+                    self.session_reads[key] = first = Future()
+        # Neither a database read nor a wait for another stream holds the feed lock.
+        if not current:
+            return read()
+        if pending is None:
+            shared = None
+            try:
+                result = read()
+                if result[0] == seq:
+                    shared = result, reader.expires
+                return result
+            finally:
+                # An error or a newer snapshot authorizes no other stream.
+                first.set_result(shared)
+        shared = pending.result()
+        with self.lock:
+            if self.ended:
+                raise session_refusal()
+            current = self.session_reads.get(key) is pending
+        if current and shared is not None:
+            result, snooze = shared
+            now = delivery._now_ms()
+            if now < result[-1] and (snooze is None or now < snooze):
+                return result
+        return read()
+
+    def subscribe(self, *, page=True):
         """A descriptor that becomes readable on each new commit and when the feed ends,
-        or None when every stream slot is taken."""
-        if not self.slots.acquire(blocking=False):
+        or None when every page slot is taken. Outside-agent waits have
+        their own four-watch limit on their separate listener."""
+        if page and not self.slots.acquire(blocking=False):
             return None
         try:
             read, write = os.pipe()
         except OSError:
-            self.slots.release()
+            if page:
+                self.slots.release()
             raise
         try:
             os.set_blocking(write, False)
         except OSError:
             os.close(read)
             os.close(write)
-            self.slots.release()
+            if page:
+                self.slots.release()
             raise
-        with self.lock:
-            self.wakers[read] = write
-            if self.ended is not None:
-                os.write(write, b"!")
+        # Serialize count changes, but never do Health I/O under the commit lock.
+        with self.pages.lock:
+            with self.lock:
+                self.wakers[read] = write, page
+                if self.ended is not None:
+                    os.write(write, b"!")
+            if page and not self.stopped:
+                self.pages.publish(self.pages.active + 1)
         return read
 
     def unsubscribe(self, read):
-        with self.lock:
-            write = self.wakers.pop(read)
-        os.close(read)
-        os.close(write)
-        self.slots.release()
+        with self.pages.lock:
+            with self.lock:
+                write, page = self.wakers.pop(read)
+            os.close(read)
+            os.close(write)
+            if page:
+                self.slots.release()
+                if not self.stopped:
+                    self.pages.publish(self.pages.active - 1)
 
     def stop(self):
         """End the feed and every stream.
@@ -378,6 +432,11 @@ class LiveFeed:
             if self.detached:
                 self.ended = "stopped"
                 self._wake_all()
+        # Finish any count publication before returning. An old handler
+        # disconnecting later must not overwrite a restarted server's count.
+        with self.pages.lock:
+            if self.pages.active:
+                self.pages.publish(0)
         if self.detached:
             return
         os.write(self.stop_write, b"!")

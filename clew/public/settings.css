@@ -1,0 +1,63 @@
+.show-settings { overflow: hidden; }
+.show-settings #clew > [inert]:not(#settings),
+.show-settings :is(#topic-title, #topic-path, #topic-connector, #retry-topics) { visibility: hidden; }
+.show-settings #clew > .held-header { background: transparent; pointer-events: none; }
+.show-settings :is(#topic-panel, #thread-panel) { pointer-events: auto; }
+#settings {
+  position: fixed;
+  inset: 0 auto 0 var(--edge);
+  width: inherit;
+  z-index: 4;
+  box-sizing: border-box;
+  padding: 20px var(--end) max(100px, env(safe-area-inset-bottom)) var(--start);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--room);
+  color: var(--read);
+  font-size: 15px;
+}
+#settings button { border: none; background: none; min-height: 32px; padding: 0; }
+#settings > button { font-size: 13.5px; text-align: left; }
+#settings button:hover { color: var(--ink); }
+#settings h1 { margin: 0 0 4px; font: 600 38px/1.12 var(--type); letter-spacing: -.04em; }
+#settings h2 { margin: 38px 0 10px; font-size: 20px; letter-spacing: -.025em; }
+#settings :is(h1, h2, strong) { color: var(--ink); font-weight: 600; }
+#settings p, #settings a { font-size: 14px; margin: 0; }
+#settings strong { font-size: 16px; }
+#settings p strong { display: block; }
+#settings > div, #settings a {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  gap: 10px 24px;
+  min-height: 54px;
+  padding: 6px 0;
+}
+#settings > div p { flex: 1; min-width: min(180px, 100%); }
+#settings [role=group] { display: flex; gap: 4px; }
+#settings [role=group] button { min-height: 34px; padding: 0 14px; border-radius: 4px; background: var(--ground); }
+#settings button[aria-pressed=true] { background: var(--ink); color: var(--ground); font-weight: 600; }
+#settings a { min-height: 42px; align-items: baseline; gap: 0 14px; padding: 8px 0; text-decoration: none; }
+#settings a:hover strong { text-decoration: underline; text-underline-offset: 4px; }
+@media (max-width: 1199px) {
+  .show-settings #phone-nav { z-index: 4; }
+  /* A draft behind Settings cannot obscure For you on this page. */
+  #clew:not([data-panel]) > #settings:not([hidden]) ~ #for-you { display: flex; }
+  /* Match Threads. Scroll behind For you and let the last row clear it. */
+  #settings {
+    inset: calc(46px + max(4px, env(safe-area-inset-top))) 0 0;
+    width: 100%;
+    padding-block: 0 calc(86px + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(86px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 760px) {
+  #settings h1 { font-size: 27px; letter-spacing: -.035em; }
+  #settings > div { padding: 10px 0; }
+  #settings [role=group] { width: 100%; }
+  #settings [role=group] button { flex: 1; min-height: 44px; padding: 0 6px; }
+  #settings > button, #settings a { min-height: 44px; }
+  #settings a span { max-width: 18em; text-wrap: balance; }
+}

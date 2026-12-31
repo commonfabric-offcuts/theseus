@@ -274,8 +274,8 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
         def wake(work, expected_status):
             ready = threading.Event()
 
-            def subscribed():
-                descriptor = original()
+            def subscribed(**options):
+                descriptor = original(**options)
                 ready.set()
                 return descriptor
 
@@ -376,8 +376,8 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
         ready, released = threading.Event(), threading.Event()
         original_subscribe, original_unsubscribe = local.live_feed.subscribe, local.live_feed.unsubscribe
 
-        def subscribed():
-            descriptor = original_subscribe()
+        def subscribed(**options):
+            descriptor = original_subscribe(**options)
             ready.set()
             return descriptor
 
@@ -394,6 +394,7 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
                 socket.create_connection(listener.server_address, timeout=2) as client:
             client.sendall(request + len(frame).to_bytes(4, "big") + frame)
             self.assertTrue(ready.wait(2))
+            self.assertEqual(self.store.view("owner", "health", {})["live_pages"]["peak_today"], 0)
             client.shutdown(socket.SHUT_RDWR)
             self.assertTrue(released.wait(1), "disconnect must release the native watch promptly")
         self.committed(self.command("message.post", {"body": "A new fixture delivery"}, {"topic_id": "t1"}))

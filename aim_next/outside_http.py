@@ -119,7 +119,7 @@ class OutsideHandler(BaseHTTPRequestHandler):
 
     def _wait(self, store, actor):
         feed = self.server.feed
-        descriptor = feed.subscribe() if feed is not None else None
+        descriptor = feed.subscribe(page=False) if feed is not None else None
         if descriptor is None:
             raise Refusal("OUTSIDE_WATCH_BUSY", "No change feed slot is available", recorded=False)
         deadline = time.monotonic() + WATCH_SECONDS

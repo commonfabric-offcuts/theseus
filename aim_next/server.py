@@ -460,6 +460,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
             self.serving_started_ms = None
 
     def service_actions(self):
+        if self.live_feed is not None:
+            self.live_feed.pages.rollover()
         if self.refusal_db_path is None:
             return
         now = time.monotonic()
@@ -594,11 +596,13 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             idle.release()
 
-    def _send(self, status: int, body: bytes, content_type: str, *, static=False, immutable=False, gzip_variant=False, encoded=False):
+    def _send(self, status: int, body: bytes, content_type: str, *, static=False, immutable=False,
+              gzip_variant=False, encoded=False, csp=None):
         try:
             if static:
                 self._set_static_write_timeout()
-            self._headers(status, content_type, len(body), static=static, immutable=immutable, gzip_variant=gzip_variant, encoded=encoded)
+            self._headers(status, content_type, len(body), static=static, immutable=immutable,
+                          gzip_variant=gzip_variant, encoded=encoded, csp=csp)
             if static:
                 self._set_static_write_timeout()
             self.wfile.write(body)
@@ -612,7 +616,8 @@ class Handler(BaseHTTPRequestHandler):
             raise socket.timeout("Static response deadline expired")
         self.connection.settimeout(remaining)
 
-    def _headers(self, status: int, content_type: str, length=None, *, static=False, immutable=False, gzip_variant=False, encoded=False):
+    def _headers(self, status: int, content_type: str, length=None, *, static=False, immutable=False,
+                 gzip_variant=False, encoded=False, csp=None):
         # Only unambiguously empty requests to public assets reuse a connection.
         # Parser refusals may precede headers; duplicate fields still count.
         headers = getattr(self, 'headers', None)
@@ -643,7 +648,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "keep-alive" if keep else "close")
         if keep:
             self.send_header("Keep-Alive", "timeout=%g" % self.server.keep_alive_timeout)
-        self.send_header("Content-Security-Policy", self.server.csp)
+        self.send_header("Content-Security-Policy", csp or self.server.csp)
         if self.response_cookie is not None:
             self.send_header('Set-Cookie', self.response_cookie)
         self.end_headers()
@@ -915,6 +920,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     slots.release()
 
+    def _clew_request(self):
+        # Fixed diagnostic label only. It grants no access or priority.
+        return self.server.clew_build is not None and self.headers.get_all("X-AIM-Page", []) == ["clew"]
+
     def _run(self, action):
         self._action_timing = {}
         self._opening_cache = None
@@ -924,7 +933,8 @@ class Handler(BaseHTTPRequestHandler):
             # opens the traced connection, so the label never enters the sharing key.
             cause = nullcontext()
             if urlsplit(self.path).path in ("/api/view", "/api/bootstrap"):
-                cause = request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", []))
+                cause = request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", []),
+                                                 clew=self._clew_request())
             with serving_clock(self.server.serving_started_ms), cause:
                 action()
         except RequestError as error:
@@ -1251,6 +1261,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(503, "CAPABILITIES_UNAVAILABLE", "Whether the reader is a person or an agent could not be confirmed.")
             result = {"instance_id": self.server.instance_id, "actor": self.request_actor, "actor_kind": capabilities["actor_kind"],
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
+            if self._clew_request():
+                result["clew_build"] = self.server.clew_build.stamp
             if isinstance(capabilities.get("outline_version"), str):
                 result["outline_version"] = capabilities["outline_version"]
             if "prose" in capabilities:
@@ -1310,18 +1322,34 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(404, "NOT_FOUND", "No such endpoint.")
         self._public_file(unquote(path), page_bearer=self.server.session_token)
 
+    def _public_build(self, path):
+        # The short address is only for the document. Every Clew asset
+        # must name that build explicitly, including the sign-in bundle.
+        clew = self.server.clew_build
+        if clew is not None:
+            if path in ('/clew', '/clew/'):
+                return clew, '/'
+            if path.startswith(web_build.PREFIX + clew.stamp + '/'):
+                return clew, path
+        return self.server.build, path
+
+    def _document_csp(self, build):
+        # Keep the listener's configured policy when serving its original page.
+        return _page_csp(build) if build is self.server.clew_build else self.server.csp
+
     def _public_file(self, name, *, page_bearer=None):
+        build, name = self._public_build(name)
         query = urlsplit(self.path).query
         page = name.lstrip("/") in ("", "index.html")
         placeholder = b"__AIM_SESSION_TOKEN__"
         session_check = (page and self.headers.get("X-AIM-Session-Check") in ("active", "passive")
-                         and placeholder in self.server.build.files.get("index.html", b""))
+                         and placeholder in build.files.get("index.html", b""))
         if session_check:
             # Open pages need the session, not the cold page's module preloads.
             # Both listeners choose the bearer before calling this method.
             body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
         else:
-            body = self.server.build.asset(name, query)
+            body = build.asset(name, query)
         if body is None:
             raise RequestError(404, "NOT_FOUND", "No such public asset.")
         if page:
@@ -1332,11 +1360,12 @@ class Handler(BaseHTTPRequestHandler):
             encoded = not session_check and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
             if encoded:
                 body = gzip.compress(body, compresslevel=5, mtime=0)
-            return self._send(200, body, 'text/html; charset=utf-8', gzip_variant=not session_check, encoded=encoded)
-        packed = self.server.build.gzip_asset(name, query)
+            return self._send(200, body, 'text/html; charset=utf-8', gzip_variant=not session_check,
+                              encoded=encoded, csp=self._document_csp(build))
+        packed = build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
         self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
-                   static=True, immutable=self.server.build.immutable(name),
+                   static=True, immutable=build.immutable(name),
                    gzip_variant=packed is not None, encoded=encoded)
 
     def _live_handshake(self):
@@ -1403,6 +1432,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             self.connection.setblocking(False)
             sent, pending, ping, received = None, b"", None, b""
+            commit_wake = False
             expires = self.person_request.expires_ms if self.person_request is not None else None
             while True:
                 seq, light, outcomes, browser_versions, attention, ended = feed.commit_snapshot()
@@ -1416,8 +1446,16 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         if person_store is None:
                             person_store = self.server.store_factory()
-                        seq, light, outcomes, browser_versions, attention, expires = person_snapshot(
-                            person_store, self.person_request, reader)
+                        def read_session():
+                            return person_snapshot(person_store, self.person_request, reader)
+
+                        # Initial reads, control frames, write retries and quiet
+                        # expiry checks always revalidate this stream directly.
+                        if commit_wake and seq is not None and sent is not None and seq > sent:
+                            snapshot = feed.session_snapshot(seq, self.person_request, reader, read_session)
+                        else:
+                            snapshot = read_session()
+                        seq, light, outcomes, browser_versions, attention, expires = snapshot
                     except (Refusal, OSError):
                         return
                     except StoreError as error:
@@ -1483,6 +1521,7 @@ class Handler(BaseHTTPRequestHandler):
                             return
                     if len(received) > 4096:
                         return
+                commit_wake = stream in readable and self.connection not in readable and not pending and not retrying
                 if stream in readable:
                     os.read(stream, 4096)
         finally:
@@ -1591,6 +1630,12 @@ def _stderr(event):
     print(json.dumps(event, separators=(",", ":")), file=sys.stderr, flush=True)
 
 
+def _page_csp(build):
+    script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in build.script_hashes])
+    return ("default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" % script_src)
+
+
 def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.1", port=0,
                   token=None, max_json_bytes=2 * 1024 * 1024, max_reads=2,
                   live=None, sign_in_folder=None, operator_name=None):
@@ -1614,9 +1659,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.build = web_build.load(web_root)
     # The people listener shares this build. The outside-agent listener has no page.
     server.owns_index = "index.html" in server.build.files
-    script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
-    server.csp = ("default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; "
-                  "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" % script_src)
+    server.clew_build = web_build.load_clew(web_root)
+    server.csp = _page_csp(server.build)
     # Where an invited agent's sign-in file is written: beside the server's own profile (serve.py), or None to invite no one.
     server.sign_in_folder = None if sign_in_folder is None else Path(sign_in_folder)
     server.session_token = token or secrets.token_urlsafe(32)
@@ -1720,9 +1764,10 @@ class PeopleHandler(Handler):
             result = {'location': return_path(body.get('return'))}
         self._json_response(200, result)
 
-    def _auth_page(self, view):
+    def _auth_page(self, view, *, build=None):
+        build = build or self.server.build
         name = view + '.html'
-        body = self.server.build.files.get(name)
+        body = build.files.get(name)
         if body is None:
             title = b'Make a passkey' if view == 'passkey-setup' else b'Sign in with a passkey'
             body = (b'<!doctype html><html lang="en"><meta charset="utf-8">'
@@ -1732,10 +1777,10 @@ class PeopleHandler(Handler):
         owner = self.server.operator_name
         values = {'__THESEUS_OPERATOR__': owner or 'the person running Theseus',
                   '__THESEUS_MAC__': f'{owner}’s Mac' if owner else 'the host Mac',
-                  '__THESEUS_BUILD__': self.server.build.stamp}
+                  '__THESEUS_BUILD__': build.stamp}
         for key, value in values.items():
             body = body.replace(key.encode(), html.escape(value, quote=True).encode())
-        self._send(200, body, 'text/html; charset=utf-8')
+        self._send(200, body, 'text/html; charset=utf-8', csp=self._document_csp(build))
 
     def _require_session(self, authorization):
         path = urlsplit(self.path).path
@@ -1753,18 +1798,19 @@ class PeopleHandler(Handler):
     def _get(self):
         path = unquote(urlsplit(self.path).path)
         self._check_people_origin(write=path == '/api/live')
-        if path in ('/', '/index.html'):
+        build, name = self._public_build(path)
+        if name in ('/', '/index.html'):
             person = self._authenticate_person(required=False,
                                                touch=self.headers.get('X-AIM-Session-Check') != 'passive')
             if person is None:
-                return self._auth_page('passkey-sign-in')
+                return self._auth_page('passkey-sign-in', build=build)
             return self._public_file(path, page_bearer=bearer(self.server.people_bearer_key, person.session_id))
         if path == '/setup':
             return self._auth_page('passkey-setup')
         # Unknown content URLs are public asset misses, even without a session.
         if path.startswith(web_build.CONTENT_PREFIX):
             return self._public_file(path)
-        name = self.server.build.asset_name(path, urlsplit(self.path).query)
+        name = build.asset_name(name, urlsplit(self.path).query)
         if name is not None and Path(name).suffix in web_build.PUBLIC:
             return self._public_file(path)
         if path == '/api/live':
@@ -1814,8 +1860,8 @@ def create_people_listener(local, people_port, origin):
     # Retain their peak together without changing either admission limit.
     local.read_pool.idle_limit = session_slots + 2
     people.shared_reads = SharedReads()
-    for name in ("started_ms", "busy_answers", "read_pool", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
-                 "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots",
+    for name in ("started_ms", "busy_answers", "read_pool", "store_factory", "instance_id", "build", "clew_build", "csp",
+                 "max_json_bytes", "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots",
                  "timing_upload_slots", "upload_slots",
                  "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):
         setattr(people, name, getattr(local, name))

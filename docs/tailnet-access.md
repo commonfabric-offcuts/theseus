@@ -52,8 +52,12 @@ sign-in action. Only the original author can restore the parked writing.
 The people WebSocket requires the session cookie, the session bearer in its
 offered subprotocols and the configured Origin. A stream checks its session
 on every wake and stops at idle or absolute expiry even with no new commits.
-It reads the outcome stamp of its person. The Health light still describes
-the instance. The two listeners share 16 stream and 64 active connection slots.
+Tabs already authenticated to the same session share one authorization and
+private counter read for each new commit. Other sessions, including another
+sign-in by the same person, read independently. New connections, idle checks
+and retries always read afresh. The Health light still describes
+the instance. The two listeners share 64 active connection slots. Live
+streams can use up to 40, leaving 24 for other requests.
 
 When the people listener is ready, select a separate loopback port and a
 tailnet HTTPS port. Keep each existing Serve route in place. Use the HTTPS
