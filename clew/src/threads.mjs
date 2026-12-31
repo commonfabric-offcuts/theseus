@@ -1,4 +1,4 @@
-import { gather, ordered, stackName } from '../../web/stack-order.mjs';
+import { gather, ordered, stackCover, stackName } from '../../web/stack-order.mjs';
 import { parseBlocks, inlineWords } from '../../web/message-format.mjs';
 import { messagePreview } from '../../web/message-preview.mjs';
 import { messageWriter } from '../../web/message-attribution.mjs';
@@ -52,6 +52,7 @@ export function threadsOf(views) {
     const fresh = messages.filter(item => item.unread === true && !item.removal && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
+      get cover() { return stackCover(group, { alone: true, provenance: true }); },
       newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
   });
 }

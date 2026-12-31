@@ -109,6 +109,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -119,7 +120,12 @@ samples. Omitting both final options uses placeholder topics. Set `AIM_CHROME`
 to Chrome for Testing and `AIM_PLAYWRIGHT_CORE` to the Playwright Core directory
 matching the installed WebKit.
 
-The browser check opens each page in a fresh context on the same new loopback
+The cover check supplies short and long covers in the loopback opening
+response and stubs the refresh receipt. It checks the target and revision,
+the section tabs and the held name in both engines at three widths. Set
+`CLEW_CAPTURE_DIR` to keep the screenshots on the external disk.
+
+The entry check opens each page in a fresh context on the same new loopback
 instance. It requires the original startup module on the default page and
 rejects it on Clew. Each JSON line reports external script and CSS request
 counts, decoded body bytes and encoded body bytes from Content-Length.

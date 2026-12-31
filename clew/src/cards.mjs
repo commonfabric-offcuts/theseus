@@ -2,6 +2,7 @@ import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
 import { delegationLabel, messageWriter } from '../../web/message-attribution.mjs';
 import { outsideOwner } from '../../web/outside-agent.mjs';
 import { drawLine, mountThreads } from './threads.mjs';
+import { mountCover } from './cover.mjs';
 import { drawWords } from './words.mjs';
 import { dayStart, nextDayStart, watchDays } from '../../web/times.mjs';
 
@@ -169,6 +170,7 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
 // the byline without replacing selected text, a focused link or a code block.
 export function mountCards(host, signal, session) {
   const cards = new Map(), choose = mountThreads(host, signal);
+  const cover = mountCover(host.ownerDocument, signal, session);
   const doc = host.ownerDocument;
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) entry.retire?.();
@@ -184,6 +186,7 @@ export function mountCards(host, signal, session) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     const thread = choose(views, target, nameOf);
+    cover(thread, views.topic.title, nameOf);
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {

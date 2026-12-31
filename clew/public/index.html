@@ -22,8 +22,16 @@
     </header>
     <p id="reader-status" role="status"></p>
     <button id="retry" type="button" hidden>Retry</button>
+    <div id="held" hidden>
+      <div class="held-line">
+        <button type="button" class="held-back" aria-label="Topics">‹</button>
+        <strong class="held-topic"></strong>
+        <button type="button" class="held-title"><span></span></button>
+      </div>
+    </div>
     <h2 id="thread-title" hidden></h2>
     <div id="thread-people" hidden></div>
+    <section id="thread-cover" aria-label="Cover" tabindex="-1" hidden></section>
     <div id="reading-adjust" aria-hidden="true"></div>
     <section id="messages" aria-labelledby="thread-title"></section>
     <div class="new-line" id="thread-end" hidden></div>

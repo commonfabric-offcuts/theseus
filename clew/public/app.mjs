@@ -989,6 +989,8 @@ function notTaken({ error = null, receipt = null }) {
   if (unconfirmed(error)) return { kind: unreached(error) ? 'unreached' : 'unconfirmed' };
   return attemptOf(error)?.details?.error?.code === 'REVISION_CONFLICT' ? { kind: 'conflict' } : { kind: 'refused', why: plain(error?.message) };
 }
+// Why, in the page's words, for each kind notTaken gives but 'unreached' and 'refused'.
+const NOT_TAKEN = { busy: 'Theseus was busy', restarted: 'Theseus restarted', unconfirmed: 'Theseus could not confirm it', conflict: 'it changed on another tab or device' };
 // Something has answered since the failure at at. The clock only goes
 // forward, so this stays true: what that failure said is over for good.
 const answeredAfter = (at, { answered } = contact) => answered > at;
@@ -3791,6 +3793,14 @@ function oldestUnreadOf(answer) {
     (sent === undefined || sent === null || Number.isSafeInteger(sent))) || !Number.isSafeInteger(at) || at < 0)
     throw Object.assign(Error('The oldest unread message is malformed.'), { code: 'INVALID_FRESHNESS_VIEW' });
   return { value, at };
+}
+
+const currentQuestionCover = (cover, topicId) => cover;
+
+function coverWithChoices({ cover, cover_revision, answered_choices, answered_choices_at_ms } = {}) {
+  if (!answered_choices?.length) return cover ?? null;
+  return { ...(cover ?? { revision: cover_revision }), waiting: cover?.waiting ?? [],
+    at_ms: cover?.at_ms ?? answered_choices_at_ms, answered_choices };
 }
 
 // A caller may replace only its own waiting write at the tail of a queue.
@@ -6686,6 +6696,26 @@ function ordered(stacks) {
 function stackName(stack) {
   const naming = stack.sourceStack ?? stack, position = positionOf(naming);
   return position && position.root_id !== naming.head.id && 'name' in position ? position.name : actsOf(naming.head).name;
+}
+
+// A dossier's cover (item 624), on its name's terms: its first message's,
+// which Core sends with the position of every message in it, so a stack of
+// replies whose first message is above the loaded page shows it under its
+// tab too; where the page holds that message, its own acts say it. Null for a
+// dossier with none, and for a message on its own unless alone: true asks for
+// the cover its pills show (dossier-cover.mjs).
+function stackCover(stack, { alone = false, provenance = false } = {}) {
+  if (stack.sourceStack) return stackCover(stack.sourceStack, { alone, provenance });
+  const position = positionOf(stack), acts = actsOf(stack.head);
+  const shown = projection => {
+    const cover = currentQuestionCover(coverWithChoices(projection));
+    return provenance && cover ? { ...cover, revision: projection.cover_revision } : cover;
+  };
+  if (position && position.root_id !== stack.head.id) return shown(position);
+  if (!stack.replies.length && !alone) return null;
+  if (position?.cover_read_seq !== undefined && compareCoverReads(position.cover_read_seq, acts.cover_read_seq) >= 0 && position.cover_revision >= (acts.cover_revision ?? 0))
+    return shown(position);
+  return shown(acts);
 }
 
 // A position is read at a snapshot: the newest act in the topic the reader
@@ -10750,7 +10780,7 @@ function delegationLabel(item, nameOf) {
   return principal === 'tony' ? 'Tony' : nameOf(principal);
 }
 
-const time$1 = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const time$2 = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text$1 = (node, words) => { if (node.textContent !== words) node.textContent = words; };
 
 // Interpret the original block structure once. A written link label can
@@ -10799,6 +10829,7 @@ function threadsOf(views) {
     const fresh = messages.filter(item => item.unread === true && !item.removal && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
+      get cover() { return stackCover(group, { alone: true, provenance: true }); },
       newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
   });
 }
@@ -10818,7 +10849,7 @@ function publicTarget(thread, preferred) {
 function drawLine(line, count, through, wait = '') {
   if (!line.firstChild) line.append(line.ownerDocument.createElement('span'), line.ownerDocument.createElement('small'));
   text$1(line.firstChild, count ? count + ' new' : 'Nothing new');
-  text$1(line.lastChild, [through == null ? '' : 'you read to ' + time$1.format(through), wait].filter(Boolean).join(', '));
+  text$1(line.lastChild, [through == null ? '' : 'you read to ' + time$2.format(through), wait].filter(Boolean).join(', '));
 }
 
 function mountThreads(host, signal) {
@@ -10891,19 +10922,36 @@ function readingPlace(host, bootstrap, topic, signal) {
   // independently, even if a new reply arrived in the meantime.
   function rememberReply(id) {
     if (!id || win.location.href !== address || signal.aborted) return;
-    try { win.history.replaceState({ ...win.history.state, clewReply: { scope, id } }, ''); }
+    // Chromium can reuse this state on a same-URL reload before the
+    // pagehide write. A default reply target is not a reading position.
+    const state = { ...win.history.state, clewReply: { scope, id } };
+    if (!cover.hidden && !state.clew) state.clew = coverPlace(id);
+    try { win.history.replaceState(state, ''); }
     catch { /* The journal still owns the draft when history is unavailable. */ }
   }
   const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
+  const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
   let anchor, timer, queued, restoredY, restoring = false;
+  // When reading a cover, save the page offset instead of making the
+  // first message resist the cover growing or shrinking above it.
+  function coverPosition() {
+    const box = (cover.hidden ? adjust : cover).getBoundingClientRect();
+    const top = held.hidden ? 0 : held.firstElementChild.getBoundingClientRect().bottom;
+    return box.bottom > top && box.top < win.innerHeight
+      ? { coverY: win.scrollY, hadCover: !cover.hidden } : null;
+  }
+  function coverPlace(id) {
+    const position = coverPosition();
+    return id && position?.hadCover ? { scope, id, top: 0, ...position } : null;
+  }
   const row = id => id && host.querySelector('[data-id="' + win.CSS.escape(id) + '"] .message-words');
   const visible = () => {
     for (const card of host.children) {
       if (card.hidden || !card.dataset.id) continue;
       const box = card.querySelector('.message-words').getBoundingClientRect();
       if (box.top >= win.innerHeight) break;
-      if (box.bottom > 0 && box.height > 0) return { scope, id: card.dataset.id, top: box.top };
+      if (box.bottom > 0 && box.height > 0) return { scope, id: card.dataset.id, top: box.top, ...coverPosition() };
     }
     return null;
   };
@@ -10911,13 +10959,18 @@ function readingPlace(host, bootstrap, topic, signal) {
     win.clearTimeout(timer);
     if (signal.aborted || !host.isConnected || !host.childElementCount ||
         win.location.href !== address) return;
-    const place = visible();
+    const place = visible() ?? coverPlace(win.history.state?.clewReply?.id);
     if (place) {
       try { win.history.replaceState({ ...win.history.state, clew: place }, ''); }
       catch { /* WebKit can throttle history writes on long scrolls. */ }
     }
   }
   function restore(place) {
+    if (Number.isFinite(place?.coverY) && (place.hadCover || !cover.hidden)) {
+      bottom.style.height = adjust.style.height = '';
+      if (win.scrollY !== place.coverY) win.scrollTo({ top: place.coverY, behavior: 'instant' });
+      return true;
+    }
     const words = row(place?.id);
     if (!words || !words.getClientRects().length) return false;
     // Clearing a previously needed spacer can clamp scrollY. Read the
@@ -10961,7 +11014,7 @@ function readingPlace(host, bootstrap, topic, signal) {
     restoredY = win.scrollY;
     resize.disconnect();
     for (const node of [doc.querySelector('#clew > header'), doc.getElementById('thread-title'),
-      doc.getElementById('thread-people'), ...host.children]) resize.observe(node);
+      doc.getElementById('thread-people'), cover, ...host.children]) resize.observe(node);
     anchor = visible();
   }
   win.addEventListener('scroll', moved, { signal, passive: true });
@@ -10990,6 +11043,395 @@ function readingPlace(host, bootstrap, topic, signal) {
         return result;
       } finally { restoring = false; }
     },
+  };
+}
+
+// Switching the Reader's To never merges two drafts. The writing is every
+// field the editor takes as writing (WRITING_FIELDS) and any image chosen for
+// it. When the place left holds writing and the other place holds none, the
+// writing moves there whole, as one unit: kept in the other draft first, and
+// only then is the draft left emptied, so an interrupted switch leaves it
+// where it was. Otherwise nothing moves: the other place's draft opens as it
+// is, the writing left stays in its own draft, and the result is true so the
+// Reader says so. Images belong to the place they were chosen for, in every
+// state (attached, uploading, failed or refused, kept on this device but never
+// sent, or an image action under way), so writing with one never moves. An
+// image sent with an earlier message belongs to that message, and one removed
+// to nobody. keep(editor) keeps an editor's writing on this device.
+//
+// Writing moves as the Reader showed it, so it is the same message where it
+// arrives: the author a reply is offered to counts as named, and a choice of
+// the person's goes with it. With no choice the default is a Tell in both
+// places (whisper-choice.mjs), and a whisper is never offered the switch, so
+// nothing is written down for it.
+noWriting();
+
+// One request/activity owner for cover refreshes (738) and message updates (786).
+// Core owns pending/completed; this keeps only unconfirmed exact envelopes.
+
+let runtime = null;
+const requests = new Map(), painters = new WeakMap();
+const configureCoverRefresh = provider => { runtime = provider; };
+const authorityKey = value => JSON.stringify([value?.authority_id, value?.authority_epoch]);
+const storageKey = (binding, target) => `aim-next-${'cover' }-refresh:${JSON.stringify([binding.instance_id, binding.actor, target.id])}`;
+const commandKind = target => 'stack.cover_refresh' ;
+const revisionField = target => 'cover_revision' ;
+
+// Exported so focused contracts exercise the very same door used by both UIs.
+function refreshRequest(doc, target) {
+  if (!runtime || !target.id || !Number.isSafeInteger(target.revision)) return null;
+  const { bootstrap } = runtime(), key = storageKey(bootstrap, target);
+  let local = requests.get(key);
+  if (!local) {
+    local = { sending: null, request: null, confirmed: null, seen: -1, value: null, targetRevision: 0, error: '' };
+    // Browsers can deny the storage getter itself. Warn on activation
+    // unless we actually found a saved request that needs recovery.
+    let saved;
+    try {
+      const storage = doc.defaultView?.localStorage;
+      if (!storage) local.storageFailed = true;
+      else saved = storage.getItem(key);
+    } catch { local.storageFailed = true; }
+    try {
+      const kept = JSON.parse(saved ?? 'null');
+      if (kept) {
+        if (kept.instance_id !== bootstrap.instance_id || kept.kind !== commandKind(target) ||
+            kept.target?.message_id !== target.id || typeof kept.operation_id !== 'string' ||
+            !Number.isSafeInteger(kept.expected?.[revisionField(target)]) || !kept.expected?.authority ||
+            Object.keys(kept.args ?? {}).length) throw Error('The saved update request could not be read safely.');
+        local.request = kept;
+        local.error = 'The update request is not confirmed. Ask again to retry the same request.';
+      }
+    } catch { local.error = 'The saved update request could not be read safely.'; local.storageFailed = true; }
+    requests.set(key, local);
+  }
+  local.targetRevision = Math.max(local.targetRevision, target.revision);
+  if ((target.refresh_revision ?? 0) > local.seen) {
+    local.seen = target.refresh_revision ?? 0; local.value = target.refresh;
+  }
+  const repaint = () => {
+    for (const node of doc.querySelectorAll('[data-cover-refresh]')) if (node.dataset.coverRefresh === key) painters.get(node)?.();
+    runtime()?.paintWindowUpdate?.();
+  };
+  const retire = request => {
+    if (local.request !== request) return;
+    local.request = null;
+    // The refreshed content can arrive ahead of the command response.
+    // Once verified, this operation no longer holds any of its controls.
+    local.sending = null;
+    try {
+      const storage = doc.defaultView.localStorage;
+      // A different tab may already have kept the next request.
+      if (JSON.parse(storage.getItem(key))?.operation_id === request.operation_id) storage.removeItem(key);
+    } catch { /* Core has the fact. */ }
+  };
+  const state = () => {
+    if (local.confirmed && local.seen >= local.confirmed.revision) local.confirmed = null;
+    const refresh = local.confirmed?.value ?? local.value;
+    if (local.request && refresh?.operation_id === local.request.operation_id) {
+      retire(local.request); local.error = '';
+    }
+    // A late request response cannot revive activity after ordinary edited words arrived.
+    const pending = refresh?.state === 'pending' && true;
+    // An unrelated edit does not confirm the send. Keep the controls
+    // disabled for as long as send() must reject a second activation.
+    return { refresh, pending, busy: Boolean(local.sending), error: local.error, sendingAt: local.sending?.at };
+  };
+  const send = async () => {
+    const { pending, busy } = state();
+    if (pending || busy) return;
+    const sending = local.sending = { at: clock.now() };
+    local.error = ''; repaint();
+    const current = runtime();
+    try {
+      if (local.storageFailed) throw Error('Private request storage is unavailable. Reload before asking for an update.');
+      if (!local.request) {
+        const { authority_id, authority_epoch } = current.bootstrap.authority;
+        local.request = { v: 1, instance_id: current.bootstrap.instance_id, operation_id: crypto.randomUUID(),
+          kind: commandKind(target), target: { message_id: target.id },
+          expected: { [revisionField(target)]: target.revision, authority: { authority_id, authority_epoch } }, args: {} };
+        try { doc.defaultView.localStorage.setItem(key, JSON.stringify(local.request)); }
+        catch (error) { local.request = null; throw Error('The update request could not be kept on this device. Nothing was sent.', { cause: error }); }
+      }
+      const request = local.request;
+      if (authorityKey(request.expected.authority) !== authorityKey(current.bootstrap.authority)) {
+        throw Error('This saved update belongs to an earlier instance binding. It is kept for reconciliation.');
+      }
+      const accept = receipt => {
+        if (local.request !== request) return;
+        if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id || receipt.kind !== request.kind) {
+          throw Error('The update request could not be confirmed. Ask again to retry the same request.');
+        }
+        if (receipt.status === 'committed' && receipt.recorded === true) {
+          // Coalescing keeps another ask's activity ID. The outer receipt
+          // still confirms this exact request, even after the sender returned.
+          if (!local.confirmed || receipt.result.refresh_revision > local.confirmed.revision) {
+            local.confirmed = { value: receipt.result.refresh, revision: receipt.result.refresh_revision };
+          }
+          local.error = '';
+        } else if (receipt.recorded === true || receipt.error?.code === 'INVALID_ARGUMENT') {
+          local.error = receipt.error?.message ?? 'The update request was refused; the writing is kept.';
+        } else {
+          throw Error(`${receipt.error?.message ?? 'The request is not confirmed'}. Ask again to retry it.`);
+        }
+        retire(request);
+      };
+      let receipt;
+      try {
+        receipt = await current.api.command(structuredClone(request), {
+          describe: () => target.type === 'cover' ? 'requesting a cover update' : 'requesting a message update',
+          onChecked: answer => {
+            if (local.request !== request) return;
+            accept(answer);
+            repaint();
+            current.changed();
+          },
+        });
+      }
+      catch (error) {
+        if (local.request !== request) return;
+        const why = notTaken({ error });
+        throw Error(`${why.why ?? NOT_TAKEN[why.kind] ?? 'The connection was interrupted'}. The request is not confirmed; ask again to retry it.`, { cause: error });
+      }
+      accept(receipt);
+    } catch (error) { local.error = error.message; }
+    finally {
+      if (local.sending === sending) local.sending = null;
+      repaint();
+      current.changed();
+    }
+  };
+  return { key, state, send };
+}
+
+const DOSSIER_KINDS = Object.freeze([
+  'Question', 'Decision', 'Build', 'Fix', 'Check', 'Design', 'Release', 'Hand-off', 'Tracking',
+]);
+
+const kindsByName = new Map(DOSSIER_KINDS.map(kind => [kind.toLowerCase(), kind]));
+kindsByName.set('feature', 'Build');
+kindsByName.set('research', 'Question');
+
+function dossierKind(value) {
+  return typeof value === 'string' ? kindsByName.get(value.trim().toLowerCase()) ?? null : null;
+}
+
+const sections$1 = ['why', 'what', 'how', 'when', 'who', 'where', 'settled', 'log'];
+
+// Match Core's order for the Slot table. Only lift a whole table out
+// of the prose if every cell is accounted for in the two summaries.
+function coverContent(cover) {
+  const fields = new Map((cover.sections ?? []).map(({ key, text }) => [key, text]));
+  const steps = new Map();
+  function extract(source = '') {
+    if (!source?.includes('Slot')) return source?.trim();
+    const keep = [];
+    let from = 0;
+    for (const block of parseBlocks(source)) {
+      if (block.kind !== 'table' || block.head.cells[0].text !== 'Slot' || block.head.cells.length < 2) continue;
+      let lifted = 0;
+      for (const { cells } of block.rows) {
+        if (cells.length !== block.head.cells.length || !cells[1].text) continue;
+        const key = cells[0].text.toLowerCase();
+        if ((key === 'now' || key === 'next') && !steps.has(key)) {
+          steps.set(key, cells[1].text);
+          lifted++;
+        }
+      }
+      if (lifted && lifted === block.rows.length && block.head.cells.length === 2) {
+        keep.push(source.slice(from, block.start));
+        from = block.end;
+      }
+    }
+    return [...keep, source.slice(from)].join('').trim();
+  }
+  const how = extract(fields.get('how'));
+  const stands = extract(cover.stands);
+  for (const [key, value] of fields) fields.set(key, key === 'how' ? how : extract(value));
+  const tabs = sections$1.filter(key => fields.get(key)).map(key => ({
+    key, label: key[0].toUpperCase() + key.slice(1), text: fields.get(key),
+  }));
+  return { kind: dossierKind(cover.birth?.nature) ?? cover.birth?.nature?.trim(),
+    done: cover.birth?.done_when?.trim(), stands, now: steps.get('now'), next: steps.get('next'), tabs };
+}
+
+const time$1 = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+function add(parent, tag, name, words) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (name) node.className = name;
+  if (words) node.textContent = words;
+  if (tag === 'button') node.type = 'button';
+  parent.append(node);
+  return node;
+}
+
+function sections(bar, tabs, selected, remember) {
+  const doc = bar.ownerDocument;
+  const list = add(bar, 'div', 'cover-tabs');
+  list.setAttribute('role', 'tablist');
+  list.setAttribute('aria-label', 'Cover sections');
+  const panel = add(bar.parentNode, 'div', 'cover-detail');
+  panel.id = 'cover-section';
+  panel.tabIndex = 0;
+  panel.setAttribute('role', 'tabpanel');
+  const buttons = tabs.map(({ key, label }, i) => {
+    const button = add(list, 'button', '', label);
+    button.setAttribute('role', 'tab');
+    button.id = 'cover-tab-' + key;
+    button.setAttribute('aria-controls', panel.id);
+    button.onclick = () => show(button.getAttribute('aria-selected') === 'true' ? -1 : i, i);
+    button.onkeydown = event => {
+      const n = tabs.length;
+      const to = { Home: 0, End: n - 1, ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n }[event.key];
+      if (!Number.isInteger(to)) return;
+      event.preventDefault();
+      show(to);
+      buttons[to].focus({ preventScroll: true });
+    };
+    return button;
+  });
+  function show(index, focus = Math.max(0, index)) {
+    const button = buttons[index];
+    buttons.forEach((node, i) => {
+      node.setAttribute('aria-selected', String(i === index));
+      node.tabIndex = i === focus ? 0 : -1;
+    });
+    panel.hidden = !button;
+    if (!button) {
+      panel.removeAttribute('aria-labelledby');
+      panel.replaceChildren();
+      remember(undefined);
+      return;
+    }
+    panel.setAttribute('aria-labelledby', button.id);
+    panel.replaceChildren(...formatNodes(tabs[index].text, { doc }));
+    remember(tabs[index].key);
+  }
+  show(tabs.findIndex(tab => tab.key === selected));
+}
+
+function draw(surface, content, cover, credit, request, selected, remember) {
+  const doc = surface.ownerDocument;
+  const { kind, done, stands, now, next, tabs } = content;
+  if (kind || done) {
+    const line = add(surface, 'div', 'cover-done');
+    if (kind) add(line, 'strong', '', kind);
+    if (done) line.append(...inlineNodes(done, { doc }));
+  }
+  if (stands) add(surface, 'div', 'cover-stands').append(...formatNodes(stands, { doc }));
+  if (now || next) {
+    const steps = add(surface, 'div', 'cover-steps');
+    for (const [label, value] of [['Now', now], ['Next', next]]) {
+      if (!value) continue;
+      const item = add(steps, 'div', 'cover-' + label.toLowerCase());
+      add(item, 'strong', '', label);
+      item.append(...inlineNodes(value, { doc }));
+    }
+  }
+  const bar = add(surface, 'div', 'cover-bar');
+  if (tabs.length) sections(bar, tabs, selected, remember);
+  if (credit) {
+    const stamp = add(bar, 'span', 'cover-credit', credit);
+    if (Number.isSafeInteger(cover.at_ms)) stamp.append(', ' + time$1.format(cover.at_ms));
+  }
+  if (!request) return;
+  const button = add(bar, 'button', 'cover-refresh');
+  const status = add(bar, 'span', 'cover-error');
+  status.setAttribute('role', 'status');
+  const paint = () => {
+    const { pending, busy, error } = request.state();
+    button.disabled = pending || busy;
+    button.textContent = busy ? 'Requesting…' : pending ? 'Requested' : 'Refresh';
+    status.textContent = error;
+  };
+  button.onclick = async () => {
+    const sent = request.send();
+    paint();
+    await sent;
+    paint();
+  };
+  paint();
+}
+
+function mountCover(doc, signal, { api, bootstrap, refresh }) {
+  const surface = doc.getElementById('thread-cover');
+  const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
+  const topic = held.querySelector('.held-topic'), name = held.querySelector('.held-title');
+  let active, selected, key;
+  configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
+  const header = doc.querySelector('#clew > header');
+  const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
+  let observer;
+  function observe() {
+    observer?.disconnect();
+    const height = header.getBoundingClientRect().height;
+    const top = desktop.matches && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
+    header.classList.toggle('held-header', !!top);
+    header.parentElement.style.setProperty('--held-top', top + 'px');
+    observer = new IntersectionObserver(([entry], source) => {
+      if (source !== observer || !active) return;
+      held.hidden = entry.isIntersecting || entry.boundingClientRect.bottom > top;
+    }, { rootMargin: '-' + top + 'px 0px 100000px' });
+    if (active) observer.observe(title);
+  }
+  const resize = new ResizeObserver(observe);
+  resize.observe(header);
+  doc.defaultView.addEventListener('resize', observe, { signal });
+  const topics = held.querySelector('.held-back');
+  topics.onclick = () => {
+    const button = doc.querySelector('#phone-nav [aria-controls="topic-panel"]');
+    if (button) button.click();
+    else doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
+  };
+  name.onclick = () => title.scrollIntoView({ block: 'start' });
+  const clear = () => {
+    observer?.disconnect();
+    active = key = selected = undefined;
+    held.hidden = surface.hidden = true;
+    topic.textContent = name.firstChild.textContent = '';
+    surface.replaceChildren();
+  };
+  signal.addEventListener('abort', () => {
+    clear();
+    resize.disconnect();
+    header.classList.remove('held-header');
+    header.parentElement.style.removeProperty('--held-top');
+    topics.onclick = name.onclick = null;
+  }, { once: true });
+  return (thread, topicTitle, nameOf) => {
+    if (!thread) return clear();
+    if (active !== thread.id) {
+      clear();
+      active = thread.id;
+      observe();
+    }
+    if (topic.textContent !== topicTitle) topic.textContent = topicTitle;
+    if (name.firstChild.textContent !== thread.title) name.firstChild.textContent = thread.title;
+    const cover = thread.cover;
+    const credit = cover?.by && nameOf(cover.by);
+    const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
+      cover.stands, cover.birth, cover.sections]);
+    if (nextKey === key) return;
+    key = nextKey;
+    // Only restore a control from this cover. A live edit must never
+    // take focus from the reply, or carry it across a thread change.
+    const focus = surface.contains(doc.activeElement) ? doc.activeElement : null;
+    const scroll = surface.scrollTop;
+    surface.replaceChildren();
+    surface.hidden = true;
+    if (!cover) return;
+    const content = coverContent(cover);
+    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) return;
+    const request = refreshRequest(doc, { type: 'cover', id: cover.root_id ?? active, revision: cover.revision,
+      refresh: cover.refresh, refresh_revision: cover.refresh_revision });
+    draw(surface, content, cover, credit, request, selected, key => { selected = key; });
+    surface.hidden = false;
+    surface.scrollTop = scroll;
+    if (focus) {
+      const target = focus.matches('.cover-refresh') ? surface.querySelector('.cover-refresh:enabled')
+        : focus.id && doc.getElementById(focus.id);
+      (target && surface.contains(target) && !target.hidden ? target : surface).focus({ preventScroll: true });
+    }
   };
 }
 
@@ -11308,6 +11750,7 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
 // the byline without replacing selected text, a focused link or a code block.
 function mountCards(host, signal, session) {
   const cards = new Map(), choose = mountThreads(host, signal);
+  const cover = mountCover(host.ownerDocument, signal, session);
   const doc = host.ownerDocument;
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) entry.retire?.();
@@ -11323,6 +11766,7 @@ function mountCards(host, signal, session) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     const thread = choose(views, target, nameOf);
+    cover(thread, views.topic.title, nameOf);
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
@@ -12635,7 +13079,7 @@ async function open(timing) {
   }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
-  const paint = mountCards(messages, signal, session);
+  const paint = mountCards(messages, signal, { ...session, refresh });
   const fold = mountFolds(messages, signal, session, topicId, place);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
