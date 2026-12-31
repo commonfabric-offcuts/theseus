@@ -406,8 +406,21 @@
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--room);
-  padding: 24px var(--end) max(96px, env(safe-area-inset-bottom)) var(--start);
+  padding: 0 var(--end) max(96px, env(safe-area-inset-bottom)) var(--start);
 }
+#team-list:has(> .clew-team-heading) { padding-block-start: 0; }
+#team-list > .clew-team-heading,
+#clew-team-cards[data-over-feed] > .clew-team-cards-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  max-height: 45dvh;
+  overflow-y: auto;
+  background: var(--room);
+  padding: 20px var(--end) 6px var(--start);
+  margin-inline: calc(-1 * var(--start)) calc(-1 * var(--end));
+}
+#team-list > .clew-team-heading { margin-block-end: -6px; }
 #clew-team-cards[data-in-team] > .clew-team-cards-heading,
 #team-list > [data-clew-cards-covered] { display: none; }
 @media (max-width: 1199px) {
@@ -415,6 +428,11 @@
 }
 @media (max-width: 760px) {
   #clew-team-cards[data-over-feed] {
-    padding: max(12px, env(safe-area-inset-top)) 14px max(96px, env(safe-area-inset-bottom));
+    padding-inline: 14px;
+  }
+  #team-list > .clew-team-heading { padding-block-start: max(4px, env(safe-area-inset-top)); }
+  #clew-team-cards[data-over-feed] > .clew-team-cards-heading {
+    padding: max(12px, env(safe-area-inset-top)) 14px 6px;
+    margin-inline: -14px;
   }
 }

@@ -16201,6 +16201,41 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   };
 }
 
+function fitHeldHeader(scroller, header) {
+  const size = new ResizeObserver(() => { scroller.style.scrollPaddingTop = header.offsetHeight + 'px'; });
+  size.observe(header);
+  return () => {
+    size.disconnect();
+    scroller.style.removeProperty('scroll-padding-top');
+  };
+}
+
+function holdTeamHeader(team, signal) {
+  let header, release;
+  // The released Team list builds its heading on open. Hold those same nodes
+  // so List, Cards and the phone buttons keep their existing actions.
+  const watch = new MutationObserver(() => {
+    if (header && !team.contains(header)) {
+      release();
+      header = release = null;
+    }
+    const tabs = team.querySelector(':scope > .topic-tabs');
+    if (!tabs || header) return;
+    const parts = [...team.children].filter(node =>
+      node.matches('.team-phone, .team-path, #team-topic-title, .topic-summary, .topic-tabs'));
+    header = team.ownerDocument.createElement('header');
+    header.className = 'clew-team-heading';
+    parts[0].before(header);
+    header.append(...parts);
+    release = fitHeldHeader(team, header);
+  });
+  watch.observe(team, { childList: true });
+  signal.addEventListener('abort', () => {
+    watch.disconnect();
+    release?.();
+  }, { once: true });
+}
+
 // This controller never opens a read. The view and today's renderer are
 // imported after an explicit Cards action, under the current topic visit.
 function mountTeamCards(page, signal, session, actions) {
@@ -16212,6 +16247,8 @@ function mountTeamCards(page, signal, session, actions) {
   const title = doc.getElementById('clew-team-cards-topic');
   const linkInTeam = 'a[href*="view=agents"]';
   const surface = host.querySelector('.clew-team-cards-body');
+  const teamList = doc.getElementById('team-list');
+  if (teamList) holdTeamHeader(teamList, signal);
   let active, view, returnFocus, undock;
 
   function hide(restore = true) {
@@ -16276,11 +16313,13 @@ function mountTeamCards(page, signal, session, actions) {
     host.dataset.overFeed = '';
     page.classList.add('clew-cards-open');
     const header = trigger.closest('header');
+    const release = fitHeldHeader(host, host.querySelector('.clew-team-cards-heading'));
     const covered = [...page.children].filter(node => node !== host && node !== header && node.id !== 'for-you')
       .concat([...header.children].filter(node => node.id !== 'topic-panel'))
       .filter(node => !node.inert);
     for (const node of covered) node.inert = true;
     undock = () => {
+      release();
       for (const node of covered) node.inert = false;
       delete host.dataset.overFeed;
       page.classList.remove('clew-cards-open');

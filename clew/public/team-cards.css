@@ -49,6 +49,7 @@
 #clew-team-cards .agent-card-latest-message:not([hidden]) {
   display: grid;
   gap: 3px;
+  padding-inline: 0;
 }
 #clew-team-cards .agent-card-latest-words {
   font: 400 15px/1.4 var(--type);
@@ -92,9 +93,12 @@
   justify-self: start;
   min-block-size: 44px;
   margin-top: 4px;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
   color: var(--read);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  font: 400 14px/1.25 var(--type);
+  text-decoration: none;
 }
 
 #clew-team-cards .agent-card-ask { border: 0; padding: 0 0 8px; background: transparent; }
@@ -139,10 +143,11 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: 6px;
-  padding-inline-start: 12px;
+  padding-inline-start: 0;
   font: 400 13px/1.3 var(--type);
 }
 #clew-team-cards .agent-card-topics .agent-card-topic-title { font-size: inherit; }
+#clew-team-cards .agent-card-topics .topic-work { inset-inline-start: -10px; }
 #clew-team-cards .clew-card-topic-state {
   max-inline-size: 16ch;
   overflow: hidden;
@@ -218,7 +223,8 @@
 #clew-team-cards .agent-card-disclosure {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  margin-inline-start: -3px;
   padding: 0;
   inline-size: 18px;
   min-inline-size: 18px;
@@ -233,6 +239,7 @@
     min-inline-size: 44px;
     min-block-size: 44px;
     margin-inline-start: -16px;
+    padding-inline-start: 12px;
   }
 }
 
@@ -243,4 +250,9 @@
 #team-list:has(#clew-team-cards[data-in-team]) .team-bar .team-actions [aria-current] {
   color: var(--ink);
   font-weight: 650;
+}
+
+#clew-team-cards :is(.team-coordinator-notice, .team-coordinator-empty) { margin-block-start: 14px; }
+#clew-team-cards .team-additions:has(.team-candidates:empty):not(:has(> button:not([hidden]))) .team-outside-heading {
+  display: none;
 }
