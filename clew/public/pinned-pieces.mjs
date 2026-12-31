@@ -1463,7 +1463,7 @@ function mountPins({ page, rail, entry, signal, session, topicId, workspaceId, p
     if (size === 'small') title.setAttribute('aria-haspopup', 'dialog');
     else title.setAttribute('aria-expanded', 'false');
     node.append(details, controls);
-    let request, dispose, frameWatcher;
+    let request, dispose, frameWatcher, reveal;
     const cardStatus = make('p', 'pins-status');
     cardStatus.setAttribute('role', 'status');
     node.append(cardStatus);
@@ -1471,6 +1471,8 @@ function mountPins({ page, rail, entry, signal, session, topicId, workspaceId, p
       request?.abort();
       request = null;
       frameWatcher?.disconnect();
+      cancelAnimationFrame(reveal);
+      delete details.dataset.loadingFrame;
       dispose?.();
       dispose = null;
       details.replaceChildren();
@@ -1496,11 +1498,20 @@ function mountPins({ page, rail, entry, signal, session, topicId, workspaceId, p
         dispose = piece.dispose;
         details.replaceChildren(...piece.nodes);
         if (details.querySelector('iframe.html-frame')) {
+          details.dataset.loadingFrame = '';
           details.prepend(feedback);
           const finish = () => {
             if (details.querySelector('iframe.html-frame:not([style])')) return;
-            feedback.remove();
             frameWatcher.disconnect();
+            // A height report confirms the sandbox laid out the piece.
+            // Keep the loading cover through the next compositor frame.
+            reveal = requestAnimationFrame(() => {
+              reveal = requestAnimationFrame(() => {
+                if (!active()) return;
+                delete details.dataset.loadingFrame;
+                feedback.remove();
+              });
+            });
           };
           frameWatcher = new MutationObserver(finish);
           frameWatcher.observe(details, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
@@ -1558,6 +1569,7 @@ function mountPins({ page, rail, entry, signal, session, topicId, workspaceId, p
       }
     }
     if (!pins.length) rail.style.minHeight = '';
+    rail.dispatchEvent(new Event('pins-layout'));
     if (!dialog.open) return;
     reset(grid);
     visible.disconnect();
@@ -1684,6 +1696,7 @@ function mountPins({ page, rail, entry, signal, session, topicId, workspaceId, p
     entry.removeAttribute('aria-current');
     feedTab?.setAttribute('aria-current', 'page');
     feedTab = null;
+    rail.dispatchEvent(new Event('pins-layout'));
     if (forYou?.parentNode === dialog) page.insertBefore(forYou, forYouPlace ?? null);
   }
   dialog.addEventListener('close', () => {

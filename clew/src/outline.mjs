@@ -99,6 +99,7 @@ function connector(rail, signal) {
     }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  pinRail.addEventListener('pins-layout', schedule, { signal });
   const size = new ResizeObserver(schedule);
   for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get('overview-title')]) size.observe(node);
   // A rename can change the first line end without resizing the heading.

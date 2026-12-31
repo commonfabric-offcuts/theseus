@@ -138,11 +138,20 @@
 .pins-gallery[open] #for-you { display: flex; }
 #pins-rail { padding-inline: 10px; }
 #pins-rail button:focus-visible { outline-offset: -2px; }
+#pins-rail [data-pins="small"] { padding-inline: 6px; margin-inline-start: -6px; }
+#pins-rail .pins-card + .pins-card { margin-block-start: 8px; }
 #pins-rail .pins-piece-name { color: var(--ink); }
 .pins-switches { display: flex; gap: 6px 16px; flex-wrap: wrap; padding-block: 0 6px; }
 .pins-switches button { border: 0; background: transparent; color: var(--ink); min-height: 44px; padding: 0; }
 .pins-details .html-frame { height: 48px; }
-.pins-details .html-frame:not([style]) { visibility: hidden; }
+.pins-details[data-loading-frame] { position: relative; }
+.pins-details[data-loading-frame] > .pins-status {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  margin: 0;
+  background: var(--room);
+}
 
 @media (min-width: 1200px) {
   #clew[data-pins-gallery]::after {
