@@ -1,5 +1,5 @@
 import { restoreByline } from './cards.mjs';
-import { historyGaps } from './history-gaps.mjs';
+import { dividerCount, historyGaps, unreadBreaks } from './history-gaps.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
 
@@ -24,7 +24,8 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map();
-  let current, source, root, loading, epoch = 0;
+  let current, source, root, loading, holes = [], epoch = 0, fill;
+  const win = doc.defaultView;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
       { signal, readClass }), bootstrap.instance_id);
@@ -85,9 +86,31 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     const opener = requested?.stack_position?.root_id;
     if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
   }
-  function layout(thread, target) {
-    const rows = thread ? gaps.breaks(thread.messages) : [];
+  function touchesNew({ left, right }) {
+    return [left, right].some(id => {
+      const item = current.messages.get(id);
+      return item?.unread && !item.removal && item.author_id !== current.reader;
+    });
+  }
+  function layout(thread, target, restart = false) {
+    const breaks = thread ? gaps.breaks(thread.messages) : [];
+    const preview = source.rows.get(root);
+    const gapAfter = new Set(breaks.map(row => row.left));
+    thread?.drawNew?.(dividerCount(thread, preview, gapAfter));
+    if (!fill && breaks.length && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
+        (restart || breaks.some(touchesNew))) {
+      fill = 'pending';
+      const before = epoch;
+      // Let both frames of the first-card measurement finish. This
+      // optional read never gates the writer or an explicit page request.
+      win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+        win.setTimeout(() => fillUnread(before, preview.message_cursor), 0);
+      }));
+    }
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
+    const rows = unreadBreaks(breaks, current.messages, current.reader, fill,
+      id => cards.get(id)?.classList.contains('unread'));
+    holes = rows;
     const keep = new Set();
     for (const [index, gap] of rows.entries()) {
       let button = buttons.get(gap.left);
@@ -111,7 +134,8 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, open: () => rows.length && earlier(rows[0], true) });
+    fold(current, source, target, { buttons, gaps: gapAfter,
+      newAt: thread?.newAt, open: () => rows.length && earlier(rows[0], true) });
   }
   function update(views, opening, initial) {
     const target = initial ? place.resume?.id || messageId || place.replyId : null;
@@ -122,27 +146,54 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       // The opening can also contain a draft and full messages. Keep only
       // the count evidence when paging has evicted those records.
       source = { commit: opening.commit, rows: new Map(opening.feed.dossiers.map(
-        ({ root_id, message_cursor, reply_total }) => [root_id, { message_cursor, reply_total }])) };
+        ({ root_id, message_cursor, reply_total, unread }) => [root_id, { message_cursor, reply_total, unread }])) };
+      // A receipt can clear the preview flags while the omitted replies
+      // are still missing. Retire the old request, then use the new cursor.
+      const restart = fill === 'pending' && root === thread?.id;
+      if (fill === 'pending') fill = undefined;
       root = thread?.id;
       ++epoch;
       if (thread) gaps.opening(thread, row, views.membershipRevision);
-      layout(thread, target);
+      layout(thread, target, restart);
       return thread;
     }, initial, target);
+  }
+  const pageAt = (cursor, readClass) => read({ dossier_id: root, cursor,
+    limit: Math.min(40, bootstrap.limits.page_max) }, readClass);
+  function admit(page, cursor) {
+    const next = admitHistory(current, page, root, cursor);
+    gaps.loaded(cursor, page.items, next != null);
+  }
+  async function fillUnread(before, cursor) {
+    const active = () => !signal.aborted && before === epoch && fill === 'pending';
+    if (!active()) return;
+    try {
+      const page = await pageAt(cursor, 'background');
+      if (!active()) return;
+      admit(page, cursor);
+      fill = 'loaded';
+    } catch (error) {
+      if (!active()) return;
+      fill = 'failed';
+      failed(error);
+    }
+    if (!signal.aborted) place.paint(() => layout(paint(current)));
   }
   async function earlier(gap, fromFold = false) {
     if (loading || signal.aborted) return;
     const before = epoch, button = buttons.get(gap.left);
+    if (fill === 'pending') {
+      fill = 'superseded';
+      place.paint(() => layout(paint(current)));
+    }
     loading = gap;
     for (const node of buttons.values()) node.disabled = true;
     button.textContent = 'Loading messages…';
     try {
-      const page = await read({ dossier_id: root, cursor: gap.cursor,
-        limit: Math.min(40, bootstrap.limits.page_max) });
+      const page = await pageAt(gap.cursor, 'foreground');
       // A new opening supplies fresh gap locations and its own controls.
       if (before !== epoch) return;
-      const next = admitHistory(current, page, root, gap.cursor);
-      gaps.loaded(gap.cursor, page.items, next != null);
+      admit(page, gap.cursor);
       place.paint(() => layout(paint(current)), false, null, fromFold ? null : undefined);
     } catch (error) {
       if (!signal.aborted && before === epoch) {
@@ -154,5 +205,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       if (!signal.aborted) for (const node of buttons.values()) node.disabled = false;
     }
   }
-  return { prepare, update };
+  return {
+    prepare, update,
+    gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
+    load: gap => earlier(gap, true),
+    get sparse() { return holes.length !== 0; },
+  };
 }

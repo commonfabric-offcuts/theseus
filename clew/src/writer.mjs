@@ -40,11 +40,22 @@ export async function restoreReply(context, state, journal) {
   }
   const draft = editor.draft;
   if (draft.whisper || draft.intent === 'ask' || draft.pencil_destination || draft.wiki_subject ||
-      draft.quotes.length || draft.exchange_id || draft.reply_to && draft.reply_to !== sourceRef.id ||
+      draft.quotes.some(quote => !visibleQuote(quote, sourceRef, draft.body)) ||
+      draft.exchange_id || draft.reply_to && draft.reply_to !== sourceRef.id ||
       draft.source_ref && !same(draft.source_ref, sourceRef) || editor.uploadOpaque) {
     throw Error('This draft needs the full editor. Your writing is kept.');
   }
   return { editor, snapshot };
+}
+
+// Reader can restore only citations visible in this very reply, never a
+// private or unrelated source's metadata hidden behind the text field.
+export function visibleQuote(quote, ref, body) {
+  const source = quote?.source;
+  return ref.kind === 'message' && source?.kind === 'message' && source.id === ref.id &&
+    Number.isSafeInteger(source.revision) && source.revision > 0 && !quote.withheld &&
+    typeof quote.excerpt === 'string' && !!quote.excerpt.trim() &&
+    ('\n' + body + '\n').includes('\n' + quote.excerpt.split('\n').map(line => '> ' + line).join('\n') + '\n');
 }
 
 export function pendingReply(editor) {
@@ -54,7 +65,9 @@ export function pendingReply(editor) {
 // Exactly one session owns the editor's operations. A missing public receipt
 // must be looked up. Only the store may decide whether an act can continue.
 export async function checkReply(session, item) {
-  const result = session.heldAttempt(item) ? await session.reconcile(item, { background: true }) : 'resume';
+  const attempt = session.heldAttempt(item);
+  // Only a definite local hold or refusal can skip receipt lookup.
+  const result = attempt && attempt.dispatched !== false ? await session.reconcile(item, { background: true }) : 'resume';
   if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item) {
     await session.resumeHeld(item);
   }

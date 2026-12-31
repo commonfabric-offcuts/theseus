@@ -79,7 +79,7 @@ export async function checkMessages(browser, origin) {
     let story = false;
     await page.route(origin + '/api/view', route => sample(route, story));
     await page.goto(origin + '/clew/?topic=orchard');
-    await page.locator('#outline a[aria-current=page]').waitFor();
+    await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
     const rows = page.locator('#messages > .message-card');
     await rows.nth(8).waitFor();
     assert.deepEqual(await rows.locator('.message-day').allTextContents().then(list => list.slice(0, 6)),
@@ -124,16 +124,17 @@ export async function checkMessages(browser, origin) {
       if (process.env.CLEW_PICTURES) await page.screenshot({
         path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-rows-' + width + '.png') });
     }
-    // Finish the first editor read before replacing the fixture. WebKit
+    // Finish the editor read and receipts before replacing the fixture. WebKit
     // reports a cancelled view as a page error if it races navigation.
     await page.locator('#reply[data-journal]').waitFor({ state: 'attached' });
+    await page.waitForLoadState('networkidle');
     story = true;
     await page.reload();
     const history = page.locator('#messages button.stack-run[aria-expanded=false]');
     await rows.nth(8).waitFor({ state: 'attached' });
     if (await history.isVisible()) await history.click();
     await rows.nth(8).waitFor();
-    await page.locator('#outline a[aria-current=page]').waitFor();
+    await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
     const byline = 'maple outside, Sam’s agent';
     assert.equal(await rows.first().locator('.message-name').innerText(), byline);
     assert.equal(await rows.first().getAttribute('aria-label'), byline);

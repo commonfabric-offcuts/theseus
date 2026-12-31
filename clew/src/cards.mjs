@@ -1,7 +1,10 @@
 import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
 import { delegationLabel, messageWriter } from '../../web/message-attribution.mjs';
 import { outsideOwner } from '../../web/outside-agent.mjs';
+import { askFor, showAsk } from './feed-ask.mjs';
 import { drawLine, mountThreads } from './threads.mjs';
+import { observeReading } from './reading.mjs';
+import { mountCover } from './cover.mjs';
 import { drawWords } from './words.mjs';
 import { dayStart, nextDayStart, watchDays } from '../../web/times.mjs';
 
@@ -96,10 +99,15 @@ export function restoreByline(card, afterHidden, previous) {
   run.paint(afterHidden, previous);
 }
 
-function paintRow(entry, item, reader, nameOf, gap, session) {
+function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handlers) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
-  const unread = !own && item.unread === true;
+  const writer = messageWriter(item);
+  const ask = item.question && handlers ? askFor(item, reader, nameOf(writer)) : null;
+  // Give each open question a byline for its jump back to the card.
+  if (ask && gap.run) gap = { ...gap, run: false, sameMinute: false };
+  // A confirmed read changes the rail now and the message on the next visit.
+  const unread = !own && !item.removal && (item.unread === true || card.classList.contains('unread'));
   card.classList.toggle('own', own);
   card.classList.toggle('unread', unread);
   card.classList.toggle('continued', gap.run);
@@ -120,7 +128,6 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
     time.textContent = hours.format(entry.sent);
     link.title = date.format(entry.sent) + ' · ' + time.textContent;
   }
-  const writer = messageWriter(item);
   const credit = JSON.stringify([own, gap.run, Boolean(item.removal), item.author_id, writer, nameOf(writer), nameOf(item.author_id), item.writer_id,
     item.outside, item.outside_owner, item.whisper]);
   if (entry.credit !== credit) {
@@ -145,9 +152,15 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
     } else name.replaceChildren();
     card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
   }
-  const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
+  // A live refresh may arrive just after the receipt. Keep the confirmed
+  // line until a different revision, reopening, wake or removal.
+  if (entry.answered?.revision === item.revision && !item.removal && !item.withdrawal && !item.withheld &&
+      (entry.answered.until ? ask?.snoozed === entry.answered.until && Date.now() < ask.snoozed :
+       item.question?.state === 'answered')) return;
+  const style = JSON.stringify([ask, item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
     item.removal && nameOf(writer), item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
   if (entry.style === style && entry.body === item.body) return;
+  entry.answered = null;
   entry.style = style;
   entry.body = item.body;
   if (entry.retire) {
@@ -157,19 +170,26 @@ function paintRow(entry, item, reader, nameOf, gap, session) {
     entry.words = words.cloneNode(false);
     words.replaceWith(entry.words);
   }
-  if (item.removal || item.withheld) {
+  if (ask) {
+    const retire = drawWords(entry.words, item, session, onExpanded);
+    const release = showAsk(entry, ask, session, handlers);
+    entry.retire = () => { retire?.(); release(); };
+  } else if (item.removal || item.withheld) {
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session);
+    entry.retire = drawWords(entry.words, item, session, onExpanded);
   }
 }
 
 // One direct child per message. A live read can change the day boundary or
 // the byline without replacing selected text, a focused link or a code block.
-export function mountCards(host, signal, session) {
-  const cards = new Map(), choose = mountThreads(host, signal);
+export function mountCards(host, signal, session, onRead, handlers) {
+  const cards = new Map();
+  const choose = mountThreads(host, signal, session);
+  const cover = mountCover(host.ownerDocument, signal, session);
   const doc = host.ownerDocument;
+  const reading = observeReading(host, signal, session, cards, onRead);
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) entry.retire?.();
     cards.clear();
@@ -184,6 +204,7 @@ export function mountCards(host, signal, session) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     const thread = choose(views, target, nameOf);
+    cover(thread, views.topic.title, nameOf);
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
@@ -199,6 +220,7 @@ export function mountCards(host, signal, session) {
         entry = row(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
+      entry.item = item;
       const gap = separation(item, previous, now);
       if (thread.newAt === item.id) {
         if (!entry.line) {
@@ -206,7 +228,9 @@ export function mountCards(host, signal, session) {
           entry.line.className = 'new-line';
           entry.meta.before(entry.line);
         }
-        drawLine(entry.line, thread.count, thread.readTo, gap.wait);
+        // History can distinguish a complete run from sparse previews.
+        const wait = gap.wait;
+        thread.drawNew = count => drawLine(entry.line, count, thread.readTo, wait);
         if (!gap.day) gap.space = 34;
         gap.wait = '';
       } else if (entry.line) {
@@ -214,7 +238,7 @@ export function mountCards(host, signal, session) {
         entry.line = null;
       }
       const paint = (separate, prior) => paintRow(entry, item, views.reader, nameOf,
-        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session);
+        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session, reading.schedule, handlers);
       runs.set(entry.card, { paint, key: false });
       paint(false);
 
@@ -223,6 +247,16 @@ export function mountCards(host, signal, session) {
       while (before && !before.matches('.message-card')) before = before.nextElementSibling;
       previous = item;
     }
+    // Preserve focused controls when a newer Ask arrives or history fills in.
+    const questions = doc.getElementById('thread-asks');
+    let next = questions.firstElementChild;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const host = cards.get(items[i].id).askHost;
+      if (!host) continue;
+      if (next !== host) questions.insertBefore(host, next);
+      next = host.nextElementSibling;
+    }
+    reading.painted(views.topic.id, thread?.id);
     return thread;
   };
 }

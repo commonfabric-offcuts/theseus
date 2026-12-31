@@ -39,7 +39,7 @@ export async function checkThreads(browser, origin) {
     });
     await page.goto(origin + '/clew/?topic=orchard');
     await rows.nth(4).waitFor();
-    await page.locator('#outline a[aria-current=page]').waitFor();
+    await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
     const boundary = rows.nth(2).locator('.new-line');
     assert.equal(await page.locator('.new-line:visible').count(), 1);
     assert.equal(await boundary.locator('span').innerText(), '3 new');

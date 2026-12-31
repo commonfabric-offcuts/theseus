@@ -5,16 +5,34 @@ export function protectedMessage(item, reader) {
     item.unread && item.author_id !== reader);
 }
 
-export function historyGroup(items, reader, total, pinned = new Set()) {
-  const firstNew = items.findIndex(item => item.unread && item.author_id !== reader && !item.removal);
+export function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps } = {}) {
+  // Keep New at the visit's boundary while any unread or missing rows
+  // remain. A fully read, contiguous run may fold offscreen on idle.
+  const fresh = item => item.unread && item.author_id !== reader && !item.removal;
+  const keepBoundary = total !== items.length || gaps?.size || items.some(fresh);
+  const firstNew = keepBoundary ? items.findIndex(item => item.id === newAt || fresh(item)) : -1;
   const keepFrom = Math.max(0, (firstNew < 0 ? items.length : firstNew) - 3);
   const hidden = new Set();
   for (const item of items.slice(0, keepFrom)) {
     if (!protectedMessage(item, reader) && !pinned.has(item.id)) hidden.add(item.id);
   }
-  const count = total == null ? null : Math.max(total - items.length, 0) + hidden.size;
-  if (count !== null && count < 4) return { count: 0, hidden: new Set() };
-  return { count, hidden };
+  // The total covers the entire thread. If breaks straddle New, the
+  // opening cannot tell how many of the missing records precede it.
+  const afterNew = new Set();
+  let earlierGap = false;
+  if (gaps) for (let i = 0; i < items.length; ++i) {
+    const { id } = items[i];
+    if (!gaps.has(id)) continue;
+    if (firstNew >= 0 && i >= firstNew) afterNew.add(id);
+    else earlierGap = true;
+  }
+  let count = total == null ? null : Math.max(total - items.length, 0) + hidden.size;
+  if (total == null || total > items.length) {
+    if (firstNew >= 0 && !gaps) count = null;
+    else if (afterNew.size) count = earlierGap ? null : hidden.size;
+  }
+  if (count !== null && count < 4) return { count: 0, hidden: new Set(), afterNew };
+  return { count, hidden, afterNew };
 }
 
 export function foldLabel(count, expanded) {

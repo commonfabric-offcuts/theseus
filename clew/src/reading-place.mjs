@@ -1,3 +1,11 @@
+// The page minimum can hide unused space below a short thread. Measure
+// from the spacer itself, keeping any room already reserved for this visit.
+export function reserveScroll(bottom, delta) {
+  const { top, height } = bottom.getBoundingClientRect();
+  const needed = bottom.ownerDocument.defaultView.innerHeight + delta - top;
+  if (needed > height) bottom.style.height = (needed + 1) + 'px';
+}
+
 // Store an identity and a viewport coordinate, never a message body, draft
 // or an unverified response. Browser history owns one position per visit.
 export function readingPlace(host, bootstrap, topic, signal) {
@@ -11,49 +19,87 @@ export function readingPlace(host, bootstrap, topic, signal) {
   // independently, even if a new reply arrived in the meantime.
   function rememberReply(id) {
     if (!id || win.location.href !== address || signal.aborted) return;
-    try { win.history.replaceState({ ...win.history.state, clewReply: { scope, id } }, ''); }
+    // Chromium can reuse this state on a same-URL reload before the
+    // pagehide write. A default reply target is not a reading position.
+    const state = { ...win.history.state, clewReply: { scope, id } };
+    if ((!cover.hidden || questions.childElementCount) && !state.clew) state.clew = coverPlace(id);
+    try { win.history.replaceState(state, ''); }
     catch { /* The journal still owns the draft when history is unavailable. */ }
   }
   const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
+  const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
+  const questions = doc.getElementById('thread-asks'), home = doc.getElementById('cover-home');
   let anchor, timer, queued, restoredY, restoring = false;
+  // When reading a cover, save the page offset instead of making the
+  // first message resist the cover growing or shrinking above it.
+  function coverPosition() {
+    if (!home.contains(questions)) return null;
+    const hasQuestions = questions.childElementCount > 0;
+    const box = (cover.hidden ? hasQuestions ? questions : adjust : cover).getBoundingClientRect();
+    const top = held.hidden ? 0 : held.firstElementChild.getBoundingClientRect().bottom;
+    const start = hasQuestions ? questions.getBoundingClientRect().top : box.top;
+    return box.bottom > top && start < win.innerHeight
+      ? { coverY: win.scrollY, hadCover: !cover.hidden || hasQuestions } : null;
+  }
+  function coverPlace(id) {
+    const position = coverPosition();
+    return id && position?.hadCover ? { scope, id, top: 0, ...position } : null;
+  }
   const row = id => id && host.querySelector('[data-id="' + win.CSS.escape(id) + '"] .message-words');
-  const visible = () => {
+  const visible = (inset = 0) => {
+    let edge;
     for (const card of host.children) {
       if (card.hidden || !card.dataset.id) continue;
       const box = card.querySelector('.message-words').getBoundingClientRect();
       if (box.top >= win.innerHeight) break;
-      if (box.bottom > 0 && box.height > 0) return { scope, id: card.dataset.id, top: box.top };
+      if (box.bottom <= inset || !box.height) continue;
+      const place = { scope, id: card.dataset.id, top: box.top, ...coverPosition() };
+      // The previous row can leave just its scroll margin on screen.
+      // Prefer a readable line when an optional page fills in between.
+      if (Math.min(box.bottom, win.innerHeight) - Math.max(box.top, inset) >= Math.min(24, box.height)) return place;
+      edge ??= place;
     }
-    return null;
+    return edge ?? null;
   };
   function remember() {
     win.clearTimeout(timer);
     if (signal.aborted || !host.isConnected || !host.childElementCount ||
         win.location.href !== address) return;
-    const place = visible();
+    const place = visible() ?? coverPlace(win.history.state?.clewReply?.id);
     if (place) {
       try { win.history.replaceState({ ...win.history.state, clew: place }, ''); }
       catch { /* WebKit can throttle history writes on long scrolls. */ }
     }
   }
-  function restore(place) {
-    const words = row(place?.id);
-    if (!words || !words.getClientRects().length) return false;
+  // A background page, an idle fold and a live arrival can all insert
+  // height above a draft. Scrolling away hands the anchor back to the text.
+  function writing() {
+    const reply = doc.getElementById('reply');
+    if (reply.closest('dialog') || !reply.contains(doc.activeElement)) return;
+    const field = reply.querySelector('textarea');
+    if (!field) return;
+    const { top, bottom } = field.getBoundingClientRect();
+    const viewport = win.visualViewport, offset = viewport?.offsetTop ?? 0;
+    if (bottom > offset && top < offset + (viewport?.height ?? win.innerHeight)) return { field, top };
+  }
+  function restore(place, node = row(place?.id)) {
+    if (Number.isFinite(place?.coverY) && (place.hadCover || !cover.hidden || questions.childElementCount)) {
+      bottom.style.height = adjust.style.height = '';
+      if (win.scrollY !== place.coverY) win.scrollTo({ top: place.coverY, behavior: 'instant' });
+      return true;
+    }
+    if (!node || !node.getClientRects().length) return false;
     // Clearing a previously needed spacer can clamp scrollY. Read the
     // coordinate after layout and give even a one-screen thread room.
     bottom.style.height = adjust.style.height = '';
-    const desired = win.scrollY + words.getBoundingClientRect().top - place.top;
+    const desired = win.scrollY + node.getBoundingClientRect().top - place.top;
     const scroll = Math.max(0, Math.ceil(desired));
     const fraction = scroll - desired;
     if (fraction > 0) adjust.style.height = fraction + 'px';
-    // min-height: 100dvh can hide unused space in a short thread.
-    // Measure from the spacer itself instead of the document minimum.
-    const extra = scroll + win.innerHeight - (win.scrollY + bottom.getBoundingClientRect().top);
-    if (extra > 0) bottom.style.height = (extra + 1) + 'px';
+    reserveScroll(bottom, scroll - win.scrollY);
     win.scrollTo({ top: scroll, behavior: 'instant' });
     restoredY = win.scrollY;
-    anchor = place;
     return true;
   }
   function moved() {
@@ -81,7 +127,7 @@ export function readingPlace(host, bootstrap, topic, signal) {
     restoredY = win.scrollY;
     resize.disconnect();
     for (const node of [doc.querySelector('#clew > header'), doc.getElementById('thread-title'),
-      doc.getElementById('thread-people'), ...host.children]) resize.observe(node);
+      doc.getElementById('thread-people'), cover, questions, ...host.children]) resize.observe(node);
     anchor = visible();
   }
   win.addEventListener('scroll', moved, { signal, passive: true });
@@ -98,11 +144,15 @@ export function readingPlace(host, bootstrap, topic, signal) {
   return {
     resume, visible, remember, replyId, rememberReply, settled,
     paint(render, initial = false, target = null, pin = undefined) {
+      const draft = initial ? null : writing();
       const place = initial ? resume : pin === undefined ? visible() : pin;
       restoring = true;
       try {
         const result = render();
-        if (!restore(place) && initial) {
+        // Use the same fractional offset and bottom clearance for both
+        // anchors. settled() records the reading line after the final scroll.
+        const restored = (draft && restore(draft, draft.field)) || restore(place);
+        if (initial && !restored) {
           if (target) row(target)?.scrollIntoView({ block: 'center', behavior: 'instant' });
           else win.scrollTo({ top: 0, behavior: 'instant' });
         }

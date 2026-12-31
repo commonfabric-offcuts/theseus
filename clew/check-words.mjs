@@ -95,7 +95,7 @@ export async function checkWords(browser, origin) {
     assert.match(await body.textContent(), /Unavailable · Picture unavailable/);
     assert.equal(await body.locator('img').count(), 1);
     assert.equal(await page.locator('#thread-title').innerText(), '1. Source and two tasks.');
-    assert.equal(await page.locator('#threads a').innerText(), '> Approval required for Tuesday.');
+    assert.equal(await page.locator('#threads a span').innerText(), '> Approval required for Tuesday.');
     assert.match(await body.locator('.md-pre').evaluate(el => getComputedStyle(el).fontFamily), /monospace/);
     const pictureUrl = await body.locator('img').getAttribute('src');
     assert.match(pictureUrl, /^blob:/);

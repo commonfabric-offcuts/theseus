@@ -1,0 +1,337 @@
+import { mountOutcomes } from './outcomes.mjs';
+import { topicList } from './topic-list.mjs';
+
+const get = id => document.getElementById(id);
+const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+
+function makeLink(id) {
+  const link = document.createElement('a');
+  link.href = '/clew/?' + new URLSearchParams({ topic: id });
+  link.dataset.topicId = id;
+  link.append(document.createElement('span'), document.createElement('small'));
+  return link;
+}
+
+function describe(link, item) {
+  const counts = item.wait_counts;
+  const asks = counts ? counts.questions + counts.to_accept : item.rail_badges?.asks;
+  const badge = asks > 0 ? 'Ask' : item.unread > 0 ? String(item.unread) : '';
+  text(link.firstChild, item.title);
+  text(link.lastChild, badge);
+  link.lastChild.classList.toggle('ask', asks > 0);
+  link.classList.toggle('fresh', !!badge);
+  link.dataset.unread = String(item.unread ?? 0);
+  link.title = item.title;
+  link.toggleAttribute('data-conversation', item.kind === 'conversation');
+  if (item.kind === 'conversation') link.removeAttribute('aria-keyshortcuts');
+  else link.setAttribute('aria-keyshortcuts', 'Shift+F10');
+}
+
+// Measure the first painted line, even when the title wraps.
+function firstLine(node) {
+  if (!node?.firstChild) return;
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  // WebKit can give each word its own fragment on the same line.
+  let line;
+  for (const rect of range.getClientRects()) {
+    if (!rect.width) continue;
+    if (!line) line = { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+    if (rect.top > line.y) break;
+    line.left = Math.min(line.left, rect.left);
+    line.right = Math.max(line.right, rect.right);
+  }
+  return line;
+}
+
+function route(from, y, turn, top, to) {
+  const start = 'M' + from + ' ' + y;
+  const radius = Math.max(0, Math.min(9, Math.abs(top - y) / 2, turn - from, to - turn));
+  const bend = Math.sign(top - y) * radius;
+  return start + ' H' + (turn - radius) +
+    ' Q' + turn + ' ' + y + ' ' + turn + ' ' + (y + bend) + ' V' + (top - bend) +
+    ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
+}
+
+// A single animation frame measures both paths without touching message rows.
+function connector(rail, signal) {
+  const line = get('topic-line'), title = get('topic-title'), outcome = get('outcomes');
+  const thread = get('thread-line'), name = get('thread-title'), active = get('current-thread');
+  const panel = get('thread-panel');
+  const draft = get('new-thread-title'), writing = get('writing-thread');
+  let current, frame;
+  function topicPath() {
+    const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
+    const target = get('all-threads').hidden ? title : get('overview-title');
+    const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
+    const y = row && row.top + row.height / 2;
+    if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
+        start.bottom > outcome.getBoundingClientRect().bottom || y < box.top || y > box.bottom || head.bottom < 0) return;
+    const end = current.firstChild.getBoundingClientRect().right + 9;
+    const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + 23) +
+      ' ' + route(end, y, box.right - 11, top, head.left - 10);
+  }
+  function threadPath() {
+    const box = panel.getBoundingClientRect();
+    if (!box.width || !get('all-threads').hidden) return;
+    const composing = panel.closest('[data-new-thread]');
+    const clip = composing ? box : get('threads').getBoundingClientRect();
+    const from = firstLine(composing ? draft : name);
+    const to = firstLine(composing ? writing : active.firstElementChild);
+    if (!from || !to || from.y < 0 || from.y > innerHeight ||
+        to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
+    return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
+  }
+  function draw() {
+    frame = null;
+    const desktop = get('topic-connector').getBoundingClientRect().width > 0;
+    const paths = [desktop && topicPath(), desktop && threadPath()];
+    for (const [i, node] of [line, thread].entries()) {
+      if (!paths[i]) node.removeAttribute('d');
+      else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
+    }
+  }
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  const size = new ResizeObserver(schedule);
+  for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get('overview-title')]) size.observe(node);
+  // A rename can change the first line end without resizing the heading.
+  const words = new MutationObserver(schedule);
+  for (const node of [name, active, get('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
+  for (const node of [window, rail, panel, outcome, get('threads'), get('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
+  window.addEventListener('resize', schedule, { signal });
+  get('all-threads').addEventListener('toggle', schedule, { signal });
+  document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });
+  signal.addEventListener('abort', () => {
+    words.disconnect();
+    size.disconnect();
+    cancelAnimationFrame(frame);
+  }, { once: true });
+  return link => {
+    if (current !== link) {
+      if (current) size.unobserve(current.firstChild);
+      current = link;
+      if (current) size.observe(current.firstChild);
+    }
+    schedule();
+  };
+}
+
+function panels(signal) {
+  const page = get('clew'), narrow = matchMedia('(max-width: 1199px)');
+  const phone = get('phone-nav');
+  const targets = [get('topic-panel')];
+  const content = [...page.children].filter(node => node.tagName !== 'HEADER');
+  const body = [...content, ...[...page.querySelector('header').children].filter(node => !targets.includes(node))];
+  let open;
+  function close(restore = false) {
+    if (!open) return;
+    const trigger = open;
+    open = null;
+    delete page.dataset.panel;
+    document.documentElement.classList.remove('panel-open');
+    trigger.setAttribute('aria-expanded', 'false');
+    for (const node of body) node.inert = false;
+    if (restore) trigger.focus({ preventScroll: true });
+  }
+  function show(button) {
+    if (button?.getAttribute('aria-controls') !== 'topic-panel' || !narrow.matches || button === open) return;
+    close();
+    open = button;
+    const panel = get(button.getAttribute('aria-controls'));
+    page.dataset.panel = panel.id;
+    document.documentElement.classList.add('panel-open');
+    button.setAttribute('aria-expanded', 'true');
+    for (const node of body) node.inert = true;
+    panel.querySelector('button').focus({ preventScroll: true });
+    panel.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }
+  phone.addEventListener('click', event => show(event.target.closest('[aria-controls]')), { signal });
+  for (const node of targets) node.querySelector('button').addEventListener('click', () => close(true), { signal });
+  document.addEventListener('keydown', event => {
+    if (open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape' && !event.target.closest('dialog[open]')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close(true);
+    }
+  }, { signal });
+  narrow.addEventListener('change', () => close(), { signal });
+  signal.addEventListener('abort', () => close(), { once: true });
+  // The same keyboard move must reveal the pane before assigning focus.
+  // On a phone the other two columns are hidden or inert.
+  function reveal(row) {
+    if (!row) return;
+    if (row.closest('#thread-panel') && (narrow.matches || page.hasAttribute('data-cover-side'))) {
+      if (row.closest('[inert]')) return;
+      close();
+      if (get('all-threads').hidden) phone.querySelector('[aria-controls=all-threads]').click();
+      return;
+    }
+    if (!narrow.matches) return;
+    const panel = row.closest('#topic-panel');
+    if (!panel) return close();
+    if (!row.closest('[hidden], [inert], [aria-hidden="true"]')) {
+      show(phone.querySelector('[aria-controls="' + panel.id + '"]'));
+    }
+  }
+  return { close, reveal };
+}
+
+export function mountOutline(session, signal, expired) {
+  const rail = get('outline'), retry = get('retry-topics'), more = get('more-topics');
+  const links = new Map(), join = connector(get('topic-scroll'), signal), { close, reveal } = panels(signal);
+  let selected, current, pending, pointing = false, reading;
+  let menus, choices = [];
+  const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
+    JSON.stringify([row.parentFolder, row.id]);
+  const directory = mountOutcomes(session, signal, id => {
+    pending = null;
+    pointing = false;
+    void list.show(id);
+  }, () => join(selected), expired);
+  function breadcrumb() {
+    const path = list.path(current);
+    text(get('topic-path'), path);
+    if (!get('all-threads').hidden) text(get('overview-path'), path);
+  }
+  function mark(id) {
+    const link = id && [...links.values()].find(node => node.dataset.topicId === id);
+    if (selected !== link) {
+      selected?.removeAttribute('aria-current');
+      selected = link;
+      link?.setAttribute('aria-current', 'page');
+      if (link && !pointing) link.scrollIntoView({ block: 'nearest' });
+    }
+    join(link);
+  }
+  function order(items) {
+    const focused = document.activeElement;
+    let before = rail.firstElementChild;
+    for (const item of items) {
+      const link = links.get(key(item));
+      if (link !== before) rail.insertBefore(link, before);
+      before = link.nextElementSibling;
+    }
+    if (focused?.isConnected && focused !== document.activeElement && rail.contains(focused)) {
+      focused.focus({ preventScroll: true });
+    }
+    join(selected);
+  }
+  // A tap can synthesize mouse entry without a matching leave when the
+  // action sheet closes. Only a real hovering pointer may hold a reorder.
+  rail.addEventListener('pointerenter', event => {
+    pointing = event.pointerType !== 'touch' && matchMedia('(any-hover: hover)').matches;
+  }, { signal });
+  rail.addEventListener('pointerleave', () => {
+    pointing = false;
+    if (pending) order(pending);
+    pending = null;
+  }, { signal });
+  rail.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    pointing = false;
+    pending = null;
+    if (button.dataset.folder) void list.toggle(button.dataset.folder);
+    if (button.dataset.more) void list.more(button.dataset.more);
+  }, { signal });
+  const list = topicList({ ...session, selected: () => current,
+    first: directory.first, changes: directory.changed,
+    paint(items, name, hasMore) {
+      const previous = new Map(choices.map(item => [key(item), item]));
+      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
+        const prior = previous.get(key(item));
+        return prior && JSON.stringify(prior) === JSON.stringify(item) ? prior : item;
+      });
+      menus?.topics(choices);
+      const ids = new Set(items.map(key));
+      for (const [id, link] of links) if (!ids.has(id)) {
+        link.remove();
+        links.delete(id);
+      }
+      for (const item of items) {
+        const id = key(item);
+        let link = links.get(id);
+        if (!link) {
+          if (item.folder || item.more) {
+            link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'rail-heading';
+          } else link = makeLink(item.id);
+          links.set(id, link);
+          rail.append(link);
+        }
+        link.style.setProperty('--depth', String(item.depth ?? 0));
+        if (item.folder) {
+          link.dataset.folder = item.folder.id;
+          link.setAttribute('aria-expanded', String(item.expanded));
+          text(link, item.folder.name);
+        } else if (item.more) {
+          link.dataset.more = item.more;
+          text(link, 'More topics');
+        } else describe(link, item);
+      }
+      if (name) {
+        directory.select(list.id);
+        text(get('outcome-name'), name);
+        if (!current || reading === list.id) breadcrumb();
+      }
+      more.hidden = !hasMore;
+      if (pointing && !rail.matches(':hover')) pointing = false;
+      pending = pointing ? items : null;
+      if (!pointing) order(items);
+      mark(current);
+      if (!current) {
+        text(get('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
+        get('messages').removeAttribute('aria-busy');
+      }
+    },
+    busy(active) { retry.disabled = more.disabled = active; },
+    failed(error) {
+      if (error && expired(error)) return;
+      retry.hidden = !error;
+      if (!current) get('messages').removeAttribute('aria-busy');
+    },
+  });
+  retry.addEventListener('click', list.refresh, { signal });
+  more.addEventListener('click', () => list.more(), { signal });
+  return {
+    bindMenus(next, visit) {
+      menus = next;
+      menus.topics(choices);
+      visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
+    },
+    select(id) {
+      close();
+      current = id;
+      if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text(get('topic-path'), '');
+      mark(id);
+      if (selected) {
+        text(get('topic-title'), selected.title);
+        document.title = selected.title + ' · Clew';
+      }
+      if (!id) {
+        get('messages').removeAttribute('aria-busy');
+        text(get('reader-status'), links.size ? 'Choose a topic.' : '');
+        return list.show();
+      }
+    },
+    clear() {
+      close();
+      choices = [];
+      menus?.topics(choices);
+      list.clear();
+      directory.clear();
+      text(get('topic-path'), '');
+      retry.hidden = true;
+    },
+    close, reveal,
+    show(id) {
+      reading = id;
+      directory.select(id);
+      if (list.id === id) breadcrumb();
+      return list.show(id);
+    },
+    refresh: list.refresh,
+  };
+}

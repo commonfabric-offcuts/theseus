@@ -1,5 +1,14 @@
 import { protectedMessage } from './fold-state.mjs';
 
+// Concurrent dynamic imports can issue separate requests in WebKit.
+let readerModule;
+function loadReader() {
+  return readerModule ??= import('./reading-room.mjs').catch(error => {
+    readerModule = undefined;
+    throw error;
+  });
+}
+
 // Keep decisions within this reader's tab, never the words. A topic
 // refresh or a visit to another thread must not undo a manual choice.
 export function choices(win, bootstrap, topicId) {
@@ -17,30 +26,18 @@ export function choices(win, bootstrap, topicId) {
   };
 }
 
-export function mountSingleFolds(host, signal, bootstrap, topicId) {
+export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
-  const menu = doc.createElement('div'), action = doc.createElement('button');
-  const note = doc.createElement('div'), reader = doc.createElement('dialog');
-  menu.className = 'fold-menu';
-  menu.hidden = true;
-  action.type = 'button';
-  menu.append(action);
+  const note = doc.createElement('div');
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
-  reader.className = 'fold-reader';
-  reader.setAttribute('aria-label', 'Reader');
-  const close = doc.createElement('button'), body = doc.createElement('div');
-  close.type = 'button';
-  close.textContent = 'Close';
-  body.className = 'message-words';
-  reader.append(close, body);
-  doc.body.append(note, menu, reader);
-  let items, target, reading, lit, hovered, selected, click, scrollTimer, noteTimer, touch;
+  doc.getElementById('clew').append(note);
+  let items, target, reading, lit, hovered, click, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
-  const old = new WeakMap();
+  const old = new WeakMap(), seen = new WeakSet();
   const tell = message => {
     win.clearTimeout(noteTimer);
     note.textContent = message;
@@ -50,6 +47,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     lit?.classList.remove('lit');
     lit = card;
     lit?.classList.add('lit');
+    menus.light(card);
   }
   function setLines(card, lines) {
     if (lines) card.dataset.foldLines = lines;
@@ -57,7 +55,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     card.querySelector('.message-actions')?.setAttribute('aria-label',
       lines ? 'Message menu, folded' : 'Message menu');
   }
-  function apply(card, item, idle = false) {
+  function apply(card, item, allowFold) {
     if (!item) return;
     const words = wordsOf(card);
     const manual = single.get(item.id);
@@ -66,6 +64,9 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
       return;
     }
     if (manual === false) return setLines(card, 0);
+    // The card can become read or lose a pin during an update. Leave
+    // its full text in place until it is off screen and scrolling stops.
+    if (!allowFold && !card.dataset.foldLines) return;
     if (manual || item.acts?.folded) {
       if (card.dataset.foldLines) return;
       setLines(card, words.scrollHeight > 69 ? 2 : words.scrollHeight > 45 ? 1 : 0);
@@ -77,7 +78,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     }
     // Keep the first paragraph and omit its preceding quote. Leave the
     // original source nodes in place for expansion and text selection.
-    if (old.get(card) === words.firstChild && !idle && card.dataset.foldLines === 'intro') return;
+    if (old.get(card) === words.firstChild && card.dataset.foldLines === 'intro') return;
     old.set(card, words.firstChild);
     let after = false;
     for (const span of words.children) {
@@ -107,40 +108,59 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     setLines(card, folding ? height > 69 ? 2 : 1 : 0);
     if (folding && words.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
-  function hide() {
-    menu.hidden = true;
-    selected = null;
-  }
-  function show(card) {
-    const rect = card.querySelector('.message-actions').getBoundingClientRect();
-    selected = card;
-    action.textContent = card.dataset.foldLines ? 'Open message' : 'Fold';
-    menu.hidden = false;
-    menu.style.left = Math.max(8, Math.min(win.innerWidth - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px';
-    menu.style.top = Math.max(8, Math.min(win.innerHeight - menu.offsetHeight - 8, rect.bottom)) + 'px';
-    action.focus({ preventScroll: true });
-  }
-  function openReader(card) {
-    reading = { card, first: wordsOf(card).firstChild };
-    const copy = wordsOf(card).cloneNode(true);
-    for (const node of copy.querySelectorAll('button, .inline-code-badge')) node.remove();
-    body.replaceChildren(...copy.childNodes);
-    reader.showModal();
-  }
-  action.addEventListener('click', () => {
-    const card = selected;
-    hide();
-    if (card?.isConnected) {
-      toggle(card);
-      card.querySelector('.message-actions')?.focus({ preventScroll: true });
+  // The menu and double-click share this path. Escape must also work
+  // while the first import is in flight. Each open owns its own dialog.
+  async function openReader(card) {
+    if (signal.aborted || !card?.isConnected || reading?.dialog.open) return;
+    // The close event can arrive after a second gesture. Retire the
+    // previous writer now, before mounting any new reply.
+    reading?.stop(false);
+    const item = items.get(card.dataset.id);
+    if (!item || item.removal || item.withheld) return;
+    const dialog = doc.createElement('dialog'), controller = new AbortController();
+    const place = room.place.visible();
+    const visit = reading = { dialog, card, controller, first: wordsOf(card).firstChild };
+    const stop = visit.stop = (returnFocus = true) => {
+      const current = visit === reading;
+      if (current) reading = null;
+      controller.abort();
+      dialog.remove();
+      if (current && returnFocus && !signal.aborted && card.isConnected &&
+          (doc.activeElement === doc.body || card.contains(doc.activeElement))) {
+        (card.querySelector('.message-actions') || card).focus({ preventScroll: true });
+        if (place) room.place.paint(() => {}, false, null, place);
+      }
+    };
+    dialog.className = 'fold-reader';
+    dialog.setAttribute('aria-label', 'Opening message');
+    dialog.textContent = 'Opening…';
+    dialog.addEventListener('close', () => stop(), { once: true });
+    // Keep both the loading state and the open draft under the People
+    // session cover, including while the Reader module is in flight.
+    host.closest('#clew').append(dialog);
+    dialog.showModal();
+    try {
+      const { showReader } = await loadReader();
+      if (!dialog.open || reading !== visit || signal.aborted) return;
+      await showReader(dialog, room, host, item, controller.signal, id => {
+        visit.card = host.querySelector('.message-card[data-id="' + win.CSS.escape(id) + '"]');
+        visit.first = wordsOf(visit.card).firstChild;
+      });
+    } catch {
+      if (reading === visit && !signal.aborted) tell('Couldn’t open Reader. Please try again.');
+      dialog.close();
+      stop();
     }
-  }, { signal });
-  close.addEventListener('click', () => reader.close(), { signal });
-  reader.addEventListener('close', () => { reading = null; body.replaceChildren(); }, { signal });
+  }
   doc.addEventListener('pointerdown', event => {
-    if (!menu.contains(event.target)) hide();
+    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note')) return;
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
+  }, { signal });
+  // A tap can focus a previously visited card before click fires. Only
+  // keyboard focus should move the light before the first tap is handled.
+  host.addEventListener('focusin', event => {
+    if (event.target.matches(':focus-visible')) light(cardAt(event.target));
   }, { signal });
   host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
   host.addEventListener('pointerleave', () => { hovered = null; }, { signal });
@@ -148,12 +168,12 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
   host.addEventListener('click', event => {
     const card = cardAt(event.target);
     if (!card || event.defaultPrevented) return;
-    if (event.target.closest('.message-actions')) return show(card);
     if (interactive(event.target) || !event.target.closest('.message-words') || selectedText()) return;
     if (touch) {
       if (lit !== card) return light(card);
       toggle(card);
     } else if (event.detail < 2) {
+      light(card);
       // A double click owns the whole gesture. Save the exact first-click
       // state, including an automatic intro with no manual preference.
       click = { card, manual: single.get(card.dataset.id), lines: card.dataset.foldLines };
@@ -171,12 +191,8 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     openReader(card);
   }, { signal });
   doc.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && selected) {
-      selected.querySelector('.message-actions')?.focus({ preventScroll: true });
-      hide();
-    }
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || reader.open || selected ||
+        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reading?.dialog.open || menus.open ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -185,54 +201,38 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     }
   }, { signal });
   function busy() {
-    return selectedText() || selected || reader.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+    return selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
-  win.addEventListener('scroll', () => {
-    win.clearTimeout(scrollTimer);
-    scrollTimer = win.setTimeout(() => {
-      if (busy()) return;
-      for (const card of host.querySelectorAll('.message-card:not([hidden])')) {
-        const rect = card.getBoundingClientRect();
-        if (rect.bottom < 0 || rect.top > win.innerHeight) apply(card, items.get(card.dataset.id), true);
-      }
-    }, 250);
-  }, { passive: true, signal });
   signal.addEventListener('abort', () => {
-    for (const id of [scrollTimer, noteTimer]) win.clearTimeout(id);
-    reader.close();
-    menu.remove();
+    win.clearTimeout(noteTimer);
+    reading?.stop(false);
     note.remove();
-    reader.remove();
   }, { once: true });
   return {
     busy,
-    update(messages, active, cards) {
+    update(messages, active, cards, inView) {
       items = messages;
+      menus.messages(messages, { toggle, openReader, tell });
       target = active;
-      if (selected && (!selected.isConnected || selected.hidden ||
-          items.get(selected.dataset.id)?.removal || items.get(selected.dataset.id)?.withheld)) hide();
-      if (reading && (!reading.card.isConnected || wordsOf(reading.card).firstChild !== reading.first)) {
-        body.replaceChildren();
-        reader.close();
-      }
+      if (reading && (!reading.card.isConnected || reading.card.hidden || wordsOf(reading.card)?.firstChild !== reading.first)) {
+        reading.stop(false);
+      } else room.navigate?.();
       for (const card of cards) {
         const item = items.get(card.dataset.id);
+        menus.controls(card, item?.withdrawal || item?.removal || item?.withheld ? null : item);
         if (!item || item.removal || item.withheld) {
           card.querySelector('.message-bubble')?.replaceWith(wordsOf(card));
           delete card.dataset.foldLines;
           continue;
         }
-        if (!card.querySelector('.message-actions')) {
-          const button = doc.createElement('button');
-          button.className = 'message-actions';
-          button.type = 'button';
-          button.setAttribute('aria-label', 'Message menu');
+        if (!card.querySelector('.message-bubble')) {
           const bubble = doc.createElement('div'), words = wordsOf(card);
           bubble.className = 'message-bubble';
           words.before(bubble);
-          bubble.append(words, button);
+          bubble.append(words);
         }
-        apply(card, item);
+        apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)));
+        if (!card.hidden) seen.add(card);
       }
     },
   };

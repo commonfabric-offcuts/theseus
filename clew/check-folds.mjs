@@ -15,6 +15,7 @@ export async function checkFolds(browser, origin) {
     const id = n => n === 19 && destination ? destination : 'm-' + n.toString(16).padStart(32, '0');
     const lines = 'One board\nTwo posts\nThree planks';
     const card = n => page.locator('.message-card[data-id="' + id(n) + '"]');
+    const light = async n => card(n).evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
     const words = n => card(n).locator('.message-words');
     const row = page.locator('#messages button.stack-run');
     const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -56,7 +57,7 @@ export async function checkFolds(browser, origin) {
         await route.fulfill({ response, json });
       });
       await page.goto(origin + '/clew/?topic=orchard');
-      await page.locator('#outline a[aria-current=page]').waitFor();
+      await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
       await row.waitFor();
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
       await page.evaluate(() => document.fonts.ready);
@@ -120,6 +121,29 @@ export async function checkFolds(browser, origin) {
           assert.equal((await words(n).boundingBox()).y, top);
         };
         await idle(8, true);
+        // Hiding history to write must not count as scrolling to its end.
+        const beforeNew = (await words(8).boundingBox()).y;
+        await page.keyboard.press('Alt+d');
+        const newThread = page.getByRole('textbox', { name: 'Write a new thread' });
+        await newThread.waitFor();
+        assert(await row.isHidden());
+        await page.locator('#reply [data-add]').focus();
+        await page.waitForTimeout(360);
+        assert.equal(await row.getAttribute('aria-expanded'), 'true');
+        // Refocus and close in one task. A native WebKit focus scroll
+        // previously ran after the old reading position was restored.
+        await newThread.evaluate(field => {
+          field.focus();
+          field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        await page.locator('#reply[data-journal=ready] textarea[aria-label="Write a reply"]').waitFor();
+        await frames();
+        assert.equal(await row.getAttribute('aria-expanded'), 'true');
+        assert.equal((await words(8).boundingBox()).y, beforeNew);
+        await page.waitForTimeout(360);
+        assert.equal(await row.getAttribute('aria-expanded'), 'true');
+        assert.equal((await words(8).boundingBox()).y, beforeNew);
+        assert(await page.locator('#new-thread').evaluate(node => document.activeElement === node));
         await words(8).evaluate(node => getSelection().selectAllChildren(node));
         await idle(19, true);
         await page.evaluate(() => getSelection().removeAllRanges());
@@ -132,8 +156,9 @@ export async function checkFolds(browser, origin) {
         await idle(19, true);
         await writer.press('Escape');
         await page.locator('#reply[data-writing]').waitFor({ state: 'detached' });
+        await light(8);
         await card(8).locator('.message-actions').press('Enter');
-        await page.locator('.fold-menu button').waitFor();
+        await page.locator('.fold-menu button').first().waitFor();
         await idle(19, true);
         await page.keyboard.press('Escape');
         await words(8).dblclick();
@@ -150,11 +175,18 @@ export async function checkFolds(browser, origin) {
       await page.evaluate(key => { document.getElementById('reply').dataset.replyTarget = key; }, id(3));
       await card(3).waitFor();
       assert.equal(await row.locator('strong').textContent(), '11 earlier messages');
+      await words(3).evaluate(node => node.scrollIntoView({ block: 'center' }));
+      await frames();
       await page.evaluate(() => { delete document.getElementById('reply').dataset.replyTarget; });
+      await page.waitForTimeout(350);
+      assert(await card(3).isVisible(), 'Releasing a reply target hid a visible message');
+      await row.click();
+      await row.click();
       await card(3).waitFor({ state: 'hidden' });
       if (phone) {
         await words(18).tap();
         assert(await card(18).evaluate(el => el.classList.contains('lit')));
+        assert.equal(await card(18).locator('.message-bar button:visible').count(), 5);
         assert.equal(await card(18).getAttribute('data-fold-lines'), null);
         await words(18).tap();
       } else {
@@ -166,15 +198,38 @@ export async function checkFolds(browser, origin) {
       }
       await page.locator('.message-card.unread[data-fold-lines="2"]').waitFor();
       assert.equal((await words(18).boundingBox()).height, 69);
+      await light(18);
       await card(18).locator('.message-actions').focus();
       await page.keyboard.press('x');
       assert.equal(await card(18).getAttribute('data-fold-lines'), null);
       const menu = async n => {
+        await light(n);
         const control = card(n).locator('.message-actions');
         await control.focus();
         await control.press('Enter');
-        await page.locator('.fold-menu button').click();
+        await page.locator('.fold-menu button').first().click();
       };
+      const peerPlaces = await card(18).locator('.message-bar :is([data-action=reply],[data-action=pin],[data-action=more])')
+        .evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().x));
+      if (phone) await words(16).tap();
+      else {
+        await light(16);
+        assert.deepEqual(await card(16).evaluate(el =>
+          [getComputedStyle(el).outlineStyle, getComputedStyle(el.querySelector('.message-words')).outlineWidth]),
+        ['none', '2px']);
+      }
+      const own = card(16).locator('.message-bar');
+      assert.deepEqual(await own.locator('button:visible').evaluateAll(nodes => nodes.map(n => n.dataset.action)),
+        ['reply', 'pin', 'more']);
+      const box = await own.boundingBox(), bounds = await words(16).boundingBox();
+      if (phone) {
+        const places = await own.locator('button:visible').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().x));
+        assert.deepEqual(places, peerPlaces);
+      } else {
+        assert.equal(box.x + box.width + 6, bounds.x);
+        assert.equal(box.y, bounds.y);
+      }
+      await capture('own-bar');
       await menu(16);
       await menu(17);
       assert.equal((await words(16).boundingBox()).height, 69);
@@ -186,15 +241,36 @@ export async function checkFolds(browser, origin) {
       else await words(17).hover();
       const action = card(17).locator('.message-actions');
       const control = await action.boundingBox(), bubble = await words(17).boundingBox();
-      assert.equal(control.width, 44);
-      assert.equal(control.height, 44);
-      assert.equal(control.y + 10, bubble.y - 15);
-      assert(phone ? control.x + control.width >= bubble.x + bubble.width : control.x < bubble.x);
+      const bar = await card(17).locator('.message-bar').boundingBox();
+      if (phone) {
+        assert(control.width >= 44 && control.height >= 44);
+        assert.equal(bar.y + bar.height, 844);
+        assert.equal(bar.width, width);
+      } else {
+        assert.equal(control.width, 32);
+        assert.equal(control.height, 26);
+        assert.equal(bar.y, bubble.y);
+        assert.equal(bar.x, bubble.x + bubble.width + 6);
+      }
       assert.equal(await action.evaluate(el => getComputedStyle(el).opacity), '1');
       assert.equal(await page.locator('.message-actions').evaluateAll(nodes =>
         nodes.filter(node => node.getClientRects().length && getComputedStyle(node).opacity === '1').length), 1);
       await capture('lit');
       await page.mouse.move(1, 1);
+      if (phone) await words(19).tap();
+      else await light(19);
+      await capture('one-word');
+      if (!phone) {
+        const wide = card(19).locator('.message-bubble');
+        await wide.evaluate(node => { node.style.width = '340px'; });
+        await frames();
+        const rect = await wide.boundingBox(), corner = await wide.locator('.message-bar').boundingBox();
+        assert.equal(rect.width, 340);
+        assert.equal(corner.y, rect.y - 16);
+        assert.equal(corner.x + corner.width, rect.x + rect.width);
+        await wide.evaluate(node => { node.style.width = ''; });
+        await frames();
+      }
       await menu(19);
       assert.equal(await card(19).getAttribute('data-fold-lines'), null);
       await menu(4);

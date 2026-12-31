@@ -33,9 +33,14 @@ export async function checkStyle(browser, origin, stamp) {
     });
     const sizes = [];
     for (const width of [1440, 1280, 390, 1920, 760, 761]) {
+      // Keep a fresh document for each size without cancelling the prior
+      // page's visible-message receipts and count refresh in WebKit.
+      if (sizes.length) await page.waitForLoadState('networkidle');
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await page.goto(origin + '/clew/?topic=orchard');
-      await page.locator('#outline a[aria-current=page]').waitFor();
+      // Keep the document alive across size checks. Reloading at each
+      // breakpoint can cancel WebKit's pending view during navigation.
+      if (!sizes.length) await page.goto(origin + '/clew/?topic=orchard');
+      await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
       await page.locator('#messages .message-card').first().waitFor();
       if (width === 1440) await checkControls(page, ['#retry', '#retry-topics'], '#load-error');
       const result = await page.evaluate(async () => {

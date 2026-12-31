@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { admitOpening, reader, topics, workingSet } from './src/reader.mjs';
+import { admitOpening, reader, workingSet } from './src/reader.mjs';
 import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
 
 const bootstrap = { instance_id: 'board', actor: 'reader', authority: { authority_id: 'test', authority_epoch: 1 }, limits: { page_max: 20 } };
@@ -101,17 +101,6 @@ test('load a missing linked message by ID and cancel when leaving during the sec
   }
 });
 
-test('the topic list is bounded to the confirmed board and workspace', async () => {
-  const api = { async view(name, args) {
-    assert.equal(args.limit, 20);
-    if (name === 'workspaces') return { instance_id: 'board', items: [{ id: 'w' }] };
-    assert.equal(args.workspace_id, 'w');
-    return { instance_id: 'board', items: [{ id: 'a', workspace_id: 'w', title: 'A' },
-      { id: 'b', workspace_id: 'other', title: 'B' }] };
-  } };
-  assert.deepEqual((await topics(api, bootstrap)).map(topic => topic.id), ['a']);
-});
-
 test('the formatter gets native events and clears held text on navigation', () => {
   const target = new EventTarget();
   let clicks = 0, left = 0;
@@ -147,6 +136,18 @@ test('ten unrelated commits advance both windows together, then one local reply 
   assert.equal(reads, 1);
   await refresh();
   assert.deepEqual(painted.map(p => p.opening.commit), [4, 15]);
+});
+
+test('editor receipts alone leave the opening intact, even for a draft keyed to the current topic', async () => {
+  let reads = 0;
+  const api = { view(_name, { cursor }) {
+    const items = cursor.scope.kind === 'actor' ? [key('draft', 'id-1', 5), key('dossier_draft', 'a', 6), key('yours', 'id-4', 7)] : [];
+    return changes(cursor, items, 7);
+  } };
+  const { refresh } = setup(async () => opening(4 + 2 * reads++), { api });
+  await refresh();
+  await refresh();
+  assert.equal(reads, 1);
 });
 
 test('private changes on a later page still refresh the reader without a topic version change', async () => {
@@ -232,4 +233,14 @@ test('retain the reply selected after opening when the next preview omits it', a
   await refresh();
   assert.equal(painted[1].views.messages.get('id-4').body, 'body 4');
   assert.equal(painted[1].initial, false);
+});
+
+test('a sparse opening keeps all six attention previews between the root and last two rows', () => {
+  const data = opening();
+  const items = [1, 41, 42, 43, 44, 45, 46, 99, 100].map(n => ({
+    ...message(n * 3), stack_position: { root_id: 'id-3', at: { acts: 1, messages: 300 } }, unread: n > 1,
+  }));
+  Object.assign(data.feed, { items, newest_seq: 300 });
+  const views = admitOpening(bootstrap, 'a', data);
+  assert.deepEqual([...views.messages.keys()], items.map(m => m.id));
 });

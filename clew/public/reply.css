@@ -77,10 +77,41 @@
   outline-offset: -1px;
 }
 .reply-feedback button { margin-left: 8px; text-decoration: underline; }
-.reply-feedback { overflow-wrap: anywhere; }
+.reply-feedback { overflow-wrap: anywhere; padding-top: 8px; }
 @media (max-width: 760px) {
   #reply { margin-block: 38px max(86px, env(safe-area-inset-bottom)); }
   .reply-to { margin-bottom: 17px; }
   #reply button { min-height: 44px; }
   #reply [data-send] span { display: none; }
 }
+
+#new-thread, #all-threads #new-thread {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  padding: 0 8px;
+  color: var(--read);
+  font: 400 14px/1.5 var(--type);
+  background: transparent;
+}
+#all-threads #new-thread { float: right; margin-inline-end: 10px; }
+#clew[data-new-thread] #close-thread { display: none; }
+#new-thread:enabled:hover { color: white; }
+#writing-thread {
+  flex: none;
+  padding: 6px 10px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 600;
+}
+#writing-thread small { margin-left: 5px; font: 400 13.5px/1.5 var(--type); color: var(--read); }
+#clew:not([data-new-thread]) :is(#writing-thread, #new-thread-title),
+#current-thread:empty,
+#clew[data-new-thread] :is(#thread-title, #thread-people, #thread-cover, #held, #thread-asks, #thread-end, #messages,
+    #reading-space, #reading-adjust, #reader-status:empty) {
+  display: none;
+}
+#new-thread-title { margin: 0; font-size: 20px; line-height: 25px; letter-spacing: -.018em; font-weight: 600; }
+#clew[data-new-thread] #reply { margin-top: 32px; }
+#clew[data-new-thread] textarea { min-height: 72px; }
