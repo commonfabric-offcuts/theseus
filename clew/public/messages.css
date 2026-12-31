@@ -436,7 +436,10 @@ html { overflow-anchor: none; }
 }
 .message-fold[aria-expanded=true]::before { margin-top: 3px; transform: rotate(225deg); }
 .message-fold::after { content: attr(data-label); }
-.message-fold:is(:hover, :focus-visible) { background: var(--hover); }
+.message-fold:focus-visible { background: var(--hover); }
+@media (hover: hover) {
+  .message-fold:hover { background: var(--hover); }
+}
 @media (max-width: 760px) {
   .message-fold { min-height: 44px; }
 }

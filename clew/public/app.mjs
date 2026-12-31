@@ -16005,7 +16005,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     }
     return !!words.querySelector('.after-intro');
   }
-  function prepare(card, words, intro, open = false) {
+  function prepare(card, words, intro, open = false, automatic = false) {
     // Exclude attachments and preview controls from the line height.
     const ids = new Set();
     for (const node of words.querySelectorAll('.message-picture[data-picture]')) ids.add(node.dataset.picture);
@@ -16013,9 +16013,9 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     const files = words.querySelectorAll('.message-file').length;
     const preview = !!words.querySelector('.message-more');
     words.classList.add('measuring-fold');
-    return { card, words, intro, pictures, files, preview, open };
+    return { card, words, intro, pictures, files, preview, open, automatic };
   }
-  function measure({ words, intro, pictures, files, preview }) {
+  function measure({ words, intro, pictures, files, preview, automatic }) {
     // The same full height decides the clamp and the count. The 21px
     // padding is fixed. Measurement CSS removes the gaps between lines.
     const height = words.scrollHeight;
@@ -16028,6 +16028,9 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
       if (start && gap && gap.getBoundingClientRect().top - start.getBoundingClientRect().top < 32) shown = 1;
     }
     const more = Math.max(0, count - shown);
+    // A disclosure takes more room than one line. Keep a short message
+    // open unless the reader asked to fold it or it has more to reveal.
+    if (automatic && more <= 1 && !pictures && !files && !preview) return;
     const parts = [];
     if (preview) parts.push('More text');
     else if (more) parts.push(more + (more === 1 ? ' more line' : ' more lines'));
@@ -16059,7 +16062,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     const firstParagraph = intro && markIntro(words);
     if (automatic && !firstParagraph) return display(card);
     delete card.dataset.foldLines;
-    pending.push(prepare(card, words, firstParagraph, open));
+    pending.push(prepare(card, words, firstParagraph, open, automatic));
   }
   // A size change can rewrap the words. Leave newly read messages
   // alone and keep the focused disclosure mounted during measurement.

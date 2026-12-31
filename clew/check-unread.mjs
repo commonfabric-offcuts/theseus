@@ -311,6 +311,8 @@ async function checkUpdate(browser, origin, arrive, send) {
       const newest = feed.items.reduce((a, b) => a.seq > b.seq ? a : b);
       target ??= newest.id;
       const items = records(feed, size, !send && !changed ? 8 : 0, target);
+      // Two hidden lines justify an automatic fold after scrolling away.
+      if (!send) items[7].body += '\nKeep this third line too.';
       if (send && newest.id !== target && newest.body === note) {
         items.push({ ...newest, seq: 7, reply_to: target, sent_ms: items.at(-1).sent_ms + 1000,
           stack_position: { ...newest.stack_position, root_id: id(1) } });

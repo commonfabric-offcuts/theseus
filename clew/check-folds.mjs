@@ -480,7 +480,7 @@ async function checkDisclosure(browser, origin, width) {
       if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
       const response = await route.fetch(), json = await response.json();
       instance = json.instance_id;
-      const feed = json.feed, [peer, own, last, short] = [...feed.items].sort((a, b) => a.seq - b.seq);
+      const feed = json.feed, [peer, own, last, short, brief] = [...feed.items].sort((a, b) => a.seq - b.seq);
       const notes = ['The first six are secure.', 'Two shackles were worn.', 'I replaced both.',
         'I wrote down the sizes.', 'Three moorings still need chain.', 'Twelve metres each.',
         'The supplier has it in stock.', 'The truck leaves at nine.', 'Fitting will take one day.',
@@ -492,15 +492,16 @@ async function checkDisclosure(browser, origin, width) {
         attachments: [{ ...dotPicture, id: 'east' }, { ...dotPicture, id: 'west' }] });
       Object.assign(short, { author_id: 'reader', author_kind: 'human',
         body: 'I’ll meet the crew after the morning crossing.' });
-      feed.items = [peer, own, last, short];
+      Object.assign(brief, { author_id: 'maple', body: 'The boat is ready.\n\nWe sail at nine.', attachments: [] });
+      feed.items = [peer, own, last, short, brief];
       for (const item of feed.items) {
         item.stack_position = { ...item.stack_position, root_id: peer.id, name: null };
         item.reply_to = item === peer ? null : peer.id;
         item.unread = item.preview = false;
         item.acts = { folded: item === own || item === short };
       }
-      feed.newest_seq = short.seq;
-      feed.dossiers = [{ root_id: peer.id, reply_total: 3, message_cursor: null }];
+      feed.newest_seq = brief.seq;
+      feed.dossiers = [{ root_id: peer.id, reply_total: 4, message_cursor: null }];
       await route.fulfill({ response, json });
     });
     let reads = 0;
@@ -520,6 +521,15 @@ async function checkDisclosure(browser, origin, width) {
     assert.equal(await fold(2).getAttribute('data-label'), '9 more lines, 2 pictures');
     assert.equal(reads, 0);
     await capture('disclosure');
+    assert.equal(await card(4).getAttribute('data-fold-lines'), null);
+    assert.equal(await fold(4).count(), 0, 'one hidden line should stay open automatically');
+    await words(4).evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await frames();
+    await capture('two-paragraphs');
+    await card(4).evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+    await page.keyboard.press('x');
+    assert.equal(await fold(4).getAttribute('data-label'), '1 more line');
+    await press(fold(4));
     await words(1).evaluate(el => el.scrollIntoView({ block: 'center' }));
     await frames();
     const y = (await words(1).boundingBox()).y;
@@ -557,6 +567,11 @@ async function checkDisclosure(browser, origin, width) {
       assert.equal(await fold(0).getAttribute('data-label'), '11 more lines');
     }
     await press(fold(0));
+    await frames();
+    if (phone) assert(await fold(0).evaluate(el => {
+      const transparent = getComputedStyle(el).backgroundColor;
+      return matchMedia('(hover: hover)').matches || transparent === 'rgba(0, 0, 0, 0)' || transparent === 'transparent';
+    }), 'a touch left the Fold button shaded');
     await capture('intro-open');
     // Complete the first visit's secondary reads before testing the saved
     // choice. Keep watchPage active across both documents.

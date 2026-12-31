@@ -355,6 +355,8 @@ The tab stores up to 300 manual fold choices per reader and topic by
 message ID. A second edge and a disclosure show what is hidden. The
 first tap or click opens a fold. A reader who opened a fold can fold it
 again with the Fold button. Other open messages have no such button.
+An automatic fold leaves the last line visible when the disclosure would
+take more room than that line and there is nothing else to reveal.
 The visible counts stay outside copied passages and quotes.
 
 
