@@ -23,6 +23,7 @@ import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
+import { nameForId } from '../../web/actor-names.mjs';
 import { inlineWords, parseBlocks } from '../../web/message-format.mjs';
 
 const get = id => document.getElementById(id);
@@ -193,7 +194,7 @@ function requestSearch(origin, button, { dialog, signal }) {
     if (search !== pending) return;
     if (!available()) return cancel();
     opened = module.openSearch({
-      page, ...origin, session, enter: pending.enter, inlineWords, parseBlocks, refreshesContent,
+      page, ...origin, session, enter: pending.enter, inlineWords, parseBlocks, nameForId, refreshesContent,
       workspace: forYouWorkspace ?? outline.workspace,
       currentTopic: topic => topic === page.dataset.topic || [...get('outline').children].some(link => link.dataset.topicId === topic),
       open({ topic, message }) {

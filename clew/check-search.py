@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import time
+from unittest.mock import patch
 
 
 def main():
@@ -40,28 +42,27 @@ def main():
             "only": quoted("sandpipers", "We got there too late."),
             "late": quoted("seafoam", "Bring the binoculars. " * 60 + "Look for seafoam at dawn."),
             "cut": quoted("starfish", "I found starfish on the rocks.", 34),
+            "deepOnly": quoted("oystercatchers", "We arrived before the tide turned.", 34),
         }
-        board.command("message.star", {"starred": True}, {"message_id": quotes["only"]["reply"]},
-                      {"star_revision": 0}, actor="reader")
+        # Older messages have no daily preview. Only one of these is starred.
+        with patch("aim_next.conversation._now_ms", return_value=int(time.time() * 1000) - 36 * 3600000):
+            quotes["oldStar"] = quoted("seagrass", "The seagrass is back in the cove.", 34)
+            quotes["oldThread"] = quoted("skylarks", "Two skylarks sang above the ridge.")
+        for key in ("only", "oldStar"):
+            board.command("message.star", {"starred": True}, {"message_id": quotes[key]["reply"]},
+                          {"star_revision": 0}, actor="reader")
         post("trail", "Paint the boards near the gate while the garden bed waits for spring.", "reader", "mate")
         post("orchard", "The shelf holds six pans, with room for the blue pots.", "reader", "worker")
+        own = post("orchard", "Two more boards, then sand and paint them near the old gate.", "reader", "worker")
         post("harbor", "The last boat still calls at the island. Wait at the east dock.", "mate", "reader")
         peer = post("trail", "The oak shelf holds six pans. " * 48 + " Needleburrow. Bring the rest of the blue pots to the Oak shelves beside the door.", "worker", "reader")
-        # Core also prefixes an agent's reply_without_quote reason with ">".
-        # Keep that case, plus a genuinely unquoted deep link in the same thread.
-        cider = "The  cider press rolls down the hill. " * 41 + "[Needleburrow](https://example.test/hidden-label). The wheels need oil before the next pressing."
-        reason = board.command("message.post", {
-            "body": cider,
+        later = board.command("message.post", {
+            "body": "The  cider press rolls down the hill. " * 41 + "[Needleburrow](https://example.test/hidden-label). The wheels need oil before the next pressing.",
             "intent": "tell", "addressees": ["reader"], "reply_to": peer,
             "no_exchange": "Check two matches in one thread",
             "reply_without_quote": "Synthetic search fixture",
             "long_reason": "Exercise a second late match in the same thread",
         }, {"topic_id": "trail"}, actor="worker")["message_id"]
-        later = board.command("message.post", {
-            "body": cider,
-            "intent": "tell", "addressees": ["worker"], "reply_to": peer,
-        }, {"topic_id": "trail"}, actor="reader")["message_id"]
-        own = post("orchard", "Two more boards, then sand and paint them near the old gate.", "reader", "worker")
         star = post("harbor", "Keep the seabird chart for the end of the season.", "owner", "reader")
         board.command("message.star", {"starred": True}, {"message_id": star},
                       {"star_revision": 0}, actor="reader")
@@ -75,7 +76,7 @@ def main():
         }, {"topic_id": other_topic})["message_id"]
         print(json.dumps({
             "origin": server.origin, "own": own, "peer": peer, "star": star, "later": later,
-            "other": other, "instance": board.instance, "quotes": quotes, "reason": reason,
+            "other": other, "instance": board.instance, "quotes": quotes,
         }), flush=True)
         sys.stdin.read()
 

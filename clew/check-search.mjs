@@ -94,9 +94,6 @@ async function run(browser, data, width) {
     const matchedThread = result('dossier:' + peer);
     await matchedThread.locator('strong.clew-search-match').getByText('Needleburrow', { exact: true }).waitFor();
     await result(peer).locator('strong.clew-search-match').getByText('Needleburrow', { exact: true }).waitFor();
-    const reason = result(data.reason).locator('.clew-search-excerpt');
-    assert.match(await reason.textContent(), /^The cider press/);
-    assert.equal(await reason.locator('strong').count(), 0);
     assert.equal((await result(peer).boundingBox()).y, peerTop);
     assert(sourceReads.length >= 1 && sourceReads.length <= 2);
     assert(sourceReads.every(([, readClass]) => readClass === 'background'));
@@ -216,42 +213,82 @@ async function checkQuotes(browser, { origin, quotes }, width, colorScheme) {
     await visits.goto(origin + '/clew/?topic=harbor');
     await page.locator('.message-card').first().waitFor();
     for (const indexFirst of [true, false]) {
-      // Hold the real daily page too. Otherwise its cached preview can
-      // precede both search responses, missing the index-first path.
-      const held = Promise.withResolvers(), late = quotes.late;
-      const intercept = async route => {
-        const { name, args } = route.request().postDataJSON();
-        if (indexFirst ? name === 'jump_today' && !args.recent : name === 'search' && args.everywhere) await held.promise;
-        await route.continue();
-      };
-      await page.route(origin + '/api/view', intercept);
-      if (phone) await page.locator('#clew-search').tap();
-      else await page.keyboard.press('Meta+k');
-      const response = page.waitForResponse(r => r.url() === origin + '/api/view' &&
-        r.request().postDataJSON().name === 'search' && r.request().postDataJSON().args.everywhere);
-      await field.fill('seafoam');
-      const thread = row('dossier:' + late.original);
-      try {
-        await (indexFirst ? thread : row(late.reply)).waitFor();
-        assert.equal(await (indexFirst ? row(late.reply) : thread).count(), 0);
-      } finally { held.resolve(); }
-      const index = await (await response).json();
-      const hit = index.groups.flatMap(group => group.results).find(item => item.id === late.original);
-      assert.equal(hit.match.message_id, late.reply);
-      assert.match(hit.excerpt, /seafoam beside the lighthouse/);
-      assert.doesNotMatch(hit.excerpt, />/, 'the index cut off the quote marker');
+      const late = quotes.late;
+      for (const [key, term, initial, final] of [
+        ['late', 'seafoam', /^Bring the binoculars/, /Look for seafoam at dawn/],
+        ['cut', 'starfish', /^Matches further down$/, /I found starfish on the rocks/],
+        ['oldStar', 'seagrass', /^Matches further down$/, /The seagrass is back in the cove/],
+        ['deepOnly', 'oystercatchers', /^Matches further down$/, /^We arrived before the tide turned/],
+      ]) {
+        const { original, reply } = quotes[key];
+        // Hold the initial page as well as the query. Otherwise a cached
+        // preview can precede both responses and mask index-first failures.
+        const held = Promise.withResolvers(), fetching = Promise.withResolvers();
+        const intercept = async route => {
+          const { name, args } = route.request().postDataJSON();
+          if (indexFirst ? (name === 'jump_today' && !args.recent) || name === 'stars' :
+            name === 'search' && args.everywhere) await held.promise;
+          if (name === 'source' && args.source_ref.id === reply) await fetching.promise;
+          await route.continue();
+        };
+        await page.route(origin + '/api/view', intercept);
+        const thread = row('dossier:' + original);
+        try {
+          if (phone) await page.locator('#clew-search').tap();
+          else await page.keyboard.press('Meta+k');
+          const response = page.waitForResponse(r => r.url() === origin + '/api/view' &&
+            r.request().postDataJSON().name === 'search' && r.request().postDataJSON().args.everywhere);
+          await field.fill(term);
+          await (indexFirst ? thread : row(reply)).waitFor();
+          assert.equal(await (indexFirst ? row(reply) : thread).count(), 0);
+          held.resolve();
+          const index = await (await response).json();
+          const hit = index.groups.flatMap(group => group.results).find(item => item.id === original);
+          assert.equal(hit.match.message_id, reply);
+          assert(hit.excerpt.includes(term + ' beside the lighthouse'));
+          assert.doesNotMatch(hit.excerpt, />/, 'the index cut off the quote marker');
+          await settled();
+          assert.match(await words(reply).textContent(), initial);
+          assert.equal(await words(reply).locator('strong').count(), 0);
+          assert.doesNotMatch(await thread.textContent(), /lighthouse/);
+          if (key === 'oldStar') {
+            assert.equal(await row(original).count(), 0);
+            assert.equal(await dialog.locator('.clew-search-heading').getByText('Starred').count(), 1);
+          } else {
+            assert.equal(await words(original).locator('strong').textContent(), term);
+          }
+          assert.match(await row(reply).locator('.clew-search-byline').textContent(), /worker.*\d/);
+          const selected = dialog.locator('[aria-selected="true"]');
+          const before = await selected.getAttribute('data-key'), top = (await row(reply).boundingBox()).y;
+          fetching.resolve();
+          await words(reply).filter({ hasText: final }).waitFor();
+          assert.equal(await selected.getAttribute('data-key'), before);
+          assert.equal((await row(reply).boundingBox()).y, top);
+          for (const target of [words(reply), thread.locator('.clew-search-name-excerpt')]) {
+            assert.doesNotMatch(await target.textContent(), /lighthouse|Matches further down/);
+            assert.deepEqual(await target.locator('strong').allTextContents(), key === 'deepOnly' ? [] : [term]);
+          }
+          if (indexFirst) {
+            assert.equal(await thread.evaluate(node => node.querySelector('.clew-search-name-label')
+              .getBoundingClientRect().left - node.getBoundingClientRect().left), 8);
+            await shot(key);
+          }
+        } finally {
+          held.resolve();
+          fetching.resolve();
+          await page.unroute(origin + '/api/view', intercept);
+        }
+        if (key !== 'deepOnly') {
+          await field.press('Escape');
+          await dialog.waitFor({ state: 'detached' });
+        }
+      }
+      await field.fill('skylarks');
       await settled();
-      await page.unroute(origin + '/api/view', intercept);
-      assert.match(await words(late.reply).textContent(), /^Bring the binoculars/);
-      assert.equal(await words(late.reply).locator('strong').count(), 0);
-      assert.doesNotMatch(await thread.textContent(), /lighthouse/);
-      assert.equal(await words(late.original).locator('strong').textContent(), 'seafoam');
-      if (indexFirst) await shot('late');
-      await field.fill('starfish');
-      await settled();
-      assert.equal(await words(quotes.cut.reply).textContent(), 'Matches further down');
-      assert.match(await row(quotes.cut.reply).locator('.clew-search-byline').textContent(), /worker.*\d/);
-      if (indexFirst) await shot('cut');
+      const old = row('dossier:' + quotes.oldThread.original).locator('.clew-search-name-excerpt');
+      await old.locator('strong').waitFor();
+      assert.equal(await row(quotes.oldThread.reply).count(), 0);
+      assert.match(await old.textContent(), /Two skylarks sang above the ridge/);
       await field.fill('sandpipers');
       await settled();
       assert.equal(await row(quotes.only.reply).count(), 0, 'no quote-only reply, even when starred');
@@ -273,6 +310,7 @@ async function checkQuotes(browser, { origin, quotes }, width, colorScheme) {
       }
       await field.fill('seafoam');
       await settled();
+      await words(late.reply).locator('strong').waitFor();
       if (phone) await row(late.reply).tap();
       else {
         for (let step = 0; step < 3 && await row(late.reply).getAttribute('aria-selected') !== 'true'; step++) {

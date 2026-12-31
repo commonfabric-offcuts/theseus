@@ -18010,7 +18010,7 @@ function requestSearch(origin, button, { dialog, signal }) {
     if (search !== pending) return;
     if (!available()) return cancel();
     opened = module.openSearch({
-      page, ...origin, session, enter: pending.enter, inlineWords, parseBlocks, refreshesContent,
+      page, ...origin, session, enter: pending.enter, inlineWords, parseBlocks, nameForId, refreshesContent,
       workspace: forYouWorkspace ?? outline.workspace,
       currentTopic: topic => topic === page.dataset.topic || [...get('outline').children].some(link => link.dataset.topicId === topic),
       open({ topic, message }) {
