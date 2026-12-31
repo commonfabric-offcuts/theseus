@@ -23,9 +23,10 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
   const side = doc.getElementById('cover-side');
   const back = side.querySelector('button');
   const wide = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
+  const mouse = doc.defaultView.matchMedia('(min-width: 761px) and (pointer: fine)');
   const listen = (node, type, handler) => node.addEventListener(type, handler, { signal });
   const focus = node => node.focus({ preventScroll: true });
-  let openAtHome, clickTimer;
+  let openAtHome, firstClick;
   const expanded = (node, open) => {
     const value = String(open);
     if (node.getAttribute('aria-expanded') !== value) node.setAttribute('aria-expanded', value);
@@ -70,12 +71,14 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
     const pin = held.hidden || readingCover ? null : place.visible(inset);
     place.paint(() => move(to), false, null, pin);
   }
-  function close(returnFocus = false) {
+  function close(returnFocus = false, returnInfo = false) {
     if (drop.hidden && side.hidden) return;
+    if (surface.hidden) openAtHome = returnInfo || undefined;
     change(home);
     if (returnFocus) focus(held.hidden ? title : name);
   }
   function go() {
+    openAtHome = true;
     if (!drop.hidden) move(home);
     doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
     focus(title);
@@ -87,12 +90,11 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
     if (!active() || main.hasAttribute('data-thread-renaming')) return;
     if (!side.hidden) focus(back);
     else if (button === title) {
-      openAtHome = !(openAtHome ?? !surface.hidden);
+      openAtHome = (openAtHome ?? !surface.hidden) ? (surface.hidden ? undefined : false) : true;
       describe();
     } else if (drop.hidden) move(drop);
     else close(true);
   }
-  function cancelClick() { doc.defaultView.clearTimeout(clickTimer); }
   for (const node of [title, name]) {
     let spaceDown;
     const selecting = event => {
@@ -101,14 +103,13 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
         (node.contains(selection.anchorNode) || node.contains(selection.focusNode));
     };
     listen(node, 'click', event => {
-      cancelClick();
+      const rename = node === title && event.detail > 0 && mouse.matches && main.hasAttribute('data-inline-rename') &&
+        !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+      if (rename && event.detail > 1) return;
+      firstClick = undefined;
       if (event.defaultPrevented || selecting(event)) return;
-      if (node === title && event.detail > 0 && main.hasAttribute('data-inline-rename') &&
-          doc.defaultView.matchMedia('(min-width: 761px) and (pointer: fine)').matches) {
-        if (event.detail === 1) clickTimer = doc.defaultView.setTimeout(() => {
-          if (!selecting(event)) toggle(node);
-        }, 500);
-      } else toggle(node);
+      if (rename && side.hidden) firstClick = { openAtHome };
+      toggle(node);
     });
     listen(node, 'keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
@@ -118,7 +119,7 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
       if (event.repeat) return;
       if (event.key === ' ') spaceDown = true;
       else {
-        cancelClick();
+        firstClick = undefined;
         toggle(node);
       }
     });
@@ -128,13 +129,17 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
       if (event.defaultPrevented || event.isComposing || event.key !== ' ' || !spaceDown) return;
       spaceDown = false;
       event.preventDefault();
-      cancelClick();
+      firstClick = undefined;
       toggle(node);
     });
     listen(node, 'blur', () => { spaceDown = false; });
-    listen(node, 'dblclick', cancelClick);
   }
-  signal.addEventListener('abort', cancelClick, { once: true });
+  listen(title, 'dblclick', event => {
+    if (!firstClick || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    openAtHome = firstClick.openAtHome;
+    firstClick = undefined;
+    describe();
+  });
   listen(drop.querySelector('[data-go]'), 'click', go);
   listen(drop.querySelector('[data-dismiss]'), 'click', () => close(true));
   listen(drop.querySelector('[data-keep]'), 'click', () => {
@@ -147,34 +152,41 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
     if (!side.hidden && !wide.matches) close(side.contains(doc.activeElement));
   });
   listen(doc, 'keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || doc.querySelector('.clew-ask-later[open]')) return;
-    cancelClick();
-    if (drop.hidden && (info.hidden || !home.contains(info))) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || content.closest('[inert]') ||
+        doc.querySelector('dialog[open], .clew-menu')) return;
+    firstClick = undefined;
+    if (drop.hidden && info.hidden) return;
+    const focused = doc.activeElement;
+    const fromInfo = info.contains(focused) || focused === title || focused === name;
+    if (!info.hidden && !fromInfo && focused?.matches('textarea,input,[contenteditable]')) {
+      dismissInfo(false);
+      return;
+    }
     event.preventDefault();
-    if (!drop.hidden) close(true);
-    else {
-      openAtHome = false;
-      describe();
-      focus(title);
-    }
+    if (!info.hidden) dismissInfo(fromInfo);
+    else close(true);
   });
-  function outside(event) {
-    if (!title.contains(event.target)) cancelClick();
-    if (!drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
-    if (!info.hidden && home.contains(info) && !info.contains(event.target) && !title.contains(event.target)) {
-      openAtHome = false;
+  function dismissInfo(returnFocus) {
+    if (!drop.hidden || !side.hidden) close(returnFocus);
+    else {
+      openAtHome = undefined;
       describe();
+      if (returnFocus) focus(title);
     }
+  }
+  function outside(event) {
+    if (!title.contains(event.target)) firstClick = undefined;
+    if (info.hidden && !drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
   }
   listen(doc, 'click', outside);
   listen(doc, 'focusin', outside);
   return {
     describe,
     inline() {
-      cancelClick();
+      firstClick = undefined;
       openAtHome = undefined;
       if (!drop.hidden || !side.hidden) move(home);
     },
-    atTitle() { if (!drop.hidden) close(); },
+    atTitle() { if (!drop.hidden) close(false, !info.hidden); },
   };
 }

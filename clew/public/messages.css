@@ -251,7 +251,8 @@
   transform: rotate(45deg);
 }
 .thread-title-button[aria-expanded=true]::after { transform: rotate(225deg); }
-#thread-title { grid-column: 2; justify-self: start; }
+#thread-title-heading { grid-column: 2; grid-row: 1; min-width: 0; margin: 0; }
+#thread-title { width: fit-content; max-width: calc(100% + 10px); margin-inline-start: -10px; }
 #thread-more { grid-column: 3; grid-row: 1; }
 :is(#thread-more, #held-more, #window-actions) {
   border: 0;
@@ -270,6 +271,7 @@
 @media (max-width: 760px) {
   :is(.thread-title-button, #thread-more, #held-more, #window-actions) { min-height: 44px; }
   .thread-title-button { padding-block: 9px; }
+  #thread-people { padding-inline-start: 28px; }
 }
 #thread-people {
   margin: 4px 0 16px;

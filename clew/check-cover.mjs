@@ -200,9 +200,9 @@ async function exercise(browser, origin, engine, width, update) {
     assert(line.y >= 0 && line.y < 200);
     if (width === 390) {
       const back = await page.locator('.held-back').boundingBox();
-      assert.equal(back.width, 44);
+      assert(back.width >= 44);
       assert(back.height >= 44);
-      assert.equal(await page.locator('.held-topic').evaluate(el => el.closest('button')), null);
+      assert(await page.locator('.held-back .held-topic').isVisible());
     }
     await capture(8);
     // Put a real timestamp under the sticky title, including its left gutter.

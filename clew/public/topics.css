@@ -295,6 +295,8 @@
 }
 #thread-head > .thread-rename { grid-column: 2 / -1; }
 .thread-close {
+  position: relative;
+  z-index: 4;
   align-self: start;
   justify-self: start;
   margin-left: -34px;
@@ -398,11 +400,11 @@
   #all-threads :where(#day-list, #past-list) a { margin-left: 0; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 10px; }
   #all-threads small { text-align: left; }
   #all-threads p { grid-column-start: 1; }
-  #thread-head { grid-template-columns: 44px minmax(0, 1fr) 44px; }
+  #thread-head { grid-template-columns: 28px minmax(0, 1fr) 44px; }
   .thread-close {
     width: 44px;
     height: 44px;
-    margin: 0;
+    margin-inline-start: -14px;
   }
 }
 

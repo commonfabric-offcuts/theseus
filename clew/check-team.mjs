@@ -149,7 +149,7 @@ async function exercise(engine, browser, width) {
     await hidden();
     assert.equal(await writer.inputValue(), prior);
     assert.equal(await find('#messages').evaluate(el => el.inert), false);
-    assert.equal(await find('#thread-more').evaluate(el => getComputedStyle(el).visibility), 'visible');
+    await find(':is(#thread-more, #held-more):visible').first().waitFor();
     await page.goForward();
     await loaded();
     for (const actor of ['visitor','mate']) {

@@ -197,24 +197,14 @@ button:enabled, a[href] { cursor: pointer; }
 .held-line .held-back {
   display: flex;
   align-items: center;
-  min-width: 0;
+  gap: 6px;
+  min-width: 44px;
   min-height: 44px;
-  font-size: 15px;
-}
-.held-line strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.held-topic { max-width: 46%; flex: none; font-size: 15px; font-weight: 650; }
-.held-line .held-back {
-  flex: none;
-  justify-content: center;
-  width: 44px;
-  margin-inline: -12px -4px;
+  max-width: 40%;
   font-size: 20px;
 }
 .held-title { align-self: start; }
+.held-topic { font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #held-more { margin-left: auto; }
 #held-close-thread { flex: none; }
 #thread-title { scroll-margin-top: var(--held-top, 0px); }
@@ -236,6 +226,12 @@ button:enabled, a[href] { cursor: pointer; }
   .held-header ~ #held #held-connector { display: block; }
   .held-line { gap: 0; padding-block: 8px; border-bottom: none; }
   .held-line #held-close-thread { margin-left: -34px; margin-right: 4px; }
+  .held-line .held-title { margin-inline-start: -10px; }
+}
+@media (max-width: 760px) {
+  #held #held-close-thread { display: none; }
+  .held-line .held-title { flex: 0 1 auto; align-self: center; }
+  .held-line .held-title span { display: block; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 #thread-cover {
@@ -483,5 +479,6 @@ button:enabled, a[href] { cursor: pointer; }
 /* In the compact header keep the thread and its actions reachable. */
 :root[data-shrink] #held .held-topic { display: none; }
 @media (min-width: 1200px) and (min-height: 640px) {
+  :root[data-shrink] #held .held-back { display: flex; }
   :root[data-shrink] #held .held-topic { display: block; }
 }

@@ -94,8 +94,7 @@
     <button id="retry" type="button" hidden>Retry</button>
     <div id="held" hidden>
       <div class="held-line">
-        <button type="button" class="held-back" aria-label="Topics">‹</button>
-        <strong class="held-topic"></strong>
+        <button type="button" class="held-back" aria-label="Topics"><span aria-hidden="true">‹</span><strong class="held-topic"></strong></button>
         <button type="button" id="held-close-thread" class="thread-close" aria-label="Close thread" aria-controls="all-threads" hidden>‹</button>
         <div role="button" tabindex="0" class="held-title thread-title-button" aria-keyshortcuts="Shift+F10"><span></span></div>
         <svg id="held-connector" aria-hidden="true"></svg>
@@ -112,7 +111,7 @@
     </div>
     <div id="thread-head">
       <button type="button" id="close-thread" class="thread-close" aria-label="Close thread" aria-controls="all-threads" hidden>‹</button>
-      <h2 role="button" tabindex="0" id="thread-title" class="thread-title-button" aria-keyshortcuts="Shift+F10" hidden><span></span></h2>
+      <h2 id="thread-title-heading" hidden><span role="button" tabindex="0" id="thread-title" class="thread-title-button" aria-keyshortcuts="Shift+F10"><span></span></span></h2>
       <button type="button" id="thread-more" aria-label="Thread actions" aria-haspopup="menu" hidden>⋯</button>
     </div>
     <div id="thread-people" hidden></div>
@@ -140,7 +139,7 @@
       </div>
     </aside>
     <div id="reading-adjust" aria-hidden="true"></div>
-    <section id="messages" aria-labelledby="thread-title"></section>
+    <section id="messages" aria-labelledby="thread-title-heading"></section>
     <div class="new-line" id="thread-end" hidden></div>
     <h2 id="new-thread-title">New thread</h2>
     <div id="reply"></div>

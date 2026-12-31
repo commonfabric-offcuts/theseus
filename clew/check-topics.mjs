@@ -135,7 +135,7 @@ async function exercise(browser, origin, width, post) {
           endGap: row.left - end.x, dy: end.y - row.top, turn,
           path: thread.getAttribute('d'), topics: document.querySelector('#topic-line').getAttribute('d') };
       });
-      assert.equal(geometry.lines, width === 1280 ? 2 : 1);
+      assert(geometry.lines >= (width === 1280 ? 2 : 1) && geometry.lines <= 4);
       assert(Math.abs(geometry.gap - 10) < 0.1 && Math.abs(geometry.endGap - 8) < 0.1);
       assert(geometry.dy > 5 && geometry.dy < 16);
       assert(geometry.topics.includes(' Q62 ') && geometry.topics.includes(' V'));

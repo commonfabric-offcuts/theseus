@@ -3,7 +3,7 @@ import { formatNodes, inlineNodes } from '../../web/message-format.mjs';
 import { coverPosition, revealSection } from './cover-position.mjs';
 import { coverContent } from './cover-content.mjs';
 import { messageWriter } from '../../web/message-attribution.mjs';
-import { dayStart, shownTime } from '../../web/times.mjs';
+import { dayStart, shownTime, spokenTime } from '../../web/times.mjs';
 
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 function add(parent, tag, name, words) {
@@ -123,9 +123,11 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     const when = root && dayStart(root.sent_ms) === dayStart(Date.now()) ? 'today at ' : '';
     started.textContent = root && !root.removal && !root.withheld
       ? person(messageWriter(root)) + ', ' + when + shownTime(root.sent_ms) : 'Unavailable';
-    people.textContent = [...writers].map(person).join(', ') || 'Unavailable';
+    const names = [...writers].map(person).join(', ');
+    const incomplete = total > items.length;
+    people.textContent = names ? names + (incomplete ? ' and others' : '') : 'Unavailable';
     count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
-      (latest > 0 ? ', last one at ' + time.format(latest) : '');
+      (latest > 0 ? ', last one ' + spokenTime(latest, 'at') : '');
   });
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));

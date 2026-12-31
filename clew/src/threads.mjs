@@ -140,13 +140,14 @@ export function visitBoundary(thread, reader, boundary) {
 export function mountThreads(host, signal, session) {
   const doc = host.ownerDocument;
   const title = doc.getElementById('thread-title');
+  const heading = title.parentElement;
   const actions = doc.getElementById('thread-more');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
   const list = threadList(doc, signal, session, previewRows);
   let active, boundary;
   signal.addEventListener('abort', () => {
     title.firstElementChild.textContent = people.textContent = '';
-    title.hidden = actions.hidden = people.hidden = end.hidden = true;
+    heading.hidden = actions.hidden = people.hidden = end.hidden = true;
     end.replaceChildren();
     delete host.dataset.threadId;
   }, { once: true });
@@ -156,7 +157,7 @@ export function mountThreads(host, signal, session) {
     if (!thread || active !== thread.id) boundary = null;
     active = thread?.id;
     host.dataset.threadId = active ?? '';
-    title.hidden = actions.hidden = people.hidden = !thread;
+    heading.hidden = actions.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
     const showCount = list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
