@@ -142,6 +142,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         if (!opener) return explain('Couldn’t confirm this thread. Open the thread to check.');
         open({ target: rail, type, clientX, clientY, preventDefault() {} }, key, null, opener);
       }, { point, retryable: !key, retried: event.retried, expires: event.expires,
+        keyboard: type === 'keydown' ? rail : null,
         read: until => actions.read('topic_messages', { topic_id: topicId, message_ids: [id] }, until) });
     }
     if (!topic && (!hasMessageActions(item) || item.topic_id !== page.dataset.topic)) {

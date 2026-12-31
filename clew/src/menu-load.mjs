@@ -39,14 +39,14 @@ export function mountMenus(page, signal, session, actions) {
   }
   // The budget starts at the press, even if a speculative import is already
   // running. Keep no live press after a timeout, only an explicit retry.
-  let opening, deadline, note;
+  let opening, deadline, note, returnFocus;
   function forget() {
     win.clearTimeout(opening);
     win.clearTimeout(deadline);
     note?.remove();
     pending?.controller?.abort();
     if (pending) lit = null;
-    note = pending = null;
+    note = pending = returnFocus = null;
   }
   function failed() {
     const press = pending;
@@ -57,15 +57,22 @@ export function mountMenus(page, signal, session, actions) {
       loading = live = null;
     }
     if (!press || signal.aborted || page.hidden || doc.hidden) return;
-    const { anchor, point, invoke, retryable, retried, read } = press;
-    const retry = retryable && !retried ? () => request(anchor, invoke, { point, retryable, retried: true, read }) : null;
+    const { anchor, point, invoke, retryable, retried, read, keyboard } = press;
+    const retry = retryable && !retried ? () => {
+      returnFocus?.focus({ preventScroll: true });
+      request(anchor, invoke, { point, retryable, retried: true, read, keyboard });
+    } : null;
     note = menuNote(anchor, point, true, retry, actions.keepDraft);
+    if (retry && keyboard && keyboard === doc.activeElement) {
+      returnFocus = keyboard;
+      note.querySelector('button').focus({ preventScroll: true });
+    }
   }
-  function request(anchor, invoke, { point, retryable, retried, read, expires = win.performance.now() + 5000 } = {}) {
+  function request(anchor, invoke, { point, retryable, retried, read, keyboard, expires = win.performance.now() + 5000 } = {}) {
     forget();
     if (!current()) return explain('Checking your access. Try again shortly.');
     if (!anchor.isConnected) return explain('The list changed. Open actions again.');
-    const press = pending = { anchor, invoke, point, retryable, retried, read, expires };
+    const press = pending = { anchor, invoke, point, retryable, retried, read, keyboard, expires };
     press.origin = anchor.getBoundingClientRect();
     const left = expires - win.performance.now();
     opening = win.setTimeout(() => { note = menuNote(anchor, point, false); }, Math.max(0, left - 4000));
@@ -143,7 +150,8 @@ export function mountMenus(page, signal, session, actions) {
         return;
       }
       live.invoke({ target, type, clientX, clientY, expires, retried, preventDefault() {} }, key);
-    }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null, retryable: !key });
+    }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null,
+      keyboard: type === 'keydown' ? target : null, retryable: !key });
   }
   function dismiss() {
     cancelHold();
@@ -170,8 +178,10 @@ export function mountMenus(page, signal, session, actions) {
   function supersede(event) {
     if (!pending && !note) return;
     if (event.key !== 'Escape' && (note?.contains(event.target) || event.key === 'Tab' && !pending)) return;
+    const back = event.key === 'Escape' && note?.contains(event.target) && returnFocus;
     if (event.key === 'Escape') event.preventDefault();
     forget();
+    if (back) back.focus({ preventScroll: true });
   }
   for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, supersede, { signal, capture: true });
   // Ignore momentum events if the anchor is stationary. A delayed menu

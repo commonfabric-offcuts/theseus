@@ -487,10 +487,15 @@ html { overflow-anchor: none; }
   position: relative;
   -webkit-touch-callout: none;
 }
+/* Reserve the same space inside the 12px row margin so counts stay
+   aligned across folders, topics and People at every depth. */
+#clew { --rail-action-width: 26px; }
+#topic-scroll #outline [data-folder], #topic-scroll #outline > a, #topic-scroll #people > a,
+#all-threads a[data-thread-id] { padding-right: var(--rail-action-width); }
 .rail-actions {
   position: absolute;
   inset: 0 0 0 auto;
-  width: 26px;
+  width: var(--rail-action-width);
   display: grid;
   place-items: center;
   color: var(--read);
@@ -502,13 +507,13 @@ html { overflow-anchor: none; }
 #outline [data-conversation] .rail-actions { display: none; }
 @media (min-width: 1200px) {
   /* Keep the connector at the label's edge, just beyond the dots. */
-  #outline a[data-topic-id]:not([data-conversation])[aria-current] span { padding-right: 26px; }
+  #outline a[data-topic-id]:not([data-conversation])[aria-current] span { padding-right: var(--rail-action-width); }
   #outline a[data-topic-id]:not([data-conversation])[aria-current] .rail-actions {
     position: static;
     flex: none;
     align-self: stretch;
     /* Cover the reserved space and the link's 10px gap. */
-    margin: -4px 0 -4px -36px;
+    margin: -4px 0 -4px calc(-10px - var(--rail-action-width));
   }
 }
 @media (min-width: 761px) {
@@ -516,13 +521,8 @@ html { overflow-anchor: none; }
   #threads > a[data-thread-id], #threads > #current-thread { column-gap: 20px; }
   #threads > a[data-thread-id]:is(:hover, :focus-visible, [data-away]) {
     column-gap: 4px;
-    padding-right: 26px;
+    padding-right: var(--rail-action-width);
   }
-  #outline > a[data-topic-id], #people > a {
-    padding-right: 26px;
-    margin-right: 0;
-  }
-  #all-threads a[data-thread-id] { padding-right: 26px; }
   :is(#threads, #all-threads, #outline) a:hover,
   #clew:not([data-rail-hover]) :is(#threads, #all-threads, #outline) a:focus-visible { --rail-menu: 1; }
 }
@@ -612,8 +612,8 @@ html { overflow-anchor: none; }
 .wiki-filing label { display: block; margin-block: 8px; }
 @media (max-width: 760px) {
   #thread-title, #threads a[data-thread-id], #outline a[data-topic-id] { box-sizing: border-box; min-height: 44px; min-width: 44px; }
-  #outline a[data-topic-id], #people > a, #all-threads a[data-thread-id] { padding-right: 44px; margin-right: 0; }
-  .rail-actions { width: 44px; opacity: 1; }
+  #clew { --rail-action-width: 44px; }
+  .rail-actions { opacity: 1; }
   #threads a[data-thread-id], #outline a[data-topic-id] { -webkit-user-select: none; user-select: none; }
   .menu-recovery {
     inset: auto 8px calc(8px + env(safe-area-inset-bottom));

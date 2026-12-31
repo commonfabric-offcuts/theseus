@@ -53,7 +53,7 @@ async function check(browser, board, width, mode, arrive) {
       await page.route('**/menus.mjs*', async route => {
         const attempt = imports.push(route.request().url());
         if (attempt === 1) await gate;
-        if (mode === 'reject' && attempt <= 2) return route.abort('failed');
+        if (mode === 'reject' && attempt <= 4) return route.abort('failed');
         if (attempt > 1) return route.continue();
         const response = await route.fetch(), source = await response.text();
         // Fail after listeners have been installed. Only the failed scope
@@ -256,9 +256,18 @@ async function check(browser, board, width, mode, arrive) {
         await failed.waitFor();
         await page.mouse.click(1, 1);
         assert.equal(await recovery.count(), 0);
-        await dots();
+        await key(topic);
+        await failed.waitFor();
+        assert(await retry.evaluate(el => document.activeElement === el));
+        await page.keyboard.press('Escape');
+        assert(await topic.evaluate(el => document.activeElement === el));
+        await key(topic);
+        await failed.waitFor();
+        assert(await retry.evaluate(el => document.activeElement === el));
+        await page.keyboard.press('Enter');
         await usable();
-        assert.equal(new Set(imports).size, 3);
+        assert.equal(new Set(imports).size, 5);
+        await escape(topic);
       } else {
         // In the stalled case the old request remains blocked until a *new*
         // download has already opened the same topic and closed again.
@@ -399,6 +408,11 @@ async function check(browser, board, width, mode, arrive) {
         const box = await row.locator('.rail-actions').boundingBox({ timeout: 1200 });
         const min = phone ? 44 : 24;
         assert(box && box.width >= min && box.height >= min, JSON.stringify(box));
+        if (phone && name === 'topic') {
+          const end = await row.evaluate(el => el.getBoundingClientRect().right);
+          assert.equal(end, width - 12);
+          assert.equal(box.x + box.width, end);
+        }
         await photo(name + '-dots');
         for (const x of [box.x + 1, box.x + box.width - 1]) {
           const y = box.y + box.height / 2;
