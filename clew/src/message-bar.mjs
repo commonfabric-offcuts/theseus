@@ -32,7 +32,7 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
   const doc = page.ownerDocument, viewer = bootstrap.actor;
   const owner = { instanceId: bootstrap.instance_id, viewer, api, doc, current, session: () => bootstrap.outline_session };
   const pending = new Map(), pinning = new Map();
-  let bar, target, pressed, pins, loading;
+  let bar, target, pressed, pins, loading, resize;
   const buttons = {};
   const picker = () => buttons.react?.getAttribute('aria-expanded') === 'true';
   const allowed = card => card?.isConnected && !card.closest('[hidden]') && current() && lookup(card);
@@ -80,6 +80,7 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     if (!item) return hide();
     const reacting = pending.has(item.id), pinned = pinning.get(item.id) ?? pins?.has(item.id);
     buttons.reply.disabled = !!item.whisper;
+    buttons.thumb.hidden = buttons.react.hidden = item.author_id === viewer;
     buttons.thumb.disabled = buttons.react.disabled = !mayReact(item, viewer);
     buttons.thumb.setAttribute('aria-pressed', String(on(item)));
     label(buttons.thumb, on(item) ? 'Remove thumbs-up' : 'Thumbs up');
@@ -166,6 +167,11 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     });
   }
   function build() {
+    resize = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        if (entry.target === bar.parentElement) bar.classList.toggle('beside', entry.contentRect.width < 340);
+      }
+    });
     bar = doc.createElement('div');
     bar.className = 'message-bar';
     bar.setAttribute('role', 'group');
@@ -186,8 +192,12 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
   }
   function hide() {
     if (picker()) openEmojiPicker(buttons.react, {}); // same anchor toggles the shared picker closed
-    bar?.remove();
-    target = null;
+    if (target) {
+      resize.disconnect();
+      bar.remove();
+      doc.body.removeAttribute('data-message-bar');
+      target = null;
+    }
   }
   function show(card) {
     if (busy() || picker()) return;
@@ -196,7 +206,13 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     if (!bar) build();
     if (card !== target?.card || !valid(target)) {
       target = { card, id: item.id, revision: item.revision };
+      // Size only the active bubble. A late font or an edit may move
+      // it across the threshold while the controls stay on that card.
+      resize.disconnect();
+      bar.classList.toggle('beside', bubble.getBoundingClientRect().width < 340);
       bubble.prepend(bar);
+      resize.observe(bubble);
+      doc.body.setAttribute('data-message-bar', '');
     }
     paint();
     void loadPins(item.topic_id);

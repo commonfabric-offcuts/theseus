@@ -192,6 +192,9 @@ action bar. On a phone, tap the message once to show the bar at the bottom
 of the screen and again to fold. Reply starts the writer for that message.
 Thumbs up and React use the reader's reaction revisions. The pin here
 belongs to the message. The thread menu pins the entire thread.
+On your own messages, Reply, Pin and More keep their phone positions.
+On desktop, the bar sits beside bubbles narrower than 340px and overlaps
+the upper right edge of wider bubbles.
 
 Use the dots on a message, thread or topic, right-click it, or press
 Shift-F10 while it has focus. On a phone, press and hold a thread or

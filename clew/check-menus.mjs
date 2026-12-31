@@ -91,8 +91,9 @@ async function check(browser, origin, width) {
       assert.equal(barRect.y + barRect.height, 844);
       assert(await shared.evaluate(el => Array.from(el.children).every(child => child.clientWidth >= 44 && child.clientHeight >= 44)));
     } else {
-      assert.equal(barRect.x + barRect.width, bubble.x + bubble.width);
-      assert.equal(barRect.y, bubble.y - 16);
+      assert(bubble.width < 340);
+      assert.equal(barRect.x, bubble.x + bubble.width + 6);
+      assert.equal(barRect.y, bubble.y);
     }
     await photo('bar');
     if (phone) await button.tap();
@@ -273,6 +274,10 @@ async function check(browser, origin, width) {
     assert.equal((await heart).args.reacted, true);
     await selected.locator('.message-reactions [aria-disabled=false]').first().waitFor();
     assert.equal(await selected.locator('.message-reactions button').count(), 2);
+    if (phone) {
+      const note = await page.locator('.fold-note').boundingBox(), bar = await selected.locator('.message-bar').boundingBox();
+      assert.equal(bar.y - note.y - note.height, 12);
+    }
     await photo('reactions');
     for (const [emoji, kind] of [['❤️', 'message.react'], ['👍', 'message.thumb']]) {
       const result = receipt(kind);
@@ -362,9 +367,14 @@ async function check(browser, origin, width) {
     await choose('archive');
     const notice = page.locator('.release-toast');
     await notice.getByText('Archived').waitFor();
+    if (phone) {
+      await selected.locator('.message-words').tap();
+      const bar = await selected.locator('.message-bar').boundingBox(), rect = await notice.boundingBox();
+      assert.equal(bar.y - rect.y - rect.height, 12);
+    }
     await photo('archived');
     const oldTopic = await topic.elementHandle();
-    await notice.getByText('Undo').click();
+    await tap(notice.getByText('Undo'));
     await oldTopic.waitForElementState('hidden');
     assert.deepEqual(archives.map(a => [a.target.topic_id, a.args.archived, a.expected.topic_fields.archived]),
       [['trail', true, false], ['trail', false, true]]);

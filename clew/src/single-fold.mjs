@@ -118,7 +118,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     body.replaceChildren();
   }, { signal });
   doc.addEventListener('pointerdown', event => {
-    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop')) return;
+    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note')) return;
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });

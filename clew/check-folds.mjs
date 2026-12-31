@@ -180,13 +180,25 @@ export async function checkFolds(browser, origin) {
         await control.press('Enter');
         await page.locator('.fold-menu button').click();
       };
-      await light(16);
+      const peerPlaces = await card(18).locator('.message-bar :is([data-action=reply],[data-action=pin],[data-action=more])')
+        .evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().x));
+      if (phone) await words(16).tap();
+      else {
+        await light(16);
+        assert.deepEqual(await card(16).evaluate(el =>
+          [getComputedStyle(el).outlineStyle, getComputedStyle(el.querySelector('.message-words')).outlineWidth]),
+        ['none', '2px']);
+      }
       const own = card(16).locator('.message-bar');
-      assert.equal(await own.locator('button:disabled').count(), 2);
-      assert.equal(await own.locator('[data-action=thumb]:disabled, [data-action=react]:disabled').count(), 2);
-      if (!phone) {
-        const box = await own.boundingBox(), bounds = await words(16).boundingBox();
-        assert.equal(box.x + box.width, bounds.x + bounds.width);
+      assert.deepEqual(await own.locator('button:visible').evaluateAll(nodes => nodes.map(n => n.dataset.action)),
+        ['reply', 'pin', 'more']);
+      const box = await own.boundingBox(), bounds = await words(16).boundingBox();
+      if (phone) {
+        const places = await own.locator('button:visible').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().x));
+        assert.deepEqual(places, peerPlaces);
+      } else {
+        assert.equal(box.x + box.width + 6, bounds.x);
+        assert.equal(box.y, bounds.y);
       }
       await capture('own-bar');
       await menu(16);
@@ -208,14 +220,28 @@ export async function checkFolds(browser, origin) {
       } else {
         assert.equal(control.width, 32);
         assert.equal(control.height, 26);
-        assert.equal(bar.y, bubble.y - 16);
-        assert.equal(bar.x + bar.width, bubble.x + bubble.width);
+        assert.equal(bar.y, bubble.y);
+        assert.equal(bar.x, bubble.x + bubble.width + 6);
       }
       assert.equal(await action.evaluate(el => getComputedStyle(el).opacity), '1');
       assert.equal(await page.locator('.message-actions').evaluateAll(nodes =>
         nodes.filter(node => node.getClientRects().length && getComputedStyle(node).opacity === '1').length), 1);
       await capture('lit');
       await page.mouse.move(1, 1);
+      if (phone) await words(19).tap();
+      else await light(19);
+      await capture('one-word');
+      if (!phone) {
+        const wide = card(19).locator('.message-bubble');
+        await wide.evaluate(node => { node.style.width = '340px'; });
+        await frames();
+        const rect = await wide.boundingBox(), corner = await wide.locator('.message-bar').boundingBox();
+        assert.equal(rect.width, 340);
+        assert.equal(corner.y, rect.y - 16);
+        assert.equal(corner.x + corner.width, rect.x + rect.width);
+        await wide.evaluate(node => { node.style.width = ''; });
+        await frames();
+      }
       await menu(19);
       assert.equal(await card(19).getAttribute('data-fold-lines'), null);
       await menu(4);
