@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {quietSettings} from './clew_quiet.mjs';
+import {quietSettings, validWindow} from './clew_quiet.mjs';
 import {weight} from './clew_probe.mjs';
 
 export const topics = ['harbor', 'orchard', 'trail'];
@@ -60,8 +60,8 @@ export function metrics(row, timed = true) {
     const {maxBusyPercent, waitSeconds} = row.quiet;
     assert.deepEqual(row.quiet, quietSettings(maxBusyPercent, waitSeconds));
     const {samples, waitedMs} = row.preflight;
-    assert(Number.isSafeInteger(samples) && samples > 0 && samples * row.quiet.sampleSeconds <= waitSeconds &&
-      Math.round(duration(waitedMs) / 1000) <= waitSeconds, 'Invalid preflight interval');
+    assert(validWindow(row.preflight.sampleMs) && Number.isSafeInteger(samples) && samples > 0 && samples * row.quiet.sampleSeconds <= waitSeconds &&
+      duration(waitedMs) <= waitSeconds * 1000 && waitedMs >= row.preflight.sampleMs, 'Invalid preflight interval');
     assert(duration(row.preflight.busyPercent) < maxBusyPercent, 'Machine not quiet before case');
     // Record the case including its browser work. Only preflight gates it.
     assert(duration(row.busyPercent) <= 100, 'Invalid busy percentage');

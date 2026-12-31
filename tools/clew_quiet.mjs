@@ -4,6 +4,10 @@ import {cpus} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const sampleSeconds = 3;
+const sampleMs = sampleSeconds * 1000;
+// A timer can wake a fraction of a millisecond early. A stalled timer
+// averages over old idle time and cannot establish a quiet start.
+export const validWindow = ms => Number.isFinite(ms) && ms >= sampleMs && ms <= sampleMs + 500;
 export function quietSettings(maxBusyPercent = 15, waitSeconds = 60) {
   maxBusyPercent = Number(maxBusyPercent);
   waitSeconds = Number(waitSeconds);
@@ -34,21 +38,23 @@ export async function waitForQuiet(settings, record, {
 } = {}) {
   const {maxBusyPercent, waitSeconds} = settings;
   const started = now();
-  let start = read();
+  let start = read(), previous = started;
   for (;;) {
-    await sleep(sampleSeconds * 1000);
-    const end = read();
+    await sleep(sampleMs);
+    const end = read(), tick = now();
     record.busyPercent = busyPercent(start, end);
-    record.waitedMs = now() - started;
+    record.sampleMs = tick - previous;
+    record.waitedMs = tick - started;
     record.samples = (record.samples ?? 0) + 1;
-    // Count complete windows in the configured whole-second budget.
-    // Ignore sub-second timer jitter, but fail closed across a long pause.
-    const elapsed = Math.round(record.waitedMs / 1000);
-    if (elapsed <= waitSeconds && record.busyPercent < maxBusyPercent) return end;
-    if (elapsed + sampleSeconds > waitSeconds) {
+    const valid = validWindow(record.sampleMs);
+    if (!valid) (record.discardedMs ??= []).push(record.sampleMs);
+    const remaining = waitSeconds * 1000 - record.waitedMs;
+    if (valid && remaining >= 0 && record.busyPercent < maxBusyPercent) return end;
+    if (remaining < sampleMs) {
       throw Error('Machine not quiet: ' + record.busyPercent.toFixed(3) +
         '% busy, need under ' + maxBusyPercent + '% within ' + waitSeconds + ' seconds');
     }
+    previous = tick;
     start = end;
   }
 }

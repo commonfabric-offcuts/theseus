@@ -16,7 +16,7 @@ const series = (mode, engine = 'safari') => topics.flatMap(topic =>
     const resources = assets(side);
     const update = {settled:true, shift:0, ms:40, answer:6500};
     return {mode, pair, arm, side, engine, topic,
-      quiet:quietSettings(), preflight:{busyPercent:5, samples:1, waitedMs:3000}, busyPercent:35, version:'26', checkout:'abc', harness:'def',
+      quiet:quietSettings(), preflight:{busyPercent:5, samples:1, sampleMs:3000, waitedMs:3000}, busyPercent:35, version:'26', checkout:'abc', harness:'def',
       build:builds[side], builds:{...builds}, machine:'machine', shape:'random', topics:counts, before:1, after:1, resources, finalResources:[...resources], weight:weight(resources, side, builds[side]),
       probe:{
         timeOrigin:1000, press:0, answer:20, shown:320, ready:500 + (arm === 'B' ? 3 : 0), maxCards:300, returned:10, loaded:10, maxLoaded:40, samples:50,
@@ -76,7 +76,7 @@ test('2177 refuse incomplete, contaminated or reordered measurements', () => {
     r => delete r.probe.loaded, r => r.probe.maxLoaded = 301, r => r.probe.samples = 1,
     r => r.probe.folds[1].sameButton = false, r => r.probe.updates[0].answer = r.probe.keys[63].input - 1,
     r => r.builds.today = 'unrelated', r => r.after = -1, r => r.preflight.busyPercent = 15,
-    r => r.busyPercent = 101, r => r.preflight.samples = 0, r => r.preflight.waitedMs = 65000, r => r.quiet.waitSeconds = 30, r => r.probe.hidden = true, r => r.probe.returned = 301,
+    r => r.busyPercent = 101, r => r.preflight.samples = 0, r => r.preflight.sampleMs = 12000, r => r.preflight.waitedMs = 65000, r => r.quiet.waitSeconds = 30, r => r.probe.hidden = true, r => r.probe.returned = 301,
     r => delete r.probe.record.visible_at_start, r => r.probe.record.hidden_ms = 1, r => r.probe.keys.pop(),
     r => r.probe.record.reads = [], r => r.probe.committed = false, r => r.probe.fault = 'input lost',
     r => r.probe.updates[0].answer = 50000, r => r.probe.folds[0].settled = false,
@@ -169,14 +169,14 @@ test('2177 refuse exactly 15%, take a new full sample and stop by the deadline w
   assert.deepEqual(settings, {maxBusyPercent:15, waitSeconds:60, sampleSeconds:3});
   const pass = {};
   const start = await waitForQuiet(settings, pass, samples([15,90,14]));
-  assert.deepEqual(pass, {busyPercent:14, samples:3, waitedMs:9000});
+  assert.deepEqual(pass, {busyPercent:14, samples:3, sampleMs:3000, waitedMs:9000});
   assert.deepEqual(start, [cpu(119,181)]);
   const stop = {};
   await assert.rejects(waitForQuiet(settings, stop, samples(Array(20).fill(15))), /15.000% busy/);
-  assert.deepEqual(stop, {busyPercent:15, samples:20, waitedMs:60000});
+  assert.deepEqual(stop, {busyPercent:15, samples:20, sampleMs:3000, waitedMs:60000});
   const custom = {};
   await assert.rejects(waitForQuiet(quietSettings('10','6'), custom, samples([12,10,0])), /under 10% within 6 seconds/);
-  assert.deepEqual(custom, {busyPercent:10, samples:2, waitedMs:6000});
+  assert.deepEqual(custom, {busyPercent:10, samples:2, sampleMs:3000, waitedMs:6000});
   const stalled = samples([2]);
   stalled.now = (() => { let time = 0; return () => time++ * 65000; })();
   await assert.rejects(waitForQuiet(settings, {}, stalled), /within 60 seconds/);
@@ -204,4 +204,38 @@ test('2177 accept high in-case utilization and load, report line 1 spread separa
     for (const row of rows) row.quiet = settings;
     assert.deepEqual(score(rows).quiet, settings);
   }
+});
+
+test('2177 discard a delayed sample without extending the original deadline', async () => {
+  // Nine idle seconds then three at 50% would appear to pass at 12.5%.
+  const delayed = () => {
+    const clock = samples([12.5,50,10]);
+    const times = [0,12000,15000,18000];
+    clock.now = () => times.shift();
+    return clock;
+  };
+  const pass = {};
+  await waitForQuiet(quietSettings(), pass, delayed());
+  assert.deepEqual(pass, {busyPercent:10, samples:3, sampleMs:3000, waitedMs:18000, discardedMs:[12000]});
+  const stop = {};
+  await assert.rejects(waitForQuiet(quietSettings(15,15), stop, delayed()), /50.000% busy/);
+  assert.deepEqual(stop, {busyPercent:50, samples:2, sampleMs:3000, waitedMs:15000, discardedMs:[12000]});
+  const short = {};
+  await assert.rejects(waitForQuiet(quietSettings(15,13), short, delayed()), /within 13 seconds/);
+  assert.equal(short.sampleMs,12000);
+  assert.equal(short.samples,1);
+});
+
+test('2177 count exactly 3000 through 3500 ms and log every short or late timer', async () => {
+  const clock = samples([1,1,2,3]);
+  const times = [0,2999,6500,10001,13501];
+  clock.now = () => times.shift();
+  const result = {};
+  await waitForQuiet(quietSettings(), result, clock);
+  assert.deepEqual(result, {busyPercent:3, samples:4, sampleMs:3500, waitedMs:13501,
+    discardedMs:[2999,3501,3501]});
+  const late = samples([1]);
+  const ticks = [0,3001];
+  late.now = () => ticks.shift();
+  await assert.rejects(waitForQuiet(quietSettings(15,3), {}, late), /within 3 seconds/);
 });

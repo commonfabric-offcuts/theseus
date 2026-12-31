@@ -93,6 +93,7 @@ async function measure(topic, pair, arm) {
   assert(build && (side === 'today' || build !== builds.today), 'Expected a separate stamp for each page');
   const row = {mode, engine, machine, checkout, harness, shape, build, builds, topics, topic, pair, arm, side, nice:getPriority()};
   row.quiet = quiet;
+  if (!rows.length && admission.discardedMs) row.admission = admission;
   row.preflight = {};
   let browser, start;
   try {
