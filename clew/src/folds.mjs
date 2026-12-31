@@ -60,21 +60,31 @@ export function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
   function draw(state, reason = 'update', inView) {
     const { button, thread, cards, total } = state;
     const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id]);
+    if (state.afterOpener) pins.add(state.root);
     // An arrival, read receipt or released reply target must not take a
     // card away. Only an explicit close or an idle scroll can retire it.
     if (!state.expanded && reason !== 'press' && state.shown) {
       for (const id of state.shown) if (!inView || inView.has(id)) pins.add(id);
     }
     const { count, hidden, afterNew } = historyGroup(thread.messages, views.reader, total, pins, state.page);
+    // When only the middle of the thread is missing, put the pending
+    // count in the gap's own slot. A short history then swaps labels
+    // without moving the opener, its next byline or the writer.
+    if (!state.shown && count == null && !hidden.size && state.page.gaps.size === 1 &&
+        state.page.buttons.has(state.root) && !afterNew.has(state.root)) state.afterOpener = true;
     state.shown = new Set();
     state.hidden = hidden;
     if (count === 0) {
       near.unobserve(button);
       button.remove();
       state.expanded = false;
+      state.afterOpener = false;
     } else {
       const first = cards.values().next().value;
-      if (first.previousElementSibling !== button) first.before(button);
+      button.classList.toggle('after-opener', !!state.afterOpener);
+      if (state.afterOpener) {
+        if (first.nextElementSibling !== button) first.after(button);
+      } else if (first.previousElementSibling !== button) first.before(button);
       button.setAttribute('aria-expanded', String(state.expanded));
       text(button.firstChild, foldLabel(count, state.expanded));
       text(button.lastChild, range(state));
@@ -89,7 +99,8 @@ export function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
       if (card.hidden !== hide) card.hidden = hide;
       if (!hide) {
         state.shown.add(id);
-        const afterGap = card.previousElementSibling?.matches('.history-gap:not([hidden])');
+        const afterGap = card.previousElementSibling?.matches('.history-gap:not([hidden])') ||
+          (state.afterOpener && !state.expanded && previous?.id === state.root);
         restoreByline(card, afterHidden || afterGap, previous);
         previous = views.messages.get(id);
       }

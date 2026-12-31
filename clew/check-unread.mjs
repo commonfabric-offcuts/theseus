@@ -50,6 +50,49 @@ async function ready(page, origin) {
   await frames(page);
 }
 
+// The real Orchard opening omits three replies. Hold its count until
+// the writer is ready and check every paint, including the frame before
+// ResizeObserver could compensate for an incorrectly removed row.
+async function checkSpacing(browser, origin, width) {
+  const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
+  const count = Promise.withResolvers();
+  page.setDefaultTimeout(6000);
+  try {
+    await page.route(origin + '/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name === 'topic_messages' && args.exchange_layout) await count.promise;
+      await route.continue();
+    });
+    await ready(page, origin);
+    await page.locator('.stack-run').waitFor();
+    await page.evaluate(() => {
+      const positions = [];
+      function sample() {
+        const box = selector => document.querySelector(selector).getBoundingClientRect();
+        positions.push([box('.message-card').top, box('.message-words').top, box('#reply').top,
+          box('.message-day').top - box('#thread-people').bottom, box('#reading-adjust').height]);
+        requestAnimationFrame(sample);
+      }
+      window.positions = positions;
+      sample();
+    });
+    count.resolve();
+    const gap = page.locator('.message-card:first-child + .history-gap');
+    await gap.waitFor();
+    await frames(page);
+    assert.equal(await gap.innerText(), 'Load more messages');
+    const [first, ...later] = await page.evaluate(() => window.positions);
+    assert.deepEqual(first.slice(3), [22, 0]);
+    assert(later.length >= 2);
+    for (const position of later) assert.deepEqual(position, first);
+    await picture(page, 'spacing-' + width);
+    return { width, frames: later.length + 1, spacing: first[3], shift: 0 };
+  } finally {
+    count.resolve();
+    await page.close();
+  }
+}
+
 async function checkPreview(browser, origin, fresh, mode, arrive) {
   const refuse = mode === 'refuse';
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -282,6 +325,9 @@ for (const engine of [chromium, webkit]) {
       host.stdin.write('orchard\n');
       return JSON.parse((await lines.next()).value);
     };
+    for (const width of [1440, 1280, 390]) {
+      console.log(engine.name(), JSON.stringify(await checkSpacing(browser, origin, width)));
+    }
     for (const send of [false, true]) {
       console.log(engine.name(), JSON.stringify(await checkUpdate(browser, origin, arrive, send)));
     }

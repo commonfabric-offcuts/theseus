@@ -287,8 +287,8 @@
 
 /* The visit holds the actual reading line across layout and history changes. */
 html { overflow-anchor: none; }
+.history-gap, .stack-run.after-opener { margin-top: 12px; }
 .history-gap {
-  margin-top: 12px;
   display: block;
   width: 100%;
   min-height: 44.5px;
