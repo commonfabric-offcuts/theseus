@@ -533,8 +533,10 @@ In a reply, Command-Return sends exactly what you typed, even with a
 suggestion selected. Picking a name edits only the text.
 
 Desktop choices open below the field when six rows or all matches fit.
-Otherwise they open above it. On phones, swipe the single row above the
-text. A faded edge indicates more names on that side.
+Otherwise they open above it. Widening a search keeps the list on the
+same side. Extra matches scroll within the available space. On phones,
+swipe the single row above the text. A faded edge indicates more names
+on that side.
 
 The shared composer rules determine the mention token. Clew checks
 names and handles against the outcome team as well as topic participants

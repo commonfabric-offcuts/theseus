@@ -152,6 +152,43 @@ async function exercise(browser, width, surface, board) {
     const top = async () => Math.round((await field.boundingBox()).y);
     const focused = () => field.evaluate(el => el === document.activeElement);
     const before = await top();
+    if (surface === 'widen') {
+      // A paste can open below with room for one match but not six.
+      await page.keyboard.insertText('@wo');
+      const list = page.getByRole('listbox', { name: 'People to mention' });
+      const rows = list.getByRole('option');
+      await rows.first().waitFor();
+      assert.equal(await rows.count(), 1);
+      assert(await list.evaluate(el => el.hasAttribute('data-below')));
+      const open = await list.boundingBox();
+      assert(open.y + 36 <= 900 && open.y + 216 > 900);
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Backspace');
+      assert.equal(await rows.count(), 12);
+      await page.keyboard.press('ArrowUp');
+      await frames(page);
+      const last = rows.last();
+      assert.equal(await last.getAttribute('aria-selected'), 'true');
+      assert(await list.evaluate(el => el.hasAttribute('data-below')));
+      const menu = await list.boundingBox(), selected = await last.boundingBox();
+      console.log(JSON.stringify({ engine, width, surface, before, menu, selected }));
+      assert(Math.abs(await top() - before) <= 1);
+      assert(selected.y >= menu.y - 1 && selected.y + selected.height <= menu.y + menu.height + 1);
+      assert(selected.y + selected.height <= 901, 'last choice must fit in the viewport');
+      assert.equal(menu.height, 36 * Math.floor((900 - menu.y) / 36));
+      assert(await last.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 2));
+      }));
+      if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, surface].join('-') + '.png') });
+      await page.keyboard.press('Enter');
+      assert.equal(await field.inputValue(), 'Please ask @owner ');
+      assert(await focused());
+      assert.deepEqual(errors, []);
+      assert.deepEqual(posts, []);
+      console.log(JSON.stringify({ pass: true, engine, width, surface }));
+      return;
+    }
     await page.keyboard.type('@');
     await frames(page);
     const list = page.getByRole('listbox', { name: 'People to mention' });
@@ -280,13 +317,17 @@ try {
   for (const type of [chromium, webkit]) {
     const browser = await type.launch(type === chromium ? { executablePath: AIM_CHROME } : {});
     try {
-      for (const width of [1440, 390, 1280]) for (const surface of CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window','slow','file']) {
-        if (!first) host.stdin.write('fresh\n');
-        first = false;
-        const { value } = await lines.next();
-        if (!value) throw Error('Disposable board failed to start');
-        try { await exercise(browser, width, surface, JSON.parse(value)); }
-        catch { failed++; }
+      for (const width of [1440, 390, 1280]) {
+        const surfaces = CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window','slow','file'];
+        if (!CLEW_CONTROL && width !== 390) surfaces.push('widen');
+        for (const surface of surfaces) {
+          if (!first) host.stdin.write('fresh\n');
+          first = false;
+          const { value } = await lines.next();
+          if (!value) throw Error('Disposable board failed to start');
+          try { await exercise(browser, width, surface, JSON.parse(value)); }
+          catch { failed++; }
+        }
       }
     } finally { await browser.close(); }
   }

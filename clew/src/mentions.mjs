@@ -80,15 +80,19 @@ class InlineMentions extends MentionPick {
     const box = scroller(field);
     this.space?.remove();
     if (!list.hidden) {
-      if (this.below === undefined) {
-        const win = this.doc.defaultView, view = win.visualViewport;
+      // Keep the opening side as the query changes, but let a wider
+      // result set scroll within the space left below the typing line.
+      const win = this.doc.defaultView;
+      let rowsBelow = 0;
+      if (this.below !== false && !win.matchMedia('(max-width: 760px)').matches) {
+        const view = win.visualViewport;
         const edge = Math.min(view ? view.offsetTop + view.height : win.innerHeight,
           box === this.doc.scrollingElement ? Infinity : box.getBoundingClientRect().bottom);
-        this.below = !win.matchMedia('(max-width: 760px)').matches &&
-          edge - top - field.offsetHeight >= 8 + Math.min(6, list.children.length) * 36;
+        rowsBelow = Math.floor((edge - top - field.getBoundingClientRect().height - 8) / 36);
       }
+      this.below ??= rowsBelow >= Math.min(6, list.children.length);
       list.toggleAttribute('data-below', this.below);
-      list.style.setProperty('--choice-rows', this.below ? 6 : roomAbove(box, top));
+      list.style.setProperty('--choice-rows', this.below ? Math.max(1, Math.min(6, rowsBelow)) : roomAbove(box, top));
       if (this.below) field.after(list);
       else field.before(list);
     }
