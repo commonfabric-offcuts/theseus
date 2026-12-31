@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dossierRows, dossierTitle, OutlineDossiers, OutlineStarPages } from '../web/outline-dossiers.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
+import { SessionRenewal } from '../web/session-renewal.mjs';
 import { Api } from '../web/api.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -294,6 +295,120 @@ for (const timing of ['pending', 'settled']) test(`2127 the opening refresh shar
   assert.deepEqual(await opening, [true]);
   assert.equal(calls.length, 2);
   assert.equal(state.stars[0].dossier.id, 'new');
+});
+
+async function heldStarRead({ scoped = false, more = false } = {}) {
+  const f = fixture(), { subject, state, queue, page } = f;
+  const { outline } = subject, { bootstrap } = outline.handles;
+  bootstrap.actor = 'reader';
+  bootstrap.read_formats = { outline_star_pages: ['outline-star-pages-v1'] };
+  const api = outline.handles.api = new Api('prior');
+  const renewal = new SessionRenewal({ api, bootstrap });
+  outline.starPages = new OutlineStarPages(outline);
+  outline.openingStarReads = new WeakMap();
+  subject.states = new Map([['t', state]]);
+  subject.place = () => {};
+  subject.sync = () => [{ dataset: { topicId: 't' } }];
+  Object.assign(state, { visible: true, inViewport: true, loaded: true, stars: [star(5, 'retained')], next: 5 });
+  const sent = Promise.withResolvers(), held = Promise.withResolvers(), paints = [];
+  subject.paint = () => paints.push(state.stars.map(s => s.dossier.id));
+  const batch = id => page([{ topic_id: 't', stars: page([star(3, id)])() }])();
+  queue.push(() => { sent.resolve(api.token); return held.promise; });
+  const first = subject.load(state, more, null, { scoped });
+  assert.equal(await sent.promise, 'prior');
+  return { ...f, api, held, first, paints, batch,
+    renew: () => assert.equal(renewal.confirm(bootstrap, 'current', 0), 'renewed'),
+    refresh: scoped => subject.refresh(new Set([state.busy]), scoped ? new Set(['t']) : null) };
+}
+
+for (const outcome of ['answer', 'failure']) {
+  test(`2186 a queued refresh waits for new stars after a retired batch ${outcome}`, async () => {
+    const f = await heldStarRead();
+    const sent = Promise.withResolvers(), fresh = Promise.withResolvers();
+    f.queue.push(() => { sent.resolve(f.api.token); return fresh.promise; });
+    f.renew();
+    const queued = f.refresh();
+    if (outcome === 'answer') f.held.resolve(f.batch('retired'));
+    else f.held.reject(Error('Old session'));
+    assert.equal(await Promise.race([queued, sent.promise]), 'current');
+    assert.deepEqual(f.paints, []);
+    assert.equal(f.attrs['aria-busy'], 'true');
+    fresh.resolve(f.batch('fresh'));
+    assert.deepEqual(await Promise.all([f.first, queued]), [true, [true]]);
+    assert.deepEqual(f.paints, [['fresh']]);
+    assert.deepEqual(f.calls.map(call => call.name), ['outline_star_pages', 'outline_star_pages']);
+    assert.equal(f.state.busy, null);
+    assert.equal(f.state.again, false);
+  });
+}
+
+test('2186 a scoped change queued before renewal keeps its checkpoint when the new read fails', async () => {
+  const f = await heldStarRead({ scoped: true });
+  f.queue.push(() => { throw Error('Not confirmed'); });
+  const scoped = f.refresh(true);
+  f.renew();
+  const full = f.refresh();
+  f.held.reject(Error('Old session'));
+  assert.deepEqual(await Promise.all([scoped, full]), [[false], [false]]);
+  assert.deepEqual(f.calls.map(call => call.name), ['stars', 'stars']);
+  assert.deepEqual(f.paints, [['retained']]);
+  assert.equal(f.state.again, false);
+});
+
+test('2186 a retired outline cannot use a queued refresh to read under another reader', async () => {
+  const f = await heldStarRead();
+  f.renew();
+  const queued = f.refresh();
+  f.subject.begin();
+  f.subject.outline.handles.bootstrap.actor = 'another';
+  f.held.resolve(f.batch('retired'));
+  await queued;
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(f.paints, []);
+  assert.equal(f.state.busy, null);
+});
+
+test('2186 a changed session cannot advance the opening checkpoint on a shared read', async () => {
+  const f = await heldStarRead();
+  const shared = f.refresh();
+  assert.ok(!f.state.again);
+  f.renew();
+  f.held.resolve(f.batch('retired'));
+  assert.deepEqual(await shared, [false]);
+  assert.deepEqual(f.paints, []);
+  f.queue.push(() => f.batch('fresh'));
+  assert.deepEqual(await f.refresh(), [true]);
+  assert.deepEqual(f.paints, [['fresh']]);
+});
+
+test('2186 renewal during More preserves a queued scoped change without appending old rows', async () => {
+  const f = await heldStarRead({ more: true });
+  f.queue.push(f.page([star(6, 'fresh')]));
+  f.renew();
+  const queued = f.refresh(true);
+  f.held.resolve(f.page([star(4, 'retired')])());
+  assert.deepEqual(await queued, [true]);
+  assert.deepEqual(f.calls.map(call => [call.name, call.args.cursor]), [['stars', 5], ['stars', undefined]]);
+  assert.deepEqual(f.paints, [['fresh']]);
+});
+
+for (const stop of ['offscreen', 'paused']) test(`2186 a renewed ${stop} row defers the queued refresh until reveal`, async () => {
+  const f = await heldStarRead();
+  f.renew();
+  const queued = f.refresh();
+  if (stop === 'paused') f.subject.outline.starsPaused = true;
+  else f.state.inViewport = false;
+  f.held.resolve(f.batch('retired'));
+  assert.deepEqual(await queued, [false]);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.state.again, false);
+  assert.equal(f.state.stale, true);
+  f.queue.push(() => f.batch('fresh'));
+  f.subject.outline.starsPaused = false;
+  f.state.inViewport = true;
+  f.subject.reveal(f.state);
+  await f.state.busy;
+  assert.deepEqual(f.paints, [['fresh']]);
 });
 
 test('scrolling a star page away while it waits for transport quietly defers it', async () => {
