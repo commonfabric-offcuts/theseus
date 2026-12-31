@@ -368,8 +368,8 @@ class AttemptError extends Error {
 // Whatever depends on these listens (heard) and works its answer out from
 // them afresh each time: a connection line (lines.mjs), and what waits on
 // Theseus (app.mjs owe).
-let clock = 0;
-const tick$2 = () => ++clock;
+let clock$1 = 0;
+const tick$2 = () => ++clock$1;
 const contact = { answered: 0, live: false };
 const listeners = new Set();
 const heard = listener => { listeners.add(listener); return () => listeners.delete(listener); };
@@ -606,7 +606,7 @@ const PEOPLE_CHECKING = Symbol('people identity check in progress');
 async function attempted(api, attempt, signal, read = null, quietBusy = false) {
   if (read && api.peopleChecking) return PEOPLE_CHECKING;
   if (api.signedOut || api.peopleChecking) throw signInNeeded(api.signedOut ? null : api.peopleCheck);
-  const began = clock, entry = { began }, connection = api.connectionFence;
+  const began = clock$1, entry = { began }, connection = api.connectionFence;
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
@@ -2080,6 +2080,148 @@ function glyph(name, doc = globalThis.document, size = 18) {
   return node;
 }
 
+// Every time the page shows, in one form (docs/times.md), by the viewer's own
+// calendar day: today's as the time ("4:40 AM"), yesterday's as
+// "Yesterday 9:12 PM", and anything earlier dated ("7:41 AM Thu Nov 5"). A
+// time element stores its timestamp and ISO date.
+
+// The page's clock. A check fixes now, so no result depends on the day it runs.
+const clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
+
+const hours$1 = when => when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+// The local midnight that begins the day holding ms, and the one that ends
+// it. Both are built from the calendar date, so a day of 23 or 25 hours ends
+// at its own midnight.
+function dayStart(ms) {
+  const when = new Date(ms);
+  return new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime();
+}
+function nextDayStart(ms) {
+  const when = new Date(ms);
+  return new Date(when.getFullYear(), when.getMonth(), when.getDate() + 1).getTime();
+}
+
+// "7:41 AM Thu Nov 5", in the reader's own time zone, whatever the day.
+function datedTime(ms) {
+  const when = new Date(ms);
+  const day = when.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '');
+  return `${hours$1(when)} ${day}`;
+}
+
+// The time as shown on the page: "4:40 AM" today, "Yesterday 9:12 PM", and
+// the dated form for any other day, a later one included.
+function shownTime(ms, now = clock.now(), relativeYesterday = true) {
+  const today = dayStart(now);
+  if (dayStart(ms) === today) return hours$1(new Date(ms));
+  if (relativeYesterday && nextDayStart(ms) === today) return `Yesterday ${hours$1(new Date(ms))}`;
+  return datedTime(ms);
+}
+
+// A label can need different space once the time includes a date. Update
+// that choice with the text, even when midnight doesn't redraw the card.
+const dayLabels = new WeakMap();
+function paintDayLabel(label, ms, now) {
+  label.dataset.timeDay = dayStart(ms) === dayStart(now) ? 'today' : 'dated';
+}
+
+function shownTimeRange(from, to) {
+  if (dayStart(from) !== dayStart(to)) return `${shownTime(from)} – ${shownTime(to)}`;
+  const start = hours$1(new Date(from)), end = hours$1(new Date(to));
+  if (start === end) return shownTime(to);
+  const suffix = end.slice(-3);
+  const first = start.endsWith(suffix) ? start.slice(0, -3) : start;
+  return shownTime(to).replace(end, `${first}–${end}`);
+}
+
+// Every shown time on the page, in the words for the day it now is.
+function repaintTimes(doc) {
+  for (const node of doc.querySelectorAll('time[data-ms]')) {
+    // A time said out loud keeps its form (spokenNode).
+    const ms = Number(node.dataset.ms), now = clock.now();
+    const words = node.dataset.untilMs ? shownTimeRange(ms, Number(node.dataset.untilMs))
+      : node.dataset.form ? spokenTime(ms, node.dataset.form)
+        : shownTime(ms, now, node.dataset.dateYesterday === undefined);
+    if (node.textContent !== words) node.textContent = words;
+    const label = dayLabels.get(node);
+    if (label) paintDayLabel(label, ms, now);
+  }
+}
+
+// Calls repaint when the viewer's day changes while the page is open. One
+// timer is set for the next local midnight, the instant the words change,
+// and set again when it fires; nothing checks in between. A machine asleep
+// at midnight runs that timer late, and the clock or the zone can change
+// under it, so the page also looks again when it comes back into view or
+// focus. Returns what stops it.
+function watchDays({ doc, win, repaint = () => repaintTimes(doc), timers = clock }) {
+  let day = dayStart(timers.now()), timer = null;
+  const check = () => {
+    const now = timers.now();
+    if (dayStart(now) !== day) { day = dayStart(now); repaint(); }
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = timers.setTimeout(check, nextDayStart(now) - now);
+  };
+  const shown = () => { if (doc.visibilityState === 'visible') check(); };
+  doc.addEventListener('visibilitychange', shown);
+  win.addEventListener('focus', check);
+  win.addEventListener('pageshow', check);
+  check();
+  return () => {
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
+    doc.removeEventListener('visibilitychange', shown);
+    win.removeEventListener('focus', check);
+    win.removeEventListener('pageshow', check);
+  };
+}
+
+// A time said out loud, as the outcome light says it (item 86), by the
+// reader's calendar day, on the same day boundaries and 12-hour clock as
+// shownTime. Forms:
+//   at     after a verb:    "at 6:45 AM", "yesterday at 9:40 PM", "Tuesday at 4:10 PM", "on Nov 3 at 4:10 PM"
+//   since  after "since":   "1:48 AM", "yesterday at 3:15 PM", "Tuesday at 4:10 PM", "Nov 3 at 4:10 PM"
+//   short  in a rail row:   "6:40 AM", "yesterday 3:15 PM", "Tue 4:10 PM", "Nov 3 4:10 PM"
+//   day                     "5:10 AM", "yesterday", "Tuesday", "Nov 3"
+//   dayShort                "5:10 AM", "yesterday", "Tue", "Nov 3"
+//   editDay                 "today", "yesterday", "Tue", "Nov 3", "Nov 3, 2025"
+//   chatBreak               "Today 9:41 AM", "Yesterday 4:10 PM", "Dec 27, 4:10 PM"
+//   part   talk in the hour "this morning", "this afternoon", "this evening", "yesterday", else as day
+//   commaSince, dayAt       as since and day, but today's time with "at"
+// A year other than this one is added ("Nov 3, 2025").
+function spokenTime(ms, form, now = clock.now()) {
+  const when = new Date(ms), clockWords = hours$1(when);
+  const days = Math.round((dayStart(now) - dayStart(ms)) / 86400000);
+  const sameYear = when.getFullYear() === new Date(now).getFullYear();
+  const date = when.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  if (form === 'chatBreak') {
+    const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${date},`;
+    return `${day} ${clockWords}`;
+  }
+  const weekday = when.toLocaleDateString('en-US', { weekday: 'long' }), weekdayShort = when.toLocaleDateString('en-US', { weekday: 'short' });
+  const kind = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? 'week' : 'older';
+  if (form === 'editDay') {
+    if (!sameYear) return date;
+    return { today: 'today', yesterday: 'yesterday', week: weekdayShort, older: date }[kind];
+  }
+  if (form === 'part' && kind === 'today') {
+    const hour = when.getHours();
+    return hour < 12 ? 'this morning' : hour < 18 ? 'this afternoon' : 'this evening';
+  }
+  const words = {
+    at: { today: `at ${clockWords}`, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `on ${date} at ${clockWords}` },
+    since: { today: clockWords, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `${date} at ${clockWords}` },
+    short: { today: clockWords, yesterday: `yesterday ${clockWords}`, week: `${weekdayShort} ${clockWords}`, older: `${date} ${clockWords}` },
+    day: { today: clockWords, yesterday: 'yesterday', week: weekday, older: date },
+    dayShort: { today: clockWords, yesterday: 'yesterday', week: weekdayShort, older: date },
+  };
+  // After a sentence or a comma: today's time with "at", any other day as since says it.
+  words.commaSince = { ...words.since, today: words.at.today };
+  // "reached yesterday", or today "reached at 5:10 AM".
+  words.dayAt = { ...words.day, today: words.at.today };
+  return (words[form] ?? words.day)[kind];
+}
+
 // Shared fence boundaries for rendering and Notebook card/stack splitting.
 // Inputs are lines without their CRLF ending; offsets refer to those lines.
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -2228,6 +2370,15 @@ const holdsWriting = draft => Boolean(draft && (draft.body || draft.attachments?
 function editorKey({ instanceId, actor, sourceRef, topicId, kind = 'reply' }) {
   if (!instanceId || !actor || !sourceRef?.kind || !sourceRef?.id) throw new Error('An editor needs its instance, actor and stable source identity.');
   return JSON.stringify([instanceId, actor, kind, sourceRef.kind, sourceRef.id, kind === 'note' ? null : topicId ?? null]);
+}
+
+const actorId = person => person.actor_id ?? person.id;
+const opaquePersonId = id => /^p-[0-9a-f]{32}$/i.test(id);
+const nameForId = id => opaquePersonId(id) ? 'Person' : id;
+
+function actorName(person) {
+  const id = actorId(person);
+  return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
 }
 
 // The label alone is never a destination. Only Core's scheduled receipt
@@ -5090,6 +5241,68 @@ function leaveFormattedText() {
   for (const observer of observers) observer.begin();
 }
 
+function element(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function outsideOwner(person) {
+  if (person?.outside !== true) return '';
+  const owner = person.outside_owner;
+  if (!owner) return 'Outside agent';
+  if (/ agent$/i.test(owner)) return owner;
+  return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
+}
+
+function outsideMark(doc, person) {
+  if (person?.outside !== true) return null;
+  const mark = element(doc, 'span', 'outside-provenance');
+  mark.append(element(doc, 'span', 'outside-tag', 'OUTSIDE'),
+    element(doc, 'span', 'outside-owner', outsideOwner(person)));
+  return mark;
+}
+
+function appendOutside(node, person) {
+  const previous = node.querySelector?.(':scope > .outside-provenance');
+  const owner = outsideOwner(person);
+  if (previous?.dataset.owner === owner) return;
+  if (!owner) {
+    previous?.remove();
+    return;
+  }
+  const mark = outsideMark(node.ownerDocument, person);
+  mark.dataset.owner = owner;
+  if (previous) previous.replaceWith(mark);
+  else node.append(mark);
+}
+
+// The stored author still owns the message and its reply path. Only its byline
+// and visual identity can show who wrote it.
+const messageWriter = item => item.writer_id ?? item.author_id ?? item.author;
+
+function delegationLabel(item, nameOf) {
+  if (!item.writer_id) return null;
+  const principal = item.author_id ?? item.author;
+  return principal === 'tony' ? 'Tony' : nameOf(principal);
+}
+
+function delegatePill(doc, principal) {
+  const pill = doc.createElement('span');
+  pill.className = 'delegated-for';
+  pill.textContent = `for ${principal}`;
+  return pill;
+}
+
+function paintByline(node, item, nameOf) {
+  const writer = messageWriter(item);
+  node.textContent = nameOf(writer);
+  const principal = delegationLabel(item, nameOf);
+  if (principal) node.append(' ', delegatePill(node.ownerDocument, principal));
+  appendOutside(node, item);
+}
+
 const pending = new WeakMap();
 const flights = new WeakMap();
 const layouts = new WeakMap();
@@ -7271,38 +7484,134 @@ function mark(host, added) {
   return host;
 }
 
-// A keyed text surface for the foundation. Message rows and their
-// presentation live here, independently of the session and the reply box.
-function mountCards(host) {
-  const cards = new Map(), drawn = new WeakMap();
+const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
+
+function initials(name) {
+  const parts = name.trim().split(/\s+/);
+  const first = word => graphemes.segment(word).containing(0)?.segment ?? '';
+  const start = first(parts[0]);
+  const pair = start + first(parts.length > 1 ? parts.at(-1) : parts[0].slice(start.length));
+  return pair.toUpperCase() || '?';
+}
+
+// Keep the same face on a rename and when the participant list changes.
+function faceTone(id) {
+  let value = 2166136261;
+  for (const char of id) value = Math.imul(value ^ char.codePointAt(0), 16777619);
+  return tones[(value >>> 0) % tones.length];
+}
+
+function separation(sent, previous, now) {
+  const start = dayStart(sent);
+  if (previous != null && dayStart(previous) === start) {
+    return { day: '', pause: sent - previous >= 10 * 60000 };
+  }
+  const today = dayStart(now);
+  const day = start === today ? 'Today' : nextDayStart(sent) === today ? 'Yesterday' : date.format(sent);
+  return { day, pause: false };
+}
+
+function row(doc, id, topic) {
+  const make = (tag, name) => {
+    const node = doc.createElement(tag);
+    node.className = name;
+    return node;
+  };
+  const card = make('article', 'message-card');
+  card.dataset.id = id;
+  const day = make('div', 'message-day'), meta = make('header', 'message-meta');
+  const link = make('a', 'message-link'), time = doc.createElement('time');
+  link.href = '/clew/?' + new URLSearchParams({ topic, message: id });
+  link.append(time);
+  const face = make('span', 'message-face'), name = make('span', 'message-name');
+  face.setAttribute('aria-hidden', 'true');
+  const words = make('div', 'message-words');
+  meta.append(link, face, name);
+  card.append(day, meta, words);
+  return { card, day, link, time, face, name, words };
+}
+
+function paintRow(entry, item, reader, nameOf, gap) {
+  const { card, day, link, time, face, name, words } = entry;
+  const own = item.author_id === reader;
+  const unread = !own && item.unread === true;
+  card.classList.toggle('own', own);
+  card.classList.toggle('unread', unread);
+  card.classList.toggle('pause', gap.pause);
+  if (day.textContent !== gap.day) day.textContent = gap.day;
+  if (entry.sent !== item.sent_ms) {
+    entry.sent = item.sent_ms;
+    time.dateTime = new Date(entry.sent).toISOString();
+    time.textContent = hours.format(entry.sent);
+    link.title = date.format(entry.sent) + ' · ' + time.textContent;
+  }
+  const writer = messageWriter(item);
+  const credit = JSON.stringify([own, item.author_id, writer, nameOf(writer), nameOf(item.author_id), item.writer_id,
+    item.outside, item.outside_owner, item.whisper]);
+  if (entry.credit !== credit) {
+    entry.credit = credit;
+    face.hidden = own;
+    name.hidden = own && !item.writer_id && !item.whisper && !item.outside;
+    card.classList.toggle('credited', own && !name.hidden);
+    if (!own) {
+      face.textContent = initials(nameOf(writer));
+      face.dataset.tone = faceTone(writer);
+    }
+    if (!name.hidden) {
+      paintByline(name, item, nameOf);
+      if (item.whisper) name.append(' · Whisper');
+    } else name.replaceChildren();
+    card.setAttribute('aria-label', name.hidden ? 'You' : name.textContent);
+  }
+  const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis]);
+  if (entry.style === style && entry.body === item.body) return;
+  entry.style = style;
+  entry.body = item.body;
+  if (item.removal || item.withheld) {
+    words.textContent = item.withheld ? 'Message unavailable' :
+      item.removal.kind === 'retracted' ? 'Message retracted' : 'Message removed';
+  } else {
+    drawPassages(words, item.body, card.ownerDocument, { replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent' });
+    if (item.withdrawal) words.append('\n', item.withdrawal.note || 'Question withdrawn');
+  }
+}
+
+// One direct child per message. A live read can change the day boundary or
+// the byline without replacing selected text, a focused link or a code block.
+function mountCards(host, signal) {
+  const cards = new Map();
+  const doc = host.ownerDocument;
+  signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
+    const now = Date.now();
+    for (const { day, sent } of cards.values()) {
+      if (day.textContent) day.textContent = separation(sent, null, now).day;
+    }
+  } }), { once: true });
   return (views, target) => {
     const items = [...views.messages.values()].sort((a, b) => a.seq - b.seq);
-    for (const [id, node] of cards) if (!views.messages.has(id)) {
-      node.remove();
+    const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
+    const nameOf = id => names.get(id) || nameForId(id);
+    for (const [id, entry] of cards) if (!views.messages.has(id)) {
+      entry.card.remove();
       cards.delete(id);
     }
-    let before = host.firstElementChild;
+    const now = Date.now();
+    let before = host.firstElementChild, previous;
     for (const item of items) {
-      let card = cards.get(item.id);
-      if (!card) {
-        card = document.createElement('article');
-        card.className = 'message-card';
-        card.dataset.id = item.id;
-        card.append(document.createElement('strong'), document.createElement('div'));
-        cards.set(item.id, card);
+      let entry = cards.get(item.id);
+      if (!entry) {
+        entry = row(doc, item.id, views.topic.id);
+        cards.set(item.id, entry);
       }
-      if (card.firstElementChild.textContent !== item.author_id) card.firstElementChild.textContent = item.author_id;
-      const words = card.lastElementChild;
-      const last = drawn.get(card);
-      const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.reply_basis]);
-      if (!last || last.body !== item.body || last.style !== style) {
-        drawPassages(words, item.body, document, { replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent' });
-        drawn.set(card, { body: item.body, style });
-      }
-      if (card !== before) host.insertBefore(card, before);
-      before = card.nextElementSibling;
+      paintRow(entry, item, views.reader, nameOf, separation(item.sent_ms, previous, now));
+      if (entry.card !== before) host.insertBefore(entry.card, before);
+      before = entry.card.nextElementSibling;
+      previous = item.sent_ms;
     }
-    if (target) cards.get(target)?.scrollIntoView({ block: 'center' });
+    if (target) cards.get(target)?.card.scrollIntoView({ block: 'center' });
   };
 }
 
@@ -7412,7 +7721,7 @@ async function open() {
     await list();
     return;
   }
-  const paint = mountCards(messages);
+  const paint = mountCards(messages, signal);
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';

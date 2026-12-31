@@ -39,7 +39,11 @@ that import to `src/format-visit.mjs` so the original router and build watcher
 stay out of Clew. All imported Web sources stay unchanged. The build refuses
 either original entry module and the original router.
 
-`src/cards.mjs` owns the text-only message list. `src/reply.mjs` opens the
+`src/cards.mjs` owns one keyed article per message. Local calendar changes
+refresh the day dividers. A new arrival leaves other messages’ links and
+formatted text in place. The time links open that message in Clew.
+`public/messages.css` places the time in the desktop gutter or in the
+phone byline and uses the shared column insets and palette. `src/reply.mjs` opens the
 journal for the incoming visit and closes it on abort. The future reply
 editor receives the host, session, topic, editor state, signal and refresh
 function there. Its writer survives content refreshes.
@@ -78,6 +82,9 @@ cold asset measurements. Opening latency needs the separate paired driver.
 Set `CLEW_PICTURES` to an existing directory to capture the dark middle
 column at 1440, 1280 and 390 pixels. The checks measure the type, insets,
 font requests and overflow in each browser even without screenshots.
+`check-messages.mjs` also supplies fixed example bylines, times and text
+on a separate synthetic opening to measure peer and own bubbles, gaps,
+date changes, attribution and unavailable messages.
 
 On Clew the check also switches among the three topics, follows ten posts
 elsewhere without another opening, verifies a reply in the open topic via

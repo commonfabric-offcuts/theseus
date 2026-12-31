@@ -97,7 +97,7 @@ async function open() {
     await list();
     return;
   }
-  const paint = mountCards(messages);
+  const paint = mountCards(messages, signal);
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';

@@ -1,0 +1,78 @@
+.message-card { margin: 0; }
+.message-card + .message-card { padding-top: 12px; }
+.message-card + .message-card.pause { padding-top: 34px; }
+.message-day {
+  border-top: 1px solid var(--hair);
+  margin-bottom: 20px;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 650;
+}
+.message-day:empty { display: none; }
+.message-meta {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 22px;
+}
+.message-link {
+  position: absolute;
+  top: 0;
+  left: -77px;
+  width: 62px;
+  text-align: right;
+  white-space: nowrap;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  color: var(--read);
+}
+.message-link:hover, .message-link:focus-visible { text-decoration: underline; }
+.message-face {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  text-align: center;
+  border-radius: 50%;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--faceInk);
+}
+.message-face[data-tone="sa"] { background: var(--face-sa); }
+.message-face[data-tone="th"] { background: var(--face-th); }
+.message-face[data-tone="t"] { background: var(--face-t); }
+.message-face[data-tone="r"] { background: var(--face-r); }
+.message-face[data-tone="b"] { background: var(--face-b); }
+.message-face[data-tone="y"] { background: var(--face-y); }
+.message-name { min-width: 0; }
+.message-name .delegated-for { color: var(--read); font-weight: 400; }
+.message-words {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: var(--bubble-width);
+  padding: 10px var(--bubble-inset) 11px;
+  border-radius: var(--bubble-radius);
+  background: var(--peer);
+  color: var(--read);
+  white-space: pre-wrap;
+  line-height: 24px;
+}
+.message-card:not(.own) .message-words, .message-card.credited .message-words { margin-top: 5px; }
+.unread .message-words, .unread .message-link, .message-words strong { color: var(--ink); }
+.own .message-meta { justify-content: flex-end; }
+.own:not(.credited) .message-link { top: 10px; }
+.own .message-words {
+  margin-left: auto;
+  background: var(--own);
+  box-shadow: inset 0 0 0 1px var(--ownEdge);
+  color: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .message-link { position: static; width: auto; font-size: 13px; }
+  .own .message-words { margin-top: 5px; max-width: 88%; }
+}

@@ -1,5 +1,6 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
+import { checkMessages } from './check-messages.mjs';
 import { checkControls, checkStyle } from './check-style.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -214,6 +215,11 @@ async function exercise(browser, origin, probe, nextBody) {
     assert(scope.changes >= scope.otherPosts);
     assert.equal(await opened('orchard'), orchard);
     if (probe) await page.evaluate(body => window.speedtest.arm(body, false), nextBody);
+    const held = await page.locator(card).last().evaluateHandle(node => {
+      const link = node.querySelector('.message-link');
+      link.focus({ preventScroll: true });
+      return { link, words: node.querySelector('.message-words').firstChild };
+    });
     const frames = socketEvents.length;
     host.stdin.write('orchard\n');
     const change = JSON.parse((await lines.next()).value);
@@ -222,6 +228,9 @@ async function exercise(browser, origin, probe, nextBody) {
     await entry.waitFor();
     assert((await entry.textContent()).includes(change.body));
     assert(socketEvents.length > frames, 'Missing live notification');
+    assert(await held.evaluate(({ link, words }) => link === document.activeElement && words.isConnected),
+      'An unrelated row lost its focused link or formatted text');
+    await held.dispose();
     const marks = await page.evaluate(() => performance.getEntriesByType('mark').map(m => m.name)
       .filter(name => name.startsWith('speedtest:')));
     if (probe) {
@@ -310,9 +319,10 @@ try {
       const clew = await visit(browser, origin, build, true);
       await signIn(browser, origin, clew.stamp);
       const style = await checkStyle(browser, origin, clew.stamp);
+      const messages = await checkMessages(browser, origin);
       const reader = await exercise(browser, origin, probe, nextBody);
       nextBody = reader.nextBody;
-      console.log(JSON.stringify({ reader, style, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
+      console.log(JSON.stringify({ reader, style, messages, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
     } finally {
       await browser.close();
     }
