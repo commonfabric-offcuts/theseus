@@ -26,7 +26,7 @@ export function choices(win, bootstrap, topicId) {
   };
 }
 
-export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
+export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, revealed) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
   const note = doc.createElement('div');
@@ -59,7 +59,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) 
     if (!item) return;
     const words = wordsOf(card);
     const manual = single.get(item.id);
-    if (item.acts?.starred || item.id === target || item.removal || item.withheld) {
+    if (item.acts?.starred || item.id === target || item.id === revealed || item.removal || item.withheld) {
       setLines(card, 0);
       return;
     }
@@ -101,6 +101,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) 
     if (!item || !card.isConnected || card.hidden || item.removal || item.withheld) return;
     if (item.acts?.starred) return tell('A starred message stays open');
     if (item.id === target) return tell('Close the reply before folding this message');
+    if (item.id === revealed) revealed = null;
     const words = wordsOf(card), folding = !card.dataset.foldLines;
     if (folding && words.scrollHeight <= 45) return;
     const height = words.scrollHeight;
@@ -237,6 +238,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) 
           words.before(bubble);
           bubble.append(words);
         }
+        if (item.id === revealed && !seen.has(card)) light(card);
         apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)));
         if (!card.hidden) seen.add(card);
       }

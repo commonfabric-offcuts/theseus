@@ -7,10 +7,10 @@ const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
-export function mountFolds(host, signal, room, topicId, place, menus) {
+export function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
   const { api, bootstrap } = room;
   const doc = host.ownerDocument, win = doc.defaultView;
-  const single = mountSingleFolds(host, signal, bootstrap, topicId, menus, room);
+  const single = mountSingleFolds(host, signal, bootstrap, topicId, menus, room, searchTarget);
   const reply = doc.getElementById('reply'), states = new Map();
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
@@ -69,7 +69,7 @@ export function mountFolds(host, signal, room, topicId, place, menus) {
   // update nor a delayed count can replace the control under the pointer.
   function draw(state, reason = 'update', inView) {
     const { button, thread, cards, total } = state;
-    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id]);
+    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id, searchTarget]);
     if (state.afterOpener) pins.add(state.root);
     // An arrival, read receipt or released reply target must not take a
     // card away. Only an explicit close or an idle scroll can retire it.

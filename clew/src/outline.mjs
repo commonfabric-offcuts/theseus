@@ -303,6 +303,7 @@ export function mountOutline(session, signal, expired) {
   retry.addEventListener('click', list.refresh, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
+    get workspace() { return list.id; },
     bindMenus(next, visit) {
       menus = next;
       menus.topics(choices);

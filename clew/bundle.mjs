@@ -54,12 +54,15 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     const panel = result.output.find(chunk => chunk.fileName === 'for-you.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
     const edit = result.output.find(chunk => chunk.fileName === 'room-edit.mjs');
+    const search = result.output.find(chunk => chunk.fileName === 'search.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 6 : 1) ||
-        entry.dynamicImports.slice().sort().join() !== (app ? 'for-you.mjs,menus.mjs,reading-room.mjs' : '') ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 7 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'for-you.mjs,menus.mjs,reading-room.mjs,search.mjs' : '') ||
         (app && (!panel || panel.dynamicImports.length || panel.imports.join() !== name ||
           panel.facadeModuleId !== fileURLToPath(new URL('./src/for-you.mjs', import.meta.url)) ||
+          !search || search.dynamicImports.length || search.imports.length ||
+          search.facadeModuleId !== fileURLToPath(new URL('./src/search.mjs', import.meta.url)) ||
           !edit || edit.dynamicImports.length || edit.imports.join() !== name ||
           edit.facadeModuleId !== fileURLToPath(new URL('./src/room-edit.mjs', import.meta.url)) ||
           !reader || reader.dynamicImports.join() !== edit.fileName || reader.imports.join() !== name ||

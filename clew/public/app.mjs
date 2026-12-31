@@ -3152,6 +3152,7 @@ function mountOutline(session, signal, expired) {
   retry.addEventListener('click', list.refresh, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
+    get workspace() { return list.id; },
     bindMenus(next, visit) {
       menus = next;
       menus.topics(choices);
@@ -10879,6 +10880,16 @@ function appendOutside(node, person) {
   else node.append(mark);
 }
 
+// Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
+// to the start of a line; elsewhere Ctrl is the command key.
+const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.userAgentData?.platform || nav?.platform || '');
+// The command key with a letter and no other modifier: ⌘ on a Mac, Ctrl
+// elsewhere. The letter is the key the layout names so; on a layout with no
+// Latin letters, it is the key in its place, as the browser's own shortcut takes it.
+const latinLetter = key => /^[a-z]$/i.test(key ?? '');
+const commandLetter = (event, letter, mac) => (latinLetter(event.key) ? event.key.toLowerCase() === letter : event.code === 'Key' + letter.toUpperCase()) &&
+  !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+
 // A field the person types words into: a textarea, an editable element, or an
 // input that takes typed text. A checkbox, radio, button, range, colour or
 // file control is not, nor is a select: those are pressed, not typed in.
@@ -14993,7 +15004,7 @@ function choices(win, bootstrap, topicId) {
   };
 }
 
-function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
+function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, revealed) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
   const note = doc.createElement('div');
@@ -15026,7 +15037,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
     if (!item) return;
     const words = wordsOf(card);
     const manual = single.get(item.id);
-    if (item.acts?.starred || item.id === target || item.removal || item.withheld) {
+    if (item.acts?.starred || item.id === target || item.id === revealed || item.removal || item.withheld) {
       setLines(card, 0);
       return;
     }
@@ -15068,6 +15079,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
     if (!item || !card.isConnected || card.hidden || item.removal || item.withheld) return;
     if (item.acts?.starred) return tell('A starred message stays open');
     if (item.id === target) return tell('Close the reply before folding this message');
+    if (item.id === revealed) revealed = null;
     const words = wordsOf(card), folding = !card.dataset.foldLines;
     if (folding && words.scrollHeight <= 45) return;
     const height = words.scrollHeight;
@@ -15204,6 +15216,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
           words.before(bubble);
           bubble.append(words);
         }
+        if (item.id === revealed && !seen.has(card)) light(card);
         apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)));
         if (!card.hidden) seen.add(card);
       }
@@ -15215,10 +15228,10 @@ const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
-function mountFolds(host, signal, room, topicId, place, menus) {
+function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
   const { api, bootstrap } = room;
   const doc = host.ownerDocument, win = doc.defaultView;
-  const single = mountSingleFolds(host, signal, bootstrap, topicId, menus, room);
+  const single = mountSingleFolds(host, signal, bootstrap, topicId, menus, room, searchTarget);
   const reply = doc.getElementById('reply'), states = new Map();
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
@@ -15277,7 +15290,7 @@ function mountFolds(host, signal, room, topicId, place, menus) {
   // update nor a delayed count can replace the control under the pointer.
   function draw(state, reason = 'update', inView) {
     const { button, thread, cards, total } = state;
-    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id]);
+    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id, searchTarget]);
     if (state.afterOpener) pins.add(state.root);
     // An arrival, read receipt or released reply target must not take a
     // card away. Only an explicit close or an idle scroll can retire it.
@@ -16311,6 +16324,17 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   };
 }
 
+function shownWords(blocks) {
+  return blocks.map(block => {
+    if (block.kind === 'quote' && block.blocks) return shownWords(block.blocks);
+    if (block.kind === 'list') return block.items.map(item => inlineWords(item.words)).join(' ');
+    if (block.kind === 'table') {
+      return [block.head, ...block.rows].flatMap(row => row.cells.map(inlineWords)).join(' ');
+    }
+    return block.kind === 'code' ? block.words.text : inlineWords(block.words);
+  }).join(' ');
+}
+
 const get = id => document.getElementById(id);
 const page = get('clew'), messages = get('messages'), reply = get('reply');
 const status = get('reader-status'), title = get('topic-title');
@@ -16428,7 +16452,63 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
   }
 }
 
+const searchButton = get('clew-search');
+let search, searchOpener, rememberPlace;
+
+function closeSearch() {
+  search?.close(false);
+  search = null;
+  searchButton.removeAttribute('aria-busy');
+}
+
+function searchOrigin(opener = document.activeElement) {
+  if (!opener || opener === document.body) opener = searchButton;
+  return { opener, selection: [opener.selectionStart, opener.selectionEnd, opener.selectionDirection],
+    scroll: { top: window.scrollY, left: window.scrollX, behavior: 'instant' } };
+}
+
+function requestSearch(origin = searchOrigin()) {
+  if (search || life.signal.aborted || page.hidden || searchButton.hidden ||
+      document.querySelector('dialog[open]')) return;
+  dismissMenus?.();
+  const pending = { close: closeSearchPending, enter: false };
+  function closeSearchPending() {
+    if (search === pending) {
+      search = null;
+      searchButton.removeAttribute('aria-busy');
+    }
+  }
+  searchButton.setAttribute('aria-busy', 'true');
+  search = pending;
+  import('./search.mjs').then(async module => {
+    if (search !== pending) return;
+    await module.loadSearchStyle(document);
+    if (search !== pending) return;
+    if (page.hidden || life.signal.aborted || document.querySelector('dialog[open]')) return closeSearchPending();
+    search = module.openSearch({
+      page, ...origin, session, enter: pending.enter, inlineWords, refreshesContent,
+      readWords: source => shownWords(parseBlocks(source)),
+      workspace: forYouWorkspace ?? outline.workspace,
+      currentTopic: topic => topic === page.dataset.topic || [...get('outline').children].some(link => link.dataset.topicId === topic),
+      open({ topic, message }) {
+        rememberPlace?.();
+        const href = '/clew/?' + new URLSearchParams({ topic, ...(message && { message }) });
+        void navigate(new URL(href, location.href).href, { searchTarget: message });
+      },
+      closed() { search = null; },
+    });
+    searchButton.removeAttribute('aria-busy');
+  }).catch(() => {
+    if (search !== pending) return;
+    closeSearchPending();
+    status.textContent = "Some results couldn't load";
+    searchButton.focus({ preventScroll: true });
+  });
+}
+
 function leave() {
+  closeSearch();
+  rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
   keepReply = forYou = topicWriter = null;
@@ -16451,6 +16531,7 @@ function unavailable() {
   leave();
   outline?.clear();
   page.hidden = true;
+  searchButton.hidden = true;
   get('load-error').hidden = false;
 }
 
@@ -16461,7 +16542,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo) {
+async function open(timing, write, replyTo, searchTarget) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -16471,6 +16552,7 @@ async function open(timing, write, replyTo) {
   api.openingTiming = timing;
   if (!get('load-error').hidden) {
     get('load-error').hidden = true;
+    searchButton.hidden = false;
     page.hidden = Boolean(api.peopleChecking);
   }
   const query = new URLSearchParams(location.search);
@@ -16507,6 +16589,7 @@ async function open(timing, write, replyTo) {
   outline.bindMenus(menus, signal);
   if (!topicId) { offerForYou(null, signal); menus.start(); return; }
   const place = readingPlace(messages, bootstrap, topicId, signal);
+  rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
   const paint = mountCards(messages, signal, { ...session, refresh, place }, outline.refresh, {
@@ -16514,7 +16597,7 @@ async function open(timing, write, replyTo) {
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
     messages: () => currentMessages, get primary() { return writer?.primary(); } };
-  const fold = mountFolds(messages, signal, room, topicId, place, menus);
+  const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
@@ -16602,7 +16685,7 @@ function refresh() {
   void outline?.refresh();
   return reload?.();
 }
-async function navigate(href, { write = false, previous, replyTo } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -16630,7 +16713,7 @@ async function navigate(href, { write = false, previous, replyTo } = {}) {
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(null, '', href);
-  void open(timing, write, replyTo).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
@@ -16681,6 +16764,8 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   reconnecting: connectionNote(get('connection-note')),
   signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => {
     page.hidden = hidden || !get('load-error').hidden;
+    if (search?.conceal) search.conceal(page.hidden);
+    else if (page.hidden) closeSearch();
     if (page.hidden) {
       dismissMenus?.();
       forYou?.conceal();
@@ -16712,6 +16797,44 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     } else void navigate();
   }, { signal });
   get('retry').addEventListener('click', refresh, { signal });
+  // One opener in reading order, beside the brand or between the phone controls.
+  const narrow = matchMedia('(max-width: 1199px)');
+  const positionSearch = () => {
+    if (narrow.matches) get('phone-nav').firstElementChild.after(searchButton);
+    else get('topic-panel').querySelector('.brand').after(searchButton);
+  };
+  positionSearch();
+  narrow.addEventListener('change', positionSearch, { signal });
+  searchButton.hidden = false;
+  searchButton.addEventListener('pointerdown', event => {
+    const focused = document.activeElement;
+    searchOpener = typingField(focused) ? searchOrigin(focused) : null;
+    if (event.pointerType === 'mouse' && searchOpener) event.preventDefault();
+  }, { signal });
+  searchButton.addEventListener('pointercancel', () => { searchOpener = null; }, { signal });
+  searchButton.addEventListener('click', event => {
+    const origin = event.detail && searchOpener?.opener.isConnected ? searchOpener : undefined;
+    searchOpener = null;
+    requestSearch(origin);
+  }, { signal });
+  window.addEventListener('keydown', event => {
+    if (event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
+    const { key, code, altKey, metaKey, ctrlKey } = event;
+    if (commandLetter({ key, code, altKey, metaKey, ctrlKey }, 'k', onMac()) &&
+        (search || event.shiftKey || !typingField(event.target)) && !page.hidden &&
+        (search || !document.querySelector('dialog[open]'))) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (search?.focus) search.focus();
+      else requestSearch();
+    } else if (search && !search.focus && (key === 'Enter' || key === 'Escape') &&
+        !altKey && !metaKey && !ctrlKey) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (key === 'Enter') search.enter = true;
+      else closeSearch();
+    }
+  }, { signal, capture: true });
   mountKeys(page, signal, { navigate, reveal: outline.reveal });
   forYouButton.addEventListener('click', openForYou, { signal });
   const off = session.live?.listen(event => {
