@@ -96,13 +96,23 @@ function threadRow(group, sizes, reader) {
   return { id: group.id, title: group.title, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
-// Only keep display fields from additional pages. They never join the
-// reader's working set or advance its sparse message cursors.
+// Keep display fields and action boundaries from additional pages. They
+// never join the reader's working set or advance its sparse cursors.
 function previewRows(page, reader) {
   const sizes = new Map(page.dossiers.map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
   const groups = threadsOf({ reader, messages: page.items });
-  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader));
+  return groups.filter(group => sizes.has(group.id)).map(group => {
+    const root = group.messages.find(item => item.id === group.id);
+    const through = Math.max(...group.messages.map(item => item.seq));
+    // Day headings clone the row on every paint. Keep the action fields
+    // independent of the display object, dates and unread counts.
+    return { ...threadRow(group, sizes, reader), menuTarget: {
+      id: group.id, through, revision: root?.revision, aside: root?.stack_position?.aside_revision,
+      cover: root?.acts?.cover_revision, canMove: root?.stack_position?.can_move,
+      blocked: !!(root?.removal || root?.withheld || root?.withdrawal || root?.acts?.trashed || root?.stack_position?.trashed),
+    } };
+  });
 }
 
 // Freeze the opening line and timestamp. Receipts cannot shrink the

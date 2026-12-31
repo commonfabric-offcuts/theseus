@@ -9,10 +9,12 @@ export function renderOverview(doc, { title, total, groups, more, shelves }, ui)
   const center = [], past = [];
   function thread(row, group) {
     const node = link(row, group, true);
+    const preview = node.querySelector('p');
     if (row.count && row.preview) {
-      if (!node.children[3]) node.append(doc.createElement('p'));
-      text(node.children[3], row.preview);
-    } else node.children[3]?.remove();
+      const line = preview ?? doc.createElement('p');
+      text(line, row.preview);
+      if (!preview) node.append(line);
+    } else preview?.remove();
     return node;
   }
   for (const { group, items } of groups) {

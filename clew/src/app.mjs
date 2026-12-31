@@ -441,6 +441,12 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     notice.failed();
   };
   const menus = mountMenus(page, signal, session, {
+    async keepDraft() {
+      if (teamCards?.canClose() === false || forYou && !await forYou.keep()) return false;
+      if (signal.aborted || !topicWriter) return !signal.aborted;
+      if (room.keep && !await room.keep()) return false;
+      return !signal.aborted && topicWriter.flush();
+    },
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, room: () => room,

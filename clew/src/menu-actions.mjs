@@ -13,8 +13,8 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
   const { instance_id, actor } = bootstrap;
   const { authority_id, authority_epoch } = bootstrap.authority;
   const authority = { authority_id, authority_epoch };
-  const read = async (name, args) => checkedView(await api.view(name, args,
-    { signal, readClass: 'foreground', whileBusy: current }), instance_id);
+  const read = async (name, args, until) => checkedView(await api.view(name, args,
+    { signal: until ? AbortSignal.any([signal, until]) : signal, readClass: 'foreground', whileBusy: current }), instance_id);
   const command = (kind, target, args, expected = {}) => {
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
     return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };
@@ -64,7 +64,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     } catch { tell('Couldn’t copy. Check clipboard access.'); }
   }
   const link = args => location.origin + '/clew/?' + new URLSearchParams(args);
-  function message(item, key, messages, pinned) {
+  function message(item, key, messages, pinned, observed = item.seq) {
     const { id, topic_id, acts, stack_position: position } = item;
     if (key === 'link') return copy(link({ topic: topic_id, message: id }));
     if (key === 'text') return item.preview ? tell('Open the full message before copying.') : copy(item.body);
@@ -86,7 +86,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
         case 'aside':
         case 'keep-dossier': {
           if (position?.root_id !== id || position.below) throw Error('No active thread');
-          let through = item.seq;
+          let through = observed;
           for (const member of messages.values()) {
             if (member.topic_id === topic_id && member.stack_position?.root_id === id) through = Math.max(through, member.seq);
           }

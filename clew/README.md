@@ -467,10 +467,21 @@ On desktop, the bar sits beside bubbles narrower than 340px and overlaps
 the upper right edge of wider bubbles.
 
 Use the dots on a message, thread or topic, right-click it, or press
-Shift-F10 while it has focus. On a phone, press and hold a thread or
-topic row to open its menu. A single menu is built on demand. Arrows,
+Shift-F10 while it has focus. On a phone, tap the dots or press and hold
+a thread or topic row. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
 The phone sheet has a caption for the selected item and omits Window.
+
+If the actions are slow to load, Clew shows “Opening the menu…” after
+one second. After five seconds, or if startup fails, Try again retries
+the same menu and Reload reopens the page. A late download cannot open
+a menu by itself. Escape or a press elsewhere cancels the request.
+
+Unread counts can change while the menu stays open. A topic change that
+affects available actions closes it. While Clew checks the topic, only
+Topic settings and Copy link work. They remain available if the check
+times out or the service is busy. A refused or mismatched read closes
+the menu. To retry after a failed check, open the menu again.
 
 With focus on a message, Return or R starts a reply, Space opens Reader
 and Option-K opens filing for the message's public thread. Command-Return
@@ -492,6 +503,17 @@ browser environment as the entry checks. Use only the disposable fixture.
 The driver changes reader preferences and records in a fresh instance per
 width and engine. Set `CLEW_PICTURES` to an existing directory to capture
 the bar, reactions, rows and menus. The optional checkout serves the base to the same driver.
+
+Run `node clew/check-nested-menus.mjs FIXTURE SCRATCH [CHECKOUT]` in the
+same environment for live arrivals, edge taps, startup recovery, refused
+replies and access checks. The driver holds the first download past the
+retry, throws after listeners attach and rejects two successive downloads.
+It uses the local synthetic board only.
+
+More threads loads display rows without changing the reader's message
+set. To open an active row's menu in either list, Clew reads that one
+opener and keeps the filing boundary shown in the list. Escape, scrolling
+the row away and a change of topic cancel a pending lookup.
 
 ## Team list
 
