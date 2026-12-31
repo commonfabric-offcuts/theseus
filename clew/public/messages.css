@@ -401,7 +401,7 @@ html { overflow-anchor: none; }
 @media (hover: hover) and (pointer: fine) {
   .message-card:hover .message-actions { opacity: 1; pointer-events: auto; }
 }
-.fold-menu, .fold-note:not(:empty), .fold-reader {
+.fold-menu, .fold-note:not(:empty), #connection-note:not(:empty), .fold-reader {
   position: fixed;
   z-index: 2;
   background: var(--room);
@@ -415,7 +415,9 @@ html { overflow-anchor: none; }
   padding: 10px 15px;
   line-height: 24px;
 }
-.fold-note:not(:empty) { bottom: 24px; left: 50%; transform: translateX(-50%); padding: 10px 15px; }
+.fold-note:not(:empty) { bottom: 24px; }
+.fold-note:not(:empty), #connection-note:not(:empty) { left: 50%; transform: translateX(-50%); padding: 10px 15px; }
+#connection-note { width: max-content; max-width: calc(100% - 52px); pointer-events: none; text-align: center; }
 .fold-reader { max-width: min(660px, 90vw); max-height: 85dvh; padding: 12px; box-sizing: border-box; }
 .fold-reader::backdrop { background: var(--ground); opacity: .8; }
 .fold-reader .message-words { max-width: 100%; overflow-wrap: anywhere; }

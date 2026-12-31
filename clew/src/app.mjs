@@ -91,6 +91,9 @@ async function open(timing) {
       return;
     }
     if (denied(error)) return expired();
+    // A missed background read during renewal must not insert a retry
+    // row above the current reading place. The live feed and poll retry it.
+    if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
     status.textContent = 'Couldn’t refresh this topic.';
@@ -204,7 +207,50 @@ async function navigate(href) {
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+// The keyboard can shrink or pan the visible area independently of
+// the layout viewport. Only watch the geometry while there is a note.
+function connectionNote(note) {
+  let watch;
+  function place() {
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    const bottom = top + (viewport?.height ?? innerHeight);
+    const box = reply.querySelector('.reply-box')?.getBoundingClientRect();
+    const height = note.offsetHeight;
+    let y = bottom - 24 - height;
+    if (box && box.bottom >= y) {
+      const recipient = reply.querySelector('.reply-to')?.getBoundingClientRect();
+      const start = recipient?.height ? recipient.top : box.top;
+      if (start <= y + height) {
+        const above = start - 12 - height;
+        y = above >= top ? above : box.top - 12 - height;
+      }
+    }
+    note.style.top = Math.max(top, y) + 'px';
+  }
+  return waiting => {
+    if (waiting === Boolean(watch)) return;
+    if (!waiting) {
+      watch.abort();
+      watch = undefined;
+      note.textContent = '';
+      return;
+    }
+    note.textContent = 'Reconnecting. What you write is kept.';
+    watch = new AbortController();
+    const { signal } = watch;
+    for (const source of [window, window.visualViewport]) {
+      source?.addEventListener('resize', place, { signal });
+      source?.addEventListener('scroll', place, { signal, passive: true });
+    }
+    const resize = new ResizeObserver(place);
+    for (const node of [page, reply, note]) resize.observe(node);
+    signal.addEventListener('abort', () => resize.disconnect(), { once: true });
+    place();
+  };
+}
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+  reconnecting: connectionNote(get('connection-note')),
   signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
 }).then(result => {
   if (life.signal.aborted) return;

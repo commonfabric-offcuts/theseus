@@ -244,6 +244,15 @@ export async function mountReply(host, options) {
     }
     changed();
   }
+  async function resumeAfterCheck(item) {
+    const attempt = session.heldAttempt(item);
+    if (!bootstrap.person || !['PERSON_SESSION_REQUIRED', 'SESSION_REQUIRED', 'CONNECTION_UNKNOWN']
+      .includes(attempt?.error?.code)) return;
+    // The check may have finished while the journal persisted this hold.
+    // Never dispatch on the strength of the socket reconnecting alone.
+    if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
+    await submit();
+  }
   async function submit() {
     if (busy || composing || signal.aborted) return;
     const prior = pendingReply(editor);
@@ -253,6 +262,7 @@ export async function mountReply(host, options) {
     changed();
     try {
       const item = prior ? await checkReply(session, prior) : await session.send();
+      if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your reply.';
     } catch (error) { failed(error); }
     finally {

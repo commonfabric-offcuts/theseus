@@ -54,7 +54,9 @@ export function pendingReply(editor) {
 // Exactly one session owns the editor's operations. A missing public receipt
 // must be looked up. Only the store may decide whether an act can continue.
 export async function checkReply(session, item) {
-  const result = session.heldAttempt(item) ? await session.reconcile(item, { background: true }) : 'resume';
+  const attempt = session.heldAttempt(item);
+  // Only a definite local hold or refusal can skip receipt lookup.
+  const result = attempt && attempt.dispatched !== false ? await session.reconcile(item, { background: true }) : 'resume';
   if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item) {
     await session.resumeHeld(item);
   }

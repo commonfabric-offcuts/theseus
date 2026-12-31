@@ -109,6 +109,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -148,6 +149,14 @@ stamp and a superseded visit must produce no record.
 The phone interaction uses a stub credential and synthetic responses. The HTTP
 tests exercise the real people listener with disposable sessions, including
 invalid and duplicate cookies, passive probes and alternating people.
+
+The restart check marks the synthetic bootstrap as a person, stalls and drops
+passive checks, and exercises the existing session renewal against the local
+listener. Both browsers must keep the page, cursor, draft, menu and reading
+position. A held send resumes once after identity confirmation. A sign-in
+page or different actor clears the reader and cancels that recovery. A tab
+without access to the account marker stays covered on return until checked.
+Set \`CLEW_CAPTURE_DIR\` for 1440px and 390px pictures of the five-second note.
 
 The reply check uses fresh placeholder boards in Chromium and WebKit.
 It tests taps, a reduced viewport, the last line of a long message, 30 keys

@@ -3678,7 +3678,7 @@ function isPeopleSessionChange(event) {
 
 // Only the authenticated listener can establish a reader. Never carry the
 // old reader's DOM, live connection or writer across a change of identity.
-async function connect({ token, signal, refresh, expired, cover, timing }) {
+async function connect({ token, signal, refresh, expired, cover, reconnecting, timing }) {
   if (!token) throw Error('Missing session.');
   const marker = readPeopleSessionMarker(window);
   const makeApi = token => new Api(token, (url, options) => {
@@ -3698,7 +3698,7 @@ async function connect({ token, signal, refresh, expired, cover, timing }) {
   }
   // A people session can confirm the same token on a different build.
   // Only use a stamp after the shared identity check succeeds.
-  let live, confirmed = bootstrap.clew_build;
+  let live, generation = 0, confirmed = bootstrap.clew_build;
   class ClewRenewal extends SessionRenewal {
     confirm(answer, token, change) {
       const result = super.confirm(answer, token, change);
@@ -3707,32 +3707,61 @@ async function connect({ token, signal, refresh, expired, cover, timing }) {
     }
   }
   const renewal = new ClewRenewal({ api, bootstrap, live: () => live,
-    makeApi, unavailable: expired, adopted: () => live?.reopen() });
+    makeApi, personChange: () => generation, unavailable: expired, adopted: () => live?.reopen() });
   live = liveOffered(bootstrap) ? new Live({ token, initialSeq: bootstrap.transport.live.seq,
     renewing: () => Boolean(renewal.running) }) : null;
-  const confirm = async () => {
-    if (signal.aborted) return null;
-    if (person) {
-      api.peopleChecking = true;
-      cover(true);
-    }
+  // The People gate protects reads and commands. Its lifetime spans all
+  // unanswered probes. Only a confirmed identity or retirement releases it.
+  let checking = false, retry, note, ready, delay = 1000;
+  function clearWait() {
+    clearTimeout(retry);
+    clearTimeout(note);
+    retry = note = undefined;
+    delay = 1000;
+    reconnecting(false);
+  }
+  function changedReader() {
+    if (samePeopleSessionMarker(marker, readPeopleSessionMarker(window))) return false;
+    expired();
+    return true;
+  }
+  async function probe() {
+    if (signal.aborted || document.hidden || changedReader() || checking) return;
+    const turn = generation;
+    checking = true;
+    if (note === undefined) note = setTimeout(() => reconnecting(true), 5000);
     const result = await renewal.renew({ signal, passiveSession: true }).catch(() => null);
-    if (signal.aborted) return null;
+    checking = false;
+    if (signal.aborted || document.hidden || changedReader()) return;
+    // An answer from before the tab was hidden cannot confirm its return.
+    if (turn !== generation) return probe();
     if (!result) {
-      if (person) expired();
-      return null;
+      retry = setTimeout(() => { retry = undefined; void probe(); }, delay);
+      delay = Math.min(15000, delay * 2);
+      return;
     }
-    if (person && !document.hidden) {
-      api.peopleChecking = false;
-      cover(false);
-    }
-    return result;
-  };
+    clearWait();
+    ready = undefined;
+    api.peopleChecking = false;
+    cover(false);
+  }
+  function confirm() {
+    if (signal.aborted) return Promise.resolve(null);
+    if (!person) return renewal.renew({ signal, passiveSession: true }).catch(() => null);
+    api.peopleChecking = true;
+    const waiting = ready ??= api.peopleCheck.ready.then(() => signal.aborted ? null : 'current');
+    if (retry === undefined) void probe();
+    return waiting;
+  }
+  if (person) {
+    api.connectionMissed = confirm;
+    window.addEventListener('offline', confirm, { signal });
+  }
   api.live = live;
   api.refused = confirm;
   live?.listen(event => {
     if (signal.aborted) return;
-    if (event.kind === 'refused') void confirm();
+    if (event.kind === 'refused' || (person && event.state === 'down')) void confirm();
     else if (refreshesContent(event)) {
       api.invalidateViews();
       if (!document.hidden) refresh();
@@ -3741,11 +3770,17 @@ async function connect({ token, signal, refresh, expired, cover, timing }) {
   const wake = async () => {
     if (document.hidden) {
       if (person) {
+        generation++;
+        clearWait();
         api.peopleChecking = true;
-        cover(true);
+        // Without readable storage there is no way to rule out an
+        // intervening account switch until the cookie is checked.
+        if (!marker) cover(true);
       }
       return;
     }
+    clearTimeout(retry);
+    retry = undefined;
     if ((person && !await confirm()) || signal.aborted || document.hidden) return;
     live?.wake();
     refresh();
@@ -3756,10 +3791,11 @@ async function connect({ token, signal, refresh, expired, cover, timing }) {
   document.addEventListener('visibilitychange', wake, { signal });
   window.addEventListener('online', wake, { signal });
   const poll = setInterval(() => {
-    if (!document.hidden && !live?.connected) refresh();
+    if (!document.hidden && !api.peopleChecking && !live?.connected) refresh();
   }, 15000);
   signal.addEventListener('abort', () => {
     clearInterval(poll);
+    clearWait();
     live?.stop();
     follow(null);
     api.signedOut = true;
@@ -3769,7 +3805,7 @@ async function connect({ token, signal, refresh, expired, cover, timing }) {
   if (person && document.hidden) wake();
   follow(live);
   live?.start();
-  return { api, bootstrap, live, confirmedBuild: () => confirmed };
+  return { api, bootstrap, live, confirm, confirmedBuild: () => confirmed };
 }
 
 // The red New line in a topic ("New above"): just below the oldest message
@@ -12121,7 +12157,9 @@ function pendingReply(editor) {
 // Exactly one session owns the editor's operations. A missing public receipt
 // must be looked up. Only the store may decide whether an act can continue.
 async function checkReply(session, item) {
-  const result = session.heldAttempt(item) ? await session.reconcile(item, { background: true }) : 'resume';
+  const attempt = session.heldAttempt(item);
+  // Only a definite local hold or refusal can skip receipt lookup.
+  const result = attempt && attempt.dispatched !== false ? await session.reconcile(item, { background: true }) : 'resume';
   if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item) {
     await session.resumeHeld(item);
   }
@@ -12388,6 +12426,15 @@ async function mountReply(host, options) {
     }
     changed();
   }
+  async function resumeAfterCheck(item) {
+    const attempt = session.heldAttempt(item);
+    if (!bootstrap.person || !['PERSON_SESSION_REQUIRED', 'SESSION_REQUIRED', 'CONNECTION_UNKNOWN']
+      .includes(attempt?.error?.code)) return;
+    // The check may have finished while the journal persisted this hold.
+    // Never dispatch on the strength of the socket reconnecting alone.
+    if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
+    await submit();
+  }
   async function submit() {
     if (busy || composing || signal.aborted) return;
     const prior = pendingReply(editor);
@@ -12397,6 +12444,7 @@ async function mountReply(host, options) {
     changed();
     try {
       const item = prior ? await checkReply(session, prior) : await session.send();
+      if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your reply.';
     } catch (error) { failed(error); }
     finally {
@@ -12599,6 +12647,9 @@ async function open(timing) {
       return;
     }
     if (denied(error)) return expired();
+    // A missed background read during renewal must not insert a retry
+    // row above the current reading place. The live feed and poll retry it.
+    if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
     status.textContent = 'Couldn’t refresh this topic.';
@@ -12712,7 +12763,50 @@ async function navigate(href) {
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+// The keyboard can shrink or pan the visible area independently of
+// the layout viewport. Only watch the geometry while there is a note.
+function connectionNote(note) {
+  let watch;
+  function place() {
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    const bottom = top + (viewport?.height ?? innerHeight);
+    const box = reply.querySelector('.reply-box')?.getBoundingClientRect();
+    const height = note.offsetHeight;
+    let y = bottom - 24 - height;
+    if (box && box.bottom >= y) {
+      const recipient = reply.querySelector('.reply-to')?.getBoundingClientRect();
+      const start = recipient?.height ? recipient.top : box.top;
+      if (start <= y + height) {
+        const above = start - 12 - height;
+        y = above >= top ? above : box.top - 12 - height;
+      }
+    }
+    note.style.top = Math.max(top, y) + 'px';
+  }
+  return waiting => {
+    if (waiting === Boolean(watch)) return;
+    if (!waiting) {
+      watch.abort();
+      watch = undefined;
+      note.textContent = '';
+      return;
+    }
+    note.textContent = 'Reconnecting. What you write is kept.';
+    watch = new AbortController();
+    const { signal } = watch;
+    for (const source of [window, window.visualViewport]) {
+      source?.addEventListener('resize', place, { signal });
+      source?.addEventListener('scroll', place, { signal, passive: true });
+    }
+    const resize = new ResizeObserver(place);
+    for (const node of [page, reply, note]) resize.observe(node);
+    signal.addEventListener('abort', () => resize.disconnect(), { once: true });
+    place();
+  };
+}
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+  reconnecting: connectionNote(get('connection-note')),
   signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
 }).then(result => {
   if (life.signal.aborted) return;
