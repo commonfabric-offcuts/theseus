@@ -175,7 +175,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     const group = target.parentElement;
     // Adjacent controls share a gutter. Mark the exact words this one copies.
     const code = group.classList.contains('linked-code-controls')
-      ? group.previousElementSibling.querySelectorAll('.inline-code-linked')[[...group.children].indexOf(target)]
+      ? group.previousElementSibling?.querySelectorAll('.inline-code-linked')[[...group.children].indexOf(target)]
       : target.previousElementSibling;
     if (!code?.matches('code.md-code')) return;
     code.dataset.copyFocus = '';

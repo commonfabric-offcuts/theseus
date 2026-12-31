@@ -206,6 +206,7 @@
 }
 .message-words .inline-code-copy:focus-visible { opacity: 1; }
 .message-words .inline-code-copy svg { width: 11px; height: 11px; }
+.message-card[data-fold-lines] .inline-code-copy { display: none; }
 .message-words .md-code[data-copy-focus] { outline: 1px solid var(--struct); outline-offset: -1px; }
 @media (max-width: 760px) {
   .message-words .inline-code-copy { display: none; }
