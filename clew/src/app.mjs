@@ -1,5 +1,6 @@
 import { reloader } from '../../web/live.mjs';
 import { readFailure } from '../../web/freshness.mjs';
+import { ClewOpening, observeVisibility } from './opening.mjs';
 import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
@@ -12,6 +13,8 @@ const status = get('reader-status'), title = get('topic-title');
 const retryTopics = get('retry-topics');
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
+const visibility = observeVisibility(document, window, life.signal);
+let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 let visit, session, reload;
 
 function leave() {
@@ -50,12 +53,13 @@ function links(items, current) {
   }));
 }
 
-async function open() {
+async function open(timing) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
   visit = new AbortController();
   const { signal } = visit;
+  api.openingTiming = timing;
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
@@ -63,6 +67,7 @@ async function open() {
   const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
   const failed = error => {
     if (signal.aborted) return;
+    timing?.report(session, signal, null, error);
     if (denied(error)) return expired();
     messages.removeAttribute('aria-busy');
     status.textContent = 'Couldn’t refresh this topic.';
@@ -101,7 +106,9 @@ async function open() {
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
+    if (initial) timing?.burstAnswered();
     paint(views, initial && messageId);
+    if (initial && views.messages.size) timing?.cardsShown(topicId);
     window[inspection] = () => workingSet(views, messages.childElementCount);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
@@ -110,8 +117,11 @@ async function open() {
     if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh }).catch(() => {
+    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh }).then(() => {
+      timing?.report(session, signal, opening);
+    }, error => {
       if (!signal.aborted) reply.dataset.journal = 'unavailable';
+      timing?.report(session, signal, null, error);
     });
   } });
   const confirmed = () => {
@@ -130,13 +140,17 @@ async function open() {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-function navigate() {
-  void open().catch(error => { if (error?.name !== 'AbortError') expired(); });
+function navigate(href) {
+  const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
+  const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
+  cold = null;
+  if (href) history.pushState(null, '', href);
+  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-connect({ token: document.querySelector('meta[name="aim-next-session"]').content,
+connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden; },
 }).then(result => {
   if (life.signal.aborted) return;
@@ -146,10 +160,9 @@ connect({ token: document.querySelector('meta[name="aim-next-session"]').content
     const link = event.target.closest('a[data-topic-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
-    history.pushState(null, '', link.href);
-    navigate();
+    navigate(link.href);
   }, { signal });
-  window.addEventListener('popstate', navigate, { signal });
+  window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
   page.dataset.ready = 'true';
   navigate();

@@ -250,6 +250,9 @@ function readCauseLabel(data, cause) {
 }
 
 // Own-action observations. No ambient "last action", writing, or awaited report.
+const copy$1 = value => structuredClone(value);
+const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
+const reportMs = value => Math.round(value * 1000) / 1000;
 const id$1 = () => crypto.randomUUID();
 
 function timingCall(timing, method, ...args) {
@@ -281,6 +284,420 @@ class SharedReadTiming {
   apply(trace) {
     for (const { name, fields, at } of this.phases) timingCall(trace, 'observedMark', name, at, fields);
     for (const [name, count] of this.counts) timingCall(trace, 'count', name, count);
+  }
+}
+
+// One pending diagnostic envelope, including its original authority, survives an
+// uncertain report. Session/token renewal does not change that fingerprint.
+function actionReporter({ instanceId, send, authority }) {
+  let saved = null;
+  return (records, operation) => {
+    if (saved?.operation_id !== operation) {
+      const { authority_id, authority_epoch } = authority();
+      saved = { v: 1, instance_id: instanceId, operation_id: operation, kind: 'performance.record', target: {},
+        expected: { authority: { authority_id, authority_epoch } }, args: { records: copy$1(records) } };
+    }
+    return send(copy$1(saved));
+  };
+}
+
+const openingReadLimit = 96;
+const openingStarViews = new Set(['stars', 'memory_stars', 'image_stars', 'outline_star_pages']);
+const openingStarQuietMs = 350;
+const openingStarLimitMs = 1500;
+const openingNow = () => performance.now();
+const openingFrame = callback => requestAnimationFrame(callback);
+
+function browserKind(agent) {
+  if (/Firefox|FxiOS/.test(agent)) return 'firefox';
+  if (/Edg|Chrome|CriOS|Chromium/.test(agent)) return 'chromium';
+  if (/Safari|WebKit/.test(agent)) return 'webkit';
+  return 'other';
+}
+
+function deviceKind(agent) {
+  if (/iPad|Tablet/.test(agent) || /Android/.test(agent) && !/Mobile/.test(agent)) return 'tablet';
+  return /Mobile|iPhone|Android/.test(agent) ? 'phone' : 'desktop';
+}
+
+function taskTime(start, end, Observer, later) {
+  const supported = Observer?.supportedEntryTypes ?? [];
+  const kind = supported.includes('long-animation-frame') ? 'long-animation-frame'
+    : supported.includes('longtask') ? 'longtask' : null;
+  const task = { source: kind, busy_ms: kind ? 0 : null, script_ms: null, layout_ms: null };
+  if (!kind) return Promise.resolve(task);
+  return new Promise(resolve => {
+    let observer;
+    const entries = [];
+    try {
+      observer = new Observer(list => entries.push(...list.getEntries()));
+      observer.observe({ type: kind, buffered: true });
+    } catch {
+      observer?.disconnect();
+      resolve({ ...task, source: null, busy_ms: null });
+      return;
+    }
+    later(() => {
+      entries.push(...(observer.takeRecords?.() ?? []));
+      observer.disconnect();
+      for (const entry of entries) {
+        const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(start, entry.startTime);
+        if (!(overlap > 0)) continue;
+        task.busy_ms += overlap;
+        if (Array.isArray(entry.scripts)) {
+          task.script_ms ??= 0;
+          task.layout_ms ??= 0;
+          for (const script of entry.scripts) {
+            const from = script.startTime;
+            const elapsed = Math.min(end, from + script.duration) - Math.max(start, from);
+            if (!(elapsed > 0)) continue;
+            const layout = Math.min(elapsed, script.forcedStyleAndLayoutDuration || 0);
+            task.script_ms += elapsed - layout;
+            task.layout_ms += layout;
+          }
+        }
+      }
+      resolve(task);
+    });
+  });
+}
+
+class OpeningReadTransport {
+  constructor(clock) {
+    this.clock = clock;
+    this.row = {
+      tries: 0, aim_admission_ms: null, admission_samples: 0, aim_store_ms: null, store_samples: 0,
+      busy: {}, busy_waits: 0, busy_wait_ms: 0, refused: 0, failed: 0,
+    };
+  }
+
+  dispatch() { this.row.tries++; }
+
+  openingCache(header) {
+    if (typeof header !== 'string' || header.length > 27) return;
+    const pairs = header.split(' ').map(value => value.split('/'));
+    if (pairs.length > 2 || !pairs.every(pair => pair.length === 2 &&
+        ['hit', 'miss', 'bypass'].includes(pair[0]) && ['hit', 'miss', 'mixed', 'bypass'].includes(pair[1]))) return;
+    this.cachePasses = pairs.map(([front, exchange]) => ({ front, exchange }));
+  }
+
+  server(metric, ms) {
+    const samples = metric === 'aim_admission' ? 'admission_samples' : 'store_samples';
+    const duration = metric + '_ms';
+    this.row[samples]++;
+    this.row[duration] = reportMs(finite((this.row[duration] ?? 0) + ms));
+  }
+
+  busy(code) { this.row.busy[code] = (this.row.busy[code] ?? 0) + 1; }
+
+  failure(kind) { this.row[kind]++; }
+
+  wait() {
+    const start = this.clock();
+    this.row.busy_waits++;
+    return () => {
+      this.row.busy_wait_ms = reportMs(finite(this.row.busy_wait_ms + this.clock() - start));
+    };
+  }
+}
+
+function documentPhases(nav, elapsed) {
+  const span = (start, end) => Number.isFinite(start) && Number.isFinite(end) &&
+    start >= 0 && end >= start && end - start <= elapsed ? end - start : null;
+  return {
+    document_dns_ms: span(nav?.domainLookupStart, nav?.domainLookupEnd),
+    document_connect_ms: span(nav?.connectStart, nav?.connectEnd),
+    document_tls_ms: nav?.secureConnectionStart > 0 ? span(nav.secureConnectionStart, nav.connectEnd) : null,
+    document_request_start_ms: span(nav?.startTime, nav?.requestStart),
+    document_response_start_ms: span(nav?.startTime, nav?.responseStart),
+    document_response_end_ms: span(nav?.startTime, nav?.responseEnd),
+  };
+}
+
+// The first module in the document may be look.mjs. Use the exact immutable
+// URLs from this navigation, never another build's hints or a later ?place run.
+function startupTiming(timing, build, end) {
+  if (!/^[0-9a-f]{20}$/.test(build)) return;
+  let dir;
+  try { dir = new URL('.', timing.scriptUrl); } catch { return; }
+  if (dir.pathname !== '/b/' + build + '/') return;
+  const bytes = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const entry = url => {
+    const resource = timing.perf?.getEntriesByName?.(url, 'resource')?.[0];
+    // A later fetch can reuse a missing startup URL while the report drains.
+    for (const time of [resource?.startTime, resource?.responseEnd]) {
+      if (Number.isFinite(time) && (time < timing.start || time > end)) return null;
+    }
+    return resource;
+  };
+  const finish = resource => {
+    const time = resource?.responseEnd;
+    return Number.isFinite(time) && time >= timing.start && time <= end ? time - timing.start : null;
+  };
+  const chunk = name => {
+    const item = entry(dir.href + name);
+    return { transfer_bytes: bytes(item?.transferSize), encoded_bytes: bytes(item?.encodedBodySize),
+      response_end_ms: finish(item) };
+  };
+  const app = chunk('app.mjs'), startup_app = chunk('startup-app.mjs');
+  const marks = [app.response_end_ms, startup_app.response_end_ms];
+  for (const url of timing.dependencies) {
+    if (url.startsWith(dir.href)) marks.push(finish(entry(url)));
+  }
+  return { build, prefetch: timing.prefetch, app, startup_app,
+    dependencies_end_ms: marks.includes(null) ? null : Math.max(...marks) };
+}
+
+const visibilityLimit = 64;
+
+// The shell already hears visibility changes, including while a switch waits
+// for writing to settle. No opening registers a listener or needs to outlive
+// its page. If the start has fallen outside this short history, leave it unknown.
+class OpeningVisibility {
+  constructor(doc, win) {
+    this.doc = doc;
+    this.changes = [];
+    const perf = win?.performance;
+    try {
+      if (win?.PerformanceObserver?.supportedEntryTypes?.includes('visibility-state')) {
+        for (const entry of perf.getEntriesByType('visibility-state').slice(-visibilityLimit))
+          this.record(entry.startTime, entry.name);
+      }
+    } catch { this.changes.length = 0; }
+    // A current reading cannot fill in an unobserved part of a cold load.
+    const at = perf?.now?.();
+    if (this.changes.length && this.changes.at(-1).state !== doc.visibilityState) this.record(at, null);
+    this.record(at, doc.visibilityState);
+  }
+
+  record(at, state) {
+    if (!Number.isFinite(at) || at < 0) { this.changes.length = 0; return; }
+    if (at < this.changes.at(-1)?.at) this.changes.length = 0;
+    if (state !== 'visible' && state !== 'hidden') state = null;
+    if (state === this.changes.at(-1)?.state) return;
+    this.changes.push({ at, state });
+    if (this.changes.length > visibilityLimit) this.changes.shift();
+  }
+
+  visibleAt(start) {
+    const state = this.changes.findLast(change => change.at <= start)?.state;
+    return state == null ? null : state === 'visible';
+  }
+
+  hiddenDuring(start, end) {
+    let visible = this.visibleAt(start), from = start, hidden = 0;
+    if (visible == null || end < start) return null;
+    for (const { at, state } of this.changes) {
+      if (at <= start || at > end) continue;
+      if (state == null) return null;
+      if (!visible) hidden += at - from;
+      visible = state === 'visible';
+      from = at;
+    }
+    if (this.doc.visibilityState !== (visible ? 'visible' : 'hidden')) return null;
+    return Math.min(end - start, hidden + (visible ? 0 : end - from));
+  }
+}
+
+class TopicOpeningTiming {
+  constructor(kind, { prefetch = null, doc, visibility, clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
+    perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
+    Object.assign(this, { kind, clock, paint, later, perf, Observer, agent, prefetch });
+    const modules = 'script[type="module"][src], link[rel="modulepreload"][href]';
+    this.dependencies = Array.from(doc?.head?.querySelectorAll?.(modules) ?? [], node => node.src || node.href);
+    this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
+    this.visibility = visibility;
+    this.visibleAtStart = visibility?.visibleAt(this.start) ?? null;
+    this.reads = [];
+    this.waits = {};
+    this.pending = 0;
+    this.dropped = 0;
+    this.starReads = 0;
+    this.busyFallbacks = 0;
+    this.pendingStars = 0;
+  }
+
+  starRequest(view) {
+    if (openingStarViews.has(view)) return this.beginStarWork();
+  }
+
+  trackStarWork(work) {
+    const finished = this.beginStarWork();
+    if (finished) void work.then(finished, finished);
+  }
+
+  beginStarWork() {
+    if (this.starsDone) return;
+    this.pendingStars++;
+    this.starActivity?.();
+    return () => {
+      this.pendingStars--;
+      this.starActivity?.();
+    };
+  }
+
+  starAttempt(view) {
+    if (!this.starsDone && openingStarViews.has(view)) this.starReads++;
+  }
+
+  settleStars(started, current) {
+    return new Promise(resolve => {
+      let quiet;
+      const finish = count => {
+        clearTimeout(limit);
+        clearTimeout(quiet);
+        this.starsDone = true;
+        this.starActivity = null;
+        resolve(count);
+      };
+      const limit = setTimeout(() => finish(null), openingStarLimitMs);
+      started.then(active => {
+        if (this.starsDone) return;
+        if (!active) { finish(null); return; }
+        this.starActivity = () => {
+          clearTimeout(quiet);
+          if (!this.pendingStars) quiet = setTimeout(
+            () => finish(current() ? this.starReads : null), openingStarQuietMs);
+        };
+        this.starActivity();
+      }, () => finish(null));
+    });
+  }
+
+  read(view, trigger = 'initial', transport, started = this.clock()) {
+    if (this.finished) return;
+    if (this.reads.length >= openingReadLimit) { this.dropped++; return; }
+    const row = { view, trigger, start_ms: started - this.start, end_ms: null,
+      ...(transport && { transport }) };
+    if (this.reads.at(-1)?.start_ms > row.start_ms) {
+      const before = this.reads.findLastIndex(each => each.start_ms <= row.start_ms);
+      this.reads.splice(before + 1, 0, row);
+    } else this.reads.push(row);
+    this.pending++;
+    return (ended = this.clock()) => {
+      row.end_ms = ended - this.start;
+      if (--this.pending === 0) this.drained?.();
+    };
+  }
+
+  transportRead(view, trigger, foreground, openingRetry) {
+    if (this.finished) return;
+    const started = this.clock();
+    const transport = new OpeningReadTransport(this.clock);
+    let end, ended, captured = false;
+    const capture = () => {
+      if (captured) return;
+      captured = true;
+      end = this.read(view, trigger, transport.row, started);
+      if (ended !== undefined) end?.(ended);
+    };
+    transport.observeRetry = retry => {
+      if (!retry || this.finished) return;
+      const ms = retry(this);
+      if (ms === undefined || transport.row.display_retry_ms !== undefined) return;
+      transport.row.display_retry_ms = reportMs(finite(ms));
+      capture();
+    };
+    transport.end = () => {
+      ended = this.clock();
+      if (view === 'topic_opening' && transport.cachePasses &&
+          transport.row.tries === 1 && transport.row.store_samples === 1) {
+        transport.row.cache_passes = transport.cachePasses;
+      }
+      end?.(ended);
+    };
+    if (foreground) capture();
+    transport.observeRetry(openingRetry);
+    return captured && !end ? undefined : transport;
+  }
+
+  busyFallback() { if (!this.finished) this.busyFallbacks++; }
+
+  modulesRan(scriptUrl, at = this.clock()) {
+    this.scriptTime = at;
+    this.scriptUrl = scriptUrl;
+  }
+
+  cardsShown(topicId) {
+    if (this.firstCard) return;
+    this.cardsTime = this.clock();
+    this.firstCard = new Promise(resolve => this.paint(() => this.paint(() => {
+      const at = this.clock();
+      this.hiddenMs = this.visibleAtStart == null ? null : this.visibility.hiddenDuring(this.start, at);
+      if (topicId) globalThis[Symbol.for('theseus.dossierMilestone')]?.(topicId, 'first_card', this.start, at);
+      resolve(at);
+    })));
+  }
+
+  burstAnswered() { this.burstTime ??= this.clock(); }
+
+  span(name) {
+    const start = this.clock();
+    let ended = false;
+    return () => {
+      if (ended || this.finished) return;
+      ended = true;
+      this.waits[name] = (this.waits[name] ?? 0) + Math.max(0, this.clock() - start);
+    };
+  }
+
+  finish({ topicId, messageCount, build, serverBuild, confirmedBuild, send, actions, current,
+    starsStarted, starsCurrent = current, outcome }) {
+    if (this.finished) return;
+    this.finished = true;
+    const ready = this.clock();
+    if (!outcome && topicId) globalThis[Symbol.for('theseus.dossierMilestone')]?.(topicId, 'ready', this.start, ready);
+    const stars = starsStarted ? this.settleStars(starsStarted, starsCurrent) : null;
+    const publish = async () => {
+      if (!current()) return;
+      const firstCard = !outcome && this.firstCard ? await this.firstCard : null;
+      if (!current()) return;
+      const end = Math.max(ready, firstCard ?? ready);
+      const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
+      const nav = this.kind === 'cold' ? this.perf?.getEntriesByType('navigation')[0] : null;
+      const script = this.scriptUrl ? this.perf?.getEntriesByName(this.scriptUrl, 'resource').at(-1) : null;
+      const startup = this.kind === 'cold' && build === serverBuild ? startupTiming(this, build, ready) : null;
+      const drained = this.pending ? new Promise(resolve => {
+        const timer = setTimeout(resolve, 1500);
+        this.drained = () => { clearTimeout(timer); resolve(); };
+      }) : null;
+      const [tasks, starReads] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), stars, drained]);
+      if (!current()) return;
+      const row = {
+        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(),
+        ...(outcome && { outcome }), topic_id: outcome ? null : topicId,
+        messages: outcome ? 0 : messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
+        started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
+        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd),
+        script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
+        script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
+        burst_ms: outcome ? null : elapsed(this.burstTime), ready_ms: outcome ? null : elapsed(ready),
+        reads: copy$1(this.reads), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
+        star_reads: starReads, busy_fallbacks: this.busyFallbacks,
+      };
+      // Renewal can report a rollback while paint, reads or stars are pending.
+      // Older Core rejects the whole report if any new keys are present.
+      const cacheReads = row.reads.filter(read => read.transport?.cache_passes);
+      const sameBuild = build && build !== 'unversioned' &&
+        build === serverBuild && build === confirmedBuild?.();
+      if (this.kind === 'cold' && sameBuild) {
+        Object.assign(row, documentPhases(nav, row.elapsed_ms));
+        if (startup) row.startup = startup;
+      }
+      // Reserve space for number formatting under Core's 48 KiB limit.
+      const room = sameBuild && JSON.stringify(row).length <= 47 * 1024;
+      if (cacheReads.length && (outcome || !room)) {
+        for (const read of cacheReads) delete read.transport.cache_passes;
+      }
+      if (room) {
+        row.visible_at_start = this.visibleAtStart;
+        row.hidden_ms = firstCard == null ? null : this.hiddenMs;
+        row.cards_shown_ms = firstCard == null ? null : elapsed(this.cardsTime);
+      }
+      if (actions) await actions.reportOpening(row, send);
+      else await send(row);
+    };
+    this.later(() => publish().catch(() => {}));
   }
 }
 
@@ -1705,222 +2122,6 @@ class RevisionTargets {
   }
 }
 
-// A restarted server hands out a new session, and the open page's old one is
-// refused everywhere (reads, saves, the live feed). The page's own address
-// carries the server's current session, as a Reload would read it, so the page
-// reads it again and goes on with the same writing, lists and Reader.
-//
-// renew() settles 'renewed' when the page now holds a newer session, 'current'
-// when the session it holds is the server's, and null when the server cannot
-// be reached or offers no session for this instance and person (so nothing
-// changed). Renewals asked for while one runs share it.
-
-const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
-// The server writes the token HTML-escaped (Python's html.escape with quotes).
-const ESCAPED = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'" };
-
-const peopleSignInPage = html => html.includes('<meta name="theseus-sign-in" content="required">');
-
-function sessionIn(html) {
-  const found = /<meta name="aim-next-session" content="([^"]*)">/.exec(html);
-  const token = found?.[1].replace(/&(?:amp|lt|gt|quot|#x27);/g, entity => ESCAPED[entity]);
-  return token && token !== PLACEHOLDER ? token : null;
-}
-
-class SessionRenewal {
-  // adopted(token) is told each newer session the page takes, after api and live hold it.
-  constructor({ api, live = () => null, bootstrap, makeApi, adopted = () => {}, unavailable = () => {},
-    fetcher = (...args) => globalThis.fetch(...args), personChange = () => 0 }) {
-    Object.assign(this, { api, live, bootstrap, makeApi, adopted, unavailable, fetcher, personChange });
-    this.running = null;
-  }
-  renew({ signal, ...options } = {}) {
-    if (signal?.aborted) return Promise.resolve(null);
-    if (!this.running) {
-      const deadline = new Deadline(options.passiveSession ? 5000 : 10000, 'The session check did not finish.');
-      const abort = () => deadline.controller.abort();
-      signal?.addEventListener('abort', abort, { once: true });
-      const connection = this.api.connectionFence;
-      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).then(result => {
-        if (result) this.api.connectionAnswered?.(this.bootstrap, connection);
-        return result;
-      }).catch(error => {
-        if (!deadline.signal.aborted) throw error;
-        return null;
-      }).finally(() => {
-        signal?.removeEventListener('abort', abort);
-        this.running = null;
-      });
-    }
-    return this.running;
-  }
-  async read({ passiveSession, signal, onRefused } = {}) {
-    const change = this.personChange();
-    const options = { signal, ...(passiveSession ? { passiveSession, readClass: 'background' } : {}) };
-    if (this.bootstrap.person) {
-      const current = this.api.token;
-      try {
-        const answer = await this.makeApi(current).bootstrap(options);
-        return signal?.aborted ? null : this.confirm(answer, current, change);
-      } catch (error) {
-        if (signal?.aborted || !sessionRefused(error) || change !== this.personChange()) return null;
-        onRefused?.();
-      }
-    }
-    let token, html;
-    try {
-      const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
-        headers: { 'X-AIM-Session-Check': passiveSession ? 'passive' : 'active' } });
-      if (!response.ok) return null;
-      html = await response.text();
-      token = sessionIn(html);
-    } catch { return null; }
-    if (signal?.aborted || change !== this.personChange()) return null;
-    if (!token) {
-      if (this.bootstrap.person && peopleSignInPage(html)) this.unavailable('signed-out');
-      return null;
-    }
-    // The server answered with its session (api.mjs contact).
-    answered();
-    if (token === this.api.token && !this.bootstrap.person) return 'current';
-    // The new session must speak for the same instance and person before any
-    // writing or read goes through it.
-    try {
-      const answer = await this.makeApi(token).bootstrap(options);
-      return signal?.aborted ? null : this.confirm(answer, token, change);
-    }
-    catch { return null; }
-  }
-  confirm(answer, token, change) {
-    if (change !== this.personChange()) return null;
-    if (!answer?.instance_id || !answer.actor || answer.error) return null;
-    if (answer.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor ||
-        (this.bootstrap.person && !answer.person)) {
-      if (this.bootstrap.person) this.unavailable('other-person');
-      return null;
-    }
-    if (this.api.peopleCheck) this.api.peopleCheck.confirmedAuthority = answer.authority ?? null;
-    if (token === this.api.token) return 'current';
-    this.api.adoptReadFormats?.(answer);
-    this.api.token = token;
-    const live = this.live();
-    if (live) live.token = token;
-    this.adopted(token, answer);
-    return 'renewed';
-  }
-}
-
-const notice = 'theseus-people-session-change';
-const pendingPrefix = notice + ':pending:';
-
-function readPeopleSessionMarker(win) {
-  try {
-    const storage = win.localStorage;
-    const value = storage.getItem(notice);
-    let pending = false, recheckAt = null;
-    for (let index = 0; index < storage.length; index++) {
-      const key = storage.key(index);
-      if (!key?.startsWith(pendingPrefix)) continue;
-      const deadline = Number(storage.getItem(key));
-      pending = true;
-      if (Number.isFinite(deadline) && deadline > 0) recheckAt = recheckAt === null ? deadline : Math.min(recheckAt, deadline);
-    }
-    return { value, pending, recheckAt };
-  } catch {
-    return undefined;
-  }
-}
-
-function samePeopleSessionMarker(left, right) {
-  return left?.value === right?.value && left?.pending === right?.pending && left?.recheckAt === right?.recheckAt;
-}
-
-function isPeopleSessionChange(event) {
-  return event.key === null || event.key === notice || Boolean(event.key?.startsWith(pendingPrefix));
-}
-
-// Only the authenticated listener can establish a reader. Never carry the
-// old reader's DOM, live connection or writer across a change of identity.
-async function connect({ token, signal, refresh, expired, cover }) {
-  if (!token) throw Error('Missing session.');
-  const marker = readPeopleSessionMarker(window);
-  const api = new Api(token);
-  const bootstrap = await api.bootstrap({ signal });
-  if (!bootstrap?.instance_id || !bootstrap.actor || !bootstrap.authority || bootstrap.error) {
-    throw Error('Reader unavailable.');
-  }
-  signal.throwIfAborted();
-  const person = Boolean(bootstrap.person);
-  if (person && (marker?.pending || !samePeopleSessionMarker(marker, readPeopleSessionMarker(window)))) {
-    throw Error('Reader changed while opening.');
-  }
-  let live;
-  const renewal = new SessionRenewal({ api, bootstrap, live: () => live,
-    makeApi: fresh => new Api(fresh), unavailable: expired, adopted: () => live?.reopen() });
-  live = liveOffered(bootstrap) ? new Live({ token, initialSeq: bootstrap.transport.live.seq,
-    renewing: () => Boolean(renewal.running) }) : null;
-  const confirm = async () => {
-    if (signal.aborted) return null;
-    if (person) {
-      api.peopleChecking = true;
-      cover(true);
-    }
-    const result = await renewal.renew({ signal, passiveSession: true }).catch(() => null);
-    if (signal.aborted) return null;
-    if (!result) {
-      if (person) expired();
-      return null;
-    }
-    if (person && !document.hidden) {
-      api.peopleChecking = false;
-      cover(false);
-    }
-    return result;
-  };
-  api.live = live;
-  api.refused = confirm;
-  live?.listen(event => {
-    if (signal.aborted) return;
-    if (event.kind === 'refused') void confirm();
-    else if (refreshesContent(event)) {
-      api.invalidateViews();
-      if (!document.hidden) refresh();
-    }
-  });
-  const wake = async () => {
-    if (document.hidden) {
-      if (person) {
-        api.peopleChecking = true;
-        cover(true);
-      }
-      return;
-    }
-    if ((person && !await confirm()) || signal.aborted || document.hidden) return;
-    live?.wake();
-    refresh();
-  };
-  if (person) window.addEventListener('storage', event => {
-    if (isPeopleSessionChange(event)) expired();
-  }, { signal });
-  document.addEventListener('visibilitychange', wake, { signal });
-  window.addEventListener('online', wake, { signal });
-  const poll = setInterval(() => {
-    if (!document.hidden && !live?.connected) refresh();
-  }, 15000);
-  signal.addEventListener('abort', () => {
-    clearInterval(poll);
-    live?.stop();
-    follow(null);
-    api.signedOut = true;
-    api.peopleChecking = false;
-    api.invalidateViews();
-  }, { once: true });
-  if (person && document.hidden) wake();
-  follow(live);
-  live?.start();
-  return { api, bootstrap, live };
-}
-
 // The small glyphs a menu's items show beside their words (items 602 and 601,
 // docs/links.md, "A message's menu"): each a line drawing in the text's own
 // colour, silent to a screen reader, which hears the item's words instead.
@@ -2457,6 +2658,27 @@ async function readTopicOpening(api, bootstrap, topicId, options, dismissals, me
   return confirmTopicOpening(answer, bootstrap, topicId, messageId);
 }
 
+// Record only authenticated terminal attempts. The refused destination is
+// deliberately absent, so the observation belongs solely to this reader.
+function reportFailedOpening(timing, api, bootstrap, error, current, shell) {
+  const attempt = attemptOf(error);
+  if (!timing?.reads.some(read => read.transport?.tries) || !api || !bootstrap?.actor || !bootstrap.authority ||
+      api.signedOut || !current() || sessionRefused(attempt) || attempt?.cancelled ||
+      isReadCancellation(error) || isReadCancellation(attempt?.cause)) return;
+  const status = attempt?.status;
+  const failure = readFailure(error);
+  if (['authority', 'reconnect', 'superseded'].includes(failure.kind)) return;
+  const outcome = failure.kind === 'forbidden' || status >= 400 && status < 500 ? 'refused' : 'failed';
+  const report = actionReporter({
+    instanceId: bootstrap.instance_id,
+    send: envelope => api.command(envelope),
+    authority: () => bootstrap.authority,
+  });
+  timing.finish({ outcome, build: bootstrap.build ?? 'unversioned',
+    serverBuild: bootstrap.build, confirmedBuild: () => shell?.build === bootstrap.build ? shell?.confirmedBuild : null,
+    current: () => !api.signedOut && current(), send: row => report([row], row.id) });
+}
+
 function openingPipeline(row, instance, workspace) {
   if (!row || row.error || row.instance_id !== instance || row.workspace_id !== workspace) return null;
   const pipeline = row.pipeline;
@@ -2497,6 +2719,275 @@ function confirmTopicOpening(answer, bootstrap, topicId, messageId = null) {
   } catch {
     return null;
   }
+}
+
+// Use the running module's immutable URL. The original page has its own
+// stamp at /api/build, which says nothing about this module.
+const build = new URL(import.meta.url).pathname.match(/^\/b\/([0-9a-f]{20})\/app\.mjs$/)?.[1];
+
+function observeVisibility(doc, win, signal) {
+  const visibility = new OpeningVisibility(doc, win);
+  doc.addEventListener('visibilitychange', event => {
+    visibility.record(event.timeStamp ?? win.performance.now(), doc.visibilityState);
+  }, { signal });
+  return visibility;
+}
+
+class ClewOpening extends TopicOpeningTiming {
+  constructor(kind, visibility) {
+    super(kind, { doc: document, visibility });
+    this.modulesRan(kind === 'cold' ? import.meta.url : null);
+  }
+
+  // Include failed attempts without disclosing a refused destination.
+  // The shared recorder gives up if a later session changes the build.
+  finish({ send, ...options }) {
+    super.finish({ ...options, build, send: row => send({ ...row, page: 'clew' }) });
+  }
+
+  report({ api, bootstrap, confirmedBuild }, signal, opening, error) {
+    const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking &&
+      Boolean(build) && build === bootstrap.clew_build && build === confirmedBuild();
+    if (!current() || this.finished) return;
+    if (error) {
+      const shell = { build, get confirmedBuild() { return confirmedBuild(); } };
+      return reportFailedOpening(this, api, { ...bootstrap, build }, error, current, shell);
+    }
+    const report = actionReporter({ instanceId: bootstrap.instance_id,
+      send: envelope => api.command(envelope), authority: () => bootstrap.authority });
+    this.finish({ topicId: opening.header.topic.id, messageCount: opening.header.summary.message_count,
+      serverBuild: bootstrap.clew_build, confirmedBuild, current, send: row => report([row], row.id) });
+  }
+}
+
+// A restarted server hands out a new session, and the open page's old one is
+// refused everywhere (reads, saves, the live feed). The page's own address
+// carries the server's current session, as a Reload would read it, so the page
+// reads it again and goes on with the same writing, lists and Reader.
+//
+// renew() settles 'renewed' when the page now holds a newer session, 'current'
+// when the session it holds is the server's, and null when the server cannot
+// be reached or offers no session for this instance and person (so nothing
+// changed). Renewals asked for while one runs share it.
+
+const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
+// The server writes the token HTML-escaped (Python's html.escape with quotes).
+const ESCAPED = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'" };
+
+const peopleSignInPage = html => html.includes('<meta name="theseus-sign-in" content="required">');
+
+function sessionIn(html) {
+  const found = /<meta name="aim-next-session" content="([^"]*)">/.exec(html);
+  const token = found?.[1].replace(/&(?:amp|lt|gt|quot|#x27);/g, entity => ESCAPED[entity]);
+  return token && token !== PLACEHOLDER ? token : null;
+}
+
+class SessionRenewal {
+  // adopted(token) is told each newer session the page takes, after api and live hold it.
+  constructor({ api, live = () => null, bootstrap, makeApi, adopted = () => {}, unavailable = () => {},
+    fetcher = (...args) => globalThis.fetch(...args), personChange = () => 0 }) {
+    Object.assign(this, { api, live, bootstrap, makeApi, adopted, unavailable, fetcher, personChange });
+    this.running = null;
+  }
+  renew({ signal, ...options } = {}) {
+    if (signal?.aborted) return Promise.resolve(null);
+    if (!this.running) {
+      const deadline = new Deadline(options.passiveSession ? 5000 : 10000, 'The session check did not finish.');
+      const abort = () => deadline.controller.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      const connection = this.api.connectionFence;
+      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).then(result => {
+        if (result) this.api.connectionAnswered?.(this.bootstrap, connection);
+        return result;
+      }).catch(error => {
+        if (!deadline.signal.aborted) throw error;
+        return null;
+      }).finally(() => {
+        signal?.removeEventListener('abort', abort);
+        this.running = null;
+      });
+    }
+    return this.running;
+  }
+  async read({ passiveSession, signal, onRefused } = {}) {
+    const change = this.personChange();
+    const options = { signal, ...(passiveSession ? { passiveSession, readClass: 'background' } : {}) };
+    if (this.bootstrap.person) {
+      const current = this.api.token;
+      try {
+        const answer = await this.makeApi(current).bootstrap(options);
+        return signal?.aborted ? null : this.confirm(answer, current, change);
+      } catch (error) {
+        if (signal?.aborted || !sessionRefused(error) || change !== this.personChange()) return null;
+        onRefused?.();
+      }
+    }
+    let token, html;
+    try {
+      const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
+        headers: { 'X-AIM-Session-Check': passiveSession ? 'passive' : 'active' } });
+      if (!response.ok) return null;
+      html = await response.text();
+      token = sessionIn(html);
+    } catch { return null; }
+    if (signal?.aborted || change !== this.personChange()) return null;
+    if (!token) {
+      if (this.bootstrap.person && peopleSignInPage(html)) this.unavailable('signed-out');
+      return null;
+    }
+    // The server answered with its session (api.mjs contact).
+    answered();
+    if (token === this.api.token && !this.bootstrap.person) return 'current';
+    // The new session must speak for the same instance and person before any
+    // writing or read goes through it.
+    try {
+      const answer = await this.makeApi(token).bootstrap(options);
+      return signal?.aborted ? null : this.confirm(answer, token, change);
+    }
+    catch { return null; }
+  }
+  confirm(answer, token, change) {
+    if (change !== this.personChange()) return null;
+    if (!answer?.instance_id || !answer.actor || answer.error) return null;
+    if (answer.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor ||
+        (this.bootstrap.person && !answer.person)) {
+      if (this.bootstrap.person) this.unavailable('other-person');
+      return null;
+    }
+    if (this.api.peopleCheck) this.api.peopleCheck.confirmedAuthority = answer.authority ?? null;
+    if (token === this.api.token) return 'current';
+    this.api.adoptReadFormats?.(answer);
+    this.api.token = token;
+    const live = this.live();
+    if (live) live.token = token;
+    this.adopted(token, answer);
+    return 'renewed';
+  }
+}
+
+const notice = 'theseus-people-session-change';
+const pendingPrefix = notice + ':pending:';
+
+function readPeopleSessionMarker(win) {
+  try {
+    const storage = win.localStorage;
+    const value = storage.getItem(notice);
+    let pending = false, recheckAt = null;
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (!key?.startsWith(pendingPrefix)) continue;
+      const deadline = Number(storage.getItem(key));
+      pending = true;
+      if (Number.isFinite(deadline) && deadline > 0) recheckAt = recheckAt === null ? deadline : Math.min(recheckAt, deadline);
+    }
+    return { value, pending, recheckAt };
+  } catch {
+    return undefined;
+  }
+}
+
+function samePeopleSessionMarker(left, right) {
+  return left?.value === right?.value && left?.pending === right?.pending && left?.recheckAt === right?.recheckAt;
+}
+
+function isPeopleSessionChange(event) {
+  return event.key === null || event.key === notice || Boolean(event.key?.startsWith(pendingPrefix));
+}
+
+// Only the authenticated listener can establish a reader. Never carry the
+// old reader's DOM, live connection or writer across a change of identity.
+async function connect({ token, signal, refresh, expired, cover, timing }) {
+  if (!token) throw Error('Missing session.');
+  const marker = readPeopleSessionMarker(window);
+  const makeApi = token => new Api(token, (url, options) => {
+    if (!options.headers?.['X-AIM-Read-Cause']) return fetch(url, options);
+    return fetch(url, { ...options, headers: { ...options.headers, 'X-AIM-Page': 'clew' } });
+  });
+  const api = makeApi(token);
+  api.openingTiming = timing;
+  const bootstrap = await api.bootstrap({ signal });
+  if (!bootstrap?.instance_id || !bootstrap.actor || !bootstrap.authority || bootstrap.error) {
+    throw Error('Reader unavailable.');
+  }
+  signal.throwIfAborted();
+  const person = Boolean(bootstrap.person);
+  if (person && (marker?.pending || !samePeopleSessionMarker(marker, readPeopleSessionMarker(window)))) {
+    throw Error('Reader changed while opening.');
+  }
+  // A people session can confirm the same token on a different build.
+  // Only use a stamp after the shared identity check succeeds.
+  let live, confirmed = bootstrap.clew_build;
+  class ClewRenewal extends SessionRenewal {
+    confirm(answer, token, change) {
+      const result = super.confirm(answer, token, change);
+      if (result) confirmed = answer.clew_build;
+      return result;
+    }
+  }
+  const renewal = new ClewRenewal({ api, bootstrap, live: () => live,
+    makeApi, unavailable: expired, adopted: () => live?.reopen() });
+  live = liveOffered(bootstrap) ? new Live({ token, initialSeq: bootstrap.transport.live.seq,
+    renewing: () => Boolean(renewal.running) }) : null;
+  const confirm = async () => {
+    if (signal.aborted) return null;
+    if (person) {
+      api.peopleChecking = true;
+      cover(true);
+    }
+    const result = await renewal.renew({ signal, passiveSession: true }).catch(() => null);
+    if (signal.aborted) return null;
+    if (!result) {
+      if (person) expired();
+      return null;
+    }
+    if (person && !document.hidden) {
+      api.peopleChecking = false;
+      cover(false);
+    }
+    return result;
+  };
+  api.live = live;
+  api.refused = confirm;
+  live?.listen(event => {
+    if (signal.aborted) return;
+    if (event.kind === 'refused') void confirm();
+    else if (refreshesContent(event)) {
+      api.invalidateViews();
+      if (!document.hidden) refresh();
+    }
+  });
+  const wake = async () => {
+    if (document.hidden) {
+      if (person) {
+        api.peopleChecking = true;
+        cover(true);
+      }
+      return;
+    }
+    if ((person && !await confirm()) || signal.aborted || document.hidden) return;
+    live?.wake();
+    refresh();
+  };
+  if (person) window.addEventListener('storage', event => {
+    if (isPeopleSessionChange(event)) expired();
+  }, { signal });
+  document.addEventListener('visibilitychange', wake, { signal });
+  window.addEventListener('online', wake, { signal });
+  const poll = setInterval(() => {
+    if (!document.hidden && !live?.connected) refresh();
+  }, 15000);
+  signal.addEventListener('abort', () => {
+    clearInterval(poll);
+    live?.stop();
+    follow(null);
+    api.signedOut = true;
+    api.peopleChecking = false;
+    api.invalidateViews();
+  }, { once: true });
+  if (person && document.hidden) wake();
+  follow(live);
+  live?.start();
+  return { api, bootstrap, live, confirmedBuild: () => confirmed };
 }
 
 // The red New line in a topic ("New above"): just below the oldest message
@@ -7327,6 +7818,8 @@ const status = get('reader-status'), title = get('topic-title');
 const retryTopics = get('retry-topics');
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
+const visibility = observeVisibility(document, window, life.signal);
+let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 let visit, session, reload;
 
 function leave() {
@@ -7365,12 +7858,13 @@ function links(items, current) {
   }));
 }
 
-async function open() {
+async function open(timing) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
   visit = new AbortController();
   const { signal } = visit;
+  api.openingTiming = timing;
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
@@ -7378,6 +7872,7 @@ async function open() {
   const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
   const failed = error => {
     if (signal.aborted) return;
+    timing?.report(session, signal, null, error);
     if (denied(error)) return expired();
     messages.removeAttribute('aria-busy');
     status.textContent = 'Couldn’t refresh this topic.';
@@ -7416,7 +7911,9 @@ async function open() {
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
+    if (initial) timing?.burstAnswered();
     paint(views, initial && messageId);
+    if (initial && views.messages.size) timing?.cardsShown(topicId);
     window[inspection] = () => workingSet(views, messages.childElementCount);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
@@ -7425,8 +7922,11 @@ async function open() {
     if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal}).catch(() => {
+    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal}).then(() => {
+      timing?.report(session, signal, opening);
+    }, error => {
       if (!signal.aborted) reply.dataset.journal = 'unavailable';
+      timing?.report(session, signal, null, error);
     });
   } });
   const confirmed = () => {
@@ -7445,13 +7945,17 @@ async function open() {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-function navigate() {
-  void open().catch(error => { if (error?.name !== 'AbortError') expired(); });
+function navigate(href) {
+  const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
+  const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
+  cold = null;
+  if (href) history.pushState(null, '', href);
+  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-connect({ token: document.querySelector('meta[name="aim-next-session"]').content,
+connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden; },
 }).then(result => {
   if (life.signal.aborted) return;
@@ -7461,10 +7965,9 @@ connect({ token: document.querySelector('meta[name="aim-next-session"]').content
     const link = event.target.closest('a[data-topic-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
-    history.pushState(null, '', link.href);
-    navigate();
+    navigate(link.href);
   }, { signal });
-  window.addEventListener('popstate', navigate, { signal });
+  window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
   page.dataset.ready = 'true';
   navigate();

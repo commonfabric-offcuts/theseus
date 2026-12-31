@@ -812,6 +812,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     slots.release()
 
+    def _clew_request(self):
+        # Fixed diagnostic label only. It grants no access or priority.
+        return self.server.clew_build is not None and self.headers.get_all("X-AIM-Page", []) == ["clew"]
+
     def _run(self, action):
         self._action_timing = {}
         self._opening_cache = None
@@ -821,7 +825,8 @@ class Handler(BaseHTTPRequestHandler):
             # opens the traced connection, so the label never enters the sharing key.
             cause = nullcontext()
             if urlsplit(self.path).path in ("/api/view", "/api/bootstrap"):
-                cause = request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", []))
+                cause = request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", []),
+                                                 clew=self._clew_request())
             with serving_clock(self.server.serving_started_ms), cause:
                 action()
         except RequestError as error:
@@ -1149,6 +1154,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(503, "CAPABILITIES_UNAVAILABLE", "Whether the reader is a person or an agent could not be confirmed.")
             result = {"instance_id": self.server.instance_id, "actor": self.request_actor, "actor_kind": capabilities["actor_kind"],
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
+            if self._clew_request():
+                result["clew_build"] = self.server.clew_build.stamp
             if isinstance(capabilities.get("outline_version"), str):
                 result["outline_version"] = capabilities["outline_version"]
             if "prose" in capabilities:

@@ -23,6 +23,7 @@ _OPERATION = re.compile(r'[A-Za-z0-9_./-]{1,96}')
 
 
 configuration = ContextVar('sqlite_request_trace_configuration', default=None)
+_clew = ContextVar('sqlite_read_clew', default=False)
 
 
 # Only this fixed vocabulary may enter the trace, irrespective of the client.
@@ -38,12 +39,14 @@ _read_cause = ContextVar('sqlite_read_cause', default='other')
 
 
 @contextmanager
-def read_cause(values):
+def read_cause(values, *, clew=False):
     cause = values[0] if len(values) == 1 and values[0] in _READ_CAUSES else 'other'
     token = _read_cause.set(cause)
+    page = _clew.set(clew)
     try:
         yield
     finally:
+        _clew.reset(page)
         _read_cause.reset(token)
 
 
@@ -78,6 +81,10 @@ def _append(destination, record):
     path, start = destination
     if not _window_open(start):
         return
+    # One shared read can have several HTTP callers. Classify each trace
+    # in the caller's context, without changing admission or the sharing key.
+    if _clew.get():
+        record = dict(record, page='clew')
     data = (json.dumps(record, separators=(',', ':')) + '\n').encode('ascii')
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
     try:

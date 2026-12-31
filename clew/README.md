@@ -44,6 +44,18 @@ journal for the incoming visit and closes it on abort. The future reply
 editor receives the host, session, topic, editor state, signal and refresh
 function there. Its writer survives content refreshes.
 
+## Opening records
+
+Clew uses the shared opening recorder. It starts a cold visit before bootstrap
+and a switch on navigation. The first card mark follows insertion into the
+message list. Completion waits for the reply journal. A superseded visit
+cannot finish. A visit without a topic has no opening to report.
+
+Clew labels its diagnostic reads with `X-AIM-Page: clew`. The authenticated
+bootstrap returns an extra `clew_build` only for this page. A record requires
+that stamp to match the running module and the latest confirmed session.
+The label grants no access and does not change the read sharing key.
+
 ## Middle column
 
 The dark palette and layout variables live in `public/clew.css`. The four
@@ -85,7 +97,9 @@ WebSocket and covers a busy first read and topic list. It follows a message
 link, uses Back and Forward, releases a late read and simulates a cross-tab
 identity change. With `CLEW_PROBE` it checks the first two external marks
 and the retained count. The reply-ready mark needs an enabled editor and a
-real keystroke. The separate timing comparison needs the opening-record build.
+real keystroke. Check the actual recording receipts for cold visits and
+switches, including history navigation and linked messages. A mismatched
+stamp and a superseded visit must produce no record.
 
 The phone interaction uses a stub credential and synthetic responses. The HTTP
 tests exercise the real people listener with disposable sessions, including

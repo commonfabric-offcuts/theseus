@@ -5,10 +5,15 @@ import { isPeopleSessionChange, readPeopleSessionMarker, samePeopleSessionMarker
 
 // Only the authenticated listener can establish a reader. Never carry the
 // old reader's DOM, live connection or writer across a change of identity.
-export async function connect({ token, signal, refresh, expired, cover }) {
+export async function connect({ token, signal, refresh, expired, cover, timing }) {
   if (!token) throw Error('Missing session.');
   const marker = readPeopleSessionMarker(window);
-  const api = new Api(token);
+  const makeApi = token => new Api(token, (url, options) => {
+    if (!options.headers?.['X-AIM-Read-Cause']) return fetch(url, options);
+    return fetch(url, { ...options, headers: { ...options.headers, 'X-AIM-Page': 'clew' } });
+  });
+  const api = makeApi(token);
+  api.openingTiming = timing;
   const bootstrap = await api.bootstrap({ signal });
   if (!bootstrap?.instance_id || !bootstrap.actor || !bootstrap.authority || bootstrap.error) {
     throw Error('Reader unavailable.');
@@ -18,9 +23,18 @@ export async function connect({ token, signal, refresh, expired, cover }) {
   if (person && (marker?.pending || !samePeopleSessionMarker(marker, readPeopleSessionMarker(window)))) {
     throw Error('Reader changed while opening.');
   }
-  let live;
-  const renewal = new SessionRenewal({ api, bootstrap, live: () => live,
-    makeApi: fresh => new Api(fresh), unavailable: expired, adopted: () => live?.reopen() });
+  // A people session can confirm the same token on a different build.
+  // Only use a stamp after the shared identity check succeeds.
+  let live, confirmed = bootstrap.clew_build;
+  class ClewRenewal extends SessionRenewal {
+    confirm(answer, token, change) {
+      const result = super.confirm(answer, token, change);
+      if (result) confirmed = answer.clew_build;
+      return result;
+    }
+  }
+  const renewal = new ClewRenewal({ api, bootstrap, live: () => live,
+    makeApi, unavailable: expired, adopted: () => live?.reopen() });
   live = liveOffered(bootstrap) ? new Live({ token, initialSeq: bootstrap.transport.live.seq,
     renewing: () => Boolean(renewal.running) }) : null;
   const confirm = async () => {
@@ -82,5 +96,5 @@ export async function connect({ token, signal, refresh, expired, cover }) {
   if (person && document.hidden) wake();
   follow(live);
   live?.start();
-  return { api, bootstrap, live };
+  return { api, bootstrap, live, confirmedBuild: () => confirmed };
 }
