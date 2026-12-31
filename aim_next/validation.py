@@ -462,7 +462,7 @@ VIEWS = {
     "wiki_dossier_wikis": {"message_id", "done_only", "include_named_pages", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
-    "knowledge_wiki": {"wiki_id"},
+    "knowledge_wiki": {"wiki_id", "run_ask_id"},
     "wiki_totals": {"wiki_id"},
     "knowledge_wiki_check": {"wiki_id"},
     "knowledge_wiki_setup": {"topic_id"},
@@ -595,7 +595,7 @@ VIEWS = {
     "dossier_wake_audience": {"topic_id", "reply_to", "addressees"},
     "old_asks": {"recipients"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions", "message_ids"}, "stars": {"topic_id", "cursor", "limit", "jump"},
-    "jump_today": {"time_zone", "limit", "cursor", "search"},
+    "jump_today": {"time_zone", "limit", "cursor", "search", "recent", "through_seq"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to", "include_open_ask"},
     "open_ask_replies": {"topic_id"},
@@ -687,6 +687,8 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "knowledge_wiki" and "run_ask_id" in args:
+        _identifier(args["run_ask_id"], "run_ask_id")
     if name == "for_you" and "workspace_ids" in args:
         ids = args["workspace_ids"]
         if args.keys() & {"workspace_id", "exclude_workspace_id"}:

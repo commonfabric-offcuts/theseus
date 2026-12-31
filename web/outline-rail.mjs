@@ -68,7 +68,7 @@ import { OutcomeFollowing } from './outcome-following.mjs';
 import { handoverSheet, questionHandover } from './question-handover.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
 import { OutlineReturn } from './outline-return.mjs';
-import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
+import { SidebarChanges, mergeSidebarDirty, sidebarReloader } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
@@ -301,13 +301,11 @@ export class OutlineRail {
     Object.assign(this, { host, open, read, storage, tabStorage, sessionMarker, sessionFenced, doc });
     this.handles = null; this.filter = null; this.outcomes = new Map(); this.unlisten = null; this.started = false;
     this.pages = null; this.opened = new Opened(); this.failed = false; this.listRead = false; this.run = 0; this.badgeChoice = 0; this.watch = null; this.watched = null;
-    let pending = new Set(), full = false, result = true;
-    const reload = reloader(async () => {
-      const dirty = full ? null : pending, handles = this.handles;
-      full = false; pending = new Set();
+    const reload = sidebarReloader(async dirty => {
+      const handles = this.handles;
       // Only this pass can share the opening's viewport reads. A queued
       // full reload (including a return after a gap) needs a new baseline.
-      try { result = await this.load(dirty); }
+      try { return await this.load(dirty); }
       finally { if (handles === this.handles) this.openingStarReads = null; }
     });
     this.reload = (dirty = null) => {
@@ -316,8 +314,7 @@ export class OutlineRail {
       const id = this.handles?.topic?.id;
       if (id && dirty?.has('stars') && (!dirty.starTopics || dirty.starTopics.has(id)))
         this.dossiers.refreshCurrent(id);
-      if (dirty) mergeSidebarDirty(pending, dirty); else full = true;
-      return reload().then(() => result);
+      return reload(dirty);
     };
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
@@ -422,6 +419,7 @@ export class OutlineRail {
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed, route) {
     if (this.topicVisit?.id !== route?.id || route?.kind !== 'topic') this.finishTopicVisit();
+    else if (this.topicVisit) this.topicVisit.priorId = null;
     this.forYou?.dispose();
     this.forYou = null;
     this.topicRename?.begin(feed);
@@ -597,9 +595,11 @@ export class OutlineRail {
         if (!current()) return true;
         accepted = false;
         try {
+          const pendingChange = this.sidebarChanges.pendingChange;
           accepted = await this.reload() !== false;
           // The full read covers the last number we heard. The failed window
           // supplies no checkpoint for the next scoped read to accept.
+          if (accepted && current()) this.sidebarChanges.confirmRows(pendingChange);
           if (accepted && returns) returns.read = seq;
           return accepted;
         } finally {
@@ -659,10 +659,11 @@ export class OutlineRail {
         if (refreshed && returnRead) {
           // A reconnect can arrive before the full return read settles.
           // Consult that read before deciding whether the outline still owes work.
-          const returning = returnRead;
+          const returning = returnRead, pendingChange = this.sidebarChanges.pendingChange;
           const reconnected = () => {
-            if (returnRead === returning && current() && this.doc.visibilityState === 'visible' &&
-                (full || returns.sequence() !== returns.read)) changed();
+            if (returnRead !== returning || !current() || this.doc.visibilityState !== 'visible') return;
+            if (full || returns.sequence() !== returns.read) changed();
+            else if (accepted && returns.read != null) this.sidebarChanges.confirmRows(pendingChange);
           };
           returning.then(reconnected, reconnected);
         } else {
@@ -2533,20 +2534,37 @@ export class OutlineRail {
   }
   startTopicVisit(outcome, id) {
     if (!outcome.fold.host || this.phone) return;
-    this.finishTopicVisit();
     const previous = this.handles?.currentTopic?.() ?? this.handles?.topic;
+    const fold = outcome.fold;
+    // Successive creations share the visit. The original current row can
+    // lie beyond the loaded page. Releasing it even for one paint removes
+    // its link before the next title can take the editor's place.
+    if (this.topicVisit?.fold === fold && this.topicVisit.id === previous?.id) {
+      this.topicVisit.priorId = previous.id;
+      this.topicVisit.id = id;
+      fold.visitRows = new Set([...(fold.visibleIds ?? []), previous.id, id]);
+      return;
+    }
+    this.finishTopicVisit();
     const oldOutcome = this.outcomes.get(previous?.workspace_id);
     const oldRail = oldOutcome && [oldOutcome.rail, ...[...oldOutcome.folders.rows.values()].map(row => row.rail)]
       .find(rail => rail?.links.get(previous.id)?.getAttribute('aria-current') === 'page');
     oldRail?.retainForVisit(previous.id);
-    const fold = outcome.fold;
     fold.visitRows = new Set([...(fold.visibleIds ?? []), id]);
     if (oldOutcome === outcome && previous) fold.visitRows.add(previous.id);
     this.topicVisit = { id, fold, oldRail };
   }
-  finishTopicVisit(id = this.topicVisit?.id) {
+  // A refusal names its attempted destination. Stay on the current visit
+  // even if the shell refused after open() returned. A departure ends it.
+  finishTopicVisit(refusedId) {
     const visit = this.topicVisit;
-    if (!visit || visit.id !== id) return;
+    if (!visit || (refusedId && visit.id !== refusedId)) return;
+    if (refusedId && visit.priorId) {
+      // Only navigation failed. The published link still fills the editor slot.
+      visit.id = visit.priorId;
+      visit.priorId = null;
+      return;
+    }
     this.topicVisit = null;
     visit.fold.visitRows = null;
     visit.fold.invalidate();
@@ -2976,12 +2994,18 @@ export class OutlineRail {
     const line = doc.getElementById('outline-elsewhere');
     if (line) {
       const away = elsewhere(items, this.here), words = elsewhereWords(away);
-      if (line.hidden !== !words) line.hidden = !words;
-      if (words) {
+      if (line.hidden ? !words : line.children[1]?.textContent === words) return;
+      const paint = () => {
+        line.hidden = !words;
+        if (!words) return;
         const lamp = element(doc, 'span', { className: 'outcome-light' }); lamp.dataset.light = 'waiting'; lamp.setAttribute('aria-hidden', 'true'); lamp.hidden = !away.waiting;
         const arrow = element(doc, 'span', { className: 'ol-go', textContent: '›' }); arrow.setAttribute('aria-hidden', 'true');
         line.replaceChildren(lamp, element(doc, 'span', { textContent: words }), arrow);
-      }
+      };
+      // Workspace totals can arrive after the reader has aimed at a card.
+      // This phone row grows above the feed just like Pins and the summary.
+      if (this.handles?.holdFeedPanel && this.phone) this.handles.holdFeedPanel(line, paint);
+      else paint();
     }
   }
 }

@@ -144,8 +144,9 @@ test('a forbidden opening produces one private terminal observation with no read
   const promise = readTopicOpening(api, bootstrap, topic);
   await assert.rejects(promise, { status: 403 });
   const error = await promise.catch(value => value);
-  reportFailedOpening(recorder, api, bootstrap, error, () => true);
-  reportFailedOpening(recorder, api, bootstrap, error, () => true);
+  const shell = { build: bootstrap.build, confirmedBuild: bootstrap.build };
+  reportFailedOpening(recorder, api, bootstrap, error, () => true, shell);
+  reportFailedOpening(recorder, api, bootstrap, error, () => true, shell);
   assert.equal(scheduled.length, 1);
   await scheduled[0]();
   assert.deepEqual(calls.map(call => call.url), ['/api/view', '/api/command']);
@@ -153,6 +154,9 @@ test('a forbidden opening produces one private terminal observation with no read
   const [row] = sent;
   assert.equal(row.outcome, 'refused');
   assert.equal(row.topic_id, null);
+  assert.equal(row.visible_at_start, null);
+  assert.equal(row.hidden_ms, null);
+  assert.equal(row.cards_shown_ms, null);
   assert.equal(row.first_card_ms, null);
   assert.equal(row.ready_ms, null);
   assert.equal(row.reads[0].transport.refused, 1);

@@ -175,6 +175,45 @@ async function fixture(t, { storage = memory(), tabStorage = storage, navigation
     key: (node, key, options) => emit(node, 'keydown', { key, ...options }), refuseTopics: () => { refuseTopics = true; } };
 }
 
+test('2047 a queued filter read cannot replace a full sidebar read’s result', async t => {
+  const { outline } = await fixture(t, { deferArrival: true });
+  for (const success of [false, true]) {
+    const first = Promise.withResolvers(), loads = [];
+    outline.load = dirty => {
+      loads.push(dirty);
+      return dirty === null ? first.promise : !success;
+    };
+    const full = outline.reload();
+    const topics = id => Object.assign(new Set(['topics']), { sidebar: true, topicWorkspaces: new Set([id]) });
+    const second = outline.reload(topics('w2'));
+    const third = outline.reload(topics('w3'));
+    assert.deepEqual(loads, [null]);
+    first.resolve(success);
+    const results = await Promise.all([full, second, third]);
+    assert.equal(loads.length, 2);
+    assert.deepEqual([...loads[1].topicWorkspaces], ['w2', 'w3']);
+    assert.deepEqual(results, [success, !success, !success]);
+  }
+});
+
+test('2047 an interrupted sidebar read rejects only its own callers and the queued full read still runs', async t => {
+  const { outline } = await fixture(t, { deferArrival: true });
+  const first = Promise.withResolvers(), loads = [];
+  outline.load = dirty => {
+    loads.push(dirty);
+    return loads.length === 1 ? first.promise : true;
+  };
+  const interrupted = assert.rejects(outline.reload(new Set(['topics'])), /interrupted/);
+  const a = outline.reload(new Set(['counts']));
+  const b = outline.reload();
+  const c = outline.reload(new Set(['topics']));
+  first.reject(Error('interrupted'));
+  await interrupted;
+  assert.deepEqual(await Promise.all([a, b, c]), [true, true, true]);
+  assert.equal(loads.length, 2);
+  assert.equal(loads[1], null);
+});
+
 test('2127 a full reload queued during opening rechecks access to the visible stars', async t => {
   const storage = memory();
   storage.setItem('aim-next.outline-open.' + JSON.stringify(['fixture-902', 'reader']), JSON.stringify({ w1: true }));
@@ -674,7 +713,15 @@ test('46 an outcome badge follows the first unread topic in the loaded rail orde
   const f = await fixture(t, { topicRows: { w2: topics } }), outcome = f.outcome('w2');
   f.click(outcome.disclosure); await f.flush();
   book.learn(scopeOf('w2'), { ids: ['read', 'unread-b', 'unread-a'], revision: 1 });
-  assert.deepEqual(outcome.parts.host.children.map(link => link.dataset.topicId), ['read', 'unread-b', 'unread-a']);
+  const topicIds = [];
+  for (const row of outcome.parts.host.children) {
+    if (row.matches('a[data-topic-id]')) topicIds.push(row.dataset.topicId);
+    else {
+      assert.ok(topicIds.length && row.classList.contains('ol-dossiers') && !row.firstChild);
+      assert.equal(row.dataset.parentTopicId, topicIds.at(-1), 'empty star lists follow their topic');
+    }
+  }
+  assert.deepEqual(topicIds, ['read', 'unread-b', 'unread-a']);
   f.click(outcome.disclosure); await f.flush();
   const beforeReads = f.reads.length, beforeWrites = f.storage.writes.length;
   const badge = outcome.unreadMark.querySelector('.rail-pip');

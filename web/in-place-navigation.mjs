@@ -31,9 +31,9 @@ import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening, reportFailedOpening } from './topic-opening.mjs';
 import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicPanelSpace, TopicPreview } from './topic-preview.mjs';
-import { TopicOpeningTiming } from './action-timing.mjs';
+import { OpeningVisibility, TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
-import { prefetchNewBuild } from './new-build-prefetch.mjs';
+import { prefetchNewBuild, takePrefetch, watchPrefetchDeparture } from './new-build-prefetch.mjs';
 import { hasPendingQuickCreate, pendingRailNameWrites } from './quick-create.mjs';
 
 const sameFileReader = (left, right) => Boolean(left && right &&
@@ -220,6 +220,7 @@ export class Shell {
     this.topicPreview = new TopicPreview(doc, listen);
     this.topicPanels = new TopicPanelSpace(doc);
     this.prefetchBuild = prefetchNewBuild(doc, win);
+    this.startupPrefetch = takePrefetch(win, build);
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
     this.guards = []; this.backgroundReloadGuards = []; this.leaving = false; this.peopleMoveEpoch = 0;
@@ -284,13 +285,20 @@ export class Shell {
     };
     railLinkGestures(doc, listen);
     this.places = new Places(this.win.history);
+    // The shell's listeners don't run on a synthetic in-place pagehide.
+    watchPrefetchDeparture(this.win, listen, () => {
+      const build = this.confirmedBuild;
+      return build && build !== this.build ? { build, status: this.prefetchBuild.status?.(build) } : null;
+    });
     listen(this.win, 'popstate', event => this.popstate(event));
     listen(this.win, 'storage', event => {
       if (isPeopleSessionChange(event)) this.peopleSessionChanged('marker');
     });
     listen(this.win, 'blur', () => { this.peopleReturned = false; });
     listen(this.win, 'focus', () => this.peopleReturn());
-    listen(doc, 'visibilitychange', () => {
+    this.openingVisibility = new OpeningVisibility(doc, this.win);
+    listen(doc, 'visibilitychange', event => {
+      this.openingVisibility.record(event?.timeStamp ?? this.win?.performance?.now?.(), doc.visibilityState);
       if (doc.visibilityState === 'visible') this.peopleReturn();
       else {
         this.peopleReturned = false;
@@ -753,7 +761,8 @@ export class Shell {
     // Where the move began, for what the shell keeps (the outline's drawer opens on the row chosen only while that stands).
     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
     for (const listener of this.listeners) listener.leaving?.(began);
-    const timing = noteOpening?.timing ?? (this.win?.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null);
+    const timing = noteOpening?.timing ?? (this.win?.performance && ['topic', 'conversation'].includes(target.kind)
+      ? new TopicOpeningTiming('switch', { started, visibility: this.openingVisibility }) : null);
     const way = { target, popped, still, title, timing, noteOpening, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
     const openingTopicId = openingTopic(target);
     way.keepSource = Boolean(openingTopicId && !target.act && !way.writing && !noteOpening?.confirm);
@@ -924,7 +933,7 @@ export class Shell {
         if (failure && current()) {
           const handles = this.handles;
           reportFailedOpening(way.timing, handles?.api, handles?.bootstrap, failure,
-            () => this.page === page && current());
+            () => this.page === page && current(), this);
           this.page?.refused?.(failure);
         }
       } else this.decide(way, build);
@@ -964,7 +973,10 @@ export class Shell {
     if (!this.win?.performance || page !== this.page || !['topic', 'conversation'].includes(this.begun?.kind)) return null;
     const timing = this.enteringTiming;
     this.enteringTiming = null;
-    return timing ?? (this.inPlaceRun ? null : new TopicOpeningTiming('cold'));
+    if (timing || this.inPlaceRun) return timing ?? null;
+    const prefetch = this.startupPrefetch;
+    this.startupPrefetch = null;
+    return new TopicOpeningTiming('cold', { prefetch, doc: this.doc, visibility: this.openingVisibility });
   }
   claimOpening(page, route, token) {
     const opening = this.opening;

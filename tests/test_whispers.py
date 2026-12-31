@@ -1132,7 +1132,7 @@ VIEW_PATHS = {
     "cover_trial": "the outcome owner or coordinator reads aggregate counts for an agent on that team; only public replies are counted and no message words or references are returned",
     "image_stars": "the reader's private index, checked against _topic and visible() for each message before paging",
     "outline_star_pages": "batches the same scoped dossier, notebook and picture star views for the reader",
-    "jump_today": "journal window under READABLE and VISIBLE, visible ancestry and current words for that reader",
+    "jump_today": "today and recent reader-scoped messages under READABLE and VISIBLE, visible ancestry and current words",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",
@@ -1301,8 +1301,9 @@ MESSAGE_READS = {
                                        "by _action_context for the original human setter", 1),
     "aim_next/action_schedules.py": ("The internal cursor advances over all posts, but only public IDs enter the "
                                      "setter's StackRoots check. Parent operations exclude generated confirmations.", 3),
-    "aim_next/desktop_jump.py": ("timed messages under VISIBLE and READABLE, same-topic public parents only, "
-                                  "current words recheck VISIBLE for those admitted IDs", 3),
+    "aim_next/desktop_jump.py": ("day and recent posts under VISIBLE and READABLE, addresses in the reader's topics, "
+                                  "same-topic public replies to the reader's own public parents, candidate sequences only "
+                                  "until rechecking visibility and access, current words recheck VISIBLE", 10),
     "aim_next/people.py": ("recipient deliveries grouped by visible author; bounded author index windows hold only "
                            "IDs and the scan boundary; message rows require READABLE and VISIBLE, previews use "
                            "those admitted IDs and VISIBLE again for their visible roots, and unread probes use "
@@ -1397,6 +1398,9 @@ MESSAGE_READS = {
                               "supply visible batch IDs. Waits and acknowledgements revisit public Asks. Answer checks "
                               "count only the addressee's public replies or whispers to the asker, returning no "
                               "private IDs. Legacy answers and suggestions are public.", 12),
+    "aim_next/scheduled_asks.py": ("For you and covers supply the reader's open waits. Only public Asks pass the join. "
+                                   "Withheld IDs are skipped before decoding receipts. Actions match the root, pending Ask "
+                                   "and setter. Wikis must be current, readable and in the same topic.", 1),
     "aim_next/snoozes.py": ("reader timer IDs for topic cleanup, public Ask metadata checked against readable waits at wake, "
                             "and Snoozed previews under READABLE, VISIBLE and ACTIVE", 3),
     "aim_next/blocking.py": ("Only Asks can hold work. The write rejects any other intent and timer checks revisit "
@@ -1435,7 +1439,7 @@ MESSAGE_READS = {
                            "VISIBLE, which keep a dossier above More for them (item 635); and the root of the dossier their star brings "
                            "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate. "
                            "Named position IDs, paged acts and both recent and fallback clock queries apply VISIBLE. "
-                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers", 60),
+                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers", 59),
     "aim_next/message_design.py": ("the opening's reply link, after _editable checks visibility, "
                                      "authorship and an open outcome; private messages are refused before writing", 1),
     "aim_next/message_links.py": ("publication and backfill derive rows internally. The link page and same-URL lookup "

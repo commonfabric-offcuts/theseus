@@ -192,6 +192,23 @@ the words, author and time at full opacity. At rest its edge, author chip and
 tint use 62% strength over a solid surface. Chat bubbles quiet their outline
 and face instead. A name the page cannot place is never taken for an agent.
 
+## Opening the Reader on a phone (2034)
+
+The first tap on a message's words lights the card and starts opening its reply.
+Scrolling or touching elsewhere cancels a reply that is still opening.
+A second tap on those words opens the same message in the Reader, even if
+the reply is still opening. The tap can land on a different word. A drag
+and the card's own controls retain their own actions.
+
+At widths up to 760 px, the Feed reserves one heading line and a 44 px action row above the
+cards before their first paint on a fresh, unread or in-place opening. A
+muted line marks the heading while it loads. The compact summary keeps the
+same height when the read finishes. Show all shares the action row with the
+counted Dossiers action and reveals the whole summary, including questions
+and Moving titles. Details open below the row without scrolling the page.
+The page can scroll in both states. Show less keeps the action row at the
+reader's touch point as the summary folds to the latest rows.
+
 ## You replied (102)
 
 A card the person has replied to shows a reply arrow on its author line,
@@ -727,7 +744,16 @@ and the same eligibility as the counts. `items` are the existing message preview
 oldest first. `dossiers` lists the admitted roots in page order, each with `root_id`
 and a `message_cursor` when more replies are available. The cursor starts from the
 contiguous recent replies, so an older preview can appear again in an earlier page.
-Clients merge these pages by message ID. `newest_seq` is the topic's latest visible message
+Clients merge these pages by message ID.
+
+In both `topic_dossiers` and the `topic_opening` feed, a dossier with a non-null
+`message_cursor` includes `reply_total`. It counts all replies visible to this
+reader under the current joins, including replies in the preview and excluding
+the root. Complete dossiers omit the field. Only Chat includes `earlier_count`,
+which subtracts the contiguous recent replies from the total. Extra previews
+outside that tail do not move the cursor or reduce the earlier count.
+
+`newest_seq` is the topic's latest visible message
 sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.

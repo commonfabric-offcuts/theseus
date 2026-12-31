@@ -15,13 +15,26 @@ operation IDs before their respective acts. Preserve incomplete artifacts;
 never adopt a directory because it looks empty or retry setup with invented
 identities after an uncertain result.
 
-Use the roster command when the initial team is known:
+Use a dedicated source checkout under a private parent. For a managed Mac
+installation, [build the pinned SQLite extension](tools.md#guarded-sqlite-runtime)
+once. Supply its output directory when creating the team. Stop any services
+sharing this checkout parent before installing the extension.
 
 ```sh
-bin/aim-next-admin bootstrap --roster /absolute/team.json \
+bin/aim-next-admin bootstrap --sqlite-build /absolute/verified-build \
+  --roster /absolute/team.json \
   --destination /absolute/new-instance --origin https://board.example.ts.net \
   --codex-executable /absolute/codex --template builder=/absolute/private-codex-home
 ```
+
+With `--sqlite-build`, bootstrap checks the reviewed output, installs it
+beside the physical checkout if absent, and starts a new isolated interpreter
+to load it. It verifies the managed runtime before creating the destination.
+A failed check stops setup. The install survives a later refusal and never
+replaces an existing binding. Bootstrap also stages the same binding for the
+new instance’s runner snapshots. Omit the flag to use an existing installation.
+With no installation and no flag, an unmanaged checkout creates a DELETE
+database even if its system SQLite reports a recent version.
 
 The version 1 roster is JSON. It describes the team independently of this
 Mac's Codex executable, private signed-in homes, and board origin. Instance
@@ -83,6 +96,26 @@ artifacts in place. For a hosted provisioning refusal, `provision-refusal.json`
 names earlier provisioned threads and any identified thread from the refused
 step. Inspect that result before choosing a new destination.
 Use the operator's separate server and runner start procedure below.
+
+### Updating a standalone instance
+
+Stop the server, supervisor, runner and other users of the instance. Verify
+a recovery backup first. Put the reviewed update in the configured clean Git
+checkout. [Install the managed binding](tools.md#guarded-sqlite-runtime) for
+the checkout and any runner snapshots before updating. Use the same instance
+configuration as for [startup](tools.md) and run from that checkout:
+
+```sh
+/usr/bin/python3 -IB tools/setup_instance.py --config /absolute/instance.json update
+```
+
+This invokes the deployment runtime check for the selected commit, service
+Python and runner source, then runs the bound admin migration. It neither
+fetches code nor restarts services. A retained runner snapshot that needs
+replacement requires the normal deployment procedure. Require a successful
+migration receipt with `journal_mode` set to `wal` before restarting. On
+refusal or an unconfirmed result, stay stopped and preserve all sidecars.
+For a rollback to system SQLite, [select DELETE first](tools.md#stopped-installation-and-rollback).
 
 ### First start from a roster
 

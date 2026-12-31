@@ -477,6 +477,91 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 
+/* Instrument Sans, SIL Open Font License 1.1. Google Fonts v4, Latin
+   and Latin Extended. Only the selected family requests these local files. */
+/* latin-ext */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/instrument-sans/instrument-sans-latin-ext-italic.woff2) format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+/* latin */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/instrument-sans/instrument-sans-latin-italic.woff2) format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+/* latin-ext */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/instrument-sans/instrument-sans-latin-ext-normal.woff2) format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+/* latin */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/instrument-sans/instrument-sans-latin-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+/* Keep each system stack intact as the fallback when this setting is off. */
+:root[data-ui-type=instrument-sans] {
+  --look-ui: "Instrument Sans", system-ui, sans-serif;
+  /* The narrow spaces otherwise close up in short labels such as “1 for you”. */
+  word-spacing: .06em;
+
+  /* Native form controls reset word spacing independently of font. */
+  button, input, textarea, select { word-spacing: inherit; }
+
+  /* Keep fixed columns in code and text diagrams, and the spacing of faces
+     that deliberately use their own metrics rather than the UI family. */
+  code, pre, kbd, samp, .md-code, .md-pre, .md-table, .invite-prompt-text,
+    .message-edit-asks, .message-edit-bar, .agent-creation-paste, .knowledge-source,
+    .release-day-expected, .release-day-slow, .release-day-status, .release-day-timeline text,
+    .release-day-number, .reply-echo-marker, .stack-run-detail time, .stack-exchange-counts,
+    .stack-edit-marker time, .cover-delivery-kind, .cover-decision-credit, .dossier-cover time,
+    [data-cover-shape=timeline] tbody tr:not(.cover-evidence-row) > td:first-child,
+    .window-agent-output-kind, .image-window footer button, .image-window-percent,
+    .notebook-menu-keys > button, #keyboard-shortcuts dt, .person-activity time,
+    .agent-calendar-range, .agent-calendar-day, .agent-card-duration, .agent-output-grid .file-date,
+    .agent-wheelhouse-note, .agent-wheelhouse-retry, .agent-wheelhouse-total, .agent-output-attribution,
+    .wh-byline time, .wh-axis, .wh-next, .wh-checks { word-spacing: normal; }
+
+  .broadsheet, .design-poster-word, .design-editorial-headline, .design-editorial .design-family-copy,
+    .design-swiss-date, .design-swiss-headline, .design-night-headline, .designed-night .designed-edition-words,
+    .design-riso-headline, .designed-telegram, .cover-schedule-heading strong, .standing-info,
+    .things-opening, .outcome-page-opening, .knowledge-fact-words, .knowledge-card-words,
+    .wiki-filing h2, .wiki-filing-value, .knowledge-form h2, .new-wiki-title, .wiki-new-title,
+    .wiki-chart-title, .wiki-link-notice h2, .wiki-page-title, .wiki-page-subtitle, .wiki-figure-value,
+    .wiki-prose-paragraph, .wiki-fact-words, .wiki-timeline-fact, .wiki-comment-deadline-title,
+    .wiki-picture-title, .wiki-header-form-title, .wiki-question-answer, .wiki-record-list-title,
+    .wiki-table-page, .wiki-table-offer-option h4, .wiki-fields-value .wiki-value-words,
+    .wiki-fields-value button.wiki-fact-name-link, .wiki-section-facts > .wiki-inline-offers,
+    .wiki-notes-placed-list > .wiki-inline-offers, .wiki-header-field :is(input, select, textarea, .wiki-description-measure),
+    .research-home-headline, .research-home-details, .research-home-question, .research-home-answer,
+    .research-home-page { word-spacing: normal; }
+  .broadsheet-edition, .broadsheet-rule, .broadsheet-link { word-spacing: .06em; }
+  &[data-look=paper] {
+    .notebook-sheet-title, .deck-opening, .deck-words, .deck-editor,
+    #inline-composer[data-kind=note-card] textarea, .paper-ghost { word-spacing: normal; }
+  }
+}
+
 :root[data-type=terminal] {
   --terminal-type: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -653,9 +738,9 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     }
   }
   :root[data-rails]:is([data-look=black], [data-look=paper])
-  body:not([data-topic-knowledge], [data-topic-wiki], [data-people-session="other-person"],
-           .notebook-docked, :has(> .notebook-draft-sheet.notebook-docked[open]))
-  .workspace-layout:has(> #things:not([hidden])) {
+  body[data-things-present]:not([data-topic-knowledge], [data-topic-wiki], [data-people-session="other-person"],
+                                .notebook-docked, [data-notebook-draft-docked])
+  .workspace-layout {
     &::before, &::after {
       content: "";
       grid-area: 1 / 2 / 2 / -1;
@@ -666,7 +751,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     }
     &::before { background: var(--dock-bench); }
     &::after { box-shadow: var(--dock-edge); z-index: 1; }
-    > #main {
+    > #main:has(~ #things:not([hidden])) {
       grid-area: 1 / 2;
       max-width: none;
       border-radius: 1.1rem 0 0 1.1rem;
@@ -695,7 +780,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --rail-hover: var(--row-hover);
       --row-current: color-mix(in srgb, var(--ink) 12%, var(--dock-bench));
     }
-    > #things .things-sec {
+    > #things:not([hidden]) .things-sec {
       margin: 0 .3rem .5rem;
       --shelf-wall: .25rem;
       padding: .1rem var(--shelf-wall) .3rem;
@@ -706,7 +791,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     }
     /* Paper's light Notebook pages keep their own ink inside the shelf.
        The heading above them sits on the same surface as the other headings. */
-    > #things .things-sec[data-key=notebook] > summary {
+    > #things:not([hidden]) .things-sec[data-key=notebook] > summary {
       --things-quiet: var(--dock-heading);
       --ink: var(--dock-ink);
     }

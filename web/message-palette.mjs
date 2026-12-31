@@ -142,10 +142,18 @@ export function orderShelvedDossierItems(items) {
   return [...items].sort((a, b) => rank(a) - rank(b));
 }
 
-export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
+export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false,touchSheet=false}) {
   const arranged = dossier || card || reader;
   const parts = reader || card ? cardPaletteParts(items, { reader }) :
     dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(items, { showRename });
+  if (touchSheet) {
+    // On touch the actions become ordinary rows. Reader's Reply already
+    // leads the menu, and the stack source owns the Move or join submenu.
+    const actions = reader ? parts.keys.filter(item => item.key !== 'reader-reply') : parts.keys;
+    if (parts.sections) parts.sections.push(actions);
+    else parts.rows.push(...actions);
+    parts.keys = [];
+  }
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
@@ -157,7 +165,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
-    const button=buttonFor(item),on=pressed.has(item.label)||keyOf(item)==='aside'&&item.glyph==='back',name=item.label+(item.keys?' '+item.keys:'');
+    const button=buttonFor(item),on=pressed.has(item.label)||keyOf(item)==='aside'&&item.glyph==='back',name=item.label+(item.keys && !touchSheet?' '+item.keys:'');
     button.classList.add('palette-icon');
     if (!arranged || ['star', 'Mark read', 'Mark unread'].includes(keyOf(item))) {
       button.setAttribute('role','menuitemcheckbox');

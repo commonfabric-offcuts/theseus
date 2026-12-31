@@ -2,6 +2,8 @@ import { isDismissOnlyMessage } from './question-state.mjs';
 import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
+import { paintAwaiting } from './card-reading.mjs';
+import { clearChatReply } from './dossier-chat.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
@@ -14,6 +16,8 @@ import { revealSelection } from './reveal.mjs';
 import { shownTime, timeNode } from './times.mjs';
 
 const LIMIT = 6;
+const cardCanRefuse = error => ['FORBIDDEN', 'NOT_FOUND', 'SOURCE_UNAVAILABLE', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE']
+  .includes(error?.details?.error?.code ?? error?.code);
 const MIN_RESIZE_HEIGHT = 160;
 const RESIZE_DRIFT = 2;
 const LIFETIME = 30 * 24 * 60 * 60 * 1000;
@@ -170,7 +174,7 @@ export class MessageWindows {
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
     const local = [...this.windows.values()].filter(index => !index.remote);
     if (local.length || this.unrestored.size) saved[this.topicId] = [
-      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, expandedHeight, movedWhileFolded, restoredHeight, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
+      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, expandedHeight, movedWhileFolded, restoredHeight, seen, openedThrough, priorUnread, addressed, tornFromCover, historyCursor, recordBefore }) =>
         ({ id, dossier: first ? true : dossier, x, y, width, height, folded, seen,
           ...(folded && expandedHeight !== null && { expandedHeight }),
           ...(folded && movedWhileFolded && { movedWhileFolded }),
@@ -178,7 +182,7 @@ export class MessageWindows {
           ...(tornFromCover && { tornFromCover }),
           ...(cover && { cover: true }),
           ...(first && { historyCursor, recordBefore }),
-          ...((cover || first) && { openedThrough, priorUnread: [...priorUnread],
+          ...((cover || first) && { openedThrough, priorUnread: [...priorUnread], addressed: [...addressed],
             tornOut: [...this.coverTearouts].filter(([, root]) => root === id).map(([message]) => message) }) })),
       ...this.unrestored.values(),
     ].slice(0, LIMIT);
@@ -320,6 +324,42 @@ export class MessageWindows {
     }
   }
 
+  async restoreAddressed(index, batch) {
+    const current = () => !this.disposed && this.current() && this.desktop.matches &&
+      this.windows.get(index.key) === index;
+    const dossier = index.id;
+    const windowReply = item => item.topic_id === this.topicId && item.stack_position?.root_id === dossier &&
+      insideMessageAvailable(item) && index.record.keepsAddressed(item) && !this.coverTearouts.has(item.id);
+    // Local storage remembers identity only. Recheck current rows before
+    // admitting them, including post-open arrivals above openedThrough.
+    const read = async ids => {
+      if (!current()) return;
+      ids = ids.filter(id => !this.messages().has(id) && !this.coverTearouts.has(id));
+      if (!ids.length) return;
+      try {
+        if (!await this.load({ id: ids[0], dossier, named: true, namedIds: ids, current, batch, windowReply })) return;
+      } catch (error) {
+        if (!cardCanRefuse(error)) return;
+        if (ids.length > 1) {
+          // One denied ID can refuse the batch. Isolate it without
+          // starting a simultaneous request for every saved reply.
+          const middle = Math.floor(ids.length / 2);
+          await read(ids.slice(0, middle));
+          await read(ids.slice(middle));
+          return;
+        }
+      }
+      // A transient failure leaves missing IDs available on the next reload.
+      if (!current()) return;
+      let changed = false;
+      for (const id of ids) if (!this.messages().has(id) && index.addressed.delete(id)) changed = true;
+      if (changed) this.save();
+    };
+    const missing = [...index.addressed].filter(id => !this.messages().has(id));
+    // The named view accepts 100 IDs including a missing root.
+    for (let at = 0; current() && at < missing.length; at += 99) await read(missing.slice(at, at + 99));
+  }
+
   async readRestoreGroup({ dossier, whole, messages }, current, load) {
     if (whole) await this.readRestoredDossier(whole, current, load);
     if (!current()) return;
@@ -331,9 +371,7 @@ export class MessageWindows {
       try {
         await load({ id: missing[0], dossier, named: true, namedIds: missing });
       } catch (error) {
-        const code = error?.details?.error?.code ?? error?.code;
-        const oneCardCanRefuse = ['FORBIDDEN', 'NOT_FOUND', 'SOURCE_UNAVAILABLE', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE'];
-        if (missing.length > 1 && current() && oneCardCanRefuse.includes(code)) {
+        if (missing.length > 1 && current() && cardCanRefuse(error)) {
           // A denied ID can refuse the whole named read. Keep the other
           // windows recoverable with their original individual reads.
           await Promise.allSettled(missing.map(async id => load({ id, dossier, named: true })));
@@ -410,7 +448,10 @@ export class MessageWindows {
     }
     for (const [id, record] of this.moved) if (!record.window.cover) yield id;
     for (const index of this.windows.values()) {
-      if (index.cover) yield index.id;
+      if (index.cover) {
+        yield index.id;
+        yield* index.addressed;
+      }
       if (index.first) {
         yield index.id;
         for (const item of index.coverReplies) yield item.id;
@@ -862,6 +903,10 @@ export class MessageWindows {
     index.openedThrough = Number.isSafeInteger(saved?.openedThrough) ? saved.openedThrough : replies.at(-1)?.seq ?? 0;
     index.priorUnread = new Set(Array.isArray(saved?.priorUnread)
       ? saved.priorUnread : replies.filter(item => this.unread(item)).map(item => item.id));
+    index.addressed = new Set(Array.isArray(saved?.addressed) ? saved.addressed.filter(replied =>
+      typeof replied === 'string' && replied && replied !== id && !this.coverTearouts.has(replied)) : []);
+    for (const replied of index.addressed) index.priorUnread.delete(replied);
+    index.recoverAddressed = index.addressed.size > 0;
     index.newest = element(doc, 'div', 'cover-window-newest');
     const dossier = element(doc, 'button', 'cover-window-open', 'Open dossier ›');
     dossier.onclick = () => { if (this.current()) this.openDossier(id); };
@@ -1066,6 +1111,13 @@ export class MessageWindows {
     const feedHeight = previous?.feedHeight ?? card.getBoundingClientRect().height;
     const feedScroll = previous?.feedScroll ?? card.scrollTop, feedRevision = previous?.feedRevision ?? revisionOf(item);
     this.moving(entry);
+    // A pop-out takes the live node. Restore the Cards waiting row until
+    // the returning node is decorated in its Chat stack again.
+    if (card.dataset.chatAsk) {
+      delete card.dataset.chatAsk;
+      paintAwaiting(card, item);
+    }
+    if (card.dataset.chatBubble) clearChatReply(entry);
     if (previous) this.detachCard(item.id);
     else entry.replaceWith(line);
     entry.hidden = false;
@@ -1289,8 +1341,10 @@ export class MessageWindows {
     return held.length ? () => held.forEach(restore => restore()) : null;
   }
 
+  get needsConnectedEntries() { return this.windows.size > 0 || this.unrestored.size > 0; }
+
   sync(arrivals = null) {
-    if (!this.windows.size && !this.unrestored.size) return;
+    if (!this.needsConnectedEntries) return;
     if (this.current() && this.desktop.matches && !this.restoring && this.windows.size < LIMIT) {
       for (const saved of this.unrestored.values()) {
         if (saved.cover) {
@@ -1334,7 +1388,7 @@ export class MessageWindows {
       }
       index.thread = thread.sort((a, b) => a.seq - b.seq);
     }
-    let rememberedUnread = false, rememberedHistory = false;
+    let rememberedUnread = false, rememberedHistory = false, recoveryBatch;
     for (const index of coverWindows) {
       const opening = messages.get(index.id);
       index.designedOpening = opening?.design && this.eligible(opening) ? opening : null;
@@ -1352,13 +1406,27 @@ export class MessageWindows {
       index.thread = index.first ? index.coverReplies : index.coverReplies.filter(item => {
         if (this.coverTearouts.get(item.id) === index.id) return this.windows.get(item.id)?.tornFromCover === index.id;
         if (item.seq > index.openedThrough || index.priorUnread.has(item.id)) return true;
-        if (!this.unread(item)) return false;
-        // An earlier page can supply unread replies after the cover opens.
+        if (!this.unread(item) && !index.record.keepsAddressed(item)) return false;
+        // Remember the same cards across reads and folds, including those
+        // admitted from earlier pages. Only unread cards get the New label.
         index.priorUnread.add(item.id);
         rememberedUnread = true;
         return true;
       });
-      for (const item of index.thread) if (!wanted.has(item.id)) wanted.set(item.id, index);
+      // priorUnread also contains ordinary unread cards and skips live
+      // arrivals. Persist just protected IDs whenever membership changes.
+      const addressed = new Set();
+      for (const item of index.thread) if (!wanted.has(item.id)) {
+        wanted.set(item.id, index);
+        if (index.record.keepsAddressed(item)) addressed.add(item.id);
+      }
+      for (const id of index.addressed ?? []) {
+        if (!messages.has(id) && !this.coverTearouts.has(id)) addressed.add(id);
+      }
+      if (addressed.size !== (index.addressed?.size ?? 0) || [...addressed].some(id => !index.addressed.has(id))) {
+        index.addressed = addressed;
+        rememberedHistory = true;
+      }
     }
     let poppedChanged = false;
     for (const [id, record] of this.moved) {
@@ -1389,6 +1457,12 @@ export class MessageWindows {
     for (const index of coverWindows) {
       if (index.first) this.paintDossierFirst(index, wanted.get(index.id));
       this.paintCoverThread(index, wanted, arrivals);
+      // Start once, after placement. Neither landing on a resident card nor
+      // saving, closing or replying in the window waits on this read.
+      if (!this.restoring && index.recoverAddressed) {
+        index.recoverAddressed = false;
+        index.recovery = this.restoreAddressed(index, recoveryBatch ??= {});
+      }
     }
     if (rememberedUnread || rememberedHistory) this.save();
     if (poppedChanged) this.windowsChanged();
@@ -1489,7 +1563,7 @@ export class MessageWindows {
     else if (index.first) {
       const item = this.messages().get(index.id);
       if (!item) return;
-      const name = item.stack_position?.name?.text || dossierPreview(item) || 'Dossier';
+      const name = item.stack_position?.name?.text || dossierPreview(item, { viewer: this.viewer }) || 'Dossier';
       index.panel.setAttribute('aria-label', `Dossier: ${name}`);
       index.byline.textContent = 'Dossier';
       const count = index.coverReplies.length;

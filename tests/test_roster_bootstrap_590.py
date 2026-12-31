@@ -6,8 +6,10 @@ import shutil
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from aim_next import admin, broker_routes
+from aim_next import admin, bootstrap, broker_routes, sqlite_runtime
+from tools import sqlite_build
 from aim_next.profile import load_profile
 
 
@@ -40,10 +42,58 @@ class RosterBootstrap(unittest.TestCase):
                              "--origin", "https://workshop.example.ts.net", *extra], stdout=out, stderr=err)
         return status, out.getvalue(), err.getvalue()
 
+    def test_invalid_sqlite_build_refuses_before_creating_an_instance(self):
+        build = self.root / "output"
+        build.mkdir()
+        (build / sqlite_runtime.FILENAME).write_bytes(b"unreviewed")
+        with patch.object(bootstrap, "CHECKOUT", self.root / "checkout"):
+            self.roster["agents"][0].pop("skills")
+            code, out, _ = self.bootstrap("--sqlite-build", str(build))
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)["error"]["code"], "SQLITE_UNSUPPORTED")
+        self.assertFalse(self.destination.exists())
+        self.assertFalse((self.root / sqlite_runtime.DIRECTORY).exists())
+
+    def test_first_install_restarts_the_isolated_admin_before_initialization(self):
+        build = self.root / "output"
+        checkout = self.root / "checkout"
+        with patch.object(bootstrap, "CHECKOUT", checkout), patch.object(sqlite_runtime, "BINARY", None), \
+                patch.object(sqlite_runtime, "check_abi"), patch.object(sqlite_runtime, "check_binary"), \
+                patch.object(sqlite_build, "publish") as publish, \
+                patch.object(bootstrap.os, "execv", side_effect=SystemExit) as restart, \
+                patch.object(bootstrap, "initialize") as initialize:
+            # Use a roster without checkout-relative skills in the private tree.
+            self.roster["agents"][0].pop("skills")
+            with self.assertRaises(SystemExit):
+                self.bootstrap("--sqlite-build", str(build), "--template", "extra=/unused")
+        publish.assert_called_once_with(self.root, sqlite_runtime.DIRECTORY, output=build)
+        interpreter, command = restart.call_args.args
+        self.assertEqual(command, [interpreter, "-IB", str(checkout / "bin/aim-next-admin"), "bootstrap",
+                                   "--sqlite-build", str(build), "--roster", str(self.root / "team.json"),
+                                   "--destination", str(self.destination), "--origin", "https://workshop.example.ts.net",
+                                   "--template", "extra=/unused"])
+        self.assertFalse(self.destination.exists())
+        initialize.assert_not_called()
+
+    def test_failed_managed_probe_cannot_create_or_provision_an_instance(self):
+        with patch.object(sqlite_runtime, "BINARY", self.root / "binding"), \
+                patch.object(sqlite_build, "verify", side_effect=ValueError("wrong engine")) as verify:
+            code, out, _ = self.bootstrap()
+        verify.assert_called_once_with(ROOT)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)["error"]["code"], "SQLITE_UNSUPPORTED")
+        self.assertFalse(self.destination.exists())
+
     def test_creates_a_bound_owner_pipeline_and_agent_records(self):
         code, out, err = self.bootstrap()
         self.assertEqual(code, 0, (out, err))
         receipt = json.loads(out)
+        runners = self.destination / "runner-sources"
+        if sqlite_runtime.BINARY is not None:
+            binary = sqlite_runtime.installed(runners)
+            self.assertEqual(binary.read_bytes(), sqlite_runtime.BINARY.read_bytes())
+        else:
+            self.assertFalse(runners.exists())
         owner = load_profile(receipt["owner_profile"])
         agent = load_profile(receipt["agents"]["harbor-builder"]["profile"])
         self.assertEqual(owner.actor_id, "mira")

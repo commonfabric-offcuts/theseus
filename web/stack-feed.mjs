@@ -5,6 +5,7 @@ import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
 import { dossierReplyMenuItem, stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
+import { paintAwaiting } from './card-reading.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
 import { answerFeedback } from './answer-feedback.mjs';
 import { matchesDone, readDonePosition, restoreDone } from './mark-done.mjs';
@@ -172,10 +173,10 @@ const DOING = {
   'message.answer': args => args.answer === 'yes' ? 'answering Go ahead to' : 'answering Don’t to',
   'message.mark': args => args.marked ? 'marking unread' : 'marking read',
 };
-function doing(kind, item, args, name = null) {
+function doing(kind, item, args, name = null, viewer = null) {
   // Splitting removes this message from its containing dossier; that
   // dossier's name still belongs to the messages which stay there.
-  const line = kind === 'stack.join' && args.into === null ? dossierPreview(item) : name ?? dossierPreview(item);
+  const line = (kind === 'stack.join' && args.into === null ? null : name) ?? dossierPreview(item, { viewer });
   const short = line.length > CARD_WORDS ? `${line.slice(0, CARD_WORDS - 1).trimEnd()}…` : line;
   return `${DOING[kind](args)} ${!short ? 'a message' : short.startsWith('“') ? short : `“${short}”`}`;
 }
@@ -341,10 +342,10 @@ export class StackFeed {
       }
       if ((gesture?.whole && !positionOf(gesture.found.stack)?.below) || this.starredDossierSwipe(gesture))
         return this.prepareDossierSwipe(gesture);
-      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option, gesture); };
+      const act = (across, option) => this.feedSwipe(target, gesture, across > 0, option);
       act.drag = this.starredDragAt(target);
       return act;
-    });
+    }, undefined, { unfold: (target, fold) => this.unfoldSwipe(target, fold) });
     // Two fingers across a laptop's trackpad do the same. Not passive: while a
     // swipe over a message goes across, the page keeps it from the browser,
     // which would otherwise go back or forward a page.
@@ -445,13 +446,14 @@ export class StackFeed {
       return { message_id: id, placed: acts.placed ?? null, place_revision: acts.place_revision ?? 0, at_ms: latest + making.length - index };
     }), ...listed];
   }
-  arrange(reading, quietMotion, firstEntries, { keepAnchor = true } = {}) {
-    const arrivals = this.arrivalIds;
-    this.arrivalIds = null;
+  arrange(reading, quietMotion, { keepAnchor = true } = {}) {
+    // Consume the batch once, before a nested paint can reuse the detached cards.
+    const { arrivals, detachedEntries } = this.arrivalBatch ?? {};
+    this.arrivalBatch = null;
     const before = this.arrangeMessages;
     this.arrangeMessages = this.messages();
     try {
-      const paint = () => this.paintArrangement(reading, firstEntries, arrivals, keepAnchor);
+      const paint = () => this.paintArrangement(reading, detachedEntries, arrivals, keepAnchor);
       const detected = keepAnchor ? this.quietDossierChanges() : null;
       const motion = quietMotion ?? detected;
       return motion ? quietDossierMotion(this.list, paint, motion) : paint();
@@ -495,7 +497,7 @@ export class StackFeed {
 
   // Only the synchronous pass shares this map. Nested passes take their own,
   // and deferred gestures use the ordinary current provider after it returns.
-  paintArrangement(reading, firstEntries, arrivals, keepAnchor = true) {
+  paintArrangement(reading, detachedEntries, arrivals, keepAnchor = true) {
     const messages = this.arrangeMessages ?? this.messages();
     const arrangement = this.arrangement = {};
     this.centerFramePending = null;
@@ -510,7 +512,7 @@ export class StackFeed {
     const preview = outgoing ? this.singleDossierRoot : workflow?.pendingPreview;
     // Only the initial selection skips the anchor. A slow clear can still
     // own pendingPreview when the full arrangement runs at landing.
-    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries &&
+    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !detachedEntries &&
         (!this.pending.size || outgoing && this.pending.size === 1 && this.pending.has(outgoing)) &&
         this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
@@ -536,7 +538,7 @@ export class StackFeed {
     const preparedRoot = this.preparedDossier?.dataset.dossier;
     this.prepareDossierLayout(null);
     const paint = () => arrangeStacks(this.list, this.shownMessages(), { singleDossierRoot: this.singleDossierRoot,
-      noticePage: this.noticePage, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
+      noticePage: this.noticePage, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, detachedEntries, arrivals, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
       coordinationCount: (count, news) => this.paintCoordination(count, news),
@@ -559,7 +561,7 @@ export class StackFeed {
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
       floatingEntry: this.floatingEntry,
       openCover: this.openCover, coverSlot: this.coverSlot,
-      earlierReplies: this.earlierReplies, chatCount: this.chatCount,
+      earlierReplies: this.earlierReplies, chatCount: this.chatCount, paintAwaiting,
       revealChat: paint => this.hold(paint, null, { chatChange: true }),
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
@@ -969,7 +971,7 @@ export class StackFeed {
       if (!inRail) this.status(error);
       this.reread(); return;
     }
-    const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null), why = waiting(error);
+    const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null, this.viewer), why = waiting(error);
     this.notices.delete(op);
     if (why) {
       this.doubts.set(op, { ...act, envelope: error.envelope, after: contact.answered, out: false }); this.listen();
@@ -1014,7 +1016,7 @@ export class StackFeed {
   // line instead (lines.mjs), which its maker says. shows: what shows the card
   // (reading).
   notTaken(kind, item, args, failure, shows) {
-    this.answered(`${kind}:${item.id}`, notSaved(doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null), notTaken(failure), AGAIN[kind]), shows);
+    this.answered(`${kind}:${item.id}`, notSaved(doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null, this.viewer), notTaken(failure), AGAIN[kind]), shows);
   }
   // An answer that settles an act, said until a read of what shows its card
   // (shows: 'acts', 'reaction:<message id>' or 'marks'), begun after it was
@@ -1142,7 +1144,7 @@ export class StackFeed {
     let receipt, failure;
     try {
       receipt = await this.commandOf(envelope, timing, {
-        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null),
+        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null, this.viewer),
         checkAgain: () => this.askAgain(envelope.operation_id),
       });
     } catch (error) { failure = new ActFailure(envelope, { error }); }
@@ -1516,14 +1518,8 @@ export class StackFeed {
   // Such a reply also stays in view beside what answers it (it is never
   // unread, so nothing else keeps it), from the first draw it is in, until a
   // change of the stack's state or coming back lets go of it.
-  arrived(items, reading, firstEntries, arrivals) {
+  arrived(items, reading, detachedEntries, arrivals) {
     const newest = items.reduce((most, item) => Math.max(most, item.seq), 0);
-    this.arrivalIds = arrivals;
-    if (firstEntries) {
-      this.arrange(reading, null, firstEntries);
-      this.newestSeen = newest;
-      return;
-    }
     // An addressed archive can contain the viewer’s earlier answer, newer
     // than any loaded neighbor. Reading it is not a new reply to deal with.
     const view = this.singleDossierWorkflow?.view;
@@ -1532,6 +1528,7 @@ export class StackFeed {
         (arrivals?.has(item.id) || item.seq > this.newestSeen &&
           !(view?.pendingJump && view.placement(item.stack_position?.root_id) === 'closed')) &&
         (item.reply_to || this.actsOf(item.id).joined));
+    this.arrivalBatch = { arrivals, detachedEntries };
     for (const item of mine) this.state.kept.add(item.id);
     this.arrange(reading);
     this.newestSeen = Math.max(this.newestSeen ?? newest, newest);
@@ -1928,7 +1925,7 @@ export class StackFeed {
       return !this.gone && Boolean(now) && dossierOf(now.stack) === rootId;
     };
     return openSplitSources({ instanceId: this.instanceId, topicId: item.topic_id, rootId, read: this.readNamed,
-      current, show, labelOf: source => source.acts?.name?.text ?? dossierPreview(source), say: words => this.status(words),
+      current, show, labelOf: source => source.acts?.name?.text ?? dossierPreview(source, { viewer: this.viewer }), say: words => this.status(words),
       split: source => {
         if (!current()) return;
         const known = this.messages().get(source.id), acts = known && this.actsOf(source.id, known);
@@ -2481,7 +2478,7 @@ export class StackFeed {
       this.standIns.set(item.id, { id: item.id, acts: {} });
     }
     let saved, dismiss;
-    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item) || 'Dossier');
+    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item, { viewer: this.viewer }) || 'Dossier');
     const undo = undoable ? this.remember((_at, report) => {
       dismiss?.();
       this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: result => {
@@ -2691,7 +2688,7 @@ export class StackFeed {
       center?.commit(archived).catch(this.status);
     };
     commit.root = root;
-    commit.title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head) || 'Dossier';
+    commit.title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head, { viewer: this.viewer }) || 'Dossier';
     commit.remember = action => this.remember(action);
     commit.restored = (restoredRoot, key, result, focus) => {
       if (this.gone || !current() || root !== restoredRoot || !this.rootOf(stack)) return;
@@ -2794,7 +2791,7 @@ export class StackFeed {
     if (!below) this.shelf?.broughtBack(stack.id);
     else if (!(position.below && (done || undoRevision !== undefined))) this.shelf?.putAway(stack.id);
     let asideRevision, doneMark, dismiss;
-    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
+    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item, { viewer: this.viewer }) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
       if (!done && (reopen || !report && !landInRail)) return this.setAside(stack, position.through !== null, {
@@ -3008,9 +3005,13 @@ export class StackFeed {
     const control = byline && target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
     const chrome = !entry || target.closest('.stack-head,.stack-toggle,.dossier-cover') ||
       byline?.contains(target) && !byline.matches('.fold-line') && !byline.contains(control);
-    return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
+    return { found, item: entry && this.messages().get(entry.dataset.id),
+      bubble: Boolean(cardIn(entry)?.dataset.chatBubble), whole: Boolean(found.section && chrome) };
   }
   starredDossierSwipe(gesture) {
+    // In the full feed a star normally makes the card a dossier handle.
+    // An opted-in Chat swipe must reach the same fold guard as Single Dossier.
+    if (gesture?.bubble && this.doc.documentElement.dataset.foldOnSwipe === 'on') return false;
     return Boolean(this.keepArchivedStarred && !gesture?.whole && gesture?.found.section && gesture.item &&
       positionOf(gesture.found.stack)?.below === false && this.actsOf(gesture.item.id, gesture.item).starred);
   }
@@ -3064,6 +3065,26 @@ export class StackFeed {
       : showDossierUndo(this.doc, words, undo, title, undefined, { whenShown, removed });
     if (!dismiss) removed();
     return dismiss;
+  }
+  feedSwipe(target, gesture, folds, option) {
+    if (this.gone || this.noticePage || this.singleDossierWorkflow?.view.enabled) return;
+    const folding = folds && gesture?.item && !gesture.whole && this.state.folded?.has(gesture.item.id) === false;
+    const acted = this.swipeAct(target, folds, option, gesture);
+    if (acted && folding) return { foldedMessage: gesture.item.id, single: false };
+  }
+  // A short return gets only the original message's unfold action. The
+  // list is shared by Feed, Single Dossier and Notices, even across a redraw.
+  unfoldSwipe(target, fold) {
+    if (this.gone || this.noticePage || Boolean(this.singleDossierWorkflow?.view.enabled) !== fold.single ||
+        target?.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list) ||
+        this.doc.getSelection()?.isCollapsed === false) return null;
+    const gesture = this.gestureTarget(target);
+    if (!gesture || gesture.whole || gesture.item?.id !== fold.foldedMessage ||
+        !this.state.folded.has(fold.foldedMessage)) return null;
+    if (fold.single) return this.singleDossierSwipe(target, false, true);
+    return () => {
+      if (this.state.folded.has(fold.foldedMessage)) this.feedSwipe(target, gesture, false, false);
+    };
   }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).
   swipeAct(target, folds, through = false, started) {
@@ -3159,7 +3180,7 @@ export class StackFeed {
     return this.setAside(stack, below, options);
   }
 
-  singleDossierSwipe(target, desktop = false) {
+  singleDossierSwipe(target, desktop = false, unfold = false) {
     const workflow = this.singleDossierWorkflow;
     const view = workflow.view, root = view.root, section = view.section();
     if (!section?.contains(target) || writing(target) || target.closest('[contenteditable]')) return null;
@@ -3182,13 +3203,18 @@ export class StackFeed {
       if (!gesture.whole) {
         if (!gesture.item) return null;
         const { item } = gesture;
+        const row = this.state.folded?.has(item.id);
+        if (unfold && !row) return null;
         return Object.assign((across, option) => {
-          if (!current() || !section.contains(target) || this.gestureTarget(target)?.item?.id !== item.id) return;
-          if (option) this.foldThrough(gesture.found.stack, item);
-          else this.setFold(item, true, { focus: false });
-        }, { horizontal: true });
+          if (!current() || !section.contains(target) || this.doc.documentElement.dataset.foldOnSwipe !== 'on') return;
+          const folds = !unfold && (desktop ? swipeFolds(across) : across > 0);
+          if (!folds && !(row && this.state.folded.has(item.id))) return;
+          const acted = this.swipeAct(target, folds, option, gesture);
+          if (acted && folds && !row) return { foldedMessage: item.id, single: true };
+        }, { horizontal: true, unfold: row, allowMeta: false });
       }
     }
+    if (unfold) return null;
     return oneDossierSwipe(section, {
       current, desktop, prepareTrash: () => this.prepareSingleDossierTrash(root),
       capture: node => {
@@ -3292,8 +3318,13 @@ export class StackFeed {
     if (this.singleDossierWorkflow?.view.enabled) {
       // In the center the gesture commits at its threshold. Wheel momentum
       // remains consumed by wheelSwipe after the next dossier replaces it.
-      wheelSwipe(this.list, event, target => scrollsSideways(target, this.list) ? null : this.singleDossierSwipe(target, true),
-        across => across < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true });
+      const unfold = event.deltaX > 0;
+      wheelSwipe(this.list, event, target => {
+        if (scrollsSideways(target, this.list)) return null;
+        const act = this.singleDossierSwipe(target, true, unfold);
+        return event.metaKey && act?.allowMeta === false ? null : act;
+      }, across => unfold ? across > 0 : across < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true,
+          unfold: (target, fold) => this.unfoldSwipe(target, fold) });
       return;
     }
     wheelSwipe(this.list, event, target => {
@@ -3308,12 +3339,12 @@ export class StackFeed {
         if (this.gone) return;
         const folds = swipeFolds(across);
         if (folds && dossier) dossier();
-        else this.swipeAct(target, folds, option, gesture);
+        else return this.feedSwipe(target, gesture, folds, option);
       };
       act.allowMeta = Boolean(dossier);
       act.drag = dossier ? dossier.drag : this.starredDragAt(target);
       return act;
-    }, undefined, { allowMeta: true, strictVertical: true });
+    }, undefined, { allowMeta: true, strictVertical: true, unfold: (target, fold) => this.unfoldSwipe(target, fold) });
   }
   // Stack keys on a message or its chevron, never in writing. Left takes the
   // visible outline first; Right opens the stack before it crosses panes.

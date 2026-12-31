@@ -60,13 +60,13 @@ test('Whisper, Tell or Ask follows who the reply names, keeps the person\'s choi
   };
   const remove = name => f.elements['recipient-chips'].children.find(chip => chip.dataset.name === name).querySelector('button').onclick();
   f.r.paintChoice();
-  assert.deepEqual(state(), { checked: 'tell', disabled: ['whisper', 'ask'] }, 'a reply to nobody can neither whisper nor ask');
+  assert.deepEqual(state(), { checked: 'tell', disabled: ['ask', 'whisper'] }, 'a reply to nobody can neither whisper nor ask');
   f.r.choose('ask');
   assert.equal(f.reply.draft.intent, 'ask', 'a choice made before naming anyone is still the person\'s');
   f.r.paintChoice();
   assert.equal(state().checked, 'tell', 'but a reply to nobody goes as neither');
   f.r.addName('tony');
-  assert.deepEqual(state(), { checked: 'ask', disabled: ['whisper'] }, 'named, the Ask chosen earlier holds; a person is never whispered to');
+  assert.deepEqual(state(), { checked: 'ask', disabled: [] }, 'naming one person keeps the Ask and makes Whisper available');
   remove('tony');
   assert.deepEqual([f.reply.draft.addressees, f.reply.draft.intent, f.reply.draft.whisper], [[], null, null], 'the last name taken away takes the choice with it');
   f.r.addName('fable');

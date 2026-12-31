@@ -792,6 +792,25 @@ zero. Missing marks and an unavailable TLS start give null. Older records and
 in-place switches omit these fields. The same release ships the browser
 reporter and Core validation so older servers keep receiving the original keys.
 
+A cold opening on the same confirmed, stamped build can also include
+`startup`. Its `build` must match the opening. The `app` and `startup_app`
+entries describe the first Resource Timing entry for `app.mjs` and
+`startup-app.mjs` respectively. Each reports `transfer_bytes`, `encoded_bytes`
+and `response_end_ms` from navigation start. A cache hit can have a transfer
+size of zero. Missing values stay null. `dependencies_end_ms` is the latest
+response end among the page's entry modules and their module preloads on
+that build. It stays null if any of those timings is missing. This excludes
+later imports, assets of other builds and in-place runs.
+
+The optional observation carries a `prefetch` value from the departing tab.
+It can be `completed` when both chunks loaded, `pending` when navigation
+started during warming, `timed-out` at the 15-second limit, `skipped` when
+the tab was ineligible, or `failed` when warming stopped short. A missing,
+expired or unmatched observation gives null. The navigation entry ID and
+resource URLs stay in the browser. The complete opening, including these
+measurements, must fit the existing 48 KiB limit. Core checks the whole
+batch before it writes any action or opening.
+
 Newer reports include the time to acquire the journal lock, open or upgrade
 IndexedDB, initialize the topic editor and start finding recoverable drafts in
 `waits_ms`. A missing phase never started or did not finish before the page was
@@ -872,6 +891,16 @@ burst, first-card and ready offsets alongside its transport measurements.
 Timing reports never record a topic title or message content. These displays
 read saved observations without adding a request to topic opening.
 
+In JSON, `visible_at_start` records whether the tab was visible when opening
+began. `hidden_ms` counts time hidden through the second animation frame that
+marks the first card, even if writing was ready earlier. `cards_shown_ms`
+records the time from opening to the first call that showed cards, before
+either frame. Missing observations are null. Zero is measured.
+The `visibility` group is `visible` for a visible start with zero hidden time,
+`interrupted` for a hidden start or positive hidden time, and `unknown` otherwise.
+Older reports and cold loads without initial visibility history can be unknown.
+Speed uses the original times and targets. It never subtracts hidden time.
+
 
 ## Mail watcher
 
@@ -908,3 +937,28 @@ Durations use a monotonic clock. Implicit reads such as
 the live feed's commit-sequence polling have connection bounds only.
 The file contains no SQL, parameters, actor names, message text or request
 IDs.
+
+Foreground HTTP reads also write a `foreground_admission` entry to the
+same private window. The fields `request_kind` and `holder_kind` give the
+requested view and the kind holding the slot at arrival. They use supported
+view names, `bootstrap`, or `other`. An idle slot has a null holder.
+
+- `queue_wait_ms` measures this caller's queue time.
+- `holder_write_wait_overlap_ms` counts only the portion of that time the
+  original holder spent acquiring the write lock.
+- `write_lock_wait_ms` measures this request's own `BEGIN IMMEDIATE` call,
+  including a failed acquisition. It is zero for a read without a write attempt.
+
+A lone request granted immediately on an idle slot records zero queue
+time. Each caller of a shared read counts from its own arrival until
+grant or expiry. While waiting, a traced joiner checks for a socket
+reset every 50 ms without consuming the error used by admission.
+A half-close alone still lets the caller receive a response. A caller
+that only joins the shared read has no exposure write of its own.
+
+The overlap excludes time before that caller arrived, after its deadline
+or observed withdrawal, and time spent waiting on a later holder.
+These entries carry kinds and durations only. They are written
+outside the admission lock and after the request's own slot is released
+or refused. A holder that started outside the trace window may be
+unobserved.

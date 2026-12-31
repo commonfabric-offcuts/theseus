@@ -111,7 +111,6 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
   };
   const said = p => text(p, '#team-invite .invite-state');
   const files = () => control({ method: 'sign_in_files' });
-  const pressed = p => p.evaluate(`[...document.querySelectorAll('#team-invite .invite-harness .choice-chip')].map(c=>c.textContent+':'+c.getAttribute('aria-pressed'))`);
   // The team as the panel draws it: one chip per member, by name.
   const teamNames = p => p.evaluate(`[...document.querySelectorAll('#team-people .chips > :not(.add-chip)')].map(c=>c.firstChild.textContent)`);
   const phone = async (p, width, height) => {
@@ -153,58 +152,172 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     assert.deepEqual(found, [], `${state}: ${found.length} layout fault(s)\n${found.join('\n')}`);
   };
 
+  // The outcome picker opens its Conversation's Agents view. Exercise
+  // both that route and the Team opener with the same pointer or finger.
+  const outcomeAdd = '#outcome-team #team-people > .chips > .add-chip';
+  const newChoice = '#team-people .people-chips > button.choice-chip:not([data-id]):not(#add-headless-seat)';
+  const creationControls = '.team-management-controls.topic-agents-controls';
+  const newAgent = creationControls + ' > .team-add-agent:enabled';
+  const agentDraft = '[data-agent-draft]';
+  const agentName = agentDraft + ' input[aria-label="Agent name"]';
+  const createButton = agentDraft + ' button[type=submit].agent-creation-submit:enabled';
+  const hasFocus = (p, selector) => p.evaluate(`document.activeElement.matches(${JSON.stringify(selector)})`);
+  // A hidden control may have a box but drop out of measureCreation.
+  const drawn = (p, selector) => quiet(p, `(e => {
+    if (!e?.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    const { width, height } = e.getBoundingClientRect();
+    return width > 0 && height > 0;
+  })(document.querySelector(${JSON.stringify(selector)}))`);
+  const checkOutcome = async (p, workspace) => {
+    await until(() => drawn(p, `${agentDraft} [data-outcome="${workspace}"][aria-pressed=true]`), 'the outcome is selected');
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[data-agent-draft] [data-outcome][aria-pressed=true]')]
+      .map(e => e.dataset.outcome)`), [workspace]);
+    await until(() => hasFocus(p, agentName), 'the draft focuses the name');
+  };
+  const openFromOutcome = async (p, workspace, hit = press) => {
+    const { conversation } = await view('conversation', { workspace_id: workspace });
+    await until(() => drawn(p, outcomeAdd + '[aria-expanded=false]'), 'the owner can add to this team');
+    assert.equal(await text(p, outcomeAdd), '+ Add');
+    await hit(p, outcomeAdd);
+    await until(() => drawn(p, newChoice), 'New agent is offered');
+    assert.ok(await drawn(p, outcomeAdd + '[aria-expanded=true]'));
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(newChoice)})].map(e => e.textContent)`), ['+ New agent']);
+    await hit(p, newChoice);
+    await checkOutcome(p, workspace);
+    assert.equal(await p.evaluate('location.search'), '?' + new URLSearchParams({ topic: conversation.topic_id, view: 'agents' }));
+  };
+  const checkOpener = async (p, where) => {
+    assert.ok(await drawn(p, newAgent), where);
+    assert.equal(await text(p, newAgent), '+ New agent', where);
+    assert.equal(await drawn(p, agentDraft), false, where);
+    assert.equal(invites(p).length, 0, where);
+  };
+  const createCodex = async (p, workspace, name, id, hit = press) => {
+    const touch = hit === tap;
+    const { title, version } = (await view('workspace', { workspace_id: workspace })).workspace;
+    const before = (await files()).length;
+    await openFromOutcome(p, workspace, hit);
+    await p.key('Escape');
+    await until(() => hasFocus(p, newAgent), 'Escape returns focus to New agent');
+    await checkOpener(p, 'cancelled');
+    if (touch) {
+      await fits(p, 'the opener', { scope: creationControls, check: where => checkOpener(p, where) });
+      await phone(p, 320, 568); await painted(p);
+    }
+    await hit(p, newAgent);
+    await checkOutcome(p, workspace);
+    const codex = agentDraft + ' button[data-program=codex]';
+    await hit(p, codex);
+    await until(() => drawn(p, codex + '[aria-pressed=true]'), 'the local Codex harness is selected');
+    await hit(p, agentName);
+    await p.send('Input.insertText', { text: name });
+    await until(() => drawn(p, createButton), 'Create is enabled');
+    const checkDraft = async where => {
+      assert.ok(await drawn(p, `${agentDraft} [data-outcome="${workspace}"][aria-pressed=true]`), where);
+      assert.equal(await text(p, createButton), 'Create', where);
+      assert.ok(await drawn(p, createButton) && await drawn(p, agentName), where);
+      for (const program of ['hosted', 'claude-code', 'codex', 'carbon']) {
+        assert.ok(await drawn(p, `${agentDraft} button[data-program="${program}"]`), `${where}: ${program} is drawn`);
+      }
+      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(agentName)}).value`), name, where);
+      assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[data-agent-draft] button[data-program]')]
+        .map(e => [e.textContent, e.getAttribute('aria-pressed')])`),
+        [['Theseus', 'false'], ['Claude Code', 'false'], ['Codex', 'true'], ['Carbon', 'false']], where);
+    };
+    await checkDraft('local Codex selected');
+    if (touch) {
+      await fits(p, 'the line', { scope: agentDraft, check: checkDraft });
+      await phone(p, 320, 568); await painted(p);
+      await tap(p, agentName);
+    }
+    assert.ok(await hasFocus(p, agentName));
+    assert.equal(invites(p).length, 0);
+    await p.key('Enter');
+
+    // Setup moves from a temporary card to the real, interactive roster entry.
+    const roster = `.team-card[data-team-actor="${id}"]`;
+    const card = roster + '[data-creation-setup]:not(.agent-creation-card)';
+    const scope = card + ' > .agent-creation-footer';
+    const sign = scope + ' .agent-creation-sign-in';
+    const prompt = sign + ' > textarea[aria-label="Sign-in prompt"]';
+    const copy = sign + ' > button';
+    const status = scope + ' .agent-creation-state';
+    const note = sign + ' > .agent-creation-note[role=status]';
+    await until(() => drawn(p, prompt), 'the roster card shows its prompt');
+    await until(async () => await text(p, status) === 'Waiting for it to sign in…', 'setup is waiting for sign-in');
+    assert.equal(p.calls.some(c => c.payload?.kind === 'workspace.hosted_seat_add'), false);
+    assert.equal(invites(p).length, 1, 'Return sent exactly one invitation');
+    const [request] = invites(p);
+    assert.ok(request.operation_id);
+    assert.deepEqual(request.target, { workspace_id: workspace });
+    assert.deepEqual(request.args, { name, harness: 'codex', setup: { roles: [], prompt: '' } });
+    assert.equal(version, 1, 'the fixture is a new outcome');
+    assert.equal(request.expected.workspace_revision, version);
+    const agents = (await view('actors', { kind: 'agent' })).items;
+    const members = (await view('workspace_members', { workspace_id: workspace })).items;
+    assert.deepEqual(agents.filter(a => a.id === id || a.name === name).map(a => [a.id, a.name]), [[id, name]]);
+    assert.deepEqual(members.filter(a => a.actor_id === id || a.name === name).map(a => [a.actor_id, a.name, a.kind]),
+      [[id, name, 'agent']]);
+    const written = await files();
+    assert.equal(written.length, before + 1);
+    assert.deepEqual(written.filter(f => f.actor === id || f.name === id + '.profile.json'),
+      [{ name: id + '.profile.json', mode: '0o600', regular: true, mine: true, actor: id }]);
+    const parts = [`You are ${name}. You run in Codex.`, `Your Theseus ID is ${id}; people address you as @${id}.`,
+      `You serve the outcome “${title}”.`, `/sign-in/${id}.profile.json. It is private:`, 'docs/agent-guide.md',
+      'First confirm your sign-in by running the command above with `sign-in` at the end.', 'Use native `watch --once`'];
+    const secrets = await control({ method: 'secrets' });
+    const checkPrompt = async where => {
+      // A textarea's current value need not appear in the page markup.
+      const shown = await p.evaluate(`document.documentElement.outerHTML + document.querySelector(${JSON.stringify(prompt)}).value`);
+      assert.ok(secrets.every(secret => !shown.includes(secret)), `${where}: no sign-in secret on the page or in the prompt`);
+      assert.equal(await p.evaluate(`document.querySelectorAll(${JSON.stringify(roster)}).length`), 1, where);
+      assert.ok(await drawn(p, card + ' .agent-card-header button.pill-name'), where);
+      assert.ok(await drawn(p, status), where);
+      assert.equal(await text(p, card + ' button.pill-name'), name, where);
+      assert.equal(await text(p, status), 'Waiting for it to sign in…', where);
+      assert.ok(await drawn(p, prompt) && await drawn(p, copy), where);
+      assert.equal(await text(p, copy), 'Copy', where);
+      assert.equal(await p.evaluate(`(field => field.readOnly && ${JSON.stringify(parts)}.every(part => field.value.includes(part)))
+        (document.querySelector(${JSON.stringify(prompt)}))`), true, where);
+    };
+    await checkPrompt('the private sign-in instructions match the agent and outcome');
+    if (touch) {
+      await fits(p, 'the prompt', { scope, check: checkPrompt });
+    } else {
+      // Observe equality only. Never write to the system clipboard or log the prompt.
+      await p.evaluate(`(()=>{window.copyChecks=[];Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,
+        value:async value=>{window.copyChecks.push(value===document.querySelector(${JSON.stringify(prompt)}).value)}})})()`);
+      try {
+        await until(async () => {
+          await p.evaluate(`document.querySelector(${JSON.stringify(copy)})?.scrollIntoView({block:'center',behavior:'instant'})`);
+          await painted(p);
+          return p.evaluate(`(button => {
+            if (!button) return false;
+            const r = button.getBoundingClientRect();
+            return button.contains(document.elementFromPoint(r.x + Math.min(12, r.width / 2), r.y + Math.min(12, r.height / 2)));
+          })(document.querySelector(${JSON.stringify(copy)}))`);
+        }, 'Copy is reachable on the roster card');
+        await p.point(copy);
+        await until(async () => await text(p, note) === 'Copied.', 'the copy is confirmed');
+        await checkPrompt('immediately after Copy');
+        assert.deepEqual(await p.evaluate('window.copyChecks'), [true]);
+      } finally {
+        await p.evaluate('(() => { delete navigator.clipboard.writeText; delete window.copyChecks; })()');
+      }
+      await fits(p, 'copied', { scope, check: async where => {
+        await checkPrompt(where);
+        assert.ok(await drawn(p, note), where);
+        assert.equal(await text(p, note), 'Copied.', where);
+      } });
+    }
+    assert.equal(invites(p).length, 1, 'no duplicate invitation during setup');
+    assert.equal(p.calls.some(c => c.payload?.kind === 'workspace.hosted_seat_add'), false);
+  };
+
   await check('forms invite an agent from the Team panel: a name, Codex, Return; it joins the team, its sign-in file is private, and the prompt names it, its file and the agent guide', async () => {
     const workspace = await outcome('Invite by pointer');
     const p = await open('invite-pointer', workspace);
-    const before = (await files()).length;
-    assert.deepEqual(await p.evaluate(`(b=>[b.textContent,b.title,b.getAttribute('aria-expanded')])(document.querySelector('#invite-agent'))`),
-      ['+ Invite agent', '', 'false'], 'one short named line, closed');
-    await openLine(p);
-    assert.deepEqual(await pressed(p), ['Claude Code:true', 'Codex:false', 'Carbon:false'], 'three chips, Claude Code to start with');
-    assert.equal(await p.evaluate(`document.querySelector('#invite-agent').getAttribute('aria-expanded')`), 'true');
-    // Escape puts the line away and gives the focus back; the opener opens it again.
-    await p.key('Escape');
-    await until(async () => !await visible(p, '#invite-agent-name') && await focused(p) === 'invite-agent', 'Escape closes the line, the focus on the opener');
-    await openLine(p);
-    await type(p, 'Release scribe');
-    await press(p, '#team-invite [data-harness=codex]');
-    assert.deepEqual(await pressed(p), ['Claude Code:false', 'Codex:true', 'Carbon:false'], 'one tap chooses Codex');
-    assert.equal(await focused(p), 'invite-agent-name', 'the focus goes back to the name, so Return invites');
-    const sent = p.calls.length;
-    await p.key('Enter');
-    await until(() => visible(p, '#invite-prompt-text'), 'the prompt shows');
-    const [request, ...more] = invites(p, sent);
-    assert.deepEqual(more, [], 'one invitation');
-    assert.deepEqual([request.target, request.args, request.expected.workspace_revision], [{ workspace_id: workspace }, { name: 'Release scribe', harness: 'codex' }, 1]);
-    // Core keeps the agent on the outcome's team, and the panel shows it.
-    const members = (await view('workspace_members', { workspace_id: workspace })).items.map(item => [item.actor_id, item.kind, item.name]);
-    assert.deepEqual(members.find(item => item[0] === 'release-scribe'), ['release-scribe', 'agent', 'Release scribe']);
-    await until(async () => (await teamNames(p)).includes('Release scribe'), 'the team shows the agent');
-    // The sign-in file: one, private to this user, binding the new agent.
-    const written = await files();
-    assert.equal(written.length, before + 1);
-    assert.deepEqual(written.find(file => file.name === 'release-scribe.profile.json'), { name: 'release-scribe.profile.json', mode: '0o600', regular: true, mine: true, actor: 'release-scribe' });
-    // The prompt: who it is, where its sign-in file is, and to read the agent guide; never what the file holds.
-    assert.equal(await text(p, '#team-invite .invite-said'), 'Release scribe is on the team. Paste this into Codex:');
-    const words = await text(p, '#invite-prompt-text');
-    for (const part of ['You are Release scribe, an agent in Theseus', 'You run in Codex.', 'Your Theseus ID is release-scribe; people address you as @release-scribe.',
-      'the outcome “Invite by pointer”', '/sign-in/release-scribe.profile.json. It is private', 'docs/agent-guide.md', 'Then wait for work with `watch --once`']) {
-      assert.ok(words.includes(part), `the prompt says ${part}: ${words}`);
-    }
-    const page = await p.evaluate('document.documentElement.outerHTML');
-    for (const secret of await control({ method: 'secrets' })) assert.equal(page.includes(secret), false, 'the page never shows what the sign-in file holds');
-    assert.equal(await focused(p), 'invite-copy', 'the focus is on the copy glyph');
-    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#team-invite .invite-copy,#team-invite .invite-close')].map(b=>[b.getAttribute('aria-label'),b.title])`),
-      [['Copy the prompt', ''], ['Close the prompt', '']], 'each glyph keeps its name');
-    // The copy glyph puts the prompt on the page's own clipboard (the Mac's pasteboard is never touched).
-    await p.evaluate(`(()=>{window.copied=[];Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{window.copied.push(text)}})})()`);
-    await press(p, '#team-invite .invite-copy');
-    await until(async () => (await text(p, '#team-invite .invite-copied')) === 'Copied', 'a quiet Copied');
-    assert.deepEqual(await p.evaluate('window.copied'), [words]);
-    await shot(p, 'invite-prompt-laptop');
-    await fits(p, 'copied');
-    await press(p, '#team-invite .invite-close');
-    await until(async () => !await visible(p, '#invite-prompt-text') && await focused(p) === 'invite-agent', 'the × closes the prompt, the focus on the opener');
+    await createCodex(p, workspace, 'Release scribe', 'release-scribe');
     assert.deepEqual(p.errors, []);
   });
 
@@ -436,16 +549,39 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     const workspace = await outcome('Invite, a member only', { team: [facts.agent], owner: facts.agent });
     const p = await open('invite-member', workspace);
     await until(async () => (await teamNames(p)).length >= 2, 'the team shows');
-    assert.deepEqual([await visible(p, '#team-invite'), await visible(p, '#invite-agent'), await visible(p, '#team-people .add-chip')], [false, false, false],
-      'neither + Add nor + Invite agent for a member who does not organise the outcome');
+    const checkMember = async () => {
+      assert.equal((await view('workspace', { workspace_id: workspace })).workspace.owner_id, facts.agent);
+      assert.equal(await p.evaluate(`[...document.querySelectorAll('${outcomeAdd},${newChoice},.team-add-agent,${agentDraft}')]
+        .some(e => e.getClientRects().length)`), false, 'a member has no visible invitation control');
+      assert.equal(invites(p).length, 0);
+    };
+    const handBack = async operation_id => {
+      await control({ method: 'outcome_change', operation_id, sender: facts.agent, workspace_id: workspace, owner: facts.actor });
+      await until(() => drawn(p, outcomeAdd), 'the owner can now add to the team');
+      assert.equal((await view('workspace', { workspace_id: workspace })).workspace.owner_id, facts.actor);
+      // Complete · Archive appearing above Team moves the button before the press.
+      await until(() => drawn(p, '#target-panel .tg-end'), 'the target card offers its owner Complete · Archive');
+      assert.equal(await p.evaluate('window.inviteMemberPage'), true, 'ownership changed on the original page');
+    };
+    await checkMember();
+    await p.evaluate('window.inviteMemberPage = true');
     await shot(p, 'invite-member-only-1440');
-    // Handed back, the outcome is the person's to organise: the page learns it and offers the invite.
-    await control({ method: 'outcome_change', operation_id: 'invite-member-handed-back', sender: facts.agent, workspace_id: workspace, owner: facts.actor });
-    await until(() => visible(p, '#invite-agent'), 'the invite is offered once the person owns the outcome');
-    // The target card above learns it on the same commit and offers its owner Complete · Archive (item 404), which
-    // moves the Team panel down: the press waits until the page has both, as a person's eye would.
-    await until(() => visible(p, '#target-panel .tg-end'), 'the target card offers its owner Complete · Archive');
-    await openLine(p);
+
+    // The picker creates its choices on open. Revoke access while New agent
+    // is present so closing its parent cannot mask a stale permission.
+    await handBack('invite-member-handed-back');
+    await press(p, outcomeAdd);
+    await until(() => drawn(p, newChoice), 'the owner sees New agent before handoff');
+    await control({ method: 'outcome_change', operation_id: 'invite-member-handed-on', sender: facts.actor, workspace_id: workspace, owner: facts.agent });
+    await until(async () => !await visible(p, outcomeAdd), 'the member loses Add');
+    await checkMember();
+    assert.ok(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(newChoice)})].every(e => e.hidden)`),
+      'New agent must itself be hidden or absent for a member');
+
+    await handBack('invite-member-restored');
+    await openFromOutcome(p, workspace);
+    assert.equal(invites(p).length, 0, 'opening the draft sends no invitation');
+    assert.equal(p.calls.some(c => c.payload?.kind === 'workspace.hosted_seat_add'), false);
     assert.deepEqual(p.errors, []);
   });
 
@@ -602,18 +738,10 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
   await check('forms invite on a phone by touch the line and the prompt fit at 320, 375 and 390 and on a laptop, in light and dark', async () => {
     const workspace = await outcome('Invite on a phone, with a title long enough to wrap on the narrowest screen');
     const p = await open('invite-phone', workspace);
-    await fits(p, 'the opener');
-    await phone(p, 320, 568);
-    await openLine(p, tap);
-    await tap(p, '#team-invite [data-harness=codex]');
-    assert.deepEqual(await pressed(p), ['Claude Code:false', 'Codex:true', 'Carbon:false'], 'a tap chooses Codex');
-    await p.send('Input.insertText', { text: 'Phone helper' });
-    await fits(p, 'the line');
-    await phone(p, 320, 568);
-    await p.evaluate(`document.querySelector('#invite-agent-name').focus()`);
-    await p.key('Enter');
-    await until(() => visible(p, '#invite-prompt-text'), 'the prompt shows');
-    await fits(p, 'the prompt');
+    await phone(p, 320, 568); await painted(p);
+    await tap(p, '#outcome-tab-agents');
+    await until(() => visible(p, '#outcome-tab-agents[aria-selected=true]'), 'the Agents tab is active');
+    await createCodex(p, workspace, 'Phone helper', 'phone-helper', tap);
     assert.deepEqual(p.errors, []);
   });
 }
