@@ -646,12 +646,13 @@ try {
         const { origin, instance, builds } = JSON.parse((await lines.next()).value);
         assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
         assert.match(instance, /^synthetic-/);
+        // Run before check() stores its own attachment on this same server.
+        await refusedReturn(browser, origin, false);
+        await refusedReturn(browser, origin, true);
         const result = await check(browser, origin, width);
         await delayedChild(browser, origin);
         await siblingFile(browser, origin, false);
         await siblingFile(browser, origin, true);
-        await refusedReturn(browser, origin, false);
-        await refusedReturn(browser, origin, true);
         const updated = CLEW_PREVIOUS_APP && await upgrade(browser, origin, CLEW_PREVIOUS_APP);
         const storage = await lateOpen(browser, origin, process.argv.includes('--retry'));
         await phone(browser, origin);
