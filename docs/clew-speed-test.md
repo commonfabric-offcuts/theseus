@@ -64,3 +64,30 @@ For a manual local rehearsal, use the fixture command above with tools/clew_phon
 Open the link in a fresh private browsing session. Open the test tab and tap the reply box. Type the alphabet twice by hand. Use only made-up letters because the test app may save drafts. Leave the draft unsent. After a moment, return to the first tab, check the result, close the test tab and repeat once. Close all the private tabs when done. Each round uses the first 30 trusted insertions, measured from beforeinput to the second animation callback in the visible test tab. The controller collects times and never reads the typed words. Medians stay on the device. They are separate from desktop keydown timings.
 
 The disposable listener accepts direct loopback requests only. It refuses a Live session cookie and sets a unique Secure, HttpOnly, SameSite=Strict cookie without enrolling a passkey. Keep the relay closed until the feed, a separate reviewed phone listener, a quiet window and a private handoff with Tony Hands are ready. Never forward the desktop listener. The local check cannot establish timing or tab behavior on the actual phone.
+
+## Supervised phone trial
+
+Keep the desktop harness on its reviewed commit. This phone-only tool runs from
+a separate checkout. Use the combined feed as CHECKOUT. Test with disposable
+loopback ports first. The command below requires independent review and a quiet
+window agreed with Build Master and Tony Hands. The reserved port becomes
+reachable as soon as the command starts listening.
+
+```sh
+THESEUS_LANE_SEAT="$SEAT" /usr/bin/python3 -I tools/lane_lock.py run --background --label clew-private-phone -- /usr/bin/python3 -IB tools/clew_private_phone.py --checkout "$CHECKOUT" --scratch "$SCRATCH" --shapes "$SHAPES" --phone-window "$AGREED_HTTPS_ORIGIN"
+```
+
+Use the private HTTPS address with port 5194 supplied by Tony Hands. The
+existing private forward ends on loopback port 61616. The tool starts a new
+synthetic board and accepts only its random trial cookie. It uses the people
+listener's normal origin, session and bearer checks with a disposable reader.
+No passkey setup, sign-in or sending is available. The device never enrolls a
+credential. No desktop server handles requests.
+
+Give Tony Hands the reviewed tool and feed commits, PID, stop command
+(`kill -TERM PID`), cookie name, expiry and path of the private file. Keep the
+link itself off the board. Use a fresh private Safari session. In each test
+tab type the alphabet twice in the reply box, leave it unsent, then return to
+the timing tab. Allow two minutes. The two medians stay in the timing tab.
+Stop with Return, EOF or SIGTERM. The tool also stops automatically after ten
+minutes. Verify the port closed and the private file disappeared.
