@@ -35,6 +35,18 @@ class RequestTraceTests(unittest.TestCase):
         self.trace = self.db.with_name(f'{self.db.name}.request-trace-{self.start}.jsonl')
         self.setting = f'{self.start}:{self.db}'
 
+    def test_reader_label_stays_with_its_own_request_and_clears_afterward(self):
+        with patch.dict(os.environ, {SETTING: self.setting}):
+            with request_trace.read_cause(['topic'], clew=True):
+                self.view()
+                with request_trace.read_cause(['acts']):
+                    self.view()
+                self.view()
+            self.view()
+        rows = self.rows()
+        self.assertEqual([row.get('page') for row in rows], ['clew', None, 'clew', None])
+        self.assertNotIn('page', rows[-1])
+
     def view(self):
         return self.store.view('test-human', 'workspaces', {'limit': 3})
 

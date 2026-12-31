@@ -15,7 +15,8 @@ from aim_next.outside_http import DEFAULT_AGENTS_PORT, create_outside_listener
 from aim_next.tailnet_route import verify_tailnet_route
 
 
-def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None, people_port=None, agents_port=None):
+def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None, people_port=None, agents_port=None,
+                       enable_clew=False):
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("Choose an explicit loopback port from 0 through 65535")
     if people_port is not None and tailnet_origin is None:
@@ -35,7 +36,7 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
         raise ProfileError("The instance/actor binding could not be confirmed")
     local = create_server(ProfileStores(profile), profile.instance_id, profile.actor_id, web_root,
                           port=port, max_json_bytes=capabilities["limits"]["http_envelope_bytes"],
-                          operator_name=capabilities.get('actor_name'),
+                          operator_name=capabilities.get('actor_name'), enable_clew=enable_clew,
                           live=(profile.db_path, (profile.authority_path,)),
                           # An invited agent's sign-in file goes beside this one (docs/agents.md, "Inviting an agent").
                           sign_in_folder=Path(profile_path).resolve().parent)
@@ -108,6 +109,8 @@ def main(argv=None):
     parser.add_argument("--port", required=True, type=int, help="Explicit loopback port; 0 asks the OS for a free port")
     parser.add_argument("--tailnet-origin", help="One explicit HTTPS .ts.net origin served by Tailscale Serve")
     parser.add_argument("--people-port", type=int, help="Separate loopback port for the people listener")
+    parser.add_argument("--enable-clew", action="store_true",
+                        help="Serve /clew/ on the existing local and people listeners (off by default)")
     parser.add_argument("--agents-port", type=int, nargs="?", const=DEFAULT_AGENTS_PORT,
                         help="Enable the separate loopback listener for outside agents (default port 5295)")
     args = parser.parse_args(argv)
@@ -116,7 +119,7 @@ def main(argv=None):
         agents_port = DEFAULT_AGENTS_PORT
     try:
         server = server_for_profile(args.profile, args.port, tailnet_origin=args.tailnet_origin,
-                                    people_port=args.people_port, agents_port=agents_port)
+                                    people_port=args.people_port, agents_port=agents_port, enable_clew=args.enable_clew)
     except (ProfileError, StoreError, OSError, ValueError) as error:
         print("AIM Next did not start: %s%s" % ("%s: " % error.code if getattr(error, "code", None) else "", error),
               file=sys.stderr)
