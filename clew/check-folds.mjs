@@ -376,8 +376,13 @@ export async function checkFolds(browser, origin) {
       await menu(4);
       assert.equal(await page.locator('.fold-note').innerText(), 'A starred message stays open');
       if (!phone) {
+        // This synthetic message has no Core reply target. Let Reader's
+        // editor lookup settle before Escape, so the reload cannot cancel it.
+        const editor = page.waitForResponse(response => response.url() === origin + '/api/view' &&
+          response.request().postDataJSON().name === 'editor_state');
         await words(16).dblclick();
         await page.getByRole('dialog', { name: 'Reader' }).waitFor();
+        assert.equal(await (await editor).finished(), null);
         assert((await page.locator('.fold-reader').textContent()).includes('Three planks'));
         assert.equal(await card(16).getAttribute('data-fold-lines'), '2');
         await page.keyboard.press('Escape');
@@ -570,8 +575,10 @@ async function checkDisclosure(browser, origin, width) {
     await frames();
     if (phone) assert(await fold(0).evaluate(el => {
       const transparent = getComputedStyle(el).backgroundColor;
-      return matchMedia('(hover: hover)').matches || transparent === 'rgba(0, 0, 0, 0)' || transparent === 'transparent';
+      return transparent === 'rgba(0, 0, 0, 0)' || transparent === 'transparent';
     }), 'a touch left the Fold button shaded');
+    // Capture the resting row after Chromium's native tap feedback fades.
+    if (phone && process.env.CLEW_PICTURES) await page.waitForTimeout(350);
     await capture('intro-open');
     // Complete the first visit's secondary reads before testing the saved
     // choice. Keep watchPage active across both documents.
