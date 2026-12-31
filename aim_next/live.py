@@ -9,6 +9,7 @@ from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
 from .health import committed_browser_light
 from .live_attention import LiveAttention
+from .live_pages import LIVE_PAGE_LIMIT, LivePages
 from . import delivery, request_trace
 from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
 from .store import StoreOpenError, _connect
@@ -98,7 +99,7 @@ class LiveFeed:
     same moment.
     """
 
-    def __init__(self, db_path, companions=(), max_streams=16, runner_gone=None, health_due=None, actor=None):
+    def __init__(self, db_path, companions=(), max_streams=LIVE_PAGE_LIMIT, runner_gone=None, health_due=None, actor=None):
         self.db_path = Path(db_path)
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(max_streams)
@@ -128,6 +129,7 @@ class LiveFeed:
             self._close_pipe()
             raise
         self.thread = threading.Thread(target=self._run, name="theseus-live-feed", daemon=True)
+        self.pages = LivePages(self.db_path, max_streams)
         self.thread.start()
 
     def _read_seq(self):
@@ -351,18 +353,23 @@ class LiveFeed:
             os.close(write)
             self.slots.release()
             raise
-        with self.lock:
-            self.wakers[read] = write
-            if self.ended is not None:
-                os.write(write, b"!")
+        # Serialize count changes, but never do Health I/O under the commit lock.
+        with self.pages.lock:
+            with self.lock:
+                self.wakers[read] = write
+                if self.ended is not None:
+                    os.write(write, b"!")
+            self.pages.publish(len(self.wakers))
         return read
 
     def unsubscribe(self, read):
-        with self.lock:
-            write = self.wakers.pop(read)
-        os.close(read)
-        os.close(write)
-        self.slots.release()
+        with self.pages.lock:
+            with self.lock:
+                write = self.wakers.pop(read)
+            os.close(read)
+            os.close(write)
+            self.slots.release()
+            self.pages.publish(len(self.wakers))
 
     def stop(self):
         """End the feed and every stream.

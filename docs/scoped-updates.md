@@ -100,7 +100,8 @@ one that ends or closes soon after only its first number keeps counting. A
 quiet instance announces nothing after the first number, so the thirty seconds
 keep a healthy idle socket that drops from being counted as broken. A server without a native watch offers no stream and refuses one with
 `LIVE_UNAVAILABLE`, after the same Origin and session checks as any stream. Both
-listeners share sixteen stream slots. A seventeenth request is refused with
+listeners share 40 stream slots within the 64 total connection slots.
+A 41st stream request is refused with
 `SERVER_BUSY` and retried with the same back-off.
 
 Every page reloads the topic and outcome lists it shows after each commit, the

@@ -55,6 +55,7 @@ import uuid
 
 from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, _identifier, _prefix
 from .database_contention import longest_write
+from .live_pages import live_page_counts
 from .query_links import query_link
 from .removal import unsent
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
@@ -1400,6 +1401,7 @@ class Health:
         answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
+                "live_pages": live_page_counts(self.path),
                 "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db),
                 "agent_prose_override": agent_prose.read_count(db, agent_prose.OVERRIDES)}
         if capacity:
@@ -1668,6 +1670,9 @@ def report_lines(answer, at):
         phase = (agent.get('execution') or {}).get('recovery_state')
         if phase and phase != 'committed':
             lines.append('    Thread recovery: %s; pending deliveries remain recorded.' % phase)
+    pages = answer.get('live_pages')
+    if pages:
+        lines.append(f"Live pages: {pages['active']} of {pages['limit']} active, peak today {pages['peak_today']}")
     if machine:
         cores = "%s cores" % machine["cpus"] if machine.get("cpus") else "a core count that could not be read"
         lines.append("This Mac: load %s on %s (1, 5 and 15 minutes: %s)" % (
