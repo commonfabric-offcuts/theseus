@@ -9,6 +9,7 @@ import { mountReply } from './reply.mjs';
 const get = id => document.getElementById(id);
 const page = get('clew'), rail = get('outline'), messages = get('messages'), reply = get('reply');
 const status = get('reader-status'), title = get('topic-title');
+const retryTopics = get('retry-topics');
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 let visit, session, reload;
@@ -17,6 +18,8 @@ function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
   reload = null;
+  retryTopics.hidden = true;
+  retryTopics.disabled = false;
   get('retry').hidden = true;
   visit = null;
   delete window[inspection];
@@ -65,17 +68,33 @@ async function open() {
     status.textContent = 'Couldn’t refresh this topic.';
     get('retry').hidden = false;
   };
-  if (!topicId) {
-    const choose = reloader(async () => {
-      const choices = await topics(api, bootstrap, null, signal);
+  // Navigation has its own request and recovery state. A topic can be
+  // current and readable throughout a failed workspace projection.
+  let workspace;
+  const list = reloader(async () => {
+    if (signal.aborted) return;
+    retryTopics.disabled = true;
+    try {
+      const choices = await topics(api, bootstrap, workspace, signal);
       if (signal.aborted) return;
-      links(choices);
-      get('retry').hidden = true;
-      status.textContent = choices.length ? 'Choose a topic.' : 'No topics available.';
-      messages.removeAttribute('aria-busy');
-    });
-    reload = () => choose().catch(failed);
-    await reload();
+      links(choices, topicId);
+      retryTopics.hidden = true;
+      if (!topicId) status.textContent = choices.length ? 'Choose a topic.' : 'No topics available.';
+    } catch (error) {
+      if (signal.aborted) return;
+      if (denied(error)) return expired();
+      retryTopics.hidden = false;
+    } finally {
+      if (!signal.aborted) {
+        retryTopics.disabled = false;
+        if (!topicId) messages.removeAttribute('aria-busy');
+      }
+    }
+  });
+  retryTopics.addEventListener('click', list, { signal });
+  if (!topicId) {
+    reload = list;
+    await list();
     return;
   }
   const paint = mountCards(messages);
@@ -89,19 +108,22 @@ async function open() {
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
     if (!initial) return;
-    void topics(api, bootstrap, views.topic.workspace_id, signal).then(items => {
-      if (!signal.aborted) links(items, topicId);
-    }).catch(error => { if (!signal.aborted && denied(error)) expired(); });
+    workspace = views.topic.workspace_id;
+    void list();
     void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh }).catch(() => {
       if (!signal.aborted) reply.dataset.journal = 'unavailable';
     });
   } });
-  reload = () => read().then(() => {
+  const confirmed = () => {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || get('retry').hidden) return;
     get('retry').hidden = true;
     status.textContent = messages.childElementCount ? '' : 'No messages yet.';
-  }, failed);
+  };
+  reload = () => {
+    if (!retryTopics.hidden) void list();
+    return read().then(confirmed, failed);
+  };
   await reload();
 }
 

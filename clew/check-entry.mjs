@@ -140,7 +140,34 @@ async function exercise(browser, origin, probe, nextBody) {
     return count;
   };
   try {
-    await page.goto(origin + '/clew/?topic=trail');
+    // A successful message read must not mask an unavailable topic list.
+    // Exercise both explicit retry and an online event at the same commit.
+    let busyOpening = true, busyList = true, openingReads = 0;
+    const injectBusy = route => {
+      const name = route.request().postDataJSON().name;
+      if (name === 'topic_opening') openingReads++;
+      if (name === 'topic_opening' && busyOpening || name === 'workspace_topics' && busyList) {
+        if (name === 'topic_opening') busyOpening = false;
+        return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
+      }
+      return route.continue();
+    };
+    await page.route(origin + '/api/view', injectBusy);
+    const retry = page.locator('#retry-topics');
+    for (const mode of ['manual', 'online']) {
+      busyList = true;
+      await page.goto(origin + '/clew/?topic=trail');
+      await page.locator(card).first().waitFor();
+      await retry.waitFor();
+      const reads = openingReads;
+      busyList = false;
+      if (mode === 'manual') await retry.click();
+      else await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await opened('trail');
+      assert(await retry.isHidden());
+      if (mode === 'manual') assert.equal(openingReads, reads);
+    }
+    await page.unroute(origin + '/api/view', injectBusy);
     const trail = await opened('trail');
     if (probe) await page.evaluate(probe, { topic: 'orchard', link: link('orchard'), box: '#inline-writing-body',
       card, fold: '#messages button.stack-run' });
@@ -225,7 +252,7 @@ async function exercise(browser, origin, probe, nextBody) {
     assert.equal(await page.locator('#messages > *, #reply > *, #outline > *').count(), 0);
     assert(!await page.evaluate(() => Boolean(window[Symbol.for('theseus.topicWorkingSet')])));
     assert.deepEqual(errors, []);
-    return { trail, orchard, harbor, marks, live: true, lateRead: 'ignored', identityChange: 'cleared',
+    return { trail, orchard, harbor, marks, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', identityChange: 'cleared',
       nextBody: change.nextBody };
   } catch (error) {
     console.error(errors, await page.locator('body').innerText().then(text => text.slice(0, 250)),

@@ -47,7 +47,8 @@ export function reader({ api, bootstrap, topicId, messageId, signal, changed, re
     if (signal.aborted) return;
     const initial = commit < 0;
     const opening = await read(api, bootstrap, topicId, {
-      signal, readClass: initial ? 'foreground' : 'background',
+      signal, retryBusy: 'opening', whileBusy: () => !signal.aborted,
+      readClass: initial ? 'foreground' : 'background',
     }, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
