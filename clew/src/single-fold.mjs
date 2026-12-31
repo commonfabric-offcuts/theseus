@@ -202,7 +202,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
         !copyKey(event, mac) || !lit?.isConnected || lit.closest('[hidden], [inert], [data-new-thread]') ||
         menus.open || doc.querySelector('dialog[open]') || selectedText() ||
-        event.target.closest?.('textarea, input, select, [contenteditable], [role="textbox"]')) return;
+        event.target.closest?.('textarea, input, select, [contenteditable], [role="textbox"], .inline-code-copy, .fence-copy')) return;
     const item = items?.get(lit.dataset.id);
     if (!item || item.removal || item.withheld || item.withdrawal || item.acts?.trashed || item.stack_position?.trashed) return;
     const text = copyableWords(wordsOf(lit), item);
