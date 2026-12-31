@@ -174,3 +174,18 @@ sequence numbers also include other topics. Numeric page boundaries allow
 the backwards-only dossier cursor to refill an evicted page on the way
 down. The browser test walks every message back to the end. Set
 `CLEW_LONG_HISTORY=1` to include a 1,250-message thread as well.
+
+## Standalone Ask test card
+
+`src/ask.mjs` renders one public Ask from the reader's confirmed record.
+The caller provides the pinned instance and an authority reader, the visit's
+abort signal, the API, and the reply writer. “Answer in your own words” passes
+the exact Ask ID to that writer. Only a matching recorded receipt settles a
+choice, permission answer or snooze. An unconfirmed press stays attached to
+its operation until a lookup or identical retry confirms it. Mounting the
+card needs no API read and never examines topic history.
+
+The isolated `fixtures/ask.html` uses synthetic content and command receipts
+for visual and interaction checks. It sends no requests to Core. Run
+`node clew/check-ask.mjs` with the Chrome for Testing and Playwright variables
+above. To save pictures, set `CLEW_ASK_CAPTURES` to an existing directory.
