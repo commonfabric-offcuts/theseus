@@ -1219,6 +1219,10 @@ class Handler(BaseHTTPRequestHandler):
                 return clew, path
         return self.server.build, path
 
+    def _document_csp(self, build):
+        # Keep the listener's configured policy when serving its original page.
+        return _page_csp(build) if build is self.server.clew_build else self.server.csp
+
     def _public_file(self, name, *, page_bearer=None):
         build, name = self._public_build(name)
         query = urlsplit(self.path).query
@@ -1243,7 +1247,7 @@ class Handler(BaseHTTPRequestHandler):
             if encoded:
                 body = gzip.compress(body, compresslevel=5, mtime=0)
             return self._send(200, body, 'text/html; charset=utf-8', gzip_variant=not session_check,
-                              encoded=encoded, csp=_page_csp(build))
+                              encoded=encoded, csp=self._document_csp(build))
         packed = build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
         self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
@@ -1652,7 +1656,7 @@ class PeopleHandler(Handler):
                   '__THESEUS_BUILD__': build.stamp}
         for key, value in values.items():
             body = body.replace(key.encode(), html.escape(value, quote=True).encode())
-        self._send(200, body, 'text/html; charset=utf-8', csp=_page_csp(build))
+        self._send(200, body, 'text/html; charset=utf-8', csp=self._document_csp(build))
 
     def _require_session(self, authorization):
         path = urlsplit(self.path).path

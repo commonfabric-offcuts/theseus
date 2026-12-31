@@ -45,7 +45,10 @@ class ClewPages(unittest.TestCase):
     def test_distinct_stamps_assets_and_inline_hashes(self):
         # The first preload graph can take longer than the raw socket fixture timeout.
         self.assertIsNotNone(self.local.build.index)
-        old = self.check_page(self.local_page('/'), b'fixture-session')
+        self.local.csp += "; object-src 'none'"
+        original = self.local_page('/')
+        self.assertEqual(original[1]['Content-Security-Policy'], self.local.csp)
+        old = self.check_page(original, b'fixture-session')
         new = self.check_page(self.local_page('/clew?topic=' + people.TOPIC), b'fixture-session')
         self.assertEqual(new, self.local_page('/clew/')[2])
         today, clew = self.local.build, self.local.clew_build
@@ -73,6 +76,9 @@ class ClewPages(unittest.TestCase):
         self.assertEqual(old, self.local_page('/')[2])
 
     def test_phone_sign_in_before_page_or_session_probe(self):
+        self.people.csp += "; object-src 'none'"
+        for path in ('/', '/setup'):
+            self.assertEqual(self.call(path)[1]['Content-Security-Policy'], self.people.csp)
         alice, bob = self.seed_session('alice', 10), self.seed_session('bob', 20)
         for path, cookie, extra in (('/clew', None, []), ('/%63lew/', 'bad', []),
                                     ('/clew/', alice, [('Cookie', people.COOKIE_NAME + '=' + bob)])):
