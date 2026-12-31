@@ -22,14 +22,16 @@ export async function openTeamCards(host, options) {
   const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking && actionCurrent();
   if (!/^[a-f0-9]+$/.test(bootstrap.build)) throw new Error('Team build could not be confirmed.');
   const base = '/b/' + bootstrap.build + '/';
-  const [{ TeamPage }, { TeamCardViews }, { routeHref }, { AskChoices, configureAskChoices },
-    { Reactions }, { configureCoverAnswers }] = await Promise.all([
+  const [{ TeamPage }, { TeamCardViews, cardActivity, cardDuration }, { routeHref }, { AskChoices, configureAskChoices },
+    { Reactions }, { configureCoverAnswers }, { stateLabel, waitsOn }, { timeNode }] = await Promise.all([
     import(base + 'team-page.mjs'),
     import(base + 'team-agent-cards.js'),
     import(base + 'topic-navigation.mjs'),
     import(base + 'ask-choice-controls.mjs'),
     import(base + 'reactions.mjs'),
     import(base + 'cover-answers.mjs'),
+    import(base + 'topic-state.mjs'),
+    import(base + 'times.mjs'),
     loadStyle(doc, base + 'team-page.css', signal),
     loadStyle(doc, new URL('./team-cards.css', import.meta.url), signal),
   ]);
@@ -75,7 +77,53 @@ export async function openTeamCards(host, options) {
   function openOriginal(target) {
     if (current()) doc.defaultView.open('/' + routeHref(target), '_blank', 'noopener,noreferrer');
   }
-  const cards = new TeamCardViews({
+  class ClewCardViews extends TeamCardViews {
+    register(page, row, entry) {
+      const card = super.register(page, row, entry);
+      const action = entry.buttons.get('coordinator');
+      if (action && action.parentNode !== card) card.append(action);
+      entry.status.classList.toggle('clew-card-wrote', cardActivity(row).label === 'Last wrote');
+      return card;
+    }
+
+    paintLastWrote(view, now) {
+      const { row, where, activity } = view;
+      const last = row.last_recorded_act?.recorded_ms;
+      const prefix = view.locationLink ? ', wrote ' : 'Wrote ';
+      const wrote = Number.isFinite(last)
+        ? prefix + (now - last < 60_000 ? 'just now' : cardDuration(last, now) + ' ago')
+        : '';
+      if (activity.textContent !== wrote) activity.textContent = wrote;
+      if (!view.platform) {
+        view.platform = doc.createElement('span');
+        view.platform.className = 'clew-card-platform';
+        where.append(view.platform);
+      }
+      const platform = row.kind === 'mac' ? "On Tony’s Mac" : 'Hosted';
+      if (view.platform.textContent !== platform) view.platform.textContent = platform;
+    }
+
+    paintTopics(view, value) {
+      const revision = view.revision;
+      super.paintTopics(view, value);
+      if (view.revision === revision || !value) return;
+      for (const [index, item] of value.topics.entries()) {
+        const row = view.topics.children[index];
+        const link = row.querySelector('.agent-card-topic-link');
+        if (!link || link.querySelector('.clew-card-topic-state')) continue;
+        const status = doc.createElement('span');
+        status.className = 'clew-card-topic-state';
+        if (waitsOn(item).length || item.state && item.state !== 'active') {
+          status.textContent = stateLabel(item, this.reader);
+        } else if (item.work?.waits) status.textContent = 'Waiting on someone';
+        const preview = link.querySelector('.agent-card-topic-preview');
+        preview.before(status);
+        const seen = item.work?.seen_ms;
+        if (!preview.querySelector('time') && Number.isFinite(seen)) preview.append(timeNode(seen, doc));
+      }
+    }
+  }
+  const cards = new ClewCardViews({
     host: cardHost, workspace, reader: bootstrap.actor,
     read: (name, args) => request(name, args, 'background'),
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, doc),
