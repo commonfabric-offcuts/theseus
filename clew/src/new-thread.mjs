@@ -8,6 +8,7 @@ import { editorKey } from '../../web/editor.mjs';
 // Window listeners at the event target can run in registration order.
 // Flush and close each live writer before app teardown aborts their signals.
 const departure = new EventTarget();
+const reloading = () => performance.getEntriesByType('navigation')[0]?.type === 'reload';
 export function closeWriting() {
   departure.dispatchEvent(new Event('pagehide'));
 }
@@ -56,13 +57,24 @@ export async function writingJournal({ bootstrap, windows }, topicId, root, item
   // The generic sign-in hint can name the same writer for every new
   // thread. Seed a fresh thread hint in that case, before taking a lock.
   const hint = storage.getItem(key);
-  if (!expected && (root && bootstrap.person && !hint || windows?.reserved(hint))) {
+  const reserved = !expected && windows?.reserved(hint);
+  if (!expected && (root && bootstrap.person && !hint || reserved)) {
     storage.setItem(key, crypto.randomUUID());
   }
+  // A thread can own pictures on more than one reply. On reload let the
+  // old page drain its queue before opening any field on a different ID.
+  const reload = !expected && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') && reloading();
+  if (reload) expected = hint;
   for (let attempt = 0; ; attempt++) {
     if (expected) storage.setItem(key, expected);
     journal = await openAttempt(bootstrap, returnScope, signal);
     if (signal.aborted) return journal.close();
+    if (reload && expected === hint && journal.writerId !== hint && attempt >= 8) {
+      // Never hand off this temporary writer or replace the original
+      // pointer. The saved words can still be shown while it is locked.
+      journal.heldWriter = hint;
+      return journal;
+    }
     if (!expected || journal.writerId === expected) {
       if (!previous || previous === journal.writerId) break;
       // Do not strand an adopted draft if the tab cannot record its ID.
@@ -275,7 +287,9 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     // No field exists while storage is opening (including Retry). Navigation
     // can retire that attempt, but must never skip a live field's strict save.
     handoff() {
-      if (creating || leaving || switching && keep) return null;
+      // A new window must not take a temporary ID or outrun the reload
+      // that is still waiting to find the original writer.
+      if (creating || leaving || switching && keep || journal?.heldWriter || !keep && reloading()) return null;
       return { primary: keep, target };
     },
     async answer(id, done) {

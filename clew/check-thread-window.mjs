@@ -372,7 +372,7 @@ async function upgrade(browser, origin, previousApp) {
   } finally { release.resolve(); await context.close(); }
 }
 
-async function lateOpen(browser, origin, retry) {
+async function lateOpen(browser, origin, retry, reload = false) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   context.setDefaultTimeout(7000);
@@ -404,6 +404,19 @@ async function lateOpen(browser, origin, retry) {
     await page.goto(origin + '/clew/?topic=orchard');
     if (retry) await page.locator('#reply [data-retry]').click();
     await page.waitForFunction(() => Boolean(window.resumeOpen));
+    if (reload) {
+      await page.evaluate(() => window.resumeOpen());
+      await page.locator('#reply[data-journal=ready] textarea').waitFor();
+      await page.reload();
+      await page.waitForFunction(() => Boolean(window.resumeOpen));
+      await openThreadMenu(page);
+      await page.locator('[data-command=window]').click();
+      await page.getByText('Finish switching or saving your reply and try again.').waitFor();
+      await page.evaluate(() => window.resumeOpen());
+      await page.locator('#reply[data-journal=ready] textarea').waitFor();
+      assert.equal(context.pages().length, 1);
+      return;
+    }
     const locks = () => page.evaluate(async () => (await navigator.locks.query()).held
       .filter(lock => lock.name.startsWith('aim-next-recovery-writer:')).map(lock => lock.name));
     const old = await locks();
@@ -706,6 +719,7 @@ try {
         await siblingFile(browser, origin, true);
         const updated = CLEW_PREVIOUS_APP && await upgrade(browser, origin, CLEW_PREVIOUS_APP);
         const storage = await lateOpen(browser, origin, process.argv.includes('--retry'));
+        await lateOpen(browser, origin, false, true);
         await phone(browser, origin);
         await signIn(browser, origin, false);
         await signIn(browser, origin, true);

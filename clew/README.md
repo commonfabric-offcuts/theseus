@@ -183,6 +183,13 @@ Writing, attachments and operation IDs stay in their existing stores.
 Whispers and saved choices that this public field cannot display require
 the full editor.
 
+On reload, a picture in the tab’s previous writer can outlast the old
+page’s lock. Clew retries that writer for the same reply. If the lock
+stays held, the saved words remain visible with a warning and Send stays
+off. Reload after closing the other copy. If a local picture can no longer
+be read, remove it and paste it again. Failed pastes are reported beside
+the writing. A native text paste still belongs to the browser.
+
 Clew holds one Web Lock per writer destination through each scoped draft
 check and save or send. When another tab sends, the next edit can use a
 verified empty successor. A competing draft pauses autosave while typing
@@ -256,6 +263,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-picture-recovery.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"

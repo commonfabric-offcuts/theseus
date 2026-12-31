@@ -40,7 +40,8 @@ export async function restoreReply(context, state, journal, signal) {
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
   if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
   // Reader can select a different reply after the main field opens.
-  const row = await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
+  const row = journal.heldWriter ? null :
+    await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
     ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
   const snapshot = row?.snapshot;
   if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||

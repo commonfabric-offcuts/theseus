@@ -66,6 +66,21 @@ test('the journal restores an immediate switch including the caret, and cannot c
   await assert.rejects(restoreReply(context, state, journal), /another reply/);
 });
 
+test('a temporary writer cannot resume unrelated text or a send while the thread is still locked', async () => {
+  const { journal, store } = setup();
+  journal.heldWriter = 'previous-writer';
+  journal.own = journal.resumeUnsaved = journal.resumeInterruptedSend = journal.current =
+    () => assert.fail('temporary writer must not take a draft');
+  for (const id of ['m1', 'sibling']) {
+    const next = replyContext(bootstrap, 'trail', { ...target, id });
+    const draft = { id: 'id', revision: 1, generation: 'g', source_ref: next.sourceRef, body: 'Saved ' + id };
+    const result = await restoreReply(next, { ...state, source_ref: next.sourceRef, draft }, journal);
+    assert.equal(result.editor.draft.body, draft.body);
+    assert.equal(result.snapshot, undefined);
+  }
+  assert.equal(store.size, 0);
+});
+
 test('an upgrade adopts only this editor from the previous topic writer while the page owns it', async () => {
   const { journal } = setup();
   const { editor } = await restoreReply(context, state, journal);

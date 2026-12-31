@@ -16774,7 +16774,8 @@ async function restoreReply(context, state, journal, signal) {
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
   if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
   // Reader can select a different reply after the main field opens.
-  const row = await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
+  const row = journal.heldWriter ? null :
+    await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
     ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
   const snapshot = row?.snapshot;
   if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||
@@ -17175,7 +17176,7 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
 // and never install a late response into a new selection or visit.
-function replyPictures(uploads, signal) {
+function replyPictures(uploads, signal, missing) {
   const pictures = new Map();
   function discard(id) {
     const image = pictures.get(id);
@@ -17197,6 +17198,12 @@ function replyPictures(uploads, signal) {
       pictures.set(id, image);
       const current = () => pictures.get(id) === image;
       const unavailable = () => { image.alt = 'Preview unavailable'; };
+      const unreadable = () => {
+        if (!current()) return;
+        unavailable();
+        // A missing thumbnail alone says nothing about a confirmed upload.
+        if (!submission && !entry.ready_descriptor && entry.origin === 'file') missing(id);
+      };
       image.onerror = unavailable;
       readInTurn(() => {
         if (!current()) return null;
@@ -17204,8 +17211,8 @@ function replyPictures(uploads, signal) {
       }).then(blob => {
         if (!current()) return;
         if (blob) image.src = URL.createObjectURL(blob);
-        else unavailable();
-      }).catch(unavailable);
+        else unreadable();
+      }).catch(unreadable);
     }
     for (const id of pictures.keys()) if (!ids.has(id)) discard(id);
     return pictures;
@@ -17280,7 +17287,7 @@ async function mountReply(host, options) {
   }
   function save() {
     cancelSave();
-    if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.sendConflict || session.recovery) return;
+    if (signal.aborted || journal.heldWriter || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.sendConflict || session.recovery) return;
     void drafts.save().catch(failed).finally(changed);
   }
   signal.addEventListener('abort', () => {
@@ -17341,6 +17348,17 @@ async function mountReply(host, options) {
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
   const { editor, uploads } = session;
+  let heldWarning = '';
+  if (journal.heldWriter) {
+    const id = JSON.stringify([editor.key, journal.heldWriter]);
+    const [row] = await journal.current(editor.key, [id]);
+    if (signal.aborted) return;
+    const picture = row?.id === id && (row.uploadPresent || row.snapshot?.uploadState?.entries?.some(e => e.selected));
+    heldWarning = (picture ? "The picture wasn't restored." : 'This draft is still open.') +
+      ' Close the other copy and reload.';
+  }
+  const missingPictures = new Set();
+  let pasteWarning = '';
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
@@ -17380,7 +17398,11 @@ async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
-  const previews = replyPictures(uploads, signal);
+  const previews = replyPictures(uploads, signal, id => {
+    missingPictures.add(id);
+    fileState = undefined;
+    changed();
+  });
   let fileState;
   function showFiles() {
     // Preparing a send moves the selections out of the draft. Only show
@@ -17399,13 +17421,13 @@ async function mountReply(host, options) {
     files.replaceChildren(...rows.map(({ id, text, actions, needsAttention, rejected }) => {
       const row = document.createElement('div');
       const name = rejected ? 'failed paste' : text.slice(0, text.lastIndexOf(' · '));
-      const picture = pictures.get(id);
+      const picture = !missingPictures.has(id) && pictures.get(id);
       if (picture) {
         row.className = 'reply-picture';
         row.append(picture);
       }
       const caption = document.createElement('span');
-      if (rejected) caption.textContent = text;
+      if (rejected) caption.textContent = rejectedPaste(editor).message;
       else {
         const state = document.createElement('span');
         state.className = 'reply-file-status';
@@ -17439,7 +17461,7 @@ async function mountReply(host, options) {
   }
   function changed() {
     if (signal.aborted) return;
-    const pending = pendingReply(editor), locked = Boolean(busy || pending || editor.sendConflict || session.recovery);
+    const pending = pendingReply(editor), locked = Boolean(heldWarning || busy || pending || editor.sendConflict || session.recovery);
     const disabled = locked || composing || !written(editor.draft) || Boolean(uploads.pending());
     const waiting = busy && options.api.peopleChecking;
     const hideCheck = !waiting && (busy || !pending || Boolean(session.recovery));
@@ -17452,12 +17474,15 @@ async function mountReply(host, options) {
       .map(id => id === newThread?.recipient?.id ? newThread.recipient.label : nameForId(id));
     text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
     const recovery = drafts.paint(busy);
-    text(status, recovery ? recovery :
+    const message = recovery ? recovery :
       editor.sendConflict ? 'This draft needs review. Copy your words before opening the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
       busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
-      session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
+      session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice;
+    const restoreWarning = missingPictures.size && uploads.current().some(e => missingPictures.has(e.selection_id) && !e.ready_descriptor)
+        ? "The picture wasn't restored. Remove it and paste it again." : '';
+    text(status, [pasteWarning, heldWarning, restoreWarning, message].filter(Boolean).join(' '));
     if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
   }
   function showWriting() {
@@ -17553,6 +17578,7 @@ async function mountReply(host, options) {
   }, { signal });
   field.addEventListener('input', () => {
     if (signal.aborted || field.readOnly) return;
+    pasteWarning = '';
     notice = '';
     selection.remember(target?.id);
     const patch = { body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } };
@@ -17581,13 +17607,29 @@ async function mountReply(host, options) {
   });
   add.onclick = () => picker.click();
   field.addEventListener('paste', event => {
-    if (signal.aborted || field.readOnly) return;
-    pasteImages(event, images => {
-      selection.remember(target?.id);
-      for (const image of images) {
-        void uploads.add(image && namedPastedImage(image), { pasted: true }).catch(failed);
-      }
-    });
+    if (signal.aborted) return;
+    const images = pasteImages(event, files => files);
+    // Keep native text paste, including whitespace. WebKit can offer both
+    // a picture and its string representation in a single event.
+    if (!images && event.clipboardData?.getData?.('text/plain')) return;
+    const warning = "The picture wasn't added.";
+    if (field.readOnly) {
+      pasteWarning = warning;
+      changed();
+      return;
+    }
+    pasteWarning = '';
+    if (!images || images.some(image => !image)) {
+      // Match a refused upload: keep Send blocked until the writer
+      // acknowledges the failed paste, scoped to this writing cycle.
+      editor.rejectedPaste = { id: crypto.randomUUID(), cycle: editor.clientCycleId, message: warning };
+      changed();
+    }
+    if (!images) return;
+    selection.remember(target?.id);
+    for (const image of images) {
+      if (image) void uploads.add(namedPastedImage(image), { pasted: true }).catch(failed);
+    }
   });
   picker.onchange = () => {
     const file = picker.files[0];
@@ -17618,7 +17660,7 @@ async function mountReply(host, options) {
       notice = 'Everyone in this topic can read this message.';
     }
   }
-  setWriting(Boolean(newThread || options.retrying || pendingReply(editor) || editor.holdsReplyWriting));
+  setWriting(Boolean(newThread || options.retrying || heldWarning || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
   if (newThread || options.retrying) field.focus({ preventScroll: !newThread });
@@ -17630,6 +17672,7 @@ async function mountReply(host, options) {
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
   async function keepReply() {
+    if (heldWarning) return !signal.aborted;
     try {
       if (keepingFile()) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -17691,6 +17734,7 @@ function completeReturn(bootstrap, topic, root, writer, target) {
 // Window listeners at the event target can run in registration order.
 // Flush and close each live writer before app teardown aborts their signals.
 const departure = new EventTarget();
+const reloading = () => performance.getEntriesByType('navigation')[0]?.type === 'reload';
 function closeWriting() {
   departure.dispatchEvent(new Event('pagehide'));
 }
@@ -17739,13 +17783,24 @@ async function writingJournal({ bootstrap, windows }, topicId, root, item, signa
   // The generic sign-in hint can name the same writer for every new
   // thread. Seed a fresh thread hint in that case, before taking a lock.
   const hint = storage.getItem(key);
-  if (!expected && (root && bootstrap.person && !hint || windows?.reserved(hint))) {
+  const reserved = !expected && windows?.reserved(hint);
+  if (!expected && (root && bootstrap.person && !hint || reserved)) {
     storage.setItem(key, crypto.randomUUID());
   }
+  // A thread can own pictures on more than one reply. On reload let the
+  // old page drain its queue before opening any field on a different ID.
+  const reload = !expected && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') && reloading();
+  if (reload) expected = hint;
   for (let attempt = 0; ; attempt++) {
     if (expected) storage.setItem(key, expected);
     journal = await openAttempt(bootstrap, returnScope, signal);
     if (signal.aborted) return journal.close();
+    if (reload && expected === hint && journal.writerId !== hint && attempt >= 8) {
+      // Never hand off this temporary writer or replace the original
+      // pointer. The saved words can still be shown while it is locked.
+      journal.heldWriter = hint;
+      return journal;
+    }
     if (!expected || journal.writerId === expected) {
       if (!previous || previous === journal.writerId) break;
       // Do not strand an adopted draft if the tab cannot record its ID.
@@ -17958,7 +18013,9 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     // No field exists while storage is opening (including Retry). Navigation
     // can retire that attempt, but must never skip a live field's strict save.
     handoff() {
-      if (creating || leaving || switching && keep) return null;
+      // A new window must not take a temporary ID or outrun the reload
+      // that is still waiting to find the original writer.
+      if (creating || leaving || switching && keep || journal?.heldWriter || !keep && reloading()) return null;
       return { primary: keep, target };
     },
     async answer(id, done) {
