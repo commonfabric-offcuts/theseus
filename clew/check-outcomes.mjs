@@ -346,7 +346,7 @@ async function exercise(browser, seed, width, post) {
 
 // Use a separate visit so stressing the two badges cannot change the live
 // counts or request assertions in the navigation checks.
-async function checkOutline(browser, { origin, garden, nested, conversation }, width) {
+async function checkOutline(browser, { origin, garden, nested, conversation, deep }, width) {
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     isMobile: phone, hasTouch: phone, colorScheme: 'dark' });
@@ -414,7 +414,17 @@ async function checkOutline(browser, { origin, garden, nested, conversation }, w
       }), label + ' should fit in one line beside a truncated name');
     }
     for (const [id, expected, label] of [['orchard', base, 'middle'], [conversation, base, 'first'],
-      ['notes', inner + 14, 'nested'], ['trail', outer + 14, 'long']]) {
+      ['notes', inner + 14, 'nested'], ['trail', outer + 14, 'long'], ['seedlings', outer + 56, 'deep']]) {
+      if (id === 'seedlings') {
+        // Core allows eight levels. Deeper rows share the fourth inset.
+        await press(folder(garden));
+        for (const [depth, key] of deep.entries()) {
+          const row = folder(key);
+          await row.waitFor();
+          assert.equal(await left(row), outer + Math.min(depth, 4) * 14);
+          await press(row);
+        }
+      }
       if (id !== 'orchard') {
         await press(topic(id));
         await page.locator('#outline [aria-current][data-topic-id="' + id + '"]').waitFor({ state: 'attached' });

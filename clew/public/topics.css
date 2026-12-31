@@ -105,7 +105,7 @@
   margin-left: var(--topic-inset);
 }
 /* Match the folder name after its 8px chevron and 8px gap, then step in. */
-#outline > * { --indent: calc(var(--depth, 0) * 14px); }
+#outline > * { --indent: calc(min(4, var(--depth, 0)) * 14px); }
 #topic-scroll #outline a {
   margin-left: calc(var(--topic-inset) + var(--indent) + min(1, var(--depth, 0)) * 16px);
 }
