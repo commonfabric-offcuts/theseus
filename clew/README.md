@@ -137,7 +137,8 @@ committed receipt opens the thread. Back returns to the previous reply target.
 
 ## Shared writing
 
-`src/new-thread.mjs` holds one journal lease across editor switches.
+`src/new-thread.mjs` holds a lease for the current thread and opens a separate
+topic lease on demand for New thread. A quick Close and reopen reuses it.
 `src/reply.mjs` mounts one field at a time. While writing,
 `#reply[data-reply-target]` identifies the message that must stay readable.
 A refresh retains this message separately from the initial scroll target.
@@ -355,6 +356,37 @@ The isolated `fixtures/ask.html` uses synthetic content and command receipts
 for visual and interaction checks. It sends no requests to Core. Run
 `node clew/check-ask.mjs` with the Chrome for Testing and Playwright variables
 above. To save pictures, set `CLEW_ASK_CAPTURES` to an existing directory.
+
+### Thread windows
+
+On desktop, choose **Open in → Window** from a thread, a message, or
+Reader’s More menu. The row marked “in its own window” brings that
+window forward. Use **Bring back** or close the window to return to the
+thread. If the original page has closed, **Bring back** expands the window
+into a regular Clew page. A blocked popup offers **Open in a tab**.
+
+The menu module creates a window only on request. The new page checks
+its own session and opens the ordinary journal. Its fragment identifies a
+tab-local handoff. The two windows exchange only account and thread IDs,
+the journal pointer, selection offsets and a reading anchor. The browser
+lock protects the saved text and files. If storage opens after the writer
+has retired, the original visit immediately releases that lock. The page
+remembers each thread’s writer ID in session storage so a sibling thread’s
+local file can reopen even while its save is waiting for the server.
+On an upgrade from a single writer per topic, the tab keeps the original
+writer ID for New thread and for replies it has yet to open. It moves
+only the matching reply through the journal’s locked recovery transaction.
+An older build can reopen the current migrated reply on rollback.
+
+Use `node clew/check-thread-window.mjs FIXTURE SCRATCH [CHECKOUT]` with the
+disposable board and browser settings above. Set `CLEW_PICTURES` to an
+existing directory to save the five views in each engine. On a combined
+checkout with draft recovery, append `--retry` after the checkout path to
+delay a successful Retry instead of delaying the initial storage open.
+Set `CLEW_PREVIOUS_APP` to the previous build’s `clew/public/app.mjs`
+to check two local file drafts across reload, upgrade and rollback in
+the same tab, including a sibling draft while the first window is away.
+
 ### Menus
 
 Point at a message or press Tab from a focused card to reach its shared
@@ -370,7 +402,7 @@ Use the dots on a message, thread or topic, right-click it, or press
 Shift-F10 while it has focus. On a phone, press and hold a thread or
 topic row to open its menu. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
-The phone sheet has the same commands and a caption for the selected item.
+The phone sheet has a caption for the selected item and omits Window.
 
 With focus on a message, Return or R starts a reply, Space opens Reader
 and Option-K opens filing for the message's public thread. Command-Return

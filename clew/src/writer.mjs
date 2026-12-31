@@ -11,9 +11,22 @@ export function replyContext(bootstrap, topicId, target) {
     sourceRef: target ? { kind: 'message', id: target.id } : { kind: 'topic', id: topicId } };
 }
 
+// Follow only the old writer named by this tab for this topic, never
+// a newer candidate belonging to a different editor or another tab.
+export async function recoverTopicReply(journal, key, signal) {
+  const previous = journal.previousTopicWriter;
+  if (!previous || previous === journal.writerId || signal?.aborted) return;
+  const id = JSON.stringify([key, previous]);
+  const [row] = await journal.current(key, [id]);
+  if (!row || row.id !== id || row.editorKey !== key) return;
+  if (row.availability !== 'available') throw Error('Close the other copy of this draft and try again.');
+  if (row.writerId !== previous) return;
+  return journal.adopt(key, row, () => !signal?.aborted);
+}
+
 // Do not open a different actor's recovery row, a private note, or a draft
 // containing choices this small public reply surface cannot show.
-export async function restoreReply(context, state, journal) {
+export async function restoreReply(context, state, journal, signal) {
   const { instanceId, actor, sourceRef, topicId } = context;
   const remote = state?.draft, page = state?.submissions;
   if (state?.error || state?.instance_id !== instanceId || !same(state.source_ref, sourceRef) ||
@@ -26,7 +39,9 @@ export async function restoreReply(context, state, journal) {
   const key = editorKey(context);
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
   if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
-  const row = await journal.own(key) ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
+  // Reader can select a different reply after the main field opens.
+  const row = await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
+    ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
   const snapshot = row?.snapshot;
   if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||
       snapshot?.key !== key || !same(snapshot.context, context) || !same(snapshot.sourceRef, sourceRef))) {
@@ -81,7 +96,7 @@ export async function openWriter({ bootstrap, topicId, target, api, editor: open
     source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
   }, { signal });
   signal.throwIfAborted();
-  const { editor, snapshot } = await restoreReply(context, state, journal);
+  const { editor, snapshot } = await restoreReply(context, state, journal, signal);
   signal.throwIfAborted();
   editor.observedReplyCommit = () => commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);

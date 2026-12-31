@@ -79,7 +79,8 @@ export function threadList(doc, signal, session, preview) {
   }
   function link(row, key, wide = false) {
     // While composing a new thread the previous selection is a normal link.
-    const selected = row.id === active && !page.hasAttribute('data-new-thread');
+    const away = session.away?.(views.topic.id, row.id);
+    const selected = !away && row.id === active && !page.hasAttribute('data-new-thread');
     const node = selected && key === 'Open' && !wide ? current : element((wide ? 'full:' : '') + key + ':' + row.id, 'a');
     if (node !== current) {
       node.dataset.threadId = row.id;
@@ -93,7 +94,8 @@ export function threadList(doc, signal, session, preview) {
       const { group, showTime } = calendarHeadings(Date.now())(row.ms);
       when = !showTime ? date.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
     }
-    text(node.children[1], when);
+    node.toggleAttribute('data-away', Boolean(away));
+    text(node.children[1], away ? 'in its own window' : when);
     node.children[2].classList.toggle('ask', Boolean(row.waiting));
     text(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
     if (wide) {
@@ -247,6 +249,7 @@ export function threadList(doc, signal, session, preview) {
     if (full.hidden) for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
   }, { signal });
   for (const host of [nav, days, past]) host.addEventListener('click', toggle, { signal });
+  doc.addEventListener('clew-windows', paint, { signal });
   const composing = new MutationObserver(paint);
   composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
   const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });

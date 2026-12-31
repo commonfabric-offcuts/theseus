@@ -5,6 +5,7 @@ import { reactionChips } from './reaction-chips.mjs';
 // Listen immediately and keep the latest view while the menu code loads.
 // Only the current visit and the original target may consume an early press.
 let ready;
+export const loadMenus = () => import('./menus.mjs');
 export function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
@@ -27,7 +28,7 @@ export function mountMenus(page, signal, session, actions) {
   function start() {
     if (live || loading || signal.aborted) return;
     if (ready) return mount(ready);
-    loading = import('./menus.mjs').then(mount, () => {
+    loading = loadMenus().then(mount, () => {
       loading = pending = null;
       if (!current()) return;
       const note = 'Could not load actions. Reload to try again.';
@@ -99,7 +100,7 @@ export function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
       if (!current() || !row.isConnected || !narrow.matches) return;
@@ -121,7 +122,7 @@ export function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (rail?.id === 'held-more') return open(event);
+    if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
     if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
           event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });

@@ -223,6 +223,11 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
     }
     const item = await checkSource();
     if (closing) return;
+    const root = item.stack_position?.root_id ?? item.dossier?.root_id ?? item.source_ref.id;
+    if (session.windows?.away(item.topic_id, root)) {
+      entry.status.textContent = 'This thread is open in another window.';
+      return;
+    }
     const host = element(entry.node, 'div', 'for-you-write');
     const controller = new AbortController();
     const writerSignal = AbortSignal.any([controller.signal, entry.signal]);

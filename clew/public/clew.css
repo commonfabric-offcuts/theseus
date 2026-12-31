@@ -419,3 +419,72 @@ button:enabled, a[href] { cursor: pointer; }
 @media (min-width: 1200px) {
   #thread-panel #threads { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* A separate thread keeps the same page, questions and writing controls.
+   Only the navigation belongs to the original window. */
+#clew[data-thread-window] { width: min(100%, 900px); padding-top: 20px; }
+#clew[data-thread-window] > header,
+#clew[data-thread-window] #held :is(#held-more, #held-connector),
+#clew[data-thread-window] :is(#phone-nav, .held-topic, .held-back, #close-thread, #cover-side, [data-keep]),
+#clew[data-away] > :is(#thread-head, #thread-people, #cover-home, #cover-side, #held,
+  #messages, #thread-end, #reading-adjust, #reading-space, #reply) { display: none; }
+#clew[data-thread-window] #thread-title { min-height: 25px; margin: 0 100px 0 0; padding: 0 44px 0 0; }
+#clew[data-thread-window] #thread-title::after { top: 12px; }
+#clew[data-thread-window] .held-line { min-height: 62px; padding-right: 136px; }
+#window-actions { display: none; }
+#clew[data-thread-window] #window-actions {
+  display: flex;
+  flex: 0 0 44px;
+  justify-content: center;
+  margin-left: auto;
+  color: var(--read);
+  font-size: 20px;
+}
+#clew[data-thread-window] #reply [data-send] span { display: inline; }
+#clew[data-thread-window] .cover-bar { justify-content: end; }
+#clew[data-thread-window] .cover-credit { order: 0; flex-basis: auto; }
+#clew[data-thread-window] .cover-bar button { min-height: 32px; }
+#clew[data-thread-window] .held-title { font-weight: 600; color: var(--ink); }
+#bring-back, #show-window, .window-note button {
+  border: 0;
+  color: var(--read);
+  background: var(--room);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+#bring-back { position: fixed; z-index: 6; top: 12px; right: 14px; }
+#show-window { background: var(--peer); }
+#bring-back:hover, #show-window:hover, .window-note button:hover { color: var(--ink); }
+#threads a[data-away] small { grid-column: 1 / -1; text-align: left; }
+.window-note {
+  position: fixed;
+  z-index: 20;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 48px);
+  padding: 8px 10px 8px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border: 1px solid var(--struct);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--room);
+  font-size: 15px;
+  box-shadow: 0 10px 32px #0005;
+}
+.window-note a { font-weight: 650; }
+.window-note button { font-size: 20px; }
+@media (min-width: 580px) and (max-width: 760px) {
+  #clew[data-thread-window] {
+    --start: 78px;
+    --end: 36px;
+    --bubble-width: calc(100% - 108px);
+    --bubble-inset: 15px;
+  }
+  #clew[data-thread-window] .message-link { position: absolute; width: 62px; font-size: 13.5px; }
+}

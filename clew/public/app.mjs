@@ -10024,7 +10024,8 @@ function threadList(doc, signal, session, preview) {
   }
   function link(row, key, wide = false) {
     // While composing a new thread the previous selection is a normal link.
-    const selected = row.id === active && !page.hasAttribute('data-new-thread');
+    const away = session.away?.(views.topic.id, row.id);
+    const selected = !away && row.id === active && !page.hasAttribute('data-new-thread');
     const node = selected && key === 'Open' && !wide ? current : element((wide ? 'full:' : '') + key + ':' + row.id, 'a');
     if (node !== current) {
       node.dataset.threadId = row.id;
@@ -10038,7 +10039,8 @@ function threadList(doc, signal, session, preview) {
       const { group, showTime } = calendarHeadings(Date.now())(row.ms);
       when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
     }
-    text$2(node.children[1], when);
+    node.toggleAttribute('data-away', Boolean(away));
+    text$2(node.children[1], away ? 'in its own window' : when);
     node.children[2].classList.toggle('ask', Boolean(row.waiting));
     text$2(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
     if (wide) {
@@ -10192,6 +10194,7 @@ function threadList(doc, signal, session, preview) {
     if (full.hidden) for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
   }, { signal });
   for (const host of [nav, days, past]) host.addEventListener('click', toggle, { signal });
+  doc.addEventListener('clew-windows', paint, { signal });
   const composing = new MutationObserver(paint);
   composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
   const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });
@@ -12959,11 +12962,11 @@ function reserveScroll(bottom, delta) {
 
 // Store an identity and a viewport coordinate, never a message body, draft
 // or an unverified response. Browser history owns one position per visit.
-function readingPlace(host, bootstrap, topic, signal) {
+function readingPlace(host, bootstrap, topic, signal, incoming) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const address = win.location.href;
   const scope = JSON.stringify([bootstrap.instance_id, bootstrap.actor, topic, address]);
-  const saved = win.history.state?.clew;
+  const saved = incoming ? { ...incoming, scope } : win.history.state?.clew;
   const draft = win.history.state?.clewReply;
   const replyId = draft?.scope === scope && typeof draft.id === 'string' ? draft.id : null;
   // A reader may scroll away from a draft. Back must restore the reply
@@ -13094,6 +13097,10 @@ function readingPlace(host, bootstrap, topic, signal) {
   }, { once: true });
   return {
     resume, visible, remember, replyId, rememberReply, settled,
+    handoff(id) {
+      const place = visible() ?? coverPlace(id);
+      if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };
+    },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
       const place = initial ? resume : pin === undefined ? visible() : pin;
@@ -14611,8 +14618,8 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   };
 }
 
-const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #held-more';
-const threadId = node => node?.id === 'thread-title' || node?.id === 'held-more' ? node.ownerDocument.getElementById('messages').dataset.threadId :
+const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #held-more, #window-actions';
+const threadId = node => node?.id === 'thread-title' || node?.id === 'held-more' || node?.id === 'window-actions' ? node.ownerDocument.getElementById('messages').dataset.threadId :
   node?.dataset.threadId;
 
 const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
@@ -14689,6 +14696,7 @@ function reactionChips(doc, viewer, pending = new Map()) {
 // Listen immediately and keep the latest view while the menu code loads.
 // Only the current visit and the original target may consume an early press.
 let ready;
+const loadMenus = () => import('./menus.mjs');
 function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
@@ -14711,7 +14719,7 @@ function mountMenus(page, signal, session, actions) {
   function start() {
     if (live || loading || signal.aborted) return;
     if (ready) return mount(ready);
-    loading = import('./menus.mjs').then(mount, () => {
+    loading = loadMenus().then(mount, () => {
       loading = pending = null;
       if (!current()) return;
       const note = 'Could not load actions. Reload to try again.';
@@ -14783,7 +14791,7 @@ function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
       if (!current() || !row.isConnected || !narrow.matches) return;
@@ -14805,7 +14813,7 @@ function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (rail?.id === 'held-more') return open(event);
+    if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
     if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
           event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });
@@ -15641,9 +15649,22 @@ function replyContext(bootstrap, topicId, target) {
     sourceRef: target ? { kind: 'message', id: target.id } : { kind: 'topic', id: topicId } };
 }
 
+// Follow only the old writer named by this tab for this topic, never
+// a newer candidate belonging to a different editor or another tab.
+async function recoverTopicReply(journal, key, signal) {
+  const previous = journal.previousTopicWriter;
+  if (!previous || previous === journal.writerId || signal?.aborted) return;
+  const id = JSON.stringify([key, previous]);
+  const [row] = await journal.current(key, [id]);
+  if (!row || row.id !== id || row.editorKey !== key) return;
+  if (row.availability !== 'available') throw Error('Close the other copy of this draft and try again.');
+  if (row.writerId !== previous) return;
+  return journal.adopt(key, row, () => !signal?.aborted);
+}
+
 // Do not open a different actor's recovery row, a private note, or a draft
 // containing choices this small public reply surface cannot show.
-async function restoreReply(context, state, journal) {
+async function restoreReply(context, state, journal, signal) {
   const { instanceId, actor, sourceRef, topicId } = context;
   const remote = state?.draft, page = state?.submissions;
   if (state?.error || state?.instance_id !== instanceId || !same$1(state.source_ref, sourceRef) ||
@@ -15656,7 +15677,9 @@ async function restoreReply(context, state, journal) {
   const key = editorKey(context);
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
   if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
-  const row = await journal.own(key) ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
+  // Reader can select a different reply after the main field opens.
+  const row = await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
+    ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
   const snapshot = row?.snapshot;
   if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||
       snapshot?.key !== key || !same$1(snapshot.context, context) || !same$1(snapshot.sourceRef, sourceRef))) {
@@ -15711,7 +15734,7 @@ async function openWriter({ bootstrap, topicId, target, api, editor: opening, jo
     source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
   }, { signal });
   signal.throwIfAborted();
-  const { editor, snapshot } = await restoreReply(context, state, journal);
+  const { editor, snapshot } = await restoreReply(context, state, journal, signal);
   signal.throwIfAborted();
   editor.observedReplyCommit = () => commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
@@ -16155,7 +16178,7 @@ async function mountReply(host, options) {
   return Object.assign(keepReply, { target, journal, field, editor, host, save });
 }
 
-async function writingJournal(bootstrap, topicId, signal) {
+async function openAttempt(bootstrap, topicId, signal) {
   // Even a failed attempt registers pagehide. Retire its listener before Retry.
   const attempt = new AbortController();
   const lifetime = AbortSignal.any([signal, attempt.signal]);
@@ -16165,12 +16188,80 @@ async function writingJournal(bootstrap, topicId, signal) {
     addEventListener: (type, listener) => window.addEventListener(type, listener, { signal: lifetime }),
   };
   try {
-    return await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+    const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
       topicId, person: Boolean(bootstrap.person), win });
+    const close = journal.close.bind(journal);
+    journal.close = () => { attempt.abort(); close(); };
+    return journal;
   } catch (error) {
     attempt.abort();
     throw error;
   }
+}
+
+// A popup takes the whole writer lock, including any other draft on it.
+// Keep replies in different threads on distinct writers from the outset.
+// New thread has a topic-wide writer, opened only when used.
+async function writingJournal({ bootstrap, windows }, topicId, root, item, signal, expected) {
+  let journal;
+  // openJournal uses this argument only for the tab's return hint.
+  // The editor, its persisted keys and all reads still use the real topic.
+  const returnScope = [topicId, root];
+  const switchKey = scope => 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, scope]);
+  const key = switchKey(returnScope), topicKey = switchKey(topicId);
+  // An older Clew kept all this tab's replies and New thread under
+  // one writer. Keep that ID for New thread and the replies still to
+  // be visited. The old key can then follow the page on a rollback.
+  const storage = window.sessionStorage, topicDraft = switchKey([topicId, null]);
+  const prior = storage.getItem(topicKey);
+  if (/^[0-9a-f-]{36}$/.test(prior ?? '') && !storage.getItem(topicDraft)) {
+    storage.setItem(topicDraft, prior);
+  }
+  const previous = root && prior && storage.getItem(topicDraft);
+  // The generic sign-in hint can name the same writer for every new
+  // thread. Seed a fresh thread hint in that case, before taking a lock.
+  const hint = storage.getItem(key);
+  if (!expected && (root && bootstrap.person && !hint || windows?.reserved(hint))) {
+    storage.setItem(key, crypto.randomUUID());
+  }
+  for (let attempt = 0; ; attempt++) {
+    if (expected) storage.setItem(key, expected);
+    journal = await openAttempt(bootstrap, returnScope, signal);
+    if (signal.aborted) return journal.close();
+    if (!expected || journal.writerId === expected) {
+      if (!previous || previous === journal.writerId) break;
+      // Do not strand an adopted draft if the tab cannot record its ID.
+      try {
+        journal.keepForTopicSwitch();
+        journal.previousTopicWriter = previous;
+        const editorId = item && editorKey(replyContext(bootstrap, topicId, item));
+        const own = editorId && await journal.own(editorId);
+        const moved = editorId && !own && await recoverTopicReply(journal, editorId, signal);
+        if (signal.aborted) return journal.close();
+        if (moved || own) storage.setItem(topicKey, journal.writerId);
+        if (!moved) break;
+        // Adoption holds the old lock until close. Reopen just our own
+        // writer so another window can still recover a sibling draft.
+        expected = journal.writerId;
+        journal.close();
+        journal = null;
+        continue;
+      } catch (error) {
+        journal.close();
+        journal = null;
+        throw error;
+      }
+    }
+    // A normal tab may start another writer. A move must resume the
+    // exact one we saved, even when pagehide is still draining its queue.
+    journal.close();
+    journal = null;
+    if (attempt >= 8) throw Error('This draft is still open. Close its other window and reload.');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    if (signal.aborted) return;
+  }
+  try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
+  return journal;
 }
 
 // The topic and the selected message have distinct journal keys. Switch
@@ -16180,21 +16271,16 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
   let target = selection.id, confirmAnswer;
   const canStart = !start.hidden;
+  const leases = new Map();
   let journal, owner, keep, leaving = false, switching = false, creating = false, offset;
   signal.addEventListener('abort', () => {
     owner?.abort();
-    if (journal) Promise.allSettled(journal.queues.values()).then(() => journal.close());
+    for (const lease of leases.values()) {
+      Promise.allSettled(lease.queues.values()).then(() => lease.close());
+    }
     start.hidden = true;
     delete page.dataset.newThread;
   }, { once: true });
-
-  // Keep a single lease across editor changes, including a quick
-  // Close and reopen before a picture or an autosave has reached Core.
-  async function openLease() {
-    journal = await writingJournal(bootstrap, topicId, signal);
-    if (signal.aborted) return journal.close();
-    try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
-  }
 
   function unavailable(error, create, retrying) {
     host.dataset.journal = 'unavailable';
@@ -16272,7 +16358,13 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
         host.textContent = 'No public message to reply to in this thread.';
         return;
       }
-      if (!journal) await openLease();
+      const root = create ? null : options.threadId ?? null;
+      journal = leases.get(root);
+      if (!journal) {
+        journal = await writingJournal(options, topicId, root, !create && messages().get(target),
+          signal, !create && options.transfer?.writer);
+        if (!signal.aborted) leases.set(root, journal);
+      }
       if (signal.aborted) return;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
@@ -16287,6 +16379,10 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
       });
+      const transfer = options.transfer;
+      if (!signal.aborted && !create && transfer?.caret && keep?.target.id === transfer.target) {
+        keep.field.setSelectionRange(...transfer.caret);
+      }
     } catch (error) {
       if (signal.aborted) return;
       unavailable(error, create, retrying);
@@ -16321,16 +16417,24 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },
     // For you shares this visit's journal. Hand off a matching draft
     // only after its final local write, and restore it after panel edits.
-    async borrow(id) {
+    async borrow(id, root) {
       await settled;
-      if (!journal || leaving || switching || signal.aborted) throw Error('Reply unavailable');
-      if (creating || !keep || target !== id) return { journal, release() {} };
+      if (leaving || switching || signal.aborted) throw Error('Reply unavailable');
+      const loan = leases.get(root);
+      if (!loan) return null;
+      if (creating || !keep || target !== id || loan !== journal) return { journal: loan, release() {} };
       if (!await keep()) throw Error('Couldn’t keep your current reply.');
       signal.throwIfAborted();
       owner.abort();
       keep = null;
       await Promise.allSettled(journal.queues.values());
       return { journal, release: () => show(false, { requested: id }) };
+    },
+    // No field exists while storage is opening (including Retry). Navigation
+    // can retire that attempt, but must never skip a live field's strict save.
+    handoff() {
+      if (creating || leaving || switching && keep) return null;
+      return { primary: keep, target };
     },
     async answer(id, done) {
       await settled;
@@ -16415,6 +16519,7 @@ function readWaitingCount() {
 }
 
 function offerForYou(workspace, signal) {
+  if (session.windowView) return;
   forYouWorkspace = workspace;
   const cancel = afterPaint(window, () => {
     if (signal.aborted || !['human', undefined].includes(session.bootstrap.actor_kind)) return;
@@ -16470,10 +16575,13 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
   }
   try {
     signal.throwIfAborted();
+    const root = item.stack_position?.root_id ?? item.dossier?.root_id ?? target.id;
     if (item.topic_id === page.dataset.topic && topicWriter) {
-      lease = await topicWriter.borrow(target.id);
-    } else {
-      const journal = await writingJournal(session.bootstrap, item.topic_id, signal);
+      lease = await topicWriter.borrow(target.id, root);
+    }
+    if (!lease) {
+      const journal = await writingJournal(session, item.topic_id, root, target, signal);
+      signal.throwIfAborted();
       lease = { journal, release: () => journal.close() };
     }
     signal.throwIfAborted();
@@ -16558,6 +16666,8 @@ function leave() {
   visit = null;
   delete window[inspection];
   delete page.dataset.topic;
+  delete page.dataset.away;
+  get('show-window').hidden = true;
   delete reply.dataset.journal;
   messages.replaceChildren();
   reply.replaceChildren();
@@ -16580,7 +16690,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget) {
+async function open(timing, write, replyTo, searchTarget, transfer) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -16588,9 +16698,9 @@ async function open(timing, write, replyTo, searchTarget) {
   visitURL = location.href;
   const { signal } = visit;
   api.openingTiming = timing;
+  searchButton.hidden = Boolean(session.windowView);
   if (!get('load-error').hidden) {
     get('load-error').hidden = true;
-    searchButton.hidden = false;
     page.hidden = Boolean(api.peopleChecking);
   }
   const query = new URLSearchParams(location.search);
@@ -16620,21 +16730,22 @@ async function open(timing, write, replyTo, searchTarget) {
   };
   const menus = mountMenus(page, signal, session, {
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
-      location.href).href, { replyTo: id }),
-    refresh, list: outline.refresh,
+      location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
+    refresh, list: outline.refresh, life: life.signal, navigate, room: () => room,
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
   if (!topicId) { offerForYou(null, signal); menus.start(); return; }
-  const place = readingPlace(messages, bootstrap, topicId, signal);
+  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
-  const paint = mountCards(messages, signal, { ...session, refresh, place }, outline.refresh, {
+  const paint = mountCards(messages, signal, { ...session, refresh, place,
+    away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
-    messages: () => currentMessages, get primary() { return writer?.primary(); } };
+    messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
@@ -16655,7 +16766,7 @@ async function open(timing, write, replyTo, searchTarget) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
-    if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+    if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
     room.views = views;
     room.commit = opening.commit;
     currentMessages = views.messages;
@@ -16672,9 +16783,22 @@ async function open(timing, write, replyTo, searchTarget) {
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
       menus.start();
-      outline.show(views.topic.workspace_id);
+      if (!session.windowView) outline.show(views.topic.workspace_id);
     });
     signal.addEventListener('abort', cancel, { once: true });
+    if (session.windows?.away(topicId, thread?.id)) {
+      page.dataset.away = '';
+      get('new-thread').hidden = true;
+      get('show-window').hidden = false;
+      get('show-window').addEventListener('click', () => session.windows.focus(topicId, thread.id), { signal });
+      timing?.report(session, signal, opening);
+      return;
+    }
+    const expectedRoot = session.windowView?.ticket.root ?? transfer?.root;
+    if (expectedRoot && thread?.id !== expectedRoot) {
+      unavailable();
+      return;
+    }
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
@@ -16686,7 +16810,7 @@ async function open(timing, write, replyTo, searchTarget) {
     }
     if (!messageId) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {
@@ -16703,6 +16827,7 @@ async function open(timing, write, replyTo, searchTarget) {
       },
     });
     keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
+    session.windowView?.bind(room);
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();
       timing?.report(session, signal, opening);
@@ -16723,12 +16848,12 @@ function refresh() {
   void outline?.refresh();
   return reload?.();
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (forYou && !await forYou.keep() || keepReply && !await keepReply()) {
+  if (forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -16751,7 +16876,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget }
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(null, '', href);
-  void open(timing, write, replyTo, searchTarget).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget, transfer).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
@@ -16809,10 +16934,16 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       forYou?.conceal();
     } else forYou?.reveal();
   },
-}).then(result => {
+}).then(async result => {
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
+  if (location.hash.startsWith('#thread-window=')) {
+    const { windowView } = await loadMenus();
+    if (signal.aborted) return;
+    session.windowView = windowView(session, signal, navigate);
+    if (!session.windowView) return expired();
+  }
   outline = mountOutline(session, signal, error => {
     if (!denied(error)) return false;
     expired();
@@ -16824,6 +16955,11 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !(link.dataset.person && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
+    if (link.dataset.threadId && session.windows?.focus(page.dataset.topic, link.dataset.threadId)) return;
+    if (session.windowView) {
+      window.open(link.href, '_blank', 'noopener');
+      return;
+    }
     void navigate(link.href);
   }, { signal });
   window.addEventListener('popstate', () => {
@@ -16843,7 +16979,6 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   };
   positionSearch();
   narrow.addEventListener('change', positionSearch, { signal });
-  searchButton.hidden = false;
   searchButton.addEventListener('pointerdown', event => {
     const focused = document.activeElement;
     searchOpener = typingField(focused) ? searchOrigin(focused) : null;
@@ -16856,7 +16991,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     requestSearch(origin);
   }, { signal });
   window.addEventListener('keydown', event => {
-    if (event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
+    if (session.windowView || event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
     const { key, code, altKey, metaKey, ctrlKey } = event;
     if (commandLetter({ key, code, altKey, metaKey, ctrlKey }, 'k', onMac()) &&
         (search || event.shiftKey || !typingField(event.target)) && !page.hidden &&
@@ -16886,7 +17021,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   });
   if (off) signal.addEventListener('abort', off, { once: true });
   page.dataset.ready = 'true';
-  navigate();
+  navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
 export { editorKey as $, drawWords as A, mountReply as B, fenceOpen as C, fenceEnd as D, opaquePersonId as E, paintActorChoice as F, appendOutside as G, sourceSpan as H, atomicLinkSpan as I, inlineSpanAt as J, listIndentColumns as K, hasBlockMarker as L, parseBlocks as M, caretRangeOf as N, cells as O, paintEdges as P, inheritSourceSpan as Q, markSourceDecoration as R, drawnText as S, formatWords as T, caretPosition as U, literalTextAt as V, imageTypes as W, rejectedPaste as X, WRITING_FIELDS as Y, RecoveryJournal as Z, imageBarrier as _, listLineParts as a, restoreEditor as a0, Editor as a1, EditorSession as a2, Uploads as a3, WaitingWrites as a4, isBusy as a5, SharedReadTiming as a6, unconfirmed as a7, timingCall as a8, pngPicture as a9, shownSize as aa, shownTime as ab, afterPaint as ac, RuntimeAuthority as ad, actorId as ae, actorName as af, nameForId as ag, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };

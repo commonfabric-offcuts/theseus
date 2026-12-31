@@ -159,7 +159,7 @@ async function check(browser, origin, width) {
     assert.equal(await menu.locator('.menu-caption span').textContent(), (await next.locator('.message-words').textContent()).slice(0, 120));
     assert.equal(page.context().pages().length, 1);
     for (const key of ['reader', 'fold', 'window', 'tab']) {
-      assert.equal(await menu.locator('[data-command="' + key + '"]').count(), Number(['window','tab'].includes(key)));
+      assert.equal(await menu.locator('[data-command="' + key + '"]').count(), Number(key === 'tab' || key === 'window' && !phone));
     }
     await opened('reader-more');
     await press('Escape');

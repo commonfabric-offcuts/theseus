@@ -8,7 +8,7 @@ import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
 import { readingPlace } from './reading-place.mjs';
 import { threadHistory } from './history.mjs';
-import { mountMenus } from './menu-load.mjs';
+import { loadMenus, mountMenus } from './menu-load.mjs';
 import { mountFolds } from './folds.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
@@ -71,6 +71,7 @@ function readWaitingCount() {
 }
 
 function offerForYou(workspace, signal) {
+  if (session.windowView) return;
   forYouWorkspace = workspace;
   const cancel = afterPaint(window, () => {
     if (signal.aborted || !['human', undefined].includes(session.bootstrap.actor_kind)) return;
@@ -126,10 +127,13 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
   }
   try {
     signal.throwIfAborted();
+    const root = item.stack_position?.root_id ?? item.dossier?.root_id ?? target.id;
     if (item.topic_id === page.dataset.topic && topicWriter) {
-      lease = await topicWriter.borrow(target.id);
-    } else {
-      const journal = await writingJournal(session.bootstrap, item.topic_id, signal);
+      lease = await topicWriter.borrow(target.id, root);
+    }
+    if (!lease) {
+      const journal = await writingJournal(session, item.topic_id, root, target, signal);
+      signal.throwIfAborted();
       lease = { journal, release: () => journal.close() };
     }
     signal.throwIfAborted();
@@ -214,6 +218,8 @@ function leave() {
   visit = null;
   delete window[inspection];
   delete page.dataset.topic;
+  delete page.dataset.away;
+  get('show-window').hidden = true;
   delete reply.dataset.journal;
   messages.replaceChildren();
   reply.replaceChildren();
@@ -236,7 +242,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget) {
+async function open(timing, write, replyTo, searchTarget, transfer) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -244,9 +250,9 @@ async function open(timing, write, replyTo, searchTarget) {
   visitURL = location.href;
   const { signal } = visit;
   api.openingTiming = timing;
+  searchButton.hidden = Boolean(session.windowView);
   if (!get('load-error').hidden) {
     get('load-error').hidden = true;
-    searchButton.hidden = false;
     page.hidden = Boolean(api.peopleChecking);
   }
   const query = new URLSearchParams(location.search);
@@ -276,21 +282,22 @@ async function open(timing, write, replyTo, searchTarget) {
   };
   const menus = mountMenus(page, signal, session, {
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
-      location.href).href, { replyTo: id }),
-    refresh, list: outline.refresh,
+      location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
+    refresh, list: outline.refresh, life: life.signal, navigate, room: () => room,
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
   if (!topicId) { offerForYou(null, signal); menus.start(); return; }
-  const place = readingPlace(messages, bootstrap, topicId, signal);
+  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
-  const paint = mountCards(messages, signal, { ...session, refresh, place }, outline.refresh, {
+  const paint = mountCards(messages, signal, { ...session, refresh, place,
+    away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
-    messages: () => currentMessages, get primary() { return writer?.primary(); } };
+    messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
@@ -311,7 +318,7 @@ async function open(timing, write, replyTo, searchTarget) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
-    if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+    if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
     room.views = views;
     room.commit = opening.commit;
     currentMessages = views.messages;
@@ -328,9 +335,22 @@ async function open(timing, write, replyTo, searchTarget) {
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
       menus.start();
-      outline.show(views.topic.workspace_id);
+      if (!session.windowView) outline.show(views.topic.workspace_id);
     });
     signal.addEventListener('abort', cancel, { once: true });
+    if (session.windows?.away(topicId, thread?.id)) {
+      page.dataset.away = '';
+      get('new-thread').hidden = true;
+      get('show-window').hidden = false;
+      get('show-window').addEventListener('click', () => session.windows.focus(topicId, thread.id), { signal });
+      timing?.report(session, signal, opening);
+      return;
+    }
+    const expectedRoot = session.windowView?.ticket.root ?? transfer?.root;
+    if (expectedRoot && thread?.id !== expectedRoot) {
+      unavailable();
+      return;
+    }
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
@@ -342,7 +362,7 @@ async function open(timing, write, replyTo, searchTarget) {
     }
     if (!messageId) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {
@@ -359,6 +379,7 @@ async function open(timing, write, replyTo, searchTarget) {
       },
     });
     keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
+    session.windowView?.bind(room);
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();
       timing?.report(session, signal, opening);
@@ -379,12 +400,12 @@ function refresh() {
   void outline?.refresh();
   return reload?.();
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (forYou && !await forYou.keep() || keepReply && !await keepReply()) {
+  if (forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -407,7 +428,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget }
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(null, '', href);
-  void open(timing, write, replyTo, searchTarget).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget, transfer).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
@@ -465,10 +486,16 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       forYou?.conceal();
     } else forYou?.reveal();
   },
-}).then(result => {
+}).then(async result => {
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
+  if (location.hash.startsWith('#thread-window=')) {
+    const { windowView } = await loadMenus();
+    if (signal.aborted) return;
+    session.windowView = windowView(session, signal, navigate);
+    if (!session.windowView) return expired();
+  }
   outline = mountOutline(session, signal, error => {
     if (!denied(error)) return false;
     expired();
@@ -480,6 +507,11 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !(link.dataset.person && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
+    if (link.dataset.threadId && session.windows?.focus(page.dataset.topic, link.dataset.threadId)) return;
+    if (session.windowView) {
+      window.open(link.href, '_blank', 'noopener');
+      return;
+    }
     void navigate(link.href);
   }, { signal });
   window.addEventListener('popstate', () => {
@@ -499,7 +531,6 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   };
   positionSearch();
   narrow.addEventListener('change', positionSearch, { signal });
-  searchButton.hidden = false;
   searchButton.addEventListener('pointerdown', event => {
     const focused = document.activeElement;
     searchOpener = typingField(focused) ? searchOrigin(focused) : null;
@@ -512,7 +543,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     requestSearch(origin);
   }, { signal });
   window.addEventListener('keydown', event => {
-    if (event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
+    if (session.windowView || event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
     const { key, code, altKey, metaKey, ctrlKey } = event;
     if (commandLetter({ key, code, altKey, metaKey, ctrlKey }, 'k', onMac()) &&
         (search || event.shiftKey || !typingField(event.target)) && !page.hidden &&
@@ -542,5 +573,5 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   });
   if (off) signal.addEventListener('abort', off, { once: true });
   page.dataset.ready = 'true';
-  navigate();
+  navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);

@@ -8,11 +8,11 @@ export function reserveScroll(bottom, delta) {
 
 // Store an identity and a viewport coordinate, never a message body, draft
 // or an unverified response. Browser history owns one position per visit.
-export function readingPlace(host, bootstrap, topic, signal) {
+export function readingPlace(host, bootstrap, topic, signal, incoming) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const address = win.location.href;
   const scope = JSON.stringify([bootstrap.instance_id, bootstrap.actor, topic, address]);
-  const saved = win.history.state?.clew;
+  const saved = incoming ? { ...incoming, scope } : win.history.state?.clew;
   const draft = win.history.state?.clewReply;
   const replyId = draft?.scope === scope && typeof draft.id === 'string' ? draft.id : null;
   // A reader may scroll away from a draft. Back must restore the reply
@@ -143,6 +143,10 @@ export function readingPlace(host, bootstrap, topic, signal) {
   }, { once: true });
   return {
     resume, visible, remember, replyId, rememberReply, settled,
+    handoff(id) {
+      const place = visible() ?? coverPlace(id);
+      if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };
+    },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
       const place = initial ? resume : pin === undefined ? visible() : pin;

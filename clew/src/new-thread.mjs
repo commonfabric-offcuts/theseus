@@ -1,8 +1,10 @@
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
 import { mountReply } from './reply.mjs';
+import { replyContext, recoverTopicReply } from './writer.mjs';
+import { editorKey } from '../../web/editor.mjs';
 
-export async function writingJournal(bootstrap, topicId, signal) {
+async function openAttempt(bootstrap, topicId, signal) {
   // Even a failed attempt registers pagehide. Retire its listener before Retry.
   const attempt = new AbortController();
   const lifetime = AbortSignal.any([signal, attempt.signal]);
@@ -12,12 +14,80 @@ export async function writingJournal(bootstrap, topicId, signal) {
     addEventListener: (type, listener) => window.addEventListener(type, listener, { signal: lifetime }),
   };
   try {
-    return await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+    const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
       topicId, person: Boolean(bootstrap.person), win });
+    const close = journal.close.bind(journal);
+    journal.close = () => { attempt.abort(); close(); };
+    return journal;
   } catch (error) {
     attempt.abort();
     throw error;
   }
+}
+
+// A popup takes the whole writer lock, including any other draft on it.
+// Keep replies in different threads on distinct writers from the outset.
+// New thread has a topic-wide writer, opened only when used.
+export async function writingJournal({ bootstrap, windows }, topicId, root, item, signal, expected) {
+  let journal;
+  // openJournal uses this argument only for the tab's return hint.
+  // The editor, its persisted keys and all reads still use the real topic.
+  const returnScope = [topicId, root];
+  const switchKey = scope => 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, scope]);
+  const key = switchKey(returnScope), topicKey = switchKey(topicId);
+  // An older Clew kept all this tab's replies and New thread under
+  // one writer. Keep that ID for New thread and the replies still to
+  // be visited. The old key can then follow the page on a rollback.
+  const storage = window.sessionStorage, topicDraft = switchKey([topicId, null]);
+  const prior = storage.getItem(topicKey);
+  if (/^[0-9a-f-]{36}$/.test(prior ?? '') && !storage.getItem(topicDraft)) {
+    storage.setItem(topicDraft, prior);
+  }
+  const previous = root && prior && storage.getItem(topicDraft);
+  // The generic sign-in hint can name the same writer for every new
+  // thread. Seed a fresh thread hint in that case, before taking a lock.
+  const hint = storage.getItem(key);
+  if (!expected && (root && bootstrap.person && !hint || windows?.reserved(hint))) {
+    storage.setItem(key, crypto.randomUUID());
+  }
+  for (let attempt = 0; ; attempt++) {
+    if (expected) storage.setItem(key, expected);
+    journal = await openAttempt(bootstrap, returnScope, signal);
+    if (signal.aborted) return journal.close();
+    if (!expected || journal.writerId === expected) {
+      if (!previous || previous === journal.writerId) break;
+      // Do not strand an adopted draft if the tab cannot record its ID.
+      try {
+        journal.keepForTopicSwitch();
+        journal.previousTopicWriter = previous;
+        const editorId = item && editorKey(replyContext(bootstrap, topicId, item));
+        const own = editorId && await journal.own(editorId);
+        const moved = editorId && !own && await recoverTopicReply(journal, editorId, signal);
+        if (signal.aborted) return journal.close();
+        if (moved || own) storage.setItem(topicKey, journal.writerId);
+        if (!moved) break;
+        // Adoption holds the old lock until close. Reopen just our own
+        // writer so another window can still recover a sibling draft.
+        expected = journal.writerId;
+        journal.close();
+        journal = null;
+        continue;
+      } catch (error) {
+        journal.close();
+        journal = null;
+        throw error;
+      }
+    }
+    // A normal tab may start another writer. A move must resume the
+    // exact one we saved, even when pagehide is still draining its queue.
+    journal.close();
+    journal = null;
+    if (attempt >= 8) throw Error('This draft is still open. Close its other window and reload.');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    if (signal.aborted) return;
+  }
+  try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
+  return journal;
 }
 
 // The topic and the selected message have distinct journal keys. Switch
@@ -27,21 +97,16 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
   let target = selection.id, confirmAnswer;
   const canStart = !start.hidden;
+  const leases = new Map();
   let journal, owner, keep, leaving = false, switching = false, creating = false, offset;
   signal.addEventListener('abort', () => {
     owner?.abort();
-    if (journal) Promise.allSettled(journal.queues.values()).then(() => journal.close());
+    for (const lease of leases.values()) {
+      Promise.allSettled(lease.queues.values()).then(() => lease.close());
+    }
     start.hidden = true;
     delete page.dataset.newThread;
   }, { once: true });
-
-  // Keep a single lease across editor changes, including a quick
-  // Close and reopen before a picture or an autosave has reached Core.
-  async function openLease() {
-    journal = await writingJournal(bootstrap, topicId, signal);
-    if (signal.aborted) return journal.close();
-    try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
-  }
 
   function unavailable(error, create, retrying) {
     host.dataset.journal = 'unavailable';
@@ -119,7 +184,13 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
         host.textContent = 'No public message to reply to in this thread.';
         return;
       }
-      if (!journal) await openLease();
+      const root = create ? null : options.threadId ?? null;
+      journal = leases.get(root);
+      if (!journal) {
+        journal = await writingJournal(options, topicId, root, !create && messages().get(target),
+          signal, !create && options.transfer?.writer);
+        if (!signal.aborted) leases.set(root, journal);
+      }
       if (signal.aborted) return;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
@@ -134,6 +205,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
       });
+      const transfer = options.transfer;
+      if (!signal.aborted && !create && transfer?.caret && keep?.target.id === transfer.target) {
+        keep.field.setSelectionRange(...transfer.caret);
+      }
     } catch (error) {
       if (signal.aborted) return;
       unavailable(error, create, retrying);
@@ -168,16 +243,24 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },
     // For you shares this visit's journal. Hand off a matching draft
     // only after its final local write, and restore it after panel edits.
-    async borrow(id) {
+    async borrow(id, root) {
       await settled;
-      if (!journal || leaving || switching || signal.aborted) throw Error('Reply unavailable');
-      if (creating || !keep || target !== id) return { journal, release() {} };
+      if (leaving || switching || signal.aborted) throw Error('Reply unavailable');
+      const loan = leases.get(root);
+      if (!loan) return null;
+      if (creating || !keep || target !== id || loan !== journal) return { journal: loan, release() {} };
       if (!await keep()) throw Error('Couldn’t keep your current reply.');
       signal.throwIfAborted();
       owner.abort();
       keep = null;
       await Promise.allSettled(journal.queues.values());
       return { journal, release: () => show(false, { requested: id }) };
+    },
+    // No field exists while storage is opening (including Retry). Navigation
+    // can retire that attempt, but must never skip a live field's strict save.
+    handoff() {
+      if (creating || leaving || switching && keep) return null;
+      return { primary: keep, target };
     },
     async answer(id, done) {
       await settled;

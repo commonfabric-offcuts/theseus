@@ -62,6 +62,27 @@ async function check(page, { origin, ask }, width) {
     await overlay.waitFor({ state: 'detached' });
     await page.waitForFunction(text => document.querySelector('#reply textarea')?.value === text, 'From For you ' + n + '.');
   }
+  if (width === 1440) {
+    // The thread has one writer even when an Ask remains on the parent.
+    await page.locator('#thread-title:visible, #held-more:visible').press('Enter');
+    const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
+    await page.locator('#show-window').waitFor();
+    const moved = child.locator('#reply[data-journal=ready] textarea');
+    assert.equal(await moved.inputValue(), 'From For you 2.');
+    await moved.fill('Edited in its own window.');
+    assert(await child.locator('#for-you').isHidden());
+    assert(await child.locator('#clew-search').isHidden());
+    await child.keyboard.press('Meta+k');
+    assert.equal(await child.locator('dialog[open]').count(), 0);
+    await trigger.click();
+    const row = overlay.locator('article[data-message="' + ask + '"]');
+    await row.getByRole('button', { name: 'Answer in your own words' }).click();
+    await row.getByText('This thread is open in another window.', { exact: true }).waitFor();
+    assert.equal(await row.locator('textarea').count(), 0);
+    await overlay.getByRole('button', { name: 'Close For you' }).click();
+    await child.locator('#bring-back').click();
+    await page.waitForFunction(() => document.querySelector('#reply textarea')?.value === 'Edited in its own window.');
+  }
   assert.deepEqual(errors, []);
 }
 try {

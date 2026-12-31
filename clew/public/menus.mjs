@@ -1821,6 +1821,206 @@ function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, a
   return { read, message, topic, react, pin };
 }
 
+// Each popup has its own authenticated Clew visit. Only a journal pointer,
+// reading anchor and selection cross the boundary. Text and files stay in
+// the ordinary account-scoped journal under its exclusive writer lock.
+const identity = session => JSON.stringify([session.bootstrap.instance_id, session.bootstrap.actor]);
+const address = ({ topic, target }) => '/clew/?' + new URLSearchParams({ topic, message: target });
+const prefix = 'clew-thread-window:';
+const changed = () => document.dispatchEvent(new Event('clew-windows'));
+
+function pointer({ field, target, journal }) {
+  return { target: target.id, writer: journal.writerId,
+    caret: [field.selectionStart, field.selectionEnd, field.selectionDirection] };
+}
+
+function position(room, state) {
+  const writer = room.keep || state.primary;
+  const place = room.place.handoff(writer?.target?.id || state.target);
+  if (!writer) return state.target ? { target: state.target, place } : { place };
+  return { ...pointer(writer), place };
+}
+
+// Check both sides of the async save. A switch, a competing navigation
+// or a late storage open cannot give a retired writer to another document.
+async function keep(room, current) {
+  const state = room.handoff();
+  if (!state || !current()) return null;
+  const other = room.keep;
+  if (other && !await other() || state.primary && !await state.primary()) return null;
+  const next = room.handoff();
+  return next && next.primary === state.primary && next.target === state.target &&
+    other === room.keep && current() ? position(room, state) : null;
+}
+
+function blocked(host, ticket, signal) {
+  const note = document.createElement('div'), link = document.createElement('a');
+  note.className = 'window-note';
+  note.setAttribute('role', 'alert');
+  link.href = address(ticket);
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'Open in a tab';
+  const close = document.createElement('button');
+  close.textContent = '×';
+  close.setAttribute('aria-label', 'Dismiss');
+  close.onclick = () => note.remove();
+  link.onclick = () => setTimeout(() => note.remove(), 0);
+  note.append('Your browser blocked the window', link, close);
+  host.querySelector('.window-note')?.remove();
+  host.append(note);
+  signal.addEventListener('abort', () => note.remove(), { once: true });
+  link.focus({ preventScroll: true });
+}
+
+function threadWindows(session, life, navigate) {
+  const opened = new Map();
+  const key = (topic, root) => JSON.stringify([topic, root]);
+  const focus = (topic, root) => {
+    const entry = opened.get(key(topic, root));
+    if (!entry) return false;
+    if (!entry.child.closed) entry.child.focus();
+    return true;
+  };
+  let timer;
+  function forget(id, entry) {
+    opened.delete(id);
+    entry.channel.close();
+    if (!opened.size) { clearInterval(timer); timer = null; }
+  }
+  life.addEventListener('abort', () => {
+    for (const [id, entry] of opened) forget(id, entry);
+  }, { once: true });
+  // Native close may send no unload event. Also wait for actual close on
+  // Bring back so the destination never races the still-live writer.
+  function check() {
+    for (const [id, entry] of opened) {
+      if (!entry.child.closed) continue;
+      forget(id, entry);
+      changed();
+      if (entry.sent) void navigate(new URL(address(entry.ticket), location.href).href, { transfer: entry.ticket });
+    }
+  }
+  async function open(item, room, host, current, tell) {
+    const topic = item.topic_id, root = item.stack_position?.root_id ?? item.dossier?.root_id ?? item.id;
+    const id = key(topic, root);
+    if (focus(topic, root)) return;
+    const ticket = { account: identity(session), topic, root, target: item.id };
+    const child = window.open('about:blank', '_blank', 'popup,width=680,height=840');
+    if (!child || child.closed) return blocked(host, ticket, room.signal);
+    child.opener = null;
+    const active = document.getElementById('messages').dataset.threadId === root;
+    const token = crypto.randomUUID(), channel = new BroadcastChannel(prefix + token);
+    const entry = { child, ticket, channel };
+    opened.set(id, entry);
+    const page = document.getElementById('clew');
+    try {
+      if (active) {
+        // A modal Reader escapes inertness inherited from the page.
+        page.inert = host.inert = true;
+        const saved = await keep(room, current);
+        if (!saved) {
+          if (current()) tell('Finish switching or saving your reply and try again.');
+          return;
+        }
+        Object.assign(ticket, saved);
+      }
+      if (!current() || child.closed || child.location.href !== 'about:blank') return;
+      channel.onmessage = ({ data }) => {
+        if (data?.account !== ticket.account || data.root !== root || data.topic !== topic) return;
+        entry.ticket = data;
+        if (data.returning && !life.aborted) {
+          window.focus();
+          channel.postMessage('received');
+        }
+      };
+      child.sessionStorage.setItem(prefix + token, JSON.stringify(ticket));
+      child.location.replace(address(ticket) + '#thread-window=' + token);
+      entry.sent = true;
+      timer ??= setInterval(check, 300);
+      if (active) void navigate(undefined, { departed: true });
+      else changed();
+    } catch {
+      if (current()) tell('Couldn’t move this thread. Your writing is still here.');
+    } finally {
+      if (active) page.inert = host.inert = false;
+      if (!entry.sent) { forget(id, entry); child.close(); }
+    }
+  }
+  function reserved(writer) {
+    if (writer) for (const { ticket } of opened.values()) if (ticket.writer === writer) return true;
+    return false;
+  }
+  return { open, focus, reserved, away: (topic, root) => opened.get(key(topic, root))?.sent };
+}
+
+function windowView(session, life, navigate) {
+  const token = location.hash.slice('#thread-window='.length), key = prefix + token;
+  const ticket = JSON.parse(sessionStorage.getItem(key));
+  if (!ticket || ticket.account !== identity(session) || ticket.topic !== new URLSearchParams(location.search).get('topic')) return;
+  const channel = new BroadcastChannel(key);
+  const page = document.getElementById('clew'), back = document.getElementById('bring-back');
+  page.dataset.threadWindow = '';
+  back.hidden = false;
+  life.addEventListener('abort', () => channel.close(), { once: true });
+  function bind(room) {
+    const { signal } = room;
+    const current = () => !signal.aborted && !page.hidden && !session.api.peopleChecking;
+    const publish = (saved, returning = false) => {
+      Object.assign(ticket, saved);
+      channel.postMessage({ ...ticket, returning });
+      try { sessionStorage.setItem(key, JSON.stringify(ticket)); } catch { /* reload still has the original pointer */ }
+    };
+    let frame;
+    const update = () => {
+      frame = null;
+      const state = room.handoff();
+      if (state?.primary && !signal.aborted) publish(position(room, state));
+    };
+    const schedule = () => { frame ??= requestAnimationFrame(update); };
+    signal.addEventListener('abort', () => cancelAnimationFrame(frame), { once: true });
+    const selection = () => {
+      // Native close can precede the next animation frame. Record selection
+      // changes immediately without measuring or reflowing any messages.
+      const writer = room.keep || room.handoff()?.primary;
+      if (!writer) return;
+      const next = pointer(writer);
+      if (next.target !== ticket.target || next.caret.some((value, i) => value !== ticket.caret?.[i])) publish(next);
+    };
+    window.addEventListener('scroll', schedule, { signal, passive: true });
+    window.addEventListener('pagehide', update, { signal, capture: true });
+    document.addEventListener('selectionchange', selection, { signal });
+    page.addEventListener('input', selection, { signal });
+    back.addEventListener('click', async () => {
+      if (!current() || back.disabled) return;
+      back.disabled = true;
+      const saved = await keep(room, current);
+      if (!saved || !current()) { back.disabled = false; return; }
+      page.inert = true;
+      const fallback = setTimeout(() => {
+        if (signal.aborted) return;
+        // The parent was closed first. Expand this visit in place.
+        channel.close();
+        sessionStorage.removeItem(key);
+        delete session.windowView;
+        delete page.dataset.threadWindow;
+        back.hidden = true;
+        page.inert = false;
+        history.replaceState(null, '', address(ticket));
+        void navigate(undefined, { transfer: ticket });
+      }, 800);
+      channel.onmessage = ({ data }) => {
+        if (data !== 'received' || signal.aborted) return;
+        clearTimeout(fallback);
+        window.close();
+      };
+      publish(saved, true);
+    }, { signal });
+    room.primary.then(() => { if (!signal.aborted) schedule(); });
+  }
+  return { ticket, bind };
+}
+
 const option = (key, text, shortcut) => ({ key, text, shortcut });
 const row = (label, ...options) => ({ label, options });
 const available = item => item && !item.removal && !item.withheld && !item.withdrawal &&
@@ -1835,7 +2035,10 @@ function filingRoot(item, messages, actorKind) {
 
 function choices(item, card, root, actor, inReader) {
   const link = option('link', 'Copy link'), file = root && option('wiki', 'File to wiki…', '⌥K');
-  const where = [option('window', 'Window'), option('tab', 'Tab')];
+  const where = [option('tab', 'Tab')];
+  if (!window.matchMedia('(max-width: 760px)').matches && !document.getElementById('clew').hasAttribute('data-thread-window')) {
+    where.unshift(option('window', 'Window'));
+  }
   if (card) {
     const other = item.author_id !== actor;
     return [
@@ -1873,7 +2076,7 @@ function sameMessage(item, next) {
     next.acts?.cover_revision === item.acts?.cover_revision;
 }
 
-function mountMenus(page, signal, session, { reply, refresh, list }) {
+function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -1932,8 +2135,11 @@ function mountMenus(page, signal, session, { reply, refresh, list }) {
       if (choice === 'reader') return tools.openReader(card);
       if (choice === 'wiki') return file(root, anchor);
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
-      if (choice === 'tab' || choice === 'window') {
-        win.open('/clew/?' + address, '_blank', choice === 'tab' ? 'noopener' : 'popup,noopener');
+      if (choice === 'window') {
+        session.windows ??= threadWindows(session, life, navigate);
+        void session.windows.open(item, room(), dialog || page, current, tell);
+      } else if (choice === 'tab') {
+        win.open('/clew/?' + address, '_blank', 'noopener');
       } else if (['rename', 'Start a new dossier', 'Start a topic from this', 'Move dossier to a new topic',
         'Move to topic…', 'join-up', 'join-down', 'move-up', 'move-down', 'trash'].includes(choice)) {
         // The full editor owns quote selection, destinations and the confirmed
@@ -1953,7 +2159,7 @@ function mountMenus(page, signal, session, { reply, refresh, list }) {
     event.preventDefault();
     menu?.close();
     const shown = menu = presentMenu({ anchor, label: topic ? 'Topic' : card ? card.getAttribute('aria-label') : 'Thread',
-      excerpt: rail?.id === 'held-more' ? doc.getElementById('thread-title').textContent :
+      excerpt: rail?.id === 'held-more' || rail?.id === 'window-actions' ? doc.getElementById('thread-title').textContent :
         rail?.textContent ?? item.body?.slice(0, 120),
       current: valid, groups, choose,
       restoreTo: event.type === 'keydown' ? node : anchor, closed: () => { menu = null; },
@@ -2004,4 +2210,4 @@ function mountMenus(page, signal, session, { reply, refresh, list }) {
   };
 }
 
-export { filingRoot, mountMenus };
+export { filingRoot, mountMenus, windowView };
