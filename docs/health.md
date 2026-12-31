@@ -891,6 +891,16 @@ burst, first-card and ready offsets alongside its transport measurements.
 Timing reports never record a topic title or message content. These displays
 read saved observations without adding a request to topic opening.
 
+In JSON, `visible_at_start` records whether the tab was visible when opening
+began. `hidden_ms` counts time hidden through the second animation frame that
+marks the first card, even if writing was ready earlier. `cards_shown_ms`
+records the time from opening to the first call that showed cards, before
+either frame. Missing observations are null. Zero is measured.
+The `visibility` group is `visible` for a visible start with zero hidden time,
+`interrupted` for a hidden start or positive hidden time, and `unknown` otherwise.
+Older reports and cold loads without initial visibility history can be unknown.
+Speed uses the original times and targets. It never subtracts hidden time.
+
 
 ## Mail watcher
 
