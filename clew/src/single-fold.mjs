@@ -167,8 +167,19 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   }, { signal });
   // A tap can focus a previously visited card before click fires. Only
   // keyboard focus should move the light before the first tap is handled.
-  host.addEventListener('focusin', event => {
-    if (event.target.matches(':focus-visible')) light(cardAt(event.target));
+  doc.addEventListener('focusin', event => {
+    const target = event.target;
+    if (!target.matches(':focus-visible')) return;
+    if (host.contains(target)) light(cardAt(target));
+    if (!target.matches('.message-words .inline-code-copy')) return;
+    const group = target.parentElement;
+    // Adjacent controls share a gutter. Mark the exact words this one copies.
+    const code = group.classList.contains('linked-code-controls')
+      ? group.previousElementSibling.querySelectorAll('.inline-code-linked')[[...group.children].indexOf(target)]
+      : target.previousElementSibling;
+    if (!code?.matches('code.md-code')) return;
+    code.dataset.copyFocus = '';
+    target.addEventListener('blur', () => { delete code.dataset.copyFocus; }, { once: true, signal });
   }, { signal });
   host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
   host.addEventListener('pointerleave', () => { hovered = null; }, { signal });

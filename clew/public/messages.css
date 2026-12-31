@@ -62,6 +62,7 @@
 .message-name { min-width: 0; color: var(--ink); }
 .message-detail { color: var(--read); font-weight: 400; }
 .message-words {
+  position: relative;
   box-sizing: border-box;
   width: fit-content;
   max-width: var(--bubble-width);
@@ -186,17 +187,26 @@
   stroke: currentColor;
   stroke-width: 1.6;
 }
+/* Use the existing right padding so adjacent snippets and words stay clear.
+   The button keeps its line and Tab order without taking any text width. */
 .message-words .inline-code-copy {
   position: absolute;
+  inset-inline-end: var(--inline-copy-edge, 1px);
   opacity: 0;
   pointer-events: none;
-  padding: 2px;
-  margin-inline-start: 4px;
+  padding: 1px;
+  outline-offset: -2px;
 }
+/* Reader and taken messages have no padding inside the words. */
+.fold-reader .message-words, .message-card.taken .message-words { --inline-copy-edge: -16px; }
 /* Linked code comes with inline coordinates from the shared hover control. */
-.message-words .linked-code-controls .inline-code-copy { inset: auto !important; }
+.message-words .linked-code-controls .inline-code-copy {
+  inset: auto !important;
+  inset-inline-end: var(--inline-copy-edge, 1px) !important;
+}
 .message-words .inline-code-copy:focus-visible { opacity: 1; }
-.message-words .inline-code-copy svg { width: 12px; height: 12px; }
+.message-words .inline-code-copy svg { width: 11px; height: 11px; }
+.message-words .md-code[data-copy-focus] { outline: 1px solid var(--struct); outline-offset: -1px; }
 @media (max-width: 760px) {
   .message-words .inline-code-copy { display: none; }
 }
