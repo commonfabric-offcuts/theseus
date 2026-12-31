@@ -590,6 +590,9 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
   }
 
   async function load(replace) {
+    // Paging must not abort the refresh that rechecks existing rows.
+    if (!replace && more.disabled) return;
+    more.disabled = true;
     if (replace) details.pause();
     reading?.abort();
     const request = reading = new AbortController();
@@ -658,7 +661,10 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
         retry.hidden = false;
       }
     } finally {
-      if (!requestSignal.aborted) panel.removeAttribute('aria-busy');
+      if (!requestSignal.aborted) {
+        more.disabled = false;
+        panel.removeAttribute('aria-busy');
+      }
     }
   }
 

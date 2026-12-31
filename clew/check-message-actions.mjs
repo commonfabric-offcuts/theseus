@@ -46,6 +46,7 @@ async function exercise(page, origin, instance, width, engine, message) {
     });
   };
   let source, destination, panel = false, concealed = false, fourTopics = false;
+  let withdrawn = false, refreshGate, pageReads = 0;
   const batches = [], mediaReads = [], pdfReads = [];
   const context = page.context();
   const viewer = await page.evaluate(() => navigator.pdfViewerEnabled);
@@ -105,8 +106,16 @@ async function exercise(page, origin, instance, width, engine, message) {
       items: [1, 2, 3, 4].map(n => ({ topic_id: 'trip-' + n, topic_title: 'Trip ' + n,
         wait: { kind: 'preview', message_id: 'file-' + n, message_revision: 1, sent_ms: source.sent_ms, text: 'Timetable' },
       })) });
-    if (name === 'for_you' && panel) return reply({ items: [wait(source), wait({ ...source, id: 'other' }, 'next'),
-      wait({ ...source, id: 'changed' }, 'next'), wait({ ...source, id: 'refused' }, 'blocked')], count: 4 });
+    if (name === 'for_you' && panel) {
+      if (args.cursor) {
+        pageReads++;
+        return reply(pageReads === 1 ? { error: { code: 'STALE_CURSOR' } } : { items: [] });
+      }
+      if (refreshGate) await refreshGate;
+      return reply({ items: [wait(source), wait({ ...source, id: 'other' }, 'next'),
+        wait({ ...source, id: 'changed' }, 'next'), wait({ ...source, id: 'refused' }, 'blocked')],
+        count: 4, next_cursor: 'more' });
+    }
     if (name === 'deliveries' && panel) return reply({ items: [] });
     if (name === 'topic_messages' && args.message_ids) {
       batches.push(args);
@@ -115,6 +124,7 @@ async function exercise(page, origin, instance, width, engine, message) {
       if (args.topic_id === 'blocked') return reply({ error: { code: 'FORBIDDEN' } });
       return reply({ topic_id: args.topic_id, items: args.message_ids.map(id => ({
         ...source, id, topic_id: args.topic_id, answered_in: concealed && args.topic_id === 'next' ? [{ withheld: true }] : source.answered_in,
+        attachments: withdrawn && id === 'other' ? [] : source.attachments,
         revision: id === 'changed' ? 3 : 2 })) });
     }
     return route.continue();
@@ -287,6 +297,30 @@ async function exercise(page, origin, instance, width, engine, message) {
   await row('other').getByText('Answered in another thread', { exact: true }).first().waitFor();
   assert.equal(await row('other').locator('.message-answered-in a').count(), 0);
   assert.equal(await row('other').locator('.message-file').count(), 5);
+  // Retry a failed page in this same scope. Show more must not interrupt the
+  // replacement read and strand the old row with a withdrawn file.
+  const more = overlay.getByRole('button', { name: 'Show more', exact: true });
+  await press(more);
+  const retry = overlay.getByRole('button', { name: 'Retry', exact: true });
+  await retry.waitFor();
+  withdrawn = true;
+  let release;
+  refreshGate = new Promise(resolve => { release = resolve; });
+  try {
+    const started = page.waitForRequest(request => request.url() === origin + '/api/view' &&
+      request.postDataJSON().name === 'for_you' && !request.postDataJSON().args.cursor);
+    await Promise.all([started, press(retry)]);
+    await more.evaluate(button => button.click());
+    assert(await more.isDisabled(), 'Show more can interrupt the replacement read');
+  } finally {
+    release();
+  }
+  await row('other').scrollIntoViewIfNeeded();
+  await row('other').locator('.message-file').first().waitFor({ state: 'detached' });
+  assert.equal(pageReads, 1);
+  await press(more);
+  await more.waitFor({ state: 'hidden' });
+  assert.equal(pageReads, 2);
   await press(overlay.locator('.for-you-close'));
   if (width === 1440) {
     fourTopics = true;
