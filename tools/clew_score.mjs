@@ -100,9 +100,11 @@ export function score(rows, baseline = null) {
   const id = identity(first);
   if (baseline) {
     assert.equal(baseline.mode, 'dry');
+    assert.equal(first.builds.today, baseline.builds.today, 'Calibration uses a different current page');
+    assert.equal(baseline.verdict, 'calibration', 'Resolve the calibration clock disagreement');
     assert.deepEqual(id, baseline.identity, 'Calibration engine, viewport, samples or harness differ');
   }
-  const report = {mode: first.mode, identity:id, builds:first.builds, checkout:first.checkout, topics:{}, failures:[]};
+  const report = {mode: first.mode, identity:id, builds:first.builds, checkout:first.checkout, topics:{}, failures:[], held:[]};
   let cursor = 0;
   for (const topic of topics) {
     const pairs = [];
@@ -144,9 +146,11 @@ export function score(rows, baseline = null) {
     const gaps = clocks.map(c => c.markMinusRead);
     const calibration = {medianGap: median(gaps), minGap: Math.min(...gaps), maxGap: Math.max(...gaps),
       thresholdDifferences: clocks.filter(c => c.thresholdDiffers).length};
-    report.topics[topic] = {onTime, moved, weights, stats, calibration};
+    const recordOnTime = pairs.filter(({B}) => B.clock.recordToFrame <= 300).length;
+    if (calibration.thresholdDifferences) report.held.push(topic + ' opening clocks disagree at 300 ms');
+    report.topics[topic] = {onTime, recordOnTime, moved, weights, stats, calibration};
   }
-  report.verdict = !baseline ? 'calibration' : first.engine !== 'safari' ? 'diagnostic' :
+  report.verdict = report.held.length ? 'held' : !baseline ? 'calibration' : first.engine !== 'safari' ? 'diagnostic' :
     report.failures.length ? 'fail' : 'pass';
   return report;
 }

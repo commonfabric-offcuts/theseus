@@ -97,7 +97,10 @@ test('2177 report a different 300 ms classification from the same opening record
     {medianGap:0, minGap:0, maxGap:2, thresholdDifferences:1});
   const other = series('compare');
   for (const row of other) row.machine = 'second';
-  assert.throws(() => score(other, score(rows)), /Calibration/);
+  const held = score(rows);
+  assert.equal(held.verdict,'held');
+  assert.throws(() => score(other, held), /clock disagreement/);
+  assert.throws(() => score(other, score(series('dry'))), /Calibration/);
 });
 
 test('2177 reject late startup requests even after 250 resources and check each entry stamp', () => {
@@ -107,4 +110,25 @@ test('2177 reject late startup requests even after 250 resources and check each 
   row.finalResources.push(...Array(250).fill(row.resources[0]), assets('today')[1]);
   assert.throws(() => metrics(row), /startup-app/);
   assert.throws(() => weight(assets('clew'), 'clew', builds.today), /build/);
+});
+
+test('2177 reject another current-page calibration and hold a 15 vs 12 split at 300 ms', () => {
+  const checks = series('compare');
+  const dry = score(series('dry'));
+  const previous = series('dry');
+  for (const row of previous) {
+    row.builds.today = row.build = row.probe.record.build = 'previous';
+    for (const asset of row.resources) {
+      asset.stamp = row.build;
+      asset.path = asset.path.replace('/stamp/', '/previous/');
+    }
+    if (row.arm === 'B') row.probe.ready += 40;
+  }
+  assert.throws(() => score(checks,score(previous)), /different current page/);
+  for (const row of checks.filter(r => r.side === 'clew').slice(0,3)) row.probe.record.reads[0].end_ms -= 2;
+  const report = score(checks,dry);
+  assert.equal(report.topics.harbor.onTime,15);
+  assert.equal(report.topics.harbor.recordOnTime,12);
+  assert.equal(report.verdict,'held');
+  assert.deepEqual(report.held,['harbor opening clocks disagree at 300 ms']);
 });

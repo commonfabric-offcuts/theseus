@@ -176,6 +176,16 @@ class TopicSamples(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.shapes.load_sample(Path(tmp), "trail")
 
+    def test_full_history_keeps_the_complete_newest_sample(self):
+        with TemporaryDirectory() as tmp:
+            rows = [dict(self.row, gap_s=i, thread=i) for i in range(900)]
+            (Path(tmp) / "largest.json").write_text(json.dumps(dict(self.data, messages=900, rows=rows)))
+            topic, batch = next(self.shapes.samples(Path(tmp), False))
+            self.assertEqual((topic, len(batch)), ("harbor", 11230))
+            self.assertEqual(batch[:430], [(0, row) for row in rows[:430]])
+            self.assertEqual(batch[-900:], [(12, row) for row in rows])
+            self.assertEqual(batch[-901][0], 11)
+
     def test_synthetic_media_dimensions_and_size(self):
         for width, height in [(270,900), (960,320)]:
             content = self.shapes.picture(8192, width, height)

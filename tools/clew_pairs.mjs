@@ -50,6 +50,7 @@ assert(inherited && getPriority() >= 15 && process.env.THESEUS_LANE_SEAT, 'Use l
 assert(loadavg()[0] < limit, 'Wait for load below ' + limit);
 const selectors = {path:'/clew/', ...(values.selectors && JSON.parse(await readFile(values.selectors, 'utf8')))};
 const baseline = values.baseline ? score((await readFile(values.baseline, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line))) : null;
+if (baseline) assert.equal(baseline.verdict, 'calibration', 'Resolve the calibration clock disagreement');
 const digest = createHash('sha256');
 for (const name of ['fixture.py','shapes.py','probe.mjs','drivers.mjs','case.mjs','score.mjs','pairs.mjs']) {
   digest.update(await readFile(join(dir, 'clew_' + name)));
@@ -76,6 +77,7 @@ async function measure(topic, pair, arm) {
   const side = mode === 'compare' && arm === 'B' ? 'clew' : 'today';
   const info = await send(rows.length ? 'fresh' : undefined);
   const {builds, shape, topics} = info;
+  if (baseline) assert.equal(builds.today, baseline.builds.today, 'Calibration uses a different current page');
   const build = builds[side];
   assert(build && (side === 'today' || build !== builds.today), 'Expected a separate stamp for each page');
   const row = {mode, engine, machine, checkout, harness, shape, build, builds, topics, topic, pair, arm, side, nice:getPriority()};
@@ -117,4 +119,4 @@ assert(!process.exitCode, 'Fixture failed to close');
 const report = timed ? score(rows, baseline) : {verdict:mode + ' only', cases:rows.length};
 await writeFile(join(out,'report.json'), JSON.stringify(report,null,2) + '\n');
 console.log(report.verdict);
-if (report.verdict === 'fail') process.exitCode = 1;
+if (['fail', 'held'].includes(report.verdict)) process.exitCode = 1;

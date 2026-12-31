@@ -167,7 +167,13 @@ def samples(directory, sample_only):
                            thread=max(r["thread"] for r in rows) + 1)
             rows.insert(0, outlier)
         count = len(rows) if sample_only or topic != "harbor" else 11230
-        batch = [(i // len(rows), rows[i % len(rows)]) for i in range(count)]
+        # Put the incomplete cycle first. In the opening window the newest
+        # messages must match the end of the supplied sample, even at scale.
+        cycles, partial = divmod(count, len(rows))
+        batch = [(0, row) for row in rows[:partial]]
+        start = 1 if partial else 0
+        for cycle in range(start, start + cycles):
+            batch.extend((cycle, row) for row in rows)
         if sum(row["attachment_bytes"] for _, row in batch) > 4 * 1024**3:
             raise ValueError("Synthetic media exceeds the per-topic budget")
         if sum(row["chars"] for _, row in batch) > 100_000_000:

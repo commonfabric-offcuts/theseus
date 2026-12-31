@@ -89,7 +89,7 @@ def fresh_board(seed, target):
 
 
 @contextmanager
-def running(checkout, scratch, topics, seed=None):
+def running(checkout, scratch, topics, seed=None, *, configure=None):
     from aim_next.profile import Profile
     from aim_next.server import ProfileStores, create_server
 
@@ -122,13 +122,14 @@ def running(checkout, scratch, topics, seed=None):
                                                                "encoded": len(body), "stamp": build.stamp})
                     return super()._send(status, body, content_type, **options)
 
-
                 def _send_media(self, resource, **options):
                     if resource.descriptor["name"].startswith("late-sample-"):
                         time.sleep(1)
                     return super()._send_media(resource, **options)
 
             server.RequestHandlerClass = MeasuredHandler
+            if configure is not None:
+                configure(server, board)
             thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
             thread.start()
             try:
