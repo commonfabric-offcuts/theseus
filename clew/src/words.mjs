@@ -91,6 +91,10 @@ function paint(host, item, { api, bootstrap }) {
     struck: item.struck, images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
+      // Paint on the bubble itself. Its opaque background would hide
+      // the shared painter’s default field on the enclosing card.
+      host.toggleAttribute('data-designed-words', !item.preview);
+      host.dataset.revision = item.revision;
       spacePassages(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');

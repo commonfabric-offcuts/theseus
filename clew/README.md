@@ -208,7 +208,12 @@ the signed-in actor and instance. When storage is blocked, choices last
 until the page closes. There is no cross-device sync.
 
 Header chooses how much of the title stays visible while scrolling.
-Sentence light highlights the mapped passage under the pointer or finger.
+Sentence light fills the visual lines of the passage under the pointer
+in the thread and Reader. Hold Shift and move or Shift-click to extend
+from the first passage. Command-C copies the lit text or the visible
+table cells. Return quotes the original words in a reply to their source
+message, retaining its revision. Text selections and focused editors keep
+their usual keys. On touch screens the tint lasts only during a press.
 Stay open expands already loaded history and suppresses automatic folding.
 Older pages still require Load more messages. Manual folds and starred
 messages keep their individual rules. The topic button, Escape and Back
@@ -241,6 +246,7 @@ node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-settings.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-sentence-light.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-hover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
@@ -472,11 +478,11 @@ topic row to open its menu. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
 The phone sheet has a caption for the selected item and omits Window.
 
-With focus on a message, Return or R starts a reply, Space opens Reader
-and Option-K opens filing for the message's public thread. Command-Return
-also replies from the message menu. The editor keeps its own keys. These
-shortcuts use the focused card ID, so they can be tested independently of
-the arrow navigation change. The writer keeps a separate draft per target.
+With focus on a message, R starts a reply. Return quotes a lit passage
+in a reply to its source. Without a lit passage, Return replies to the
+focused message. Space opens Reader and Option-K opens filing for the
+message's public thread. Command-Return also replies from the message
+menu. The editor keeps its own keys and a separate draft per target.
 
 For actions that need more than the loaded thread previews, Clew opens
 the full page at the selected item. This includes moving or joining

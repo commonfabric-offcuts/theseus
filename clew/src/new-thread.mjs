@@ -1,6 +1,6 @@
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
-import { mountReply } from './reply.mjs';
+import { mountReply, quoteText } from './reply.mjs';
 import { replyContext, recoverTopicReply } from './writer.mjs';
 import { completeReturn, pendingReturn } from './window-return.mjs';
 import { editorKey } from '../../web/editor.mjs';
@@ -277,6 +277,19 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     handoff() {
       if (creating || leaving || switching && keep) return null;
       return { primary: keep, target };
+    },
+    async quote(item, excerpt) {
+      await settled;
+      const current = () => {
+        const live = !signal.aborted && !leaving && !creating && !switching && messages().get(item.id);
+        return live && live.revision === item.revision && !live.removal && !live.withheld &&
+          !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]');
+      };
+      if (!current() || !keep) return;
+      // Switching destinations must keep the old draft before opening the
+      // new one. Recheck the message after both asynchronous writes.
+      if (item.id !== target) await show(false, { requested: item.id });
+      if (current() && keep && target === item.id) quoteText(keep, item, excerpt);
     },
     async answer(id, done) {
       await settled;

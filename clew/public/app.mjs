@@ -3904,6 +3904,24 @@ function detailRanges(text, options) {
   });
 }
 
+// By default each visible part is an exact source substring for Core quote
+// validation. Copy may project the visible parts before discarding blanks.
+function detailParts(text, from = 0, to = text.length, project = (start, end) => text.slice(start, end)) {
+  const parts = [];
+  const keep = (start, end) => {
+    const words = project(start, end);
+    if (/\S/.test(words)) parts.push(words);
+  };
+  let at = from;
+  for (const { start, end } of detailRanges(text)) {
+    if (end <= from || start >= to) continue;
+    if (start > at) keep(at, Math.min(start, to));
+    at = Math.max(at, Math.min(end, to));
+  }
+  if (at < to) keep(at, to);
+  return parts;
+}
+
 // Writing comparisons exclude save counters, slot identity and caret hints.
 // Image identities come from a canonical reference or captured byte digest;
 // a file name alone is never evidence that two images differ (or match).
@@ -12322,6 +12340,31 @@ function parseBlocks(text, { partial = false, meter, images = null, coverFragmen
   return blocks;
 }
 
+// Copy projects the selected range onto the authored text, omitting only the
+// source markers read as quotes. Parse the source, since a clipped range can
+// begin inside prose, a fence or a nested quote.
+function copyPassageText(body, start, end, { replyBasis, agentReply, notebook = false, partial = false } = {}) {
+  const headingEnd = notebook ? 0 : replyBasisPresentation(body, { replyBasis, agentReply })?.headingEnd ?? 0;
+  const omitted = headingEnd ? [{ start: 0, end: headingEnd }] : [];
+  if (body.slice(start, end).includes('>')) {
+    const source = Mapped.of(body, notebook).slice(headingEnd);
+    blocksOf(source, partial, 0, undefined, null, omitted);
+    omitted.sort((a, b) => a.start - b.start);
+  }
+  const project = (from, to) => {
+    const parts = [];
+    let at = from;
+    for (const { start, end } of omitted) {
+      if (start >= to) break;
+      if (end <= at) continue;
+      if (start > at) parts.push(body.slice(at, start));
+      at = Math.min(end, to);
+    }
+    return parts.join('') + body.slice(at, to);
+  };
+  return notebook ? detailParts(body, start, end, project).join('') : project(start, end);
+}
+
 // ---- Inline: `code`, **bold** and __bold__, *italics* and _italics_,
 // ~~struck~~, \-escaped marks, [words](https://…), bare addresses and topics'
 // ids (links.mjs). Anything else is words.
@@ -12864,6 +12907,9 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
   return sentencePart(el(doc, 'span', 'md-block md-p', children, span), block);
 }
 
+function tableSourceSpan(node) { return SOURCE.get(node); }
+function listItemSourceSpan(node) { return SOURCE.get(node); }
+
 function inheritSourceSpan(node, source, through = source) {
   const span = SOURCE.get(source);
   return placed(node, source === through ? span : { start: span.start, end: SOURCE.get(through).end });
@@ -13079,10 +13125,17 @@ const MESSAGE_DRAWINGS = new WeakMap();
 // Copy must follow the words on screen, rather than a preference changed while
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
+const drawnDisplayRules = host => DISPLAY_RULES.get(host) ?? [];
 const drawnText = host => DRAWN.get(host)?.text;
+function copyDrawnPassage(host, start, end) {
+  const drawing = DRAWN.get(host);
+  if (!drawing) return null;
+  return drawing.literal ? drawing.text.slice(start, end) : copyPassageText(drawing.text, start, end, drawing.options);
+}
 // The revision of a message those words are (formatWords' revision), when the
 // one who drew them said: a quote of them names it (docs/message-edit.md).
 const REVISIONS = new WeakMap();
+const drawnRevision = host => REVISIONS.get(host);
 
 // Split words drawn by the formatter without losing their original offsets.
 function sliceFormattedText(doc, node, start, end) {
@@ -13280,6 +13333,25 @@ function mark(host, added) {
     }
   }
   return host;
+}
+
+// The passages of a text, as the Reader draws them (drawPassages): each
+// {start, end}, in order, covering the whole text. A card shows a message's
+// words as blocks, not passages, so what lights on it is read from here.
+// Drawn once into a node no page holds, and kept for the few texts read last.
+const SPANS = new Map();
+function passageSpans(text, doc = globalThis.document, displayRules = []) {
+  text = String(text ?? '');
+  const key = JSON.stringify([displayRules, text]);
+  let spans = SPANS.get(key);
+  if (!spans) {
+    const host = doc.createElement('div');
+    drawPassages(host, text, doc, { displayRules });
+    spans = [...host.childNodes].map(part => ({ start: Number(part.dataset.start), end: Number(part.dataset.end) }));
+    if (SPANS.size >= 32) SPANS.delete(SPANS.keys().next().value);
+  }
+  SPANS.delete(key); SPANS.set(key, spans);
+  return spans;
 }
 
 // Source intervals for the editor's blocks and inline delimiters.
@@ -14743,6 +14815,10 @@ function paint(host, item, { api, bootstrap }) {
     struck: item.struck, images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
+      // Paint on the bubble itself. Its opaque background would hide
+      // the shared painter’s default field on the enclosing card.
+      host.toggleAttribute('data-designed-words', !item.preview);
+      host.dataset.revision = item.revision;
       spacePassages(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
@@ -16934,6 +17010,20 @@ function replyTarget(bootstrap, topicId, messageId) {
   };
 }
 
+function quoteText(writer, item, excerpt) {
+  const { field, editor } = writer;
+  if (field.readOnly || !excerpt.trim() || writer.target?.id !== item.id ||
+      !Number.isSafeInteger(item.revision) || item.revision < 1) return;
+  const source = { kind: 'message', id: item.id, revision: item.revision };
+  const prefix = !field.value || field.value.endsWith('\n\n') ? '' : field.value.endsWith('\n') ? '\n' : '\n\n';
+  const quote = excerpt.split('\n').map(line => '> ' + line).join('\n');
+  editor.edit({ quotes: [...editor.draft.quotes, { source, excerpt }] });
+  field.ownerDocument.getSelection()?.removeAllRanges();
+  field.focus({ preventScroll: true });
+  field.setRangeText(prefix + quote + '\n\n', field.value.length, field.value.length, 'end');
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 // Read exactly the addressed draft.
 // Session storage keeps only a pointer, never text, file data or credentials.
 async function mountReply(host, options) {
@@ -17606,6 +17696,19 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     handoff() {
       if (creating || leaving || switching && keep) return null;
       return { primary: keep, target };
+    },
+    async quote(item, excerpt) {
+      await settled;
+      const current = () => {
+        const live = !signal.aborted && !leaving && !creating && !switching && messages().get(item.id);
+        return live && live.revision === item.revision && !live.removal && !live.withheld &&
+          !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]');
+      };
+      if (!current() || !keep) return;
+      // Switching destinations must keep the old draft before opening the
+      // new one. Recheck the message after both asynchronous writes.
+      if (item.id !== target) await show(false, { requested: item.id });
+      if (current() && keep && target === item.id) quoteText(keep, item, excerpt);
     },
     async answer(id, done) {
       await settled;
@@ -18297,6 +18400,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+    quote: (item, excerpt) => writer?.quote(item, excerpt),
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
@@ -18667,4 +18771,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { opaquePersonId as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
+export { initials as $, mayReact as A, reactionChips as B, label as C, reactionsOf as D, thumbed as E, orderOf as F, arrangeItems as G, moved as H, toSave as I, same$1 as J, pendingReturn as K, rememberReturn as L, rails as M, threadId as N, menuRouteHash as O, dossierMenuRoute as P, dayStart as Q, nextDayStart as R, spokenTime as S, imageTypes as T, fileAttachmentType as U, fileDigest as V, shownTime as W, writtenLink as X, actorName as Y, messagePreview as Z, watchDays as _, listLineParts as a, faceTone as a0, actorChoice as a1, drawWords as a2, quoteText as a3, mountReply as a4, fenceOpen as a5, fenceEnd as a6, opaquePersonId as a7, paintActorChoice as a8, appendOutside as a9, timingCall as aA, pngPicture as aB, shownSize as aC, afterPaint as aD, RuntimeAuthority as aE, actorId as aF, nameForId as aG, sourceSpan as aa, atomicLinkSpan as ab, inlineSpanAt as ac, listIndentColumns as ad, hasBlockMarker as ae, parseBlocks as af, caretRangeOf as ag, cells as ah, paintEdges as ai, inheritSourceSpan as aj, markSourceDecoration as ak, formatWords as al, caretPosition as am, rejectedPaste as an, WRITING_FIELDS as ao, RecoveryJournal as ap, imageBarrier as aq, editorKey as ar, restoreEditor as as, Editor as at, EditorSession as au, Uploads as av, WaitingWrites as aw, isBusy as ax, SharedReadTiming as ay, unconfirmed as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, drawnText as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, drawnRevision as s, tableSourceSpan as t, passageSpans as u, drawnDisplayRules as v, rangeOf as w, listItemSourceSpan as x, sourcePosition as y, copyDrawnPassage as z };

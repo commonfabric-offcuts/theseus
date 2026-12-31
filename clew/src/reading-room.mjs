@@ -3,7 +3,7 @@
 import { rangeOf, sourcePosition } from '../../web/message-format.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { drawWords } from './words.mjs';
-import { mountReply } from './reply.mjs';
+import { mountReply, quoteText } from './reply.mjs';
 import { faceTone, initials } from './cards.mjs';
 
 function node(tag, name, label) {
@@ -86,20 +86,6 @@ export function selectedWords(body, source, selection) {
     end > start && end <= source.length ? source.slice(start, end) : '';
 }
 
-export function quoteText(writer, item, excerpt) {
-  const { field, editor } = writer;
-  if (field.readOnly || !excerpt.trim() || writer.target.id !== item.id ||
-      !Number.isSafeInteger(item.revision) || item.revision < 1) return;
-  const source = { kind: 'message', id: item.id, revision: item.revision };
-  const prefix = !field.value || field.value.endsWith('\n\n') ? '' : field.value.endsWith('\n') ? '\n' : '\n\n';
-  const quote = excerpt.split('\n').map(line => '> ' + line).join('\n');
-  editor.edit({ quotes: [...editor.draft.quotes, { source, excerpt }] });
-  document.getSelection()?.removeAllRanges();
-  field.focus({ preventScroll: true });
-  field.setRangeText(prefix + quote + '\n\n', field.value.length, field.value.length, 'end');
-  field.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
 function splitter(dialog) {
   const grip = node('div', 'room-divider');
   grip.tabIndex = 0;
@@ -178,6 +164,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
     restore?.();
     child?.abort();
     delete room.keep;
+    delete room.readerPassage;
     writer = child = restore = retire = passage = undefined;
   }
   signal.addEventListener('abort', () => {
@@ -390,6 +377,11 @@ export async function showReader(dialog, room, host, first, signal, track) {
     track(item.id);
     child = new AbortController();
     const current = child.signal;
+    room.readerPassage = { words: body, id: item.id, quote(excerpt) {
+      if (current.aborted || !same() || edit || !writer || item.preview) return;
+      choose(excerpt);
+      quote();
+    } };
     navigation();
     preview.textContent = text(item);
     const face = node('span', 'room-face message-face', initials(author(item)));

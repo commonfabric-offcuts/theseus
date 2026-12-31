@@ -3,6 +3,7 @@ import { rails, threadId } from './menu-targets.mjs';
 import { openWikiFiling } from '../../web/wiki-filing.mjs';
 import { topicMenuItems } from '../../web/topic-menu-items.mjs';
 import { dossierMenuRoute, menuRouteHash } from '../../web/menu-route.mjs';
+import { sentenceLight } from './sentence-light.mjs';
 import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
 import { menuActions } from './menu-actions.mjs';
@@ -86,6 +87,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       return available(item) && item.topic_id === page.dataset.topic ? item : null;
     },
   });
+  const clearLight = sentenceLight(page, signal, room, () => current() && !menu?.open && !sheet?.open && !bar.open);
   function file(root, anchor) {
     if (!root || sheet?.open) return;
     filing = root;
@@ -180,6 +182,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     if (sheet?.open && (!current() || !sameMessage(filing, messages?.get(filing.id)))) sheet.close();
   }
   function dismiss() {
+    clearLight();
     bar.hide();
     removeNotice?.();
     menu?.close();
