@@ -346,3 +346,14 @@ def load(web_root) -> Build:
     return Build(stamp=stamp, files=files, script_hashes=script_hashes, startup_modules=startup,
                  content_modules=_content_modules(module_sources),
                  _index_value=index, _index_builder=index_builder)
+
+
+def load_clew(web_root) -> Optional[Build]:
+    """Only the checkout's own web root has a companion page. Never search a caller's sibling directories."""
+    checkout = Path(__file__).resolve().parents[1]
+    public_root = checkout / "clew" / "public"
+    if Path(web_root).resolve() != checkout / "web":
+        return None
+    if public_root.resolve() != public_root or not (public_root / "index.html").is_file():
+        return None
+    return load(public_root)

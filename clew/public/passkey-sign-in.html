@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theseus-sign-in" content="required">
+  <meta name="theseus-operator" content="__THESEUS_OPERATOR__">
+  <title>Sign in · Clew</title>
+  <link rel="stylesheet" href="/b/__THESEUS_BUILD__/clew.css">
+  <script type="module" src="/b/__THESEUS_BUILD__/sign-in.mjs"></script>
+</head>
+<body>
+  <main id="sign-in">
+    <h1 id="passkey-title">Sign in</h1>
+    <p id="passkey-lead">Use your passkey to open Clew on __THESEUS_MAC__.</p>
+    <p id="passkey-error" role="alert" hidden></p>
+    <button id="passkey-action" type="button" disabled><span>Sign in with a passkey</span></button>
+    <p id="passkey-return-note" hidden>Then you’ll go to the message you opened.</p>
+    <p>No passkey yet? Open the setup link __THESEUS_OPERATOR__ sent you.</p>
+  </main>
+</body>
+</html>
