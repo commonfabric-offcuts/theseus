@@ -185,8 +185,7 @@ async function exercise(browser, width, scenario) {
           assert(await heldBox.locator('[data-send]').isDisabled());
           assert(!await heldBox.locator('textarea').isEditable());
           await child.close();
-          await page.locator('#threads a[data-away]').waitFor({ state: 'hidden' });
-          await link.click();
+          // Closing the window takes the parent back to the opened thread.
           await page.locator('#messages[data-thread-id="' + ask + '"]').waitFor();
           await status.filter({ hasText: "The picture wasn't restored." }).waitFor();
         }

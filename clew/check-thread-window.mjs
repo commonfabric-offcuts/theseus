@@ -376,6 +376,11 @@ async function lateOpen(browser, origin, retry, reload = false) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   context.setDefaultTimeout(7000);
+  if (reload) {
+    // Establish the schema and an actual writer before delaying the next open.
+    await page.goto(origin + '/clew/?topic=orchard');
+    await page.locator('#reply[data-journal=ready] textarea').waitFor();
+  }
   await page.addInitScript(retry => {
     const open = IDBFactory.prototype.open;
     let fail = retry;
@@ -401,14 +406,11 @@ async function lateOpen(browser, origin, retry, reload = false) {
     };
   }, retry);
   try {
-    await page.goto(origin + '/clew/?topic=orchard');
+    if (reload) await page.reload();
+    else await page.goto(origin + '/clew/?topic=orchard');
     if (retry) await page.locator('#reply [data-retry]').click();
     await page.waitForFunction(() => Boolean(window.resumeOpen));
     if (reload) {
-      await page.evaluate(() => window.resumeOpen());
-      await page.locator('#reply[data-journal=ready] textarea').waitFor();
-      await page.reload();
-      await page.waitForFunction(() => Boolean(window.resumeOpen));
       await openThreadMenu(page);
       await page.locator('[data-command=window]').click();
       await page.getByText('Finish switching or saving your reply and try again.').waitFor();
