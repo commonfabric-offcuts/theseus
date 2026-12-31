@@ -8944,6 +8944,16 @@ function outsideOwner(person) {
   return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
 }
 
+// Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
+// to the start of a line; elsewhere Ctrl is the command key.
+const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.userAgentData?.platform || nav?.platform || '');
+// The command key with a letter and no other modifier: ⌘ on a Mac, Ctrl
+// elsewhere. The letter is the key the layout names so; on a layout with no
+// Latin letters, it is the key in its place, as the browser's own shortcut takes it.
+const latinLetter = key => /^[a-z]$/i.test(key ?? '');
+const commandLetter = (event, letter, mac) => (latinLetter(event.key) ? event.key.toLowerCase() === letter : event.code === 'Key' + letter.toUpperCase()) &&
+  !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+
 // A field the person types words into: a textarea, an editable element, or an
 // input that takes typed text. A checkbox, radio, button, range, colour or
 // file control is not, nor is a select: those are pressed, not typed in.
@@ -12528,9 +12538,55 @@ const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 history.scrollRestoration = 'manual';
-let visit, session, reload, keepReply, visitURL, navigation = 0;
+let visit, session, reload, keepReply, visitURL, place, navigation = 0;
+const searchButton = get('clew-search');
+let search;
+
+function closeSearch() {
+  search?.close(false);
+  search = null;
+  searchButton.removeAttribute('aria-busy');
+}
+
+function requestSearch() {
+  if (search || life.signal.aborted || page.hidden || searchButton.hidden ||
+      document.querySelector('dialog[open]')) return;
+  const pending = { close: closeSearchPending, enter: false };
+  function closeSearchPending() {
+    if (search === pending) {
+      search = null;
+      searchButton.removeAttribute('aria-busy');
+    }
+  }
+  const opener = document.activeElement === document.body ? searchButton : document.activeElement;
+  searchButton.setAttribute('aria-busy', 'true');
+  search = pending;
+  import('./search.mjs').then(async module => {
+    if (search !== pending) return;
+    await module.loadSearchStyle(document);
+    if (search !== pending) return;
+    if (page.hidden || life.signal.aborted) return closeSearchPending();
+    search = module.openSearch({
+      page, opener, session, enter: pending.enter,
+      open({ topic, message }) {
+        place?.remember();
+        const href = '/clew/?' + new URLSearchParams({ topic, ...(message && { message }) });
+        void navigate(new URL(href, location.href).href, message);
+      },
+      closed() { search = null; },
+    });
+    searchButton.removeAttribute('aria-busy');
+  }).catch(() => {
+    if (search !== pending) return;
+    closeSearchPending();
+    status.textContent = "Some results couldn't load";
+    searchButton.focus({ preventScroll: true });
+  });
+}
 
 function leave() {
+  closeSearch();
+  place = null;
   if (visit) leaveFormattedText();
   visit?.abort();
   keepReply = null;
@@ -12551,6 +12607,7 @@ function unavailable() {
   leave();
   rail.replaceChildren();
   page.hidden = true;
+  searchButton.hidden = true;
   get('load-error').hidden = false;
 }
 
@@ -12571,7 +12628,7 @@ function links(items, current) {
   }));
 }
 
-async function open(timing) {
+async function open(timing, searchTarget) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -12582,6 +12639,7 @@ async function open(timing) {
   if (!get('load-error').hidden) {
     get('load-error').hidden = true;
     page.hidden = Boolean(api.peopleChecking);
+    searchButton.hidden = false;
   }
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
@@ -12633,7 +12691,7 @@ async function open(timing) {
     await list();
     return;
   }
-  const place = readingPlace(messages, bootstrap, topicId, signal);
+  place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
   const fold = mountFolds(messages, signal, session, topicId, place);
@@ -12645,6 +12703,9 @@ async function open(timing) {
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
     const thread = paging.update(views, opening, initial);
+    if (initial && searchTarget) {
+      messages.querySelector('[data-id="' + CSS.escape(searchTarget) + '"]')?.classList.add('lit');
+    }
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
@@ -12692,7 +12753,7 @@ async function open(timing) {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-async function navigate(href) {
+async function navigate(href, searchTarget) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -12707,13 +12768,17 @@ async function navigate(href) {
   }
   if (life.signal.aborted || step !== navigation) return;
   if (href) history.pushState(null, '', href);
-  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, searchTarget).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
+  signal: life.signal, refresh, expired, cover: hidden => {
+    page.hidden = hidden || !get('load-error').hidden;
+    if (search?.conceal) search.conceal(page.hidden);
+    else if (page.hidden) closeSearch();
+  },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;
@@ -12727,6 +12792,29 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   }, { signal });
   window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
+  searchButton.hidden = false;
+  searchButton.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'mouse' && typingField(document.activeElement)) event.preventDefault();
+  }, { signal });
+  searchButton.addEventListener('click', requestSearch, { signal });
+  window.addEventListener('keydown', event => {
+    if (event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
+    const { key, code, altKey, metaKey, ctrlKey } = event;
+    if (commandLetter({ key, code, altKey, metaKey, ctrlKey }, 'k', onMac()) &&
+        (search || event.shiftKey || !typingField(event.target)) && !page.hidden &&
+        (search || !document.querySelector('dialog[open]'))) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (search?.focus) search.focus();
+      else requestSearch();
+    } else if (search && !search.focus && (key === 'Enter' || key === 'Escape') &&
+        !altKey && !metaKey && !ctrlKey) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (key === 'Enter') search.enter = true;
+      else closeSearch();
+    }
+  }, { signal, capture: true });
   page.dataset.ready = 'true';
   navigate();
 }).catch(expired);

@@ -105,6 +105,22 @@ button:enabled, a[href] { cursor: pointer; }
   background: var(--room);
 }
 
+#clew-search {
+  padding: 0;
+  min-height: 44px;
+  color: var(--read);
+  background: transparent;
+  border: 0;
+}
+#clew-search:hover, #clew-search:focus-visible { color: var(--ink); }
+#clew-search span { margin-inline-start: 6px; }
+@media (min-width: 761px) {
+  #clew > header > #clew-search { position: absolute; inset-block-start: 14px; inset-inline-start: 24px; }
+}
+@media (max-width: 760px) {
+  #clew-search span { display: none; }
+}
+
 #outline {
   display: flex;
   gap: 22px;

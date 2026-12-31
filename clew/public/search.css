@@ -1,0 +1,167 @@
+.clew-search-sheet {
+  box-sizing: border-box;
+  width: min(680px, calc(100% - 32px));
+  max-height: calc(100dvh - 72px);
+  margin: 35px auto auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--room);
+  color: var(--ink);
+  border: 1px solid var(--way);
+  border-radius: 6px;
+}
+.clew-search-sheet::backdrop { background: rgb(4 7 8 / .62); }
+.clew-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px 4px;
+}
+.clew-search-icon {
+  flex: 0 0 12px;
+  height: 12px;
+  border: 1.5px solid var(--read);
+  border-radius: 50%;
+  position: relative;
+}
+.clew-search-icon::after {
+  position: absolute;
+  content: '';
+  width: 6px;
+  height: 1.5px;
+  background: var(--read);
+  inset: 12px auto auto 10px;
+  transform: rotate(45deg);
+}
+.clew-search-field {
+  box-sizing: border-box;
+  min-width: 0;
+  flex: 1;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 20px;
+}
+.clew-search-field:focus-visible { outline: none; }
+.clew-search-field::placeholder { color: var(--read); opacity: 1; }
+.clew-search-close, .clew-search-person, .clew-search-retry {
+  min-height: 44px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--read);
+  font-size: 14px;
+}
+.clew-search-people {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: auto hidden;
+  padding-inline: 41px 16px;
+  border-bottom: 1px solid var(--hair);
+  scrollbar-width: thin;
+}
+.clew-search-people [aria-pressed="true"] {
+  outline: 1px solid var(--ink);
+  outline-offset: -2px;
+  color: var(--ink);
+}
+.clew-search-results {
+  padding: 0 20px 8px 46px;
+  overflow-anchor: none;
+}
+.clew-search-heading { margin-block: 12px 8px; font-size: 14px; font-weight: 650; }
+.clew-search-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.clew-search-sent { align-items: flex-end; }
+.clew-search-byline {
+  display: flex;
+  max-width: 100%;
+  gap: 7px;
+  white-space: nowrap;
+  color: var(--read);
+  font-size: 13px;
+  margin-block-end: 3px;
+}
+.clew-search-byline span { overflow: hidden; text-overflow: ellipsis; }
+.clew-search-time { flex: none; }
+.clew-search-byline strong { color: var(--ink); font-weight: 650; }
+.clew-search-bubble {
+  box-sizing: border-box;
+  max-width: 88%;
+  padding: 6px 12px;
+  background: var(--peer);
+  color: var(--ink);
+  border: 1px solid transparent;
+  border-radius: 14px;
+  line-height: 1.35;
+}
+.clew-search-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.clew-search-sent .clew-search-bubble {
+  background: var(--own);
+  border-color: var(--ownEdge);
+}
+.clew-search-name { padding: 4px 10px; border-radius: 5px; }
+.clew-search-row[aria-selected="true"] .clew-search-bubble,
+.clew-search-name[aria-selected="true"] { outline: 2px solid var(--ink); outline-offset: -1px; }
+.clew-search-face {
+  position: absolute;
+  inset-inline-start: -36px;
+  inset-block-end: 1px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--face-sa);
+  color: var(--faceInk);
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+}
+.clew-search-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline: 46px 12px;
+  font-size: 14px;
+  color: var(--read);
+}
+.clew-search-status:empty { display: none; }
+@media (max-width: 760px) {
+  .clew-search-sheet {
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    inset: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .clew-search-bar { padding: max(8px, env(safe-area-inset-top)) 14px 8px; }
+  .clew-search-results { padding-inline: 46px 20px; }
+  .clew-search-people { padding-inline-start: 41px; }
+  .clew-search-received .clew-search-bubble { max-width: 90%; }
+}
