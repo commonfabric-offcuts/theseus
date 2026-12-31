@@ -419,7 +419,7 @@
 }
 #topic-form label { gap: 5px; min-height: 44px; cursor: pointer; }
 #topic-form input[type=radio] { margin: 0; accent-color: var(--ink); }
-#topic-form label:has(:checked) { color: var(--ink); }
+#topic-form input:checked + span { color: var(--ink); }
 #topic-form button { margin-left: auto; }
 #topic-form button:disabled { opacity: .65; }
 #topic-form [role=status] { font-size: 14px; }
