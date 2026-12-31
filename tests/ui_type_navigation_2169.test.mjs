@@ -13,7 +13,7 @@ function fixture(engine = 'webkit') {
   };
   const fail = (kind = 'performance.record', errorText = 'cancelled', path = 'command') =>
     page.emit('requestfailed', { url: () => origin + '/api/' + path,
-      failure: () => ({ errorText }), postDataJSON: () => ({ kind }) });
+      failure: () => ({ errorText }), postDataJSON: () => path === 'view' ? { name: kind } : { kind } });
   return { page, errors, access, fail, go(fn) { page.goto = fn; return navigate(origin); } };
 }
 
@@ -42,4 +42,20 @@ test('Type navigation retains content command failures, real network errors and 
   const chrome = fixture('chromium');
   await chrome.go(() => { chrome.access(); chrome.fail(); });
   assert.equal(chrome.errors.length, 1);
+});
+
+test('a cancelled read cannot mask a failed read on the same Type navigation', async () => {
+  const { page, errors, access, fail, go } = fixture();
+  await go(() => {
+    fail('for_you', 'cancelled', 'view');
+    fail('editor_state', 'access denied', 'view');
+    access('view');
+  });
+  assert.deepEqual(errors, [{ view: 'editor_state', failure: 'access denied' }]);
+  await go(() => {
+    fail('for_you', 'cancelled', 'view');
+    page.emit('response', { url: () => origin + '/api/view', ok: () => false, status: () => 403 });
+    access('view');
+  });
+  assert.deepEqual(errors[1], { viewStatus: 403 });
 });

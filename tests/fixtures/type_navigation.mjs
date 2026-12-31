@@ -16,17 +16,22 @@ export function watchNavigation(page, engine, origin, errors) {
   };
   page.on('requestfinished', finished);
   page.on('response', response => {
-    if (response.url() === command && !response.ok()) errors.push({ commandStatus: response.status() });
+    if (response.ok()) return;
+    if (response.url() === command) errors.push({ commandStatus: response.status() });
+    if (response.url() === view) errors.push({ viewStatus: response.status() });
   });
   page.on('requestfailed', request => {
     finished(request);
     const failure = request.failure()?.errorText;
-    const cancelled = departing && ['cancelled', 'net::ERR_ABORTED'].includes(failure);
+    const cancelled = ['cancelled', 'net::ERR_ABORTED'].includes(failure);
     if (request.url() === command) {
       const kind = request.postDataJSON()?.kind;
-      if (cancelled && kind === 'performance.record') departing.timing++;
+      if (departing && cancelled && kind === 'performance.record') departing.timing++;
       else errors.push({ kind, failure });
-    } else if (cancelled && request.url() === view) departing.reads++;
+    } else if (request.url() === view) {
+      if (!cancelled) errors.push({ view: request.postDataJSON()?.name, failure });
+      else if (departing) departing.reads++;
+    }
   });
   page.on('pageerror', error => {
     if (engine === 'webkit') {
