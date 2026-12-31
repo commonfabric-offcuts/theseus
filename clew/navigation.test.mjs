@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { folderState, folderTree, outlineRows } from './src/folders.mjs';
-import { byDay, listPage, shelfTotals } from './src/thread-list.mjs';
+import { byDay, shelfTotals } from './src/thread-list.mjs';
+import { listPage } from './src/thread-overview.mjs';
 
 test('folder disclosure shares the existing reader and tab key, including old marks and blocked storage', () => {
   const data = new Map(), tab = () => ({ getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) });

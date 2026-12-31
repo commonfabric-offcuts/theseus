@@ -20,7 +20,13 @@ async function exercise(browser, seed, width, post) {
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     colorScheme: 'dark', hasTouch: phone, isMobile: phone });
   page.setDefaultTimeout(8000);
-  const errors = [], reads = [];
+  const errors = [], reads = [], overview = Promise.withResolvers();
+  let modules = 0;
+  await page.route('**/thread-overview.mjs', async route => {
+    modules++;
+    await overview.promise;
+    await route.continue();
+  });
   const find = css => page.locator(css);
   const attached = css => find(css).first().waitFor({ state: 'attached' });
   const ready = id => attached('#clew[data-topic="' + id + '"] #reply[data-journal=ready]');
@@ -120,9 +126,27 @@ async function exercise(browser, seed, width, post) {
     const viewAll = phone ? '#phone-nav [aria-controls=all-threads]' : '#thread-heading [aria-controls=all-threads]';
     const line = find('.message-card .message-words').first();
     const position = await line.evaluate(el => el.getBoundingClientRect().top);
-    await press(viewAll);
-    await find('#all-threads').waitFor();
+    assert.equal(modules, 0, 'Opening a topic must not fetch the full thread list');
+    const request = page.waitForRequest('**/thread-overview.mjs');
+    await Promise.all([request, press(viewAll)]);
+    await find('#all-threads[aria-busy=true]').waitFor();
+    assert.equal(await find('#day-list a').count(), 0);
+    assert.equal(await find('#messages').evaluate(el => el.inert), true);
+    await press('#back-to-thread');
+    await find('#all-threads').waitFor({ state: 'hidden' });
+    assert.equal(await box.inputValue(), draft);
+    assert.equal(await find('#messages').evaluate(el => el.inert), false);
+    await page.goForward();
+    await find('#all-threads[aria-busy=true]').waitFor();
+    overview.resolve();
+    await find('#day-list a').first().waitFor();
+    assert.equal(modules, 1, 'A close and reopen must share the pending module');
     assert.equal(count('topic_dossiers'), 0);
+    assert.equal(count('dossier_archive') + count('dossier_trash'), 0);
+    assert(await find('#overview-heading').evaluate(el => {
+      const [title, button] = Array.from(el.children, child => child.getBoundingClientRect());
+      return title.right < button.left && Math.abs((title.top + title.bottom) - (button.top + button.bottom)) < 2;
+    }));
     await press('#day-list [data-more=Open]');
     await page.waitForFunction(() => document.querySelectorAll('#day-list a').length === 10);
     const headings = await find('#day-list h4').allTextContents();
@@ -257,14 +281,19 @@ async function exercise(browser, seed, width, post) {
     assert.equal(count('workspaces'), 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     await frame();
+    assert.equal(modules, 1, 'All visits in this document share the list module');
+    // Don't tear down an outstanding read receipt at the document boundary.
+    await page.waitForLoadState('networkidle');
     await page.reload();
     await ready('orchard');
+    assert.equal(modules, 1, 'Reloading the topic should leave the full list cold');
     await attached('#outline [data-topic-id=notes]');
     assert.equal(await find(folder(seed.next)).getAttribute('aria-expanded'), 'false');
     // Delay the second page on a real live refresh. A surviving link
     // should never leave the document, even for one intermediate paint.
     await press(viewAll);
     await find('#all-threads').waitFor();
+    await find('#day-list a').first().waitFor();
     const first = await find('#day-list a').evaluateAll(links => links.map(el => el.dataset.threadId));
     await press('#day-list [data-more=Open]');
     await page.waitForFunction(() => document.querySelectorAll('#day-list a').length === 10);
@@ -285,7 +314,8 @@ async function exercise(browser, seed, width, post) {
     await find('#day-list [data-more=Open]').waitFor({ state: 'detached' });
     await checkFocus();
     assert.deepEqual(errors, []);
-    return { width, focusHeld: true, tap: phone, asks, news, afterCard: trace.length, directory: 1, personRight, topicRight, back, emptyGroups: 0,
+    assert.equal(modules, 2, 'Download the module once per document, on demand');
+    return { width, lazyLoads: modules, focusHeld: true, tap: phone, asks, news, afterCard: trace.length, directory: 1, personRight, topicRight, back, emptyGroups: 0,
       headings, levels: 3, draft: true, lateResponse: true, reload: true, info };
   } catch (error) {
     console.error('checkpoints', JSON.stringify(changes));
@@ -294,6 +324,7 @@ async function exercise(browser, seed, width, post) {
     await picture('failure');
     throw error;
   } finally {
+    overview.resolve();
     await page.close();
   }
 }
