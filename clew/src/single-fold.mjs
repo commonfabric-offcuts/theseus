@@ -258,8 +258,14 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, room) {
       if (selected && (!selected.isConnected || selected.hidden ||
           items.get(selected.dataset.id)?.removal || items.get(selected.dataset.id)?.withheld)) hide();
       if (reading && (!reading.card.isConnected || wordsOf(reading.card).firstChild !== reading.first)) {
-        reading.controller.abort();
-        reading.dialog.close();
+        const id = reading.card.dataset.id, live = items.get(id);
+        if (reading.card.isConnected && room.keepingEdit?.(live)) {
+          reading.first = wordsOf(reading.card).firstChild;
+          room.navigate?.();
+        } else {
+          reading.controller.abort();
+          reading.dialog.close();
+        }
       } else room.navigate?.();
       for (const card of cards) {
         const item = items.get(card.dataset.id);

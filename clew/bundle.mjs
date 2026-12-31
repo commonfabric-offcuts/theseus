@@ -7,6 +7,27 @@ import { fileURLToPath } from 'node:url';
 const { rollup } = createRequire(new URL('../tools/web-bundle/package.json', import.meta.url))('rollup');
 const check = process.argv.includes('--check');
 const originalUI = /\/web\/(?:app|in-place-navigation|startup-app|inline-composer|stack-feed|pending-sends|reader|notebook(?:-[^/]*)?)\.mjs$/;
+// The thread imports small helpers such as revisionOf from these UI
+// modules. Give Edit its own copies so Rollup can prune the rest from
+// startup. API errors, session, journal and formatter identity stay shared.
+const editUI = new Set([
+  'message-edit', 'message-edit-writing', 'message-edit-images', 'message-edit-marks',
+  'writing-input', 'mention-pick', 'rendered-input', 'rendered-table', 'image-rows',
+  'writing-helpers', 'image-pick', 'at-names', 'line-move', 'reveal', 'repaint',
+].map(name => name + '.mjs'));
+const lazyEdit = {
+  name: 'clew-lazy-edit',
+  load(id) {
+    if (id.endsWith('?edit')) return readFile(id.slice(0, -5), 'utf8');
+  },
+  resolveId(source, importer) {
+    if (!importer?.endsWith('/room-edit.mjs') && !importer?.endsWith('?edit')) return;
+    const file = source.split('/').at(-1);
+    if (editUI.has(file) && (source === './' + file || source === '../../web/' + file)) {
+      return fileURLToPath(new URL('../web/' + file, import.meta.url)) + '?edit';
+    }
+  },
+};
 // The formatter's code-copy controls only need two hooks on navigation.
 // Keep the original page's router, build watcher and prefetcher out of Clew.
 const formatterVisit = {
@@ -19,8 +40,8 @@ const formatterVisit = {
 };
 for (const name of ['app.mjs', 'sign-in.mjs']) {
   const input = fileURLToPath(new URL('./src/' + name, import.meta.url));
-  const lazy = name === 'app.mjs' ? ['reading-room.mjs'] : [];
-  const build = await rollup({ input, preserveEntrySignatures: false, plugins: [formatterVisit], onwarn(warning, warn) {
+  const lazy = name === 'app.mjs' ? ['reading-room.mjs', 'room-edit.mjs'] : [];
+  const build = await rollup({ input, preserveEntrySignatures: false, plugins: [formatterVisit, lazyEdit], onwarn(warning, warn) {
     if (warning.code === 'CIRCULAR_DEPENDENCY') return warn(warning);
     throw new Error(warning.message);
   } });
@@ -31,12 +52,15 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     if (result.output.length !== lazy.length + 1) throw new Error('Unexpected output for ' + name);
     for (const file of [name, ...lazy]) {
       const chunk = chunks.get(file), entry = file === name;
+      const expectedImports = entry && lazy.length ? ['reading-room.mjs']
+        : file === 'reading-room.mjs' ? ['room-edit.mjs'] : [];
       if (!chunk || chunk.type !== 'chunk' || chunk.isEntry !== entry ||
           chunk.imports.some(path => entry || path !== name) ||
           (!entry && chunk.facadeModuleId !== fileURLToPath(new URL('./src/' + file, import.meta.url))) ||
-          chunk.dynamicImports.length !== (entry ? lazy.length : 0) ||
-          entry && lazy.some(path => !chunk.dynamicImports.includes(path)) ||
-          Object.keys(chunk.modules).some(path => originalUI.test(path))) {
+          chunk.dynamicImports.length !== expectedImports.length ||
+          expectedImports.some(path => !chunk.dynamicImports.includes(path)) ||
+          Object.keys(chunk.modules).some(path => originalUI.test(path) ||
+            (path.endsWith('?edit') && file !== 'room-edit.mjs'))) {
         throw new Error('Unexpected Clew dependencies in ' + file);
       }
       const output = new URL('./public/' + file, import.meta.url);

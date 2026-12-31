@@ -128,7 +128,7 @@ async function open(timing) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const room = { api, bootstrap, topicId, refresh, signal, place };
+  const room = { api, bootstrap, topicId, refresh, signal, place, confirm: session.confirm };
   const fold = mountFolds(messages, signal, room, topicId, place);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });

@@ -198,6 +198,12 @@ for (const engine of [chromium, webkit]) {
           await dialog.locator('.room-back').click();
         }
         await dialog.waitFor({ state: 'detached' });
+        // Verify the sent reply in the thread before leaving. A hard
+        // navigation immediately after Sent can interrupt the refresh.
+        if (width === 390) {
+          await cards.filter({ hasText: 'A response at ' + width }).last().waitFor();
+          await frames(page);
+        }
         // A short message keeps the input in view even on the phone.
         // Clip its opening words. An intervening revision must never
         // be inserted as the selected message's source.
