@@ -481,6 +481,10 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
+  // Same-document Back skips beforeunload. Even a visit whose reply
+  // target was withdrawn can still open Edit on another message.
+  const canLeave = () => room.canLeaveEdit?.() !== false;
+  keepReply = async () => (!room.keep || await room.keep()) && (writer ? writer.keep(canLeave) : canLeave());
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
@@ -584,7 +588,6 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
         void navigate(destination.href, { previous: target || priorThread });
       },
     });
-    keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
     session.windowView?.bind(room);
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();
