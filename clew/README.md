@@ -17,10 +17,13 @@ node clew/bundle.mjs
 node clew/bundle.mjs --check
 ```
 
-Edit `clew/src/` for JavaScript and commit the generated entry files in
+Edit `clew/src/` for JavaScript and commit the generated files in
 `clew/public/` with the change. Import shared source modules directly from
 `../../web/` at build time. Put new files, styles and any adaptations under
 `clew/`. Adding modules to `web/` can invalidate the original startup archive.
+
+The bundle check covers both entries and `emoji-picker-data.mjs`. The
+catalog loads separately when you open the reaction picker.
 
 ## Reader
 
@@ -51,6 +54,59 @@ on that message are eligible for inline reads. Each row owns its verified
 object URLs until revision, removal, eviction or departure. Read more asks
 for one complete source at the displayed revision.
 
+## Visible messages
+
+After paint, observe only the mounted cards in this visit. A focused, visible
+document can report a card once half of it or the viewport midpoint is
+visible and the reader can see its text. Skip collapsed messages, incomplete
+previews, unavailable content and the reader’s own posts. Report only
+consecutive sequences in the displayed thread with the revisions shown.
+Recheck the sighting before each send. A refused read waits for another
+sighting. A confirmed read refreshes topic counts while the current thread
+keeps its original New separator until the next visit. Its count grows
+as the initial pages fill in. Later arrivals do not inflate that count.
+
+Run `node clew/check-reading.mjs "$TMPDIR"` with the browser settings below.
+It starts a temporary loopback board in each engine, simulates tab visibility,
+fold attributes and a refused command, then checks unread rows through Core.
+Set `CLEW_PICTURES` to a directory to save all three widths.
+
+## Outcomes, topics and folders
+
+An outcome circle switches the list beside it. The outcome name opens its
+conversation. The current thread and draft stay in place until a link opens
+another visit. With a topic selected, list reads begin after the first card
+paints. A visit without a topic starts with the first outcome in saved order.
+
+`src/topic-list.mjs` loads up to 30 topics per level, following the same
+mixed topic and folder ranks and tab disclosure choices as the main page.
+Next is a saved folder. Opening People loads the directory. A truncated
+folder tree falls back to the flat topic list so every topic stays reachable.
+The session can retain four outcomes. A return checks both workspace and
+reader changes before displaying cached rows. Membership and saved order
+changes can reload affected pages. Counts update from projections. A reorder
+waits for the pointer to leave. The list never reads message history to count
+arrivals.
+
+After the draft guard succeeds, `outline.select()` highlights the pressed
+link and sets the title before the opening answers. The reader owns the
+opening receipt. Keep topic links in `#outline`, person and conversation
+links, and thread links in `#threads` and `#all-threads` on that same path.
+
+## Threads by day
+
+Threads or the open thread's chevron opens the full list over the reader.
+The phone also accepts a left swipe. Back or Escape restores the thread,
+reading position and draft. This view has a same-address history entry.
+Only unread rows in the full list get a preview of the latest message.
+A plus on the unread count means the visible messages give a lower bound.
+
+The reader's sparse opening supplies the first page and group totals.
+More threads follows the dossier cursor independently of message history.
+Done, Archived and Trash expand in the desktop column or below the days on
+the phone. Opening a group requests its rows, then resolves missing dates
+from the visible root messages. These dates describe the original post.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
@@ -63,13 +119,30 @@ Each selection has its own preview and Remove button, even for identical names.
 Use Check confirmation and Continue upload to recover interrupted attachments.
 Close or Escape keeps the draft. Check send looks up an interrupted submission.
 
-`src/reply.mjs` keeps one field and journal for the visit. While writing,
+## Starting a thread
+
+New beside Threads opens the topic draft and focuses the field. Command-N
+or Option-D/M does the same even while writing a reply when the browser
+delivers the shortcut. Other fields and input methods keep their keys.
+Close or Escape keeps the draft and returns to the previous
+reply. While sending, the field and pictures belong to the pending submission.
+Check send reconciles that operation after an interrupted request. Only a
+committed receipt opens the thread. Back returns to the previous reply target.
+
+## Shared writing
+
+`src/new-thread.mjs` holds one journal lease across editor switches.
+`src/reply.mjs` mounts one field at a time. While writing,
 `#reply[data-reply-target]` identifies the message that must stay readable.
 A refresh retains this message separately from the initial scroll target.
 The host stays in the document flow, including when the keyboard shrinks
-the visual viewport. No input or scroll event redraws the feed. Ordinary
-topic, thread and timestamp clicks and history navigation first keep the last edit
-locally. A retired visit releases its writer without waiting for the network.
+the visual viewport. A short thread can borrow space below the field
+so a live arrival leaves the focused reply at the same screen position.
+The short reply check types 30 keys across an arrival at 390 × 844 and
+390 × 240 with both folded and expanded history. No input or scroll event
+redraws the feed. Ordinary topic, thread and timestamp clicks and history
+navigation first keep the last edit locally. A retired visit releases its
+writer without waiting for the network.
 
 `src/writer.mjs` uses the shared Editor, EditorSession, Uploads and recovery
 journal. The browser keeps the selected message ID per board, user and topic.
@@ -109,6 +182,13 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-short-reply.mjs "$SCRATCH"
+node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -119,7 +199,15 @@ samples. Omitting both final options uses placeholder topics. Set `AIM_CHROME`
 to Chrome for Testing and `AIM_PLAYWRIGHT_CORE` to the Playwright Core directory
 matching the installed WebKit.
 
-The browser check opens each page in a fresh context on the same new loopback
+The cover check supplies short and long covers in the loopback opening
+response and stubs the refresh receipt. It checks the target and revision,
+the section tabs, cover replacement and the held name in both engines at
+three widths. Opening the drop-down keeps one cover in the document.
+Moving it beside the chat anchors the first readable message as text
+wraps. The phone keeps the drop-down and omits the side view. Set
+`CLEW_CAPTURE_DIR` to keep the screenshots on the external disk.
+
+The entry check opens each page in a fresh context on the same new loopback
 instance. It requires the original startup module on the default page and
 rejects it on Clew. Each JSON line reports external script and CSS request
 counts, decoded body bytes and encoded body bytes from Content-Length.
@@ -149,6 +237,14 @@ The phone interaction uses a stub credential and synthetic responses. The HTTP
 tests exercise the real people listener with disposable sessions, including
 invalid and duplicate cookies, passive probes and alternating people.
 
+The restart check marks the synthetic bootstrap as a person, stalls and drops
+passive checks, and exercises the existing session renewal against the local
+listener. Both browsers must keep the page, cursor, draft, menu and reading
+position. A held send resumes once after identity confirmation. A sign-in
+page or different actor clears the reader and cancels that recovery. A tab
+without access to the account marker stays covered on return until checked.
+Set \`CLEW_CAPTURE_DIR\` for 1440px and 390px pictures of the five-second note.
+
 The reply check uses fresh placeholder boards in Chromium and WebKit.
 It tests taps, a reduced viewport, the last line of a long message, 30 keys
 around a live arrival, an edit in the same turn as a topic switch with the
@@ -161,6 +257,11 @@ styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.
 
+The new-thread check exercises separate reply and topic drafts, the picture
+preview, refusal, delayed confirmation, Back and Forward, a lost receipt
+across reload and a late receipt after leaving. Set `CLEW_CAPTURE_DIR`
+for synthetic screenshots at 1440, 1280 and 390 pixels.
+
 `check-history.mjs` first loads older messages from the local Core instance.
 It then gives the isolated reader a five-message thread and
 a 379-message thread. It follows the dossier's own older cursor and tests
@@ -168,7 +269,7 @@ the 300-record ceiling, arrival while reading, a late header, Back and
 reload. History stores a scoped message ID and its viewport coordinate,
 plus the reply ID for an unaddressed visit. The draft store owns the words.
 
-Every gap between loaded replies has a “Load more messages” control.
+Every confirmed gap between loaded replies has a “Load more messages” control.
 Clew tracks adjacency from the dossier's contiguous replies, since global
 sequence numbers also include other topics. Numeric page boundaries allow
 the backwards-only dossier cursor to refill an evicted page on the way
@@ -181,3 +282,106 @@ checks the day, count, reading position, keyboard, taps, Reader and writer.
 `check-history.mjs` also traverses gaps inside the expanded history.
 The tab stores up to 300 manual fold choices per reader and topic by
 message ID. The message text stays in the existing reader.
+
+
+Run `check-unread.mjs` with the same fixture and scratch arguments as
+`check-reply.mjs`. It checks a send after six messages, a refresh marking
+eight read, and sparse openings with 14 and 60 unread messages. The send
+uses the disposable board. The read transition uses a synthetic opening.
+The test holds a background request across an arrival, a read receipt
+and a manual press. It checks the replacement cursor and rejects the
+late page, including when both requests have the same cursor.
+
+Once the first card paints, a break touching an unread message can start
+one background page of up to 40 replies. An opening that interrupts it
+restarts the read from the new cursor, even if the visible replies were
+just marked read. A manual press or refusal stops automatic loading.
+The New line uses a thread unread total when available. With only a
+partial preview it shows a lower bound such as “48+ new” until gaps
+among the new replies close. When a gap crosses the New
+divider and another follows it, the label says “Earlier messages” until
+the number before New is known. On a refused page, the manual controls
+remain available. Updates leave previously shown messages open until
+they are off screen and scrolling has stopped for 250 ms.
+
+## Keyboard navigation
+
+The session listens once for the shared pane keys. Left and Right move among
+visible topics, messages and other threads. Up, Down, Home and End stay in
+the focused list. The outline returns to the current topic. The feed returns
+to the lit message, the last focused one, the oldest unread or a visible row.
+Up and Down move from the message lit by a click or tap. The light and
+keyboard ring follow the same bubble. X folds or reopens that message.
+A visible history gap is a keyboard stop. Arrowing past it loads nothing.
+Moving focus reads only mounted rows. Return on a link uses the existing
+guarded navigation. Menus, text fields and the reply editor keep their keys.
+
+The outline and thread owners can supply `openAll(row)`, `foldAll(row)`
+and `finishThread(id)` to `mountKeys`. Shift-Command-Right acts only when
+the corresponding owner is available. Command-Return on a topic uses
+`#new-thread` here or `navigate(href, { write: true })` elsewhere once
+the composer is installed. This checkout has the navigation links and
+reply editor. Its tests check the other owners' contracts separately.
+
+Run the keyboard check with the placeholder fixture. Set `CLEW_PICTURES`
+to capture focus in each list in Chromium and WebKit at 1440, 1280 and
+390 pixels. An optional third argument supplies another checkout to serve
+with the same driver. The check supplies synthetic unread replies and a
+temporary new-thread button. It never posts a new thread. At 1440 and 390
+the test also clicks or taps, moves the light in both directions and checks
+the ring on plain, folded, reader-authored and code messages.
+
+## Standalone Ask test card
+
+`src/ask.mjs` renders one public Ask from the reader's confirmed record.
+The caller provides the pinned instance and an authority reader, the visit's
+abort signal, the API, and the reply writer. “Answer in your own words” passes
+the exact Ask ID and a callback to that writer. The writer calls back after
+Core confirms a reply that answers that Ask. Choice, permission and snooze
+use matching recorded receipts. A confirmed answer or snooze replaces the
+card with one line and preserves the reading position when the card is above
+the viewport. An unconfirmed press keeps its operation until a lookup or
+identical retry confirms it. Mounting the card needs no API read and never
+examines topic history.
+
+The isolated `fixtures/ask.html` uses synthetic content and command receipts
+for visual and interaction checks. It sends no requests to Core. Run
+`node clew/check-ask.mjs` with the Chrome for Testing and Playwright variables
+above. To save pictures, set `CLEW_ASK_CAPTURES` to an existing directory.
+### Menus
+
+Point at a message or press Tab from a focused card to reach its shared
+action bar. On a phone, tap the message once to show the bar at the bottom
+of the screen and again to fold. Reply starts the writer for that message.
+Thumbs up and React use the reader's reaction revisions. The pin here
+belongs to the message. The thread menu pins the entire thread.
+On your own messages, Reply, Pin and More keep their phone positions.
+On desktop, the bar sits beside bubbles narrower than 340px and overlaps
+the upper right edge of wider bubbles.
+
+Use the dots on a message, thread or topic, right-click it, or press
+Shift-F10 while it has focus. On a phone, press and hold a thread or
+topic row to open its menu. A single menu is built on demand. Arrows,
+Home and End move between actions. Escape returns focus to the opener.
+The phone sheet has the same commands and a caption for the selected item.
+
+With focus on a message, Return or R starts a reply, Space opens Reader
+and Option-K opens filing for the message's public thread. Command-Return
+also replies from the message menu. The editor keeps its own keys. These
+shortcuts use the focused card ID, so they can be tested independently of
+the arrow navigation change. The writer keeps a separate draft per target.
+
+For actions that need more than the loaded thread previews, Clew opens
+the full page at the selected item. This includes moving or joining
+threads, renaming, moving to Trash, starting from a quote and topic
+settings. The address can open a control but cannot commit a change.
+Direct writes use the current reader's authority and the relevant Core
+revision. If the result is uncertain, choosing the same action again in
+this tab retries the original operation. Reloading drops this in-memory
+retry state. Check the current record before trying again after a reload.
+
+Run `node clew/check-menus.mjs FIXTURE SCRATCH [CHECKOUT]` with the same
+browser environment as the entry checks. Use only the disposable fixture.
+The driver changes reader preferences and records in a fresh instance per
+width and engine. Set `CLEW_PICTURES` to an existing directory to capture
+the bar, reactions, rows and menus. The optional checkout serves the base to the same driver.

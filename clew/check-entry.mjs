@@ -233,7 +233,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
   const opened = async id => {
     await page.locator('#clew[data-topic="' + id + '"] ' + card).first().waitFor();
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
-    await page.locator(link(id) + '[aria-current=page]').waitFor();
+    await page.locator(link(id) + '[aria-current=page]').waitFor({ state: 'attached' });
     const count = await page.locator(card).count();
     const set = await page.evaluate(() => window[Symbol.for('theseus.topicWorkingSet')]());
     assert.equal(set.canonicalDOM, count);
@@ -271,6 +271,9 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
       await opened('trail');
       assert(await retry.isHidden());
       if (mode === 'manual') assert.equal(openingReads, reads);
+      // Let visible-message receipts and the count refresh finish before
+      // replacing the document. In-page switches still race pending reads.
+      if (mode === 'manual') await page.waitForLoadState('networkidle');
     }
     await page.unroute(origin + '/api/view', injectBusy);
     const trail = await opened('trail');
@@ -298,6 +301,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     for (let i = 0; i < 10; i++) {
       const classified = page.waitForResponse(async response => {
         if (response.url() !== origin + '/api/view' || response.request().postDataJSON().name !== 'changes') return false;
+        if (response.request().postDataJSON().args.project) return false;
         const { windows } = await response.json();
         const actor = windows?.find(page => page.scope.kind === 'actor');
         if (!actor?.items.some(item => item.resource_kind === 'delivery')) return false;
@@ -366,15 +370,20 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await opened('orchard');
     await entry.waitFor();
     await verifiedOpening(await forward, stamp, 'switch');
+    await page.waitForLoadState('networkidle');
     const linked = openingReport(page, origin, 'cold', 'orchard');
     await page.goto(origin + '/clew/?topic=orchard&message=' + encodeURIComponent(change.id));
     await opened('orchard');
     await entry.waitFor();
     await verifiedOpening(await linked, stamp, 'cold');
     const root = await page.locator('#messages').getAttribute('data-thread-id');
-    const alternative = page.locator('#threads a').first();
+    const overview = await page.locator('#all-threads').count();
+    const alternative = page.locator(overview ? '#day-list a:not([aria-current])' : '#threads a').first();
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(await alternative.evaluate(a => a.getBoundingClientRect().height), 44);
+    await page.locator(overview ? '#phone-nav [aria-controls=all-threads]' : '[aria-controls=thread-panel]').click();
+    const height = await alternative.evaluate(a => a.getBoundingClientRect().height);
+    if (overview && await alternative.locator('p').count()) assert(height > 44);
+    else assert.equal(height, 44);
     const otherRoot = await alternative.getAttribute('data-thread-id');
     assert(otherRoot && otherRoot !== root);
     const threadOpen = openingReport(page, origin, 'switch', 'orchard');
@@ -400,7 +409,9 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await page.goBack();
     await entry.waitFor();
     await verifiedOpening(await threadBack, stamp, 'switch');
+    await page.waitForLoadState('networkidle');
     assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), root);
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(origin + '/clew/');
     await page.locator(link('harbor')).waitFor();
     const selected = openingReport(page, origin, 'switch', 'harbor');
@@ -445,6 +456,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     assert.equal(await page.locator('#clew').getAttribute('data-topic'), 'trail');
     assert.equal(await entry.count(), 0);
 
+    await page.waitForLoadState('networkidle');
     // A same-token session check can reveal a different build. Simulate
     // this on loopback before retiring the writer on an identity change.
     let changedBuild = false;

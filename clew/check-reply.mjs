@@ -110,6 +110,7 @@ async function checkAttachments(page, box, frame) {
   await page.getByText('field.txt · Ready', { exact: false }).last().waitFor();
   assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.src)), urls);
   await page.getByRole('button', { name: 'Remove field.txt' }).click();
+  await page.locator('[aria-controls=topic-panel]').click();
   await page.locator('#outline a[data-topic-id=trail]').click();
   await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
   assert.equal(await images.count(), 0);
@@ -145,7 +146,8 @@ async function exercise(page, origin, post) {
   const long = page.locator('.message-card[data-id]').filter({ hasText: 'blue boat' }).last();
   const id = await long.getAttribute('data-id');
   await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
-  await page.locator('#outline a[aria-current=page]').waitFor();
+  await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
+  await page.waitForLoadState('networkidle');
   await page.goto(topic + '&message=' + encodeURIComponent(id));
   await page.locator('#reply[data-journal]').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#reply').getAttribute('data-journal'), 'ready', await page.locator('#reply').textContent());
@@ -310,7 +312,7 @@ async function exercise(page, origin, post) {
   assert.equal((await box.boundingBox()).height, 8 * 24, 'restored draft grows before focus');
   // The column alone has no timestamps yet. Use the message row's link
   // contract and prove the page handles it without replacing the document.
-  await page.locator('#outline a[aria-current=page]').waitFor();
+  await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
   await page.evaluate(message => {
     const link = document.createElement('a');
     link.className = 'message-link';

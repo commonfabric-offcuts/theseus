@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseThread, publicTarget, threadsOf } from './src/threads.mjs';
+import { threadInfo, chooseThread, publicTarget, threadsOf } from './src/threads.mjs';
 
 const root = (id, order) => ({ id, seq: id, sent_ms: id * 1000, body: 'Title ' + id,
   author_id: 'maple', stack_position: { at: { acts: 1, messages: 3 }, root_id: id, order_key: order, order_tie: id } });
@@ -64,4 +64,12 @@ test('labels are inline text and never turn into a different opening block', () 
       ]) assert.equal(list({ ...root(1, 1), body })[0].title, expected);
     }
   }
+});
+
+test('thread links show a lower bound while part of a thread is missing', () => {
+  const head = root(1, 1);
+  const [group] = list(head, { ...reply(3, head), unread: true });
+  assert.match(threadInfo(group, new Map([[1, 3]])), /\n1\+ new$/);
+  assert.match(threadInfo(group, new Map([[1, 2]])), /\n1 new$/);
+  assert.doesNotMatch(threadInfo(list(head)[0]), /new/);
 });

@@ -1,9 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { historyGaps } from './src/history-gaps.mjs';
+import { dividerCount, historyGaps, unreadBreaks } from './src/history-gaps.mjs';
 import { admitHistory } from './src/history.mjs';
 
 const message = seq => ({ id: 'm' + seq, seq, stack_position: { root_id: 'm1' } });
+
+test('New uses the thread total or a lower bound until its own gaps close', () => {
+  const thread = { messages: [1, 4, 10, 15].map(message), newAt: 'm4', count: 3 };
+  const count = (after, row) => dividerCount(thread, row, new Set(after));
+  assert.equal(count(['m1']), 3);
+  assert.equal(count(['m4']), '3+');
+  assert.equal(count(['m1', 'm10'], { reply_total: 12 }), '3+');
+  assert.equal(count(['m15'], { unread: 9 }), 9);
+  assert.equal(count(['m4'], { unread: 2 }), '3+');
+  assert.equal(count(['m4'], { unread: 14, reply_total: 12 }), '3+');
+  assert.equal(count(['m4'], { reply_total: 3 }), 3);
+});
 
 test('an older page can include an attention preview without replacing its words or advancing the topic cursor', () => {
   const held = { ...message(5), preview: true, body: 'The first' };
@@ -58,4 +70,39 @@ test('a completely clipped preview has one trailing gap and no phantom end marke
   assert.deepEqual(gaps.breaks([root]), [{ left: root.id, right: undefined, cursor: 94 }]);
   gaps.loaded(94, [message(93)], false);
   assert.deepEqual(gaps.breaks([root, message(93)]), []);
+});
+
+test('a backwards page covers a run of unread previews without joining unrelated gaps', () => {
+  const messages = [1, 4, 9, 11, 80, 90, 101, 120].map(message);
+  const held = new Map(messages.map(m => [m.id, { ...m, author_id: 'writer', unread: m.seq > 1 }]));
+  const link = (a, b) => ({ left: 'm' + a, right: 'm' + b, cursor: b });
+  const rows = [link(1, 4), link(4, 9), link(9, 11), link(11, 80), link(101, 120)];
+  const active = status => unreadBreaks(rows, held, 'reader', status);
+  assert.deepEqual(active('pending'), [rows[0]]);
+  assert.deepEqual(active('failed'), rows);
+  assert.deepEqual(active('loaded'), [rows[0], rows[3], rows[4]]);
+  held.get('m9').unread = false;
+  const afterReceipt = () => unreadBreaks(rows, held, 'reader', 'loaded', id => id === 'm9');
+  assert.deepEqual(afterReceipt(), [rows[0], rows[3], rows[4]]);
+  held.get('m9').removal = {};
+  assert.deepEqual(afterReceipt(), rows);
+  delete held.get('m9').removal;
+  held.get('m9').author_id = 'reader';
+  assert.deepEqual(afterReceipt(), rows);
+  held.get('m9').unread = true;
+  assert.deepEqual(active('pending'), rows.slice(0, 3));
+  assert.deepEqual(active('loaded'), rows);
+});
+
+test('the live total cannot change the opening divider during a fill', () => {
+  const thread = { messages: [1, 5, 10].map(message), newAt: 'm5', count: 2, boundary: {} };
+  const gap = new Set(['m5']);
+  assert.equal(dividerCount(thread, { unread: 6 }, gap), 6);
+  assert.equal(dividerCount(thread, { unread: 7 }, gap), 6);
+  assert.equal(dividerCount(thread, { unread: 0 }, gap), 6);
+  thread.boundary = {};
+  assert.equal(dividerCount(thread, {}, gap), '2+');
+  assert.equal(dividerCount(thread, { unread: 9 }, gap), '2+');
+  thread.count = 6;
+  assert.equal(dividerCount(thread, { unread: 9 }, new Set()), 6);
 });

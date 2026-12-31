@@ -1,3 +1,4 @@
+import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { changeWindows, checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { readTopicOpening } from '../../web/topic-opening.mjs';
 import { TopicViews } from '../../web/topic-views.mjs';
@@ -11,11 +12,19 @@ export function admitOpening(bootstrap, topicId, opening) {
   if (!page || opening.header.topic.id !== topicId || page.topic_id !== topicId ||
       !Number.isSafeInteger(page.newest_seq) || page.newest_seq < 0 ||
       page.items.some(item => item.seq > page.newest_seq)) throw Error('Invalid topic opening.');
+  // The opening can already contain more than eight separate runs
+  // (opener, six attention previews and two recent replies). Use the
+  // same 300-record ceiling as subsequent sparse thread pages.
   const views = new TopicViews({ instanceId: bootstrap.instance_id, reader: bootstrap.actor,
-    topicId, window: () => ({}) });
+    topicId, window: () => ({ maxRuns: TOPIC_RECORD_BUDGET }) });
   if (!views.messagesPage({ ...page, next_cursor: null }, { initial: true, sparse: true, draw: false })) {
     throw Error('Could not admit this topic.');
   }
+  // A sparse preview can prove a lower bound without reading old replies.
+  views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
+    row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  views.threadCounts = page.counts;
+  views.threadCursor = page.next_cursor;
   views.newest = page.newest_seq;
   views.topic = opening.header.topic;
   views.participants = opening.header.participants;
@@ -26,17 +35,6 @@ export function workingSet(views, count) {
   return { budget: TOPIC_RECORD_BUDGET, fullRecords: views.messages.size, canonicalDOM: count,
     loaded: [...views.messages.keys()], runs: new Set(views.runs.values()).size,
     gaps: views.windowGaps.length, hints: views.windowHints.size, pressure: views.windowPressure };
-}
-
-export async function topics(api, bootstrap, workspace, signal) {
-  const limit = Math.min(30, bootstrap.limits.page_max);
-  const read = async (name, args) => checkedView(await api.view(name, { ...args, limit },
-    { readClass: 'background', signal }), bootstrap.instance_id);
-  if (!workspace) workspace = (await read('workspaces', {})).items[0]?.id;
-  if (!workspace) return [];
-  const page = await read('workspace_topics', { workspace_id: workspace });
-  return [page.conversation_topic, ...page.items].filter(item =>
-    item?.workspace_id === workspace && typeof item.id === 'string' && typeof item.title === 'string');
 }
 
 // Follow both of Core's opening cursors. Whispers and edits can arrive
@@ -60,7 +58,10 @@ function followOpening(api, bootstrap, live, topicId, signal) {
             if (page.items.some(item => ['topic', 'workspace'].includes(item.resource_kind)) ||
                 !page.has_more && page.covered_versions.topic !== version) return null;
           } else if (page.items.some(({ resource_id: id, resource_kind: kind }) =>
-            id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/'))) return null;
+            // The editor owns draft receipts. Clew displays no note or
+            // saved-reply marker ("yours") in its feed or thread lists.
+            !['draft', 'dossier_draft', 'yours'].includes(kind) &&
+            (id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/')))) return null;
           if (!page.has_more) {
             next.push(page.checkpoint);
             break;

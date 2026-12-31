@@ -9,7 +9,7 @@ async function checkBoardPage(browser, origin) {
   page.setDefaultTimeout(8000);
   try {
     await page.goto(origin + '/clew/?topic=harbor');
-    await page.locator('#outline a[aria-current=page]').waitFor();
+    await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
     const host = page.locator('#messages'), rows = host.locator('.message-card');
     const root = await host.getAttribute('data-thread-id');
     const initial = await rows.count();
@@ -51,6 +51,7 @@ export async function checkHistory(browser, origin, arrive) {
     const y = async n => words(n).evaluate(node => node.getBoundingClientRect().top);
     const workingSet = () => page.evaluate(() => window[Symbol.for('theseus.topicWorkingSet')]());
     let pageReads = 0, items, meta, extra = 0;
+    const held = Promise.withResolvers();
     try {
       await page.route(origin + '/api/view', async route => {
         const { name, args } = route.request().postDataJSON();
@@ -83,10 +84,11 @@ export async function checkHistory(browser, origin, arrive) {
         assert.equal('direction' in args, false);
         const older = items.slice(1, args.cursor - 1), batch = older.slice(-args.limit);
         pageReads++;
+        if (size > 300 && pageReads === 1) await held.promise;
         return route.fulfill({ json: { ...meta, items: batch, next_cursor: older.length > batch.length ? batch[0].seq : null } });
       });
       await page.goto(origin + '/clew/?topic=orchard');
-      await page.locator('#outline a[aria-current=page]').waitFor();
+      await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
       const fold = page.locator('#messages button.stack-run');
       if (size > 300) {
         await fold.waitFor();
@@ -94,7 +96,20 @@ export async function checkHistory(browser, origin, arrive) {
         const top = (await fold.boundingBox()).y;
         assert.equal(await fold.locator('strong').textContent(), (size - 3).toLocaleString('en-US') + ' earlier messages');
         assert.equal(await page.locator('.history-gap:visible').count(), 0);
+        // A scroll just before pressing and another during a slow
+        // read must not turn a deliberate open into an idle refold.
+        await page.evaluate(() => dispatchEvent(new Event('scroll')));
         await fold.click();
+        await page.locator('.history-gap:disabled').first().waitFor();
+        await page.waitForTimeout(260);
+        assert.equal(await line.getAttribute('aria-expanded'), 'true', 'Refolded during a slow read');
+        await fold.click();
+        assert.equal(await line.getAttribute('aria-expanded'), 'false');
+        await fold.click();
+        await page.evaluate(() => dispatchEvent(new Event('scroll')));
+        await page.waitForTimeout(300);
+        assert.equal(await line.getAttribute('aria-expanded'), 'true', 'Refolded after reopening during a read');
+        held.resolve();
         await words(size - 2).waitFor();
         await frame();
         assert.equal(await line.getAttribute('aria-expanded'), 'true');
@@ -202,7 +217,7 @@ export async function checkHistory(browser, origin, arrive) {
       }
       await page.locator('#outline a[data-topic-id=trail]').evaluate(link => link.click());
       await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
-      await page.locator('#outline a[data-topic-id=trail][aria-current=page]').waitFor();
+      await page.locator('#outline a[data-topic-id=trail][aria-current=page]').waitFor({ state: 'attached' });
       // Complete the independent writer and opening receipt before starting
       // another navigation. WebKit reports a cancelled view as a page error.
       const confirmed = page.waitForResponse(response => {
@@ -217,9 +232,10 @@ export async function checkHistory(browser, origin, arrive) {
       assert.equal(await y(16), before, 'Back changed the reading line');
       assert.equal(await page.evaluate(() => history.state.clewReply.id), id(size));
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
-      await page.locator('#outline a[data-topic-id=orchard][aria-current=page]').waitFor();
+      await page.locator('#outline a[data-topic-id=orchard][aria-current=page]').waitFor({ state: 'attached' });
       assert.equal((await confirmed).status(), 200);
       assert.equal(await page.evaluate(() => history.state.clew.top), before);
+      await page.waitForLoadState('networkidle');
       await page.reload();
       await words(16).waitFor();
       await frame();
@@ -237,6 +253,7 @@ export async function checkHistory(browser, origin, arrive) {
       })), await page.locator('body').innerText().then(s => s.slice(0, 230)));
       throw error;
     } finally {
+      held.resolve();
       await page.close();
     }
   }

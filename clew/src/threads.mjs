@@ -1,4 +1,6 @@
-import { gather, ordered, stackName } from '../../web/stack-order.mjs';
+import { askFor } from './feed-ask.mjs';
+import { threadList } from './thread-list.mjs';
+import { gather, ordered, stackCover, stackName } from '../../web/stack-order.mjs';
 import { parseBlocks, inlineWords } from '../../web/message-format.mjs';
 import { messagePreview } from '../../web/message-preview.mjs';
 import { messageWriter } from '../../web/message-attribution.mjs';
@@ -49,9 +51,10 @@ export function threadsOf(views) {
     const name = stackName(group)?.text || head.stack_position?.name?.text;
     const excerpt = name || head.removal || head.withheld || head.id !== dossier ? '' :
       openerTitle(head);
-    const fresh = messages.filter(item => item.unread === true && !item.removal && item.author_id !== views.reader);
+    const fresh = messages.filter(item => item.unread === true && !item.removal && !item.withheld && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
+      get cover() { return stackCover(group, { alone: true, provenance: true }); },
       newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
   });
 }
@@ -74,14 +77,41 @@ export function drawLine(line, count, through, wait = '') {
   text(line.lastChild, [through == null ? '' : 'you read to ' + time.format(through), wait].filter(Boolean).join(', '));
 }
 
-export function mountThreads(host, signal) {
+export function threadInfo(group, sizes) {
+  const { messages, id, count } = group;
+  const latest = messages.reduce((a, b) => a.seq > b.seq ? a : b);
+  const partial = messages.length < (sizes?.get(id) ?? Infinity);
+  const arrivals = count ? '\n' + count + (partial ? '+' : '') + ' new' : '';
+  return time.format(latest.sent_ms) + arrivals;
+}
+
+function threadRow(group, sizes, reader) {
+  const waiting = group.messages.some(item => {
+    const ask = item.question && askFor(item, reader);
+    return ask && !(ask.snoozed > Date.now());
+  });
+  const [time, arrivals] = threadInfo(group, sizes).split('\n');
+  const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
+  const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
+  return { id: group.id, title: group.title, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+}
+
+// Only keep display fields from additional pages. They never join the
+// reader's working set or advance its sparse message cursors.
+function previewRows(page, reader) {
+  const sizes = new Map(page.dossiers.map(row => [row.root_id,
+    row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  const groups = threadsOf({ reader, messages: page.items });
+  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader));
+}
+
+export function mountThreads(host, signal, session) {
   const doc = host.ownerDocument;
-  const nav = doc.getElementById('threads'), title = doc.getElementById('thread-title');
+  const title = doc.getElementById('thread-title');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
-  const links = new Map();
+  const list = threadList(doc, signal, session, previewRows);
   let active, boundary;
   signal.addEventListener('abort', () => {
-    nav.replaceChildren();
     title.textContent = people.textContent = '';
     title.hidden = people.hidden = end.hidden = true;
     end.replaceChildren();
@@ -93,40 +123,30 @@ export function mountThreads(host, signal) {
     if (!thread || active !== thread.id) boundary = null;
     active = thread?.id;
     host.dataset.threadId = active ?? '';
-    const choices = groups.filter(group => group !== thread);
-    const retained = new Set(choices.map(group => group.id));
-    for (const [key, link] of links) if (!retained.has(key)) {
-      link.remove();
-      links.delete(key);
-    }
-    let next = nav.firstElementChild;
-    for (const group of choices) {
-      let link = links.get(group.id);
-      if (!link) {
-        link = doc.createElement('a');
-        link.dataset.threadId = group.id;
-        link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: group.id });
-        links.set(group.id, link);
-      }
-      text(link, group.title);
-      if (link !== next) nav.insertBefore(link, next);
-      next = link.nextElementSibling;
-    }
     title.hidden = people.hidden = !thread;
+    // Keep the divider at the original message. Filling a sparse opening
+    // can reveal more of that run, even after reads have cleared its flags.
+    // Later arrivals belong to the next visit's count.
+    if (!boundary && thread?.count) {
+      boundary = { newAt: thread.newAt, readTo: thread.readTo, ids: new Set(), through: thread.newest };
+    }
+    if (boundary) {
+      for (const item of thread.messages) {
+        if (item.seq <= boundary.through && item.unread && !item.removal && !item.withheld &&
+            item.author_id !== views.reader) boundary.ids.add(item.id);
+      }
+      thread.newAt = boundary.newAt;
+      thread.readTo = boundary.readTo;
+      thread.count = boundary.ids.size;
+      thread.boundary = boundary;
+    }
+    list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
     text(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
-    if (!thread.count) {
-      drawLine(end, 0, thread.messages.at(-1).sent_ms);
-      boundary = null;
-    } else {
-      if (!boundary || !thread.messages.some(item => item.id === boundary.newAt)) {
-        boundary = { newAt: thread.newAt, readTo: thread.readTo };
-      }
-      Object.assign(thread, boundary);
-    }
+    if (!thread.count) drawLine(end, 0, thread.messages.at(-1).sent_ms);
     return thread;
   };
 }
