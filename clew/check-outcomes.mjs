@@ -37,7 +37,7 @@ async function exercise(browser, seed, width, post) {
     await page.screenshot({ path: join(process.env.CLEW_PICTURES, [browser.browserType().name(),width,name].join('-') + '.png') });
   };
   const count = name => reads.filter(req => req.name === name).length;
-  const levels = () => reads.filter(req => req.name === 'workspace_topics' && req.args.workspace_id === 'w')
+  const levels = () => reads.filter(req => req.name === 'workspace_topics' && req.args.workspace_id === 'w' && req.args.build !== false)
     .map(req => req.args.folder_id ?? 'root');
   const outline = () => find('#outline > *').evaluateAll(nodes => nodes.map(n => n.dataset.folder || n.dataset.topicId));
   const folder = id => '#outline [data-folder="' + id + '"]';
@@ -92,9 +92,11 @@ async function exercise(browser, seed, width, post) {
     await ready('orchard');
     await attached('[data-outcome=east]');
     await attached('#outline [aria-current=page]');
-    assert.deepEqual(await outline(), ['harbor',garden,'orchard',seed.next]);
+    assert.deepEqual(await outline(), [seed.conversation,'harbor',garden,'orchard',seed.next]);
     assert.deepEqual(await find('#outcomes button').evaluateAll(nodes => nodes.map(n => n.dataset.outcome)), ['w','east']);
     assert.deepEqual(levels(), ['root']);
+    assert.equal(count('workspace'), 0);
+    assert.equal(count('workspace_topics'), 2);
     assert.equal(count('people') + count('dossier_archive') + count('dossier_trash'), 0);
     await panel('topic');
     await press(folder(garden));
@@ -241,10 +243,11 @@ async function exercise(browser, seed, width, post) {
     assert.equal(await find('[data-outcome=w]').getAttribute('aria-pressed'), 'true');
     assert.equal(await box.inputValue(), draft);
     await press('[data-outcome=east]');
-    await attached('#outcome-name[data-topic-id="' + east + '"]');
+    await attached('#outcome-name[data-workspace-id=east]');
+    await attached('#outline a[data-conversation][data-topic-id="' + east + '"]');
     await picture('east');
     assert.equal(await find('#clew').getAttribute('data-topic'), 'orchard');
-    await press('#outcome-name');
+    await press('#outline a[data-conversation]');
     await ready(east);
     assert.equal(await box.inputValue(), '');
     await page.goBack();

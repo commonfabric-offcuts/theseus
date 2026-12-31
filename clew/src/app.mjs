@@ -144,6 +144,7 @@ function leave() {
   visit = null;
   delete window[inspection];
   delete page.dataset.topic;
+  delete page.dataset.summary;
   delete reply.dataset.journal;
   messages.replaceChildren();
   reply.replaceChildren();
@@ -181,7 +182,9 @@ async function open(timing, write, replyTo) {
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
-  outline.select(topicId);
+  const summary = !topicId && query.get('outcome');
+  if (summary) page.dataset.summary = summary;
+  outline.select(topicId, summary);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -199,7 +202,7 @@ async function open(timing, write, replyTo) {
     if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
-    status.textContent = 'Couldn’t refresh this topic.';
+    status.textContent = summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
     get('retry').hidden = false;
   };
   const menus = mountMenus(page, signal, session, {
@@ -209,7 +212,20 @@ async function open(timing, write, replyTo) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  if (!topicId) { offerForYou(null, signal); menus.start(); return; }
+  if (!topicId) {
+    offerForYou(summary || null, signal);
+    menus.start();
+    if (!summary) return;
+    const start = async () => {
+      const { mountSummary } = await import('./summary.mjs');
+      if (signal.aborted) return;
+      reload = mountSummary(session, summary, signal, failed);
+      return reload();
+    };
+    let loading;
+    reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
+    return reload();
+  }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
@@ -383,7 +399,7 @@ function connectionNote(note) {
 }
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: connectionNote(get('connection-note')),
-  signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => {
+  signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     page.hidden = hidden || !get('load-error').hidden;
     if (page.hidden) {
       dismissMenus?.();
@@ -400,10 +416,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   });
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
-        !(link.dataset.person && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
+        !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
     void navigate(link.href);
   }, { signal });

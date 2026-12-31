@@ -385,3 +385,45 @@
 #outline a:focus-visible, #threads a:focus-visible { outline-offset: -2px; }
 /* Let the 44px hit area share the heading's existing vertical padding. */
 #thread-heading #new-thread { margin-block: -12px; }
+
+/* Outcome Summary uses the same reading column and time gutter as a topic. */
+#outcome-name span { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#outcome-name[aria-current] { color: var(--ink); font-size: 17px; }
+#clew[data-summary] :is(#topic-path, #thread-heading, #current-thread, #threads, #thread-line,
+    #thread-head, #thread-people, #cover-home, #reading-adjust, #reply, #messages, #reading-space) { display: none; }
+#clew[data-summary] #topic-title { margin-bottom: 5px; }
+#summary { padding-bottom: 60px; }
+#summary p { margin: 0; font-size: 14px; color: var(--read); }
+#summary strong { color: var(--ink); font-weight: 650; }
+#summary nav { display: flex; flex-wrap: wrap; gap: 0 18px; color: var(--read); font-size: 15px; margin-top: 12px; }
+#summary a, #latest a { display: block; text-decoration: none; outline-offset: 4px; overflow-wrap: anywhere; }
+#summary a:hover, #latest a:hover { text-decoration: underline; }
+#summary h2 { font-size: 20px; letter-spacing: -.03em; line-height: 1.2; margin: 36px 0 24px; font-weight: 650; }
+#summary > a { font-size: 16px; line-height: 1.4; margin-bottom: 24px; }
+#summary a div, #latest a div { position: relative; display: flex; align-items: baseline; gap: 7px; }
+#summary small, #summary time, #latest time { font-size: 14px; color: var(--read); white-space: nowrap; }
+#summary time { position: absolute; right: calc(100% + 15px); top: 2px; font-size: 13.5px; }
+#summary a span, #latest a span {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+#latest { min-height: 0; overflow: auto; scrollbar-width: thin; padding: 0 8px 48px; }
+#latest h2 { font-size: 15px; margin: 0 0 22px; overflow-wrap: anywhere; }
+#latest a { margin-bottom: 18px; font-size: 14px; }
+#latest a div { flex-wrap: wrap; }
+#latest a span { color: var(--read); }
+#latest :is(time, small) { font-size: 13px; color: var(--read); }
+#summary-latest { width: 100%; height: 100%; max-width: none; max-height: none; border: none;
+  margin: 0; padding: 4px 14px; color: var(--ink); background: var(--room); box-sizing: border-box; }
+#summary-latest button { min-height: 44px; border: none; background: none; font-weight: 650; }
+@media (max-width: 1199px) {
+  #summary nav { margin-top: 6px; line-height: 44px; }
+  #summary h2 { margin-top: 32px; }
+  #summary time { position: static; font-size: 13px; }
+  #summary > a { min-height: 44px; }
+  #outline a[data-conversation] { min-height: 44px; }
+  #latest a { min-height: 44px; }
+}

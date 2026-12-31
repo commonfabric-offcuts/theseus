@@ -2408,13 +2408,13 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     if (focused?.isConnected && nav.contains(focused) && document.activeElement !== focused)
       focused.focus({ preventScroll: true });
     const choice = rows?.find(row => row.id === selected);
-    text$4(name, choice?.title ?? '');
-    if (choice?.conversation_id) {
-      name.href = '/clew/?' + new URLSearchParams({ topic: choice.conversation_id });
-      name.dataset.topicId = choice.conversation_id;
+    text$4(name.firstChild, choice?.title ?? '');
+    if (choice) {
+      name.href = '/clew/?' + new URLSearchParams({ outcome: choice.id });
+      name.dataset.workspaceId = choice.id;
     } else {
       name.removeAttribute('href');
-      delete name.dataset.topicId;
+      delete name.dataset.workspaceId;
     }
     moved();
   }
@@ -2525,6 +2525,10 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   return {
     clear, select,
     async first() { await load(); return rows?.[0]; },
+    async lookup(id) {
+      if (!rows || needList) await load();
+      return rows?.find(row => row.id === id);
+    },
     changed(keys) {
       const kinds = new Set(keys.map(key => key.resource_kind));
       needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||
@@ -2661,7 +2665,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first,
+function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -2683,9 +2687,22 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
     }
     const info = async () => {
-      const { workspace: found } = await read('workspace', { workspace_id: workspace });
+      // The directory already loads outcome names and conversation IDs.
+      // Reuse it on opening so the pinned row costs no extra request.
+      const listed = !checkpoints && await lookup?.(workspace);
+      signal.throwIfAborted();
+      const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
       if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
-      return found.title;
+      // Conversation is separate from the ordinary open list. Keep Build
+      // topics and folder ordering in the unfiltered level pages.
+      let conversation;
+      if (found.conversation_id) {
+        const page = await read('workspace_topics', { workspace_id: workspace, build: false, limit: 1 });
+        conversation = page.conversation_topic;
+        if (!valid(conversation, workspace) || conversation.kind !== 'conversation' ||
+            conversation.id !== found.conversation_id) throw Error('Invalid conversation.');
+      }
+      return { title: found.title, conversation };
     };
     const pages = async (id, previous) => {
       const rows = new Map(previous?.rows);
@@ -2708,6 +2725,11 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       const { folders: rows = [], selected: home } = page.root;
       return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
         levels: new Map([[null, page]]) };
+    }
+    async function initial() {
+      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+      if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
+      return { ...loaded, title };
     }
     async function expand(next, id = null) {
       for (const row of next.tree.get(id)) {
@@ -2733,13 +2755,12 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         const answer = await read('changes', { windows, limit });
         const baseline = windows.map(({ scope }, i) =>
           scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        const [title, loaded] = await Promise.all([info(), roots()]);
-        next = { ...loaded, title };
+        next = await initial();
         saved = baseline;
       } else {
         let cursors = checkpoints;
         const finished = [];
-        let title = snapshot.title, renamed = false;
+        let renamed = false;
         while (cursors.length) {
           const windows = cursors.map(cursor => ({ scope: cursor.scope, cursor }));
           // Core needs a workspace to project private delivery/mark rows.
@@ -2762,9 +2783,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
           renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
           if (next) next = patch(next, answer, keys);
         }
-        if (renamed) title = await info();
-        if (!next) next = { ...await roots(), title };
-        else if (next.title !== title) next = { ...next, title };
+        if (!next || renamed) next = await initial();
         saved = finished;
       }
       const requestedMore = more;
@@ -2786,7 +2805,13 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       if (!painted || next !== snapshot) {
         painted = true;
         snapshot = next;
-        paint(outlineRows(next.tree, next.levels, folders), next.title, !!next.levels.get(null).next);
+        const items = outlineRows(next.tree, next.levels, folders);
+        const conversation = items.find(row => row.kind === 'conversation');
+        if (conversation) {
+          items.splice(items.indexOf(conversation), 1);
+          items.unshift({ ...conversation, title: 'Conversation' });
+        }
+        paint(items, next.title, !!next.levels.get(null).next);
       }
     }
     const refresh = reloader(async () => {
@@ -2912,20 +2937,21 @@ function connector(rail, signal) {
   const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
   let current, frame;
   function topicPath() {
+    const summary = current === get$1('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
     const target = get$1('all-threads').hidden ? title : get$1('overview-title');
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
-        start.bottom > outcome.getBoundingClientRect().bottom || y < box.top || y > box.bottom || head.bottom < 0) return;
+        start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
     const end = current.firstChild.getBoundingClientRect().right + 9;
     const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + 23) +
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + (summary ? -9 : 23)) +
       ' ' + route(end, y, box.right - 11, top, head.left - 10);
   }
   function threadPath() {
     const box = panel.getBoundingClientRect();
-    if (!box.width || !get$1('all-threads').hidden) return;
+    if (!box.width || !get$1('all-threads').hidden || get$1('clew').dataset.summary) return;
     const composing = panel.closest('[data-new-thread]');
     const clip = composing ? box : get$1('threads').getBoundingClientRect();
     const from = firstLine$1(composing ? draft : held.hidden ? name : heldTitle);
@@ -3020,7 +3046,7 @@ function panels(signal) {
     if (row.closest('#thread-panel') && (narrow.matches || page.hasAttribute('data-cover-side'))) {
       if (row.closest('[inert]')) return;
       close();
-      if (get$1('all-threads').hidden) phone.querySelector('[aria-controls=all-threads]').click();
+      if (get$1('all-threads').hidden) phone.querySelector('[aria-controls=all-threads], [aria-controls=summary-latest]').click();
       return;
     }
     if (!narrow.matches) return;
@@ -3044,14 +3070,16 @@ function mountOutline(session, signal, expired) {
     pending = null;
     pointing = false;
     void list.show(id);
-  }, () => join(selected), expired);
+  }, () => mark(current), expired);
   function breadcrumb() {
     const path = list.path(current);
     text$3(get$1('topic-path'), path);
     if (!get$1('all-threads').hidden) text$3(get$1('overview-path'), path);
   }
   function mark(id) {
-    const link = id && [...links.values()].find(node => node.dataset.topicId === id);
+    const name = get$1('outcome-name'), summary = get$1('clew').dataset.summary;
+    const link = id ? [...links.values()].find(node => node.dataset.topicId === id) :
+      summary && name.dataset.workspaceId === summary ? name : null;
     if (selected !== link) {
       selected?.removeAttribute('aria-current');
       selected = link;
@@ -3092,7 +3120,7 @@ function mountOutline(session, signal, expired) {
     if (button.dataset.more) void list.more(button.dataset.more);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
-    first: directory.first, changes: directory.changed,
+    first: directory.first, lookup: directory.lookup, changes: directory.changed,
     paint(items, name, hasMore) {
       const previous = new Map(choices.map(item => [key(item), item]));
       choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
@@ -3129,7 +3157,7 @@ function mountOutline(session, signal, expired) {
       }
       if (name) {
         directory.select(list.id);
-        text$3(get$1('outcome-name'), name);
+        text$3(get$1('outcome-name').firstChild, name);
         if (!current || reading === list.id) breadcrumb();
       }
       more.hidden = !hasMore;
@@ -3137,7 +3165,7 @@ function mountOutline(session, signal, expired) {
       pending = pointing ? items : null;
       if (!pointing) order(items);
       mark(current);
-      if (!current) {
+      if (!current && !get$1('clew').dataset.summary) {
         text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
         get$1('messages').removeAttribute('aria-busy');
       }
@@ -3157,11 +3185,16 @@ function mountOutline(session, signal, expired) {
       menus.topics(choices);
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
-    select(id) {
+    select(id, summary) {
       close();
       current = id;
       if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text$3(get$1('topic-path'), '');
       mark(id);
+      if (summary) {
+        reading = summary;
+        directory.select(summary);
+        return list.show(summary);
+      }
       if (selected) {
         text$3(get$1('topic-title'), selected.title);
         document.title = selected.title + ' · Clew';
@@ -15292,8 +15325,8 @@ function mountFolds(host, signal, room, topicId, place, menus) {
 // focus. Links keep their native Return and the page's guarded click path.
 const topics = '#outline a[data-topic-id]';
 const card = '#messages > .message-card[data-id]';
-const messages$1 = card + ', #messages > button.history-gap, #messages > button.stack-run';
-const threads = '#threads a[data-thread-id], #day-list a[data-thread-id]';
+const messages$1 = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a';
+const threads = '#threads a[data-thread-id], #day-list a[data-thread-id], #latest a';
 const columns = [topics, messages$1, threads];
 
 function shown(node) {
@@ -16330,6 +16363,7 @@ function leave() {
   visit = null;
   delete window[inspection];
   delete page.dataset.topic;
+  delete page.dataset.summary;
   delete reply.dataset.journal;
   messages.replaceChildren();
   reply.replaceChildren();
@@ -16367,7 +16401,9 @@ async function open(timing, write, replyTo) {
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
-  outline.select(topicId);
+  const summary = !topicId && query.get('outcome');
+  if (summary) page.dataset.summary = summary;
+  outline.select(topicId, summary);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -16385,7 +16421,7 @@ async function open(timing, write, replyTo) {
     if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
-    status.textContent = 'Couldn’t refresh this topic.';
+    status.textContent = summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
     get('retry').hidden = false;
   };
   const menus = mountMenus(page, signal, session, {
@@ -16395,7 +16431,20 @@ async function open(timing, write, replyTo) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  if (!topicId) { offerForYou(null, signal); menus.start(); return; }
+  if (!topicId) {
+    offerForYou(summary || null, signal);
+    menus.start();
+    if (!summary) return;
+    const start = async () => {
+      const { mountSummary } = await import('./summary.mjs');
+      if (signal.aborted) return;
+      reload = mountSummary(session, summary, signal, failed);
+      return reload();
+    };
+    let loading;
+    reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
+    return reload();
+  }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
@@ -16569,7 +16618,7 @@ function connectionNote(note) {
 }
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: connectionNote(get('connection-note')),
-  signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => {
+  signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     page.hidden = hidden || !get('load-error').hidden;
     if (page.hidden) {
       dismissMenus?.();
@@ -16586,10 +16635,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   });
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
-        !(link.dataset.person && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
+        !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
     void navigate(link.href);
   }, { signal });
@@ -16618,4 +16667,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate();
 }).catch(expired);
 
-export { drawWords as A, mountReply as B, listLineParts as a, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };
+export { faceTone as A, drawWords as B, mountReply as C, listLineParts as a, attemptOf as b, checkedView as c, mayReact as d, reactionChips as e, label as f, glyph as g, reactionsOf as h, inlineWords as i, arrangeItems as j, moved as k, laterMenu as l, mountAsk as m, toSave as n, orderOf as o, rails as p, quoteLinePrefix as q, reloader as r, same$1 as s, thumbed as t, threadId as u, menuRouteHash as v, dossierMenuRoute as w, sourcePosition as x, rangeOf as y, initials as z };

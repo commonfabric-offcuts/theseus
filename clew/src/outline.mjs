@@ -63,20 +63,21 @@ function connector(rail, signal) {
   const draft = get('new-thread-title'), writing = get('writing-thread');
   let current, frame;
   function topicPath() {
+    const summary = current === get('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
     const target = get('all-threads').hidden ? title : get('overview-title');
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
-        start.bottom > outcome.getBoundingClientRect().bottom || y < box.top || y > box.bottom || head.bottom < 0) return;
+        start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
     const end = current.firstChild.getBoundingClientRect().right + 9;
     const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + 23) +
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + (summary ? -9 : 23)) +
       ' ' + route(end, y, box.right - 11, top, head.left - 10);
   }
   function threadPath() {
     const box = panel.getBoundingClientRect();
-    if (!box.width || !get('all-threads').hidden) return;
+    if (!box.width || !get('all-threads').hidden || get('clew').dataset.summary) return;
     const composing = panel.closest('[data-new-thread]');
     const clip = composing ? box : get('threads').getBoundingClientRect();
     const from = firstLine(composing ? draft : held.hidden ? name : heldTitle);
@@ -171,7 +172,7 @@ function panels(signal) {
     if (row.closest('#thread-panel') && (narrow.matches || page.hasAttribute('data-cover-side'))) {
       if (row.closest('[inert]')) return;
       close();
-      if (get('all-threads').hidden) phone.querySelector('[aria-controls=all-threads]').click();
+      if (get('all-threads').hidden) phone.querySelector('[aria-controls=all-threads], [aria-controls=summary-latest]').click();
       return;
     }
     if (!narrow.matches) return;
@@ -195,14 +196,16 @@ export function mountOutline(session, signal, expired) {
     pending = null;
     pointing = false;
     void list.show(id);
-  }, () => join(selected), expired);
+  }, () => mark(current), expired);
   function breadcrumb() {
     const path = list.path(current);
     text(get('topic-path'), path);
     if (!get('all-threads').hidden) text(get('overview-path'), path);
   }
   function mark(id) {
-    const link = id && [...links.values()].find(node => node.dataset.topicId === id);
+    const name = get('outcome-name'), summary = get('clew').dataset.summary;
+    const link = id ? [...links.values()].find(node => node.dataset.topicId === id) :
+      summary && name.dataset.workspaceId === summary ? name : null;
     if (selected !== link) {
       selected?.removeAttribute('aria-current');
       selected = link;
@@ -243,7 +246,7 @@ export function mountOutline(session, signal, expired) {
     if (button.dataset.more) void list.more(button.dataset.more);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
-    first: directory.first, changes: directory.changed,
+    first: directory.first, lookup: directory.lookup, changes: directory.changed,
     paint(items, name, hasMore) {
       const previous = new Map(choices.map(item => [key(item), item]));
       choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
@@ -280,7 +283,7 @@ export function mountOutline(session, signal, expired) {
       }
       if (name) {
         directory.select(list.id);
-        text(get('outcome-name'), name);
+        text(get('outcome-name').firstChild, name);
         if (!current || reading === list.id) breadcrumb();
       }
       more.hidden = !hasMore;
@@ -288,7 +291,7 @@ export function mountOutline(session, signal, expired) {
       pending = pointing ? items : null;
       if (!pointing) order(items);
       mark(current);
-      if (!current) {
+      if (!current && !get('clew').dataset.summary) {
         text(get('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
         get('messages').removeAttribute('aria-busy');
       }
@@ -308,11 +311,16 @@ export function mountOutline(session, signal, expired) {
       menus.topics(choices);
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
-    select(id) {
+    select(id, summary) {
       close();
       current = id;
       if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text(get('topic-path'), '');
       mark(id);
+      if (summary) {
+        reading = summary;
+        directory.select(summary);
+        return list.show(summary);
+      }
       if (selected) {
         text(get('topic-title'), selected.title);
         document.title = selected.title + ' · Clew';
