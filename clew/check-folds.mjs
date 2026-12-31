@@ -2,6 +2,40 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
+const samples = new Map([
+  [6, { body: 'First note\n\nSecond note\n\nThird note', lines: 2 }],
+  [8, { body: 'Local pinned note\n\nLocal source', lines: 2 }],
+  [9, { body: '## Heading\n\nNext line', lines: 1 }],
+  [10, { body: '## Heading\n\nNext line\nLast line', lines: 2 }],
+  [11, { body: '- First item\n- Second item', lines: 2 }],
+  [12, { body: '**Bold lead**\n\nSecond note\n\nThird note', lines: 2 }],
+  [13, { body: '- First item\n- Second item\n- Third item', lines: 2 }],
+  [5, { body: '100. Midweek fruit and vegetable checklist for the new arrivals.\n101. Finished.\n102. Done.', lines: 2, ordered: true }],
+]);
+
+// Check the ink against the actual clip edge, excluding the transparent
+// bottom border. A correctly sized bubble can still cut through its text.
+function lineBounds(words) {
+  const top = words.getBoundingClientRect().top;
+  const passages = Array.from(words.children, passage => {
+    const range = document.createRange();
+    const item = passage.querySelector('.md-item-words');
+    range.selectNodeContents(item ?? passage);
+    // A wrapped item can occupy both visible lines. WebKit may return
+    // several rectangles on the same line when it draws the ellipsis.
+    const rects = Array.from(range.getClientRects());
+    const lines = item ? rects.filter((r, i) => !i || r.top !== rects[i - 1].top) : rects.slice(0, 1);
+    return lines.map(r => ({ top: r.top - top, bottom: r.bottom - top, left: r.left }));
+  });
+  const gap = words.querySelector('.paragraph-break');
+  return {
+    rows: passages.flat(), wrapped: passages[0].length > 1, count: passages.length,
+    edge: words.clientHeight, text: words.textContent,
+    line: parseFloat(getComputedStyle(words).lineHeight),
+    inlineBreak: gap && getComputedStyle(gap).display === 'inline',
+  };
+}
+
 export async function checkFolds(browser, origin) {
   const results = [];
   for (const width of [1440, 1280, 390]) {
@@ -44,13 +78,14 @@ export async function checkFolds(browser, origin) {
         const start = new Date().setHours(9, 2, 0, 0);
         feed.items = Array.from({ length: 19 }, (_, i) => {
           const n = i + 1;
+          const sample = acrossDays ? samples.get(n) : null;
           const author_id = n === 16 ? 'reader' : n === 14 || n % 2 ? 'maple' : 'rowan';
           return { ...first, seq: n, id: id(n), author_id, author_kind: n === 16 ? 'human' : 'agent',
             reply_to: i ? id(1) : null, reply_basis: null, sent_ms: (acrossDays && n <= 2 ? +old : start) + i * 60000, unread: n >= 18,
-            acts: { ...first.acts, starred: n === 4 }, question: n === 7 ? { waiting_on: ['reader'] } : null,
+            acts: { ...first.acts, starred: n === 4, folded: !!sample }, question: n === 7 ? { waiting_on: ['reader'] } : null,
             stack_position: { ...first.stack_position, root_id: id(1), member_count: undefined },
             body: n === 15 ? '> Older suggestion\n\nKeep the maple.\n\nTake out the oak.' :
-              n === 17 ? 'Top\nBottom' : n === 19 ? 'Ready.' : lines, preview: false };
+              n === 17 ? 'Top\nBottom' : n === 19 ? 'Ready.' : sample?.body ?? lines, preview: false };
         });
         feed.newest_seq = 19;
         feed.dossiers = [{ root_id: id(1), message_cursor: 2 }];
@@ -290,6 +325,36 @@ export async function checkFolds(browser, origin) {
       // Restoring a reading line inside history can reopen the group.
       // The day and range belong to its closed state.
       await row.locator('strong').filter({ hasText: /12 earlier messages$/ }).waitFor();
+      // On the second visit, open history to check the saved folds before
+      // overriding each one twice with the keyboard.
+      if (await row.getAttribute('aria-expanded') !== 'true') await row.click();
+      await page.evaluate(() => document.fonts.ready);
+      for (const [n, sample] of samples) {
+        await light(n);
+        const text = await words(n).textContent();
+        for (const path of ['Core', 'manual']) {
+          if (path === 'manual') await page.keyboard.press('x');
+          assert.equal(await card(n).getAttribute('data-fold-lines'), String(sample.lines));
+          const { rows, wrapped, count, inlineBreak, edge, line } = await words(n).evaluate(lineBounds);
+          if (sample.ordered && phone) assert(wrapped, 'Expected a wrapped 100. item');
+          assert.equal(count, sample.body.split(/\n+/).length);
+          if (wrapped) assert(Math.abs(rows[1].left - rows[0].left) < 0.5, path + ' shifted the continuation of 100.');
+          assert(rows[sample.lines - 1].bottom <= edge, path + ' clipped ' + sample.body);
+          assert(Math.abs(rows[1].top - rows[0].top - line) < 0.5, 'Expected consecutive lines');
+          if (rows.length > sample.lines) {
+            assert(rows[sample.lines].top >= edge);
+            // WebKit omits the ellipsis across a block paragraph break.
+            if (inlineBreak !== null) assert(inlineBreak, path + ' lost paragraph ellipsis');
+          }
+          await page.keyboard.press('x');
+          assert.equal(await card(n).getAttribute('data-fold-lines'), null);
+          const open = await words(n).evaluate(lineBounds);
+          assert.equal(open.text, text);
+          if (open.wrapped) assert(Math.abs(open.rows[1].left - open.rows[0].left) < 0.5);
+          assert(open.rows.at(-1).bottom <= open.edge);
+          assert(open.edge > edge);
+        }
+      }
       if (await row.getAttribute('aria-expanded') === 'true') await row.click();
       assert.equal(await row.locator('strong').textContent(), '12 earlier messages');
       assert.equal(await row.locator('span').innerText(), 'since ' +

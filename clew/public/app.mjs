@@ -13804,6 +13804,11 @@ function spacePassages(host) {
     if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
     if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
     leading = false;
+    // Size the hanging indent without reading layout during a fold.
+    if (passage.classList.contains('md-list')) {
+      const marker = passage.querySelector('.md-marker')?.textContent;
+      if (/^\d/.test(marker)) passage.style.setProperty('--marker-digits', marker.length - 1);
+    }
     const tail = passage.lastChild;
     if (tail?.nodeType !== 3 || tail.data !== '\n\n') continue;
     const gap = host.ownerDocument.createElement('span');
