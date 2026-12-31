@@ -1,11 +1,11 @@
 import { Api, follow } from '../../web/api.mjs';
-import { Live, liveOffered, refreshesContent } from '../../web/live.mjs';
+import { Live, liveOffered, refreshesContent, refreshesReading } from '../../web/live.mjs';
 import { SessionRenewal } from '../../web/session-renewal.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, samePeopleSessionMarker } from '../../web/people-session-change.mjs';
 
 // Only the authenticated listener can establish a reader. Never carry the
 // old reader's DOM, live connection or writer across a change of identity.
-export async function connect({ token, signal, refresh, expired, cover, timing }) {
+export async function connect({ token, signal, refresh, reading, expired, cover, timing }) {
   if (!token) throw Error('Missing session.');
   const marker = readPeopleSessionMarker(window);
   const makeApi = token => new Api(token, (url, options) => {
@@ -63,6 +63,11 @@ export async function connect({ token, signal, refresh, expired, cover, timing }
     else if (refreshesContent(event)) {
       api.invalidateViews();
       if (!document.hidden) refresh();
+    } else if (refreshesReading(event)) {
+      // Another tab can clear an unread badge without changing content.
+      // Only wake the projection. The current visit and draft stay put.
+      api.invalidateViews();
+      if (!document.hidden) reading();
     }
   });
   const wake = async () => {

@@ -203,25 +203,6 @@
 .message-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .message-words .md-table-wrap { word-spacing: 0; }
 
-#threads {
-  display: flex;
-  gap: 18px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  color: var(--read);
-  font-size: 14px;
-}
-#threads a {
-  flex: none;
-  max-width: 65%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-decoration: none;
-  padding: 4px 0;
-  outline-offset: -2px;
-}
-#threads a:hover, #threads a:focus-visible { color: var(--ink); }
 #thread-title {
   overflow-wrap: anywhere;
   margin: 0;
@@ -282,7 +263,6 @@
   word-spacing: 0;
 }
 @media (max-width: 760px) {
-  #threads a { padding-block: 11.5px; }
 }
 
 /* The visit holds the actual reading line across layout and history changes. */

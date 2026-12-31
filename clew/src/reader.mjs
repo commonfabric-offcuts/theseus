@@ -16,6 +16,9 @@ export function admitOpening(bootstrap, topicId, opening) {
   if (!views.messagesPage({ ...page, next_cursor: null }, { initial: true, sparse: true, draw: false })) {
     throw Error('Could not admit this topic.');
   }
+  // A sparse preview can prove a lower bound without reading old replies.
+  views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
+    row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
   views.newest = page.newest_seq;
   views.topic = opening.header.topic;
   views.participants = opening.header.participants;
@@ -26,17 +29,6 @@ export function workingSet(views, count) {
   return { budget: TOPIC_RECORD_BUDGET, fullRecords: views.messages.size, canonicalDOM: count,
     loaded: [...views.messages.keys()], runs: new Set(views.runs.values()).size,
     gaps: views.windowGaps.length, hints: views.windowHints.size, pressure: views.windowPressure };
-}
-
-export async function topics(api, bootstrap, workspace, signal) {
-  const limit = Math.min(30, bootstrap.limits.page_max);
-  const read = async (name, args) => checkedView(await api.view(name, { ...args, limit },
-    { readClass: 'background', signal }), bootstrap.instance_id);
-  if (!workspace) workspace = (await read('workspaces', {})).items[0]?.id;
-  if (!workspace) return [];
-  const page = await read('workspace_topics', { workspace_id: workspace });
-  return [page.conversation_topic, ...page.items].filter(item =>
-    item?.workspace_id === workspace && typeof item.id === 'string' && typeof item.title === 'string');
 }
 
 // Follow both of Core's opening cursors. Whispers and edits can arrive

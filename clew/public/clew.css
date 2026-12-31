@@ -105,26 +105,6 @@ button:enabled, a[href] { cursor: pointer; }
   background: var(--room);
 }
 
-#outline {
-  display: flex;
-  gap: 22px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  color: var(--read);
-  font-size: 14px;
-  scrollbar-width: thin;
-}
-#outline a {
-  flex: none;
-  max-width: 65%;
-  padding-block: 3px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  text-decoration: none;
-  outline-offset: -2px;
-}
-#outline a[aria-current], #outline a:hover, #outline a:focus-visible { color: var(--ink); }
 #topic-title {
   margin: 0 0 24px;
   font-size: 38px;
@@ -187,6 +167,5 @@ button:enabled, a[href] { cursor: pointer; }
     --bubble-width: 100%;
   }
   #clew { width: 100%; padding-top: max(4px, env(safe-area-inset-top)); border-radius: 0; }
-  #outline a { max-width: 50%; padding-block: 12px; }
   #topic-title { font-size: 27px; letter-spacing: -.035em; margin-bottom: 18px; }
 }

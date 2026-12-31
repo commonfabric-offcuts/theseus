@@ -1,0 +1,154 @@
+/* The reference leaves 346px for topics and 278px for threads.
+   Keep the reading width and insets shared with the message column. */
+#clew {
+  --edge: calc((100% - clamp(656px, 100% - 624px, 900px)) / 2 + 34px);
+}
+#phone-nav, .panel-back { display: none; }
+#topic-panel, #thread-panel {
+  box-sizing: border-box;
+  position: fixed;
+  inset-block: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block: 20px 24px;
+  font-size: 15px;
+  background: var(--ground);
+}
+#topic-panel { right: calc(100% - var(--edge)); width: min(346px, var(--edge)); }
+#thread-panel { left: calc(100% - var(--edge) + 68px); width: min(278px, var(--edge) - 68px); padding: 24px 14px 24px 30px; }
+#topic-path { min-height: 1.5em; color: var(--read); font-size: 13.5px; }
+.brand { margin: -4px 16px 25px; font-size: 21px; font-weight: 650; letter-spacing: -.04em; }
+.outcome { display: flex; align-items: center; gap: 39px; margin: 0 22px 22px 15px; }
+#outcome-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#outcome-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ground);
+  background: var(--ink);
+  border-radius: 50%;
+}
+#outcome-mark:empty { visibility: hidden; }
+#outline, #threads {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  color: var(--read);
+}
+#outline { padding-left: 62px; }
+#outline a, #threads a {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  min-height: 32px;
+  text-decoration: none;
+  border-radius: 4px;
+  outline-offset: -2px;
+}
+#outline a { margin: 0 12px 0 14px; padding-right: 14px; }
+#outline span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#outline small { margin-left: auto; font-size: 13px; }
+#outline small:empty { display: none; }
+#outline .ask {
+  background: var(--plate);
+  color: var(--plateInk);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 3px;
+}
+#outline a:is(:hover, :focus-visible), #threads a:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--ink);
+}
+#outline .fresh, #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
+#outline [aria-current] { padding-left: 32px; min-height: 40px; font-size: 17px; letter-spacing: -.02em; }
+#outline [aria-current] small { display: none; }
+#topic-connector {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--way);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+#thread-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0 10px 22px;
+}
+#thread-heading strong { font-weight: 650; }
+#current-thread, #threads a {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-size: 14.5px;
+}
+#current-thread:empty { display: none; }
+#thread-panel span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+#thread-panel small {
+  flex: none;
+  white-space: pre;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--read);
+}
+#threads .fresh { color: var(--ink); font-weight: 650; }
+#more-topics, .panel-back, #phone-nav button {
+  border: none;
+  background: none;
+  padding: 0;
+  min-height: 44px;
+  font-weight: 650;
+}
+#more-topics { color: var(--read); }
+@media (min-width: 1200px) {
+  #clew { margin-left: var(--edge); margin-right: auto; }
+}
+@media (max-width: 1199px) {
+  #topic-connector, #topic-panel, #thread-panel, .brand, #topic-path { display: none; }
+  #phone-nav {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--room);
+    justify-content: space-between;
+    font-size: 15px;
+    margin-bottom: 2px;
+  }
+  .panel-open { overflow: hidden; }
+  #clew[data-panel="topic-panel"] #topic-panel, #clew[data-panel="thread-panel"] #thread-panel {
+    display: flex;
+    inset: 0;
+    width: 100%;
+    padding: max(4px, env(safe-area-inset-top)) 0 max(14px, env(safe-area-inset-bottom));
+    z-index: 5;
+  }
+  .panel-back { display: block; align-self: start; padding-inline: 14px; margin-bottom: 12px; }
+  #outline { padding-left: 0; }
+  #outline a, #threads a { min-height: 44px; }
+  #outline [aria-current] { min-height: 44px; padding-left: 10px; background: var(--peer); }
+  #thread-heading { margin-inline: 14px; }
+  #current-thread, #threads a { margin-inline: 4px; }
+  .outcome { gap: 10px; margin-bottom: 12px; }
+}

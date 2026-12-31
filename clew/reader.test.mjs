@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { admitOpening, reader, topics, workingSet } from './src/reader.mjs';
+import { admitOpening, reader, workingSet } from './src/reader.mjs';
 import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
 
 const bootstrap = { instance_id: 'board', actor: 'reader', authority: { authority_id: 'test', authority_epoch: 1 }, limits: { page_max: 20 } };
@@ -99,17 +99,6 @@ test('load a missing linked message by ID and cancel when leaving during the sec
     if (leave) assert.deepEqual(painted, []);
     else assert.equal(painted[0].views.messages.get('id-2').body, 'body 2');
   }
-});
-
-test('the topic list is bounded to the confirmed board and workspace', async () => {
-  const api = { async view(name, args) {
-    assert.equal(args.limit, 20);
-    if (name === 'workspaces') return { instance_id: 'board', items: [{ id: 'w' }] };
-    assert.equal(args.workspace_id, 'w');
-    return { instance_id: 'board', items: [{ id: 'a', workspace_id: 'w', title: 'A' },
-      { id: 'b', workspace_id: 'other', title: 'B' }] };
-  } };
-  assert.deepEqual((await topics(api, bootstrap)).map(topic => topic.id), ['a']);
 });
 
 test('the formatter gets native events and clears held text on navigation', () => {

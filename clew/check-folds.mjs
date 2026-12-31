@@ -56,7 +56,7 @@ export async function checkFolds(browser, origin) {
         await route.fulfill({ response, json });
       });
       await page.goto(origin + '/clew/?topic=orchard');
-      await page.locator('#outline a[aria-current=page]').waitFor();
+      await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
       await row.waitFor();
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
       await page.evaluate(() => document.fonts.ready);

@@ -1,8 +1,8 @@
-import { reloader } from '../../web/live.mjs';
+import { mountOutline } from './outline.mjs';
 import { readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
 import { connect } from './session.mjs';
-import { reader, topics, workingSet } from './reader.mjs';
+import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
 import { readingPlace } from './reading-place.mjs';
@@ -12,23 +12,20 @@ import { mountCards } from './cards.mjs';
 import { mountReply, holdReply, replyTarget } from './reply.mjs';
 
 const get = id => document.getElementById(id);
-const page = get('clew'), rail = get('outline'), messages = get('messages'), reply = get('reply');
+const page = get('clew'), messages = get('messages'), reply = get('reply');
 const status = get('reader-status'), title = get('topic-title');
-const retryTopics = get('retry-topics');
+const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-history.scrollRestoration = 'manual';
-let visit, session, reload, keepReply, visitURL, navigation = 0;
+let visit, session, outline, reload, keepReply, visitURL, navigation = 0;
 
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
   keepReply = null;
   reload = null;
-  retryTopics.hidden = true;
-  retryTopics.disabled = false;
   get('retry').hidden = true;
   visit = null;
   delete window[inspection];
@@ -41,7 +38,7 @@ function leave() {
 
 function unavailable() {
   leave();
-  rail.replaceChildren();
+  outline?.clear();
   page.hidden = true;
   get('load-error').hidden = false;
 }
@@ -52,17 +49,7 @@ function expired() {
   unavailable();
 }
 
-function links(items, current) {
-  rail.replaceChildren(...items.map(item => {
-    const a = document.createElement('a');
-    a.href = '/clew/?' + new URLSearchParams({ topic: item.id });
-    a.dataset.topicId = item.id;
-    a.textContent = item.title;
-    if (item.id === current) a.setAttribute('aria-current', 'page');
-    return a;
-  }));
-}
-
+history.scrollRestoration = 'manual';
 async function open(timing) {
   if (life.signal.aborted) return;
   leave();
@@ -79,7 +66,8 @@ async function open(timing) {
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
-  const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
+  outline.select(topicId);
+  window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
     // A denied destination ends the visit, not the authenticated session.
@@ -96,35 +84,7 @@ async function open(timing) {
     status.textContent = 'Couldn’t refresh this topic.';
     get('retry').hidden = false;
   };
-  // Navigation has its own request and recovery state. A topic can be
-  // current and readable throughout a failed workspace projection.
-  let workspace;
-  const list = reloader(async () => {
-    if (signal.aborted) return;
-    retryTopics.disabled = true;
-    try {
-      const choices = await topics(api, bootstrap, workspace, signal);
-      if (signal.aborted) return;
-      links(choices, topicId);
-      retryTopics.hidden = true;
-      if (!topicId) status.textContent = choices.length ? 'Choose a topic.' : 'No topics available.';
-    } catch (error) {
-      if (signal.aborted) return;
-      if (denied(error)) return expired();
-      retryTopics.hidden = false;
-    } finally {
-      if (!signal.aborted) {
-        retryTopics.disabled = false;
-        if (!topicId) messages.removeAttribute('aria-busy');
-      }
-    }
-  });
-  retryTopics.addEventListener('click', list, { signal });
-  if (!topicId) {
-    reload = list;
-    await list();
-    return;
-  }
+  if (!topicId) return;
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
@@ -145,8 +105,7 @@ async function open(timing) {
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
     if (!initial) return;
-    workspace = views.topic.workspace_id;
-    void list();
+    void outline.show(views.topic.workspace_id);
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
@@ -174,15 +133,14 @@ async function open(timing) {
     get('retry').hidden = true;
     status.textContent = messages.childElementCount ? '' : 'No messages yet.';
   };
-  reload = () => {
-    if (!retryTopics.hidden) void list();
-    return read().then(confirmed, failed);
-  };
+  reload = () => read().then(confirmed, failed);
   await reload();
 }
 
 function refresh() {
-  if (!life.signal.aborted) return reload?.();
+  if (life.signal.aborted) return;
+  void outline?.refresh();
+  return reload?.();
 }
 async function navigate(href) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
@@ -192,8 +150,9 @@ async function navigate(href) {
   if (keepReply && !await keepReply()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
-    if (step === navigation && !life.signal.aborted && location.href !== visitURL) {
-      history.pushState(null, '', visitURL);
+    if (step === navigation && !life.signal.aborted) {
+      outline.close();
+      if (location.href !== visitURL) history.pushState(null, '', visitURL);
     }
     return;
   }
@@ -205,11 +164,16 @@ async function navigate(href) {
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
+  signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
+  outline = mountOutline(session, signal, error => {
+    if (!denied(error)) return false;
+    expired();
+    return true;
+  });
   page.addEventListener('click', event => {
     const link = event.target.closest('#outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;

@@ -51,6 +51,26 @@ on that message are eligible for inline reads. Each row owns its verified
 object URLs until revision, removal, eviction or departure. Read more asks
 for one complete source at the displayed revision.
 
+## Switching topics
+
+The session retains one outcome's topic list across visits. After the draft
+guard succeeds, `outline.select()` highlights the pressed link and sets the
+title before the opening answers. The reader still owns the opening receipt.
+On phones the Topics and Threads buttons open separate panels. Back inside
+a panel closes it without changing the reading position or history.
+
+`src/topic-list.mjs` reads one page of up to 30 topics. More loads another
+page. Workspace and private change cursors advance together after a successful
+refresh. Projected changes update badges in place. Membership or order changes
+can reload the requested pages. Pointing holds a reorder until the pointer
+leaves. A confirmed read can call `outline.refresh()` without a second local
+subtraction. The list never reads message history to count arrivals.
+
+Keep `#outline a[data-topic-id]` and `#threads a[data-thread-id]` on the
+draft-guarded navigation path. New thread controls can use `#thread-heading`.
+Thread preview counts use the bounded reader window. A plus means the visible
+messages establish only a lower bound.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
@@ -109,6 +129,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 

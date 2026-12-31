@@ -233,7 +233,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
   const opened = async id => {
     await page.locator('#clew[data-topic="' + id + '"] ' + card).first().waitFor();
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
-    await page.locator(link(id) + '[aria-current=page]').waitFor();
+    await page.locator(link(id) + '[aria-current=page]').waitFor({ state: 'attached' });
     const count = await page.locator(card).count();
     const set = await page.evaluate(() => window[Symbol.for('theseus.topicWorkingSet')]());
     assert.equal(set.canonicalDOM, count);
@@ -298,6 +298,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     for (let i = 0; i < 10; i++) {
       const classified = page.waitForResponse(async response => {
         if (response.url() !== origin + '/api/view' || response.request().postDataJSON().name !== 'changes') return false;
+        if (response.request().postDataJSON().args.project) return false;
         const { windows } = await response.json();
         const actor = windows?.find(page => page.scope.kind === 'actor');
         if (!actor?.items.some(item => item.resource_kind === 'delivery')) return false;
@@ -374,6 +375,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     const root = await page.locator('#messages').getAttribute('data-thread-id');
     const alternative = page.locator('#threads a').first();
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[aria-controls=thread-panel]').click();
     assert.equal(await alternative.evaluate(a => a.getBoundingClientRect().height), 44);
     const otherRoot = await alternative.getAttribute('data-thread-id');
     assert(otherRoot && otherRoot !== root);
@@ -401,6 +403,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await entry.waitFor();
     await verifiedOpening(await threadBack, stamp, 'switch');
     assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), root);
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(origin + '/clew/');
     await page.locator(link('harbor')).waitFor();
     const selected = openingReport(page, origin, 'switch', 'harbor');

@@ -74,15 +74,35 @@ export function drawLine(line, count, through, wait = '') {
   text(line.lastChild, [through == null ? '' : 'you read to ' + time.format(through), wait].filter(Boolean).join(', '));
 }
 
+export function threadInfo(group, sizes) {
+  const { messages, id, count } = group;
+  const latest = messages.reduce((a, b) => a.seq > b.seq ? a : b);
+  const partial = messages.length < (sizes?.get(id) ?? Infinity);
+  const arrivals = count ? '\n' + count + (partial ? '+' : '') + ' new' : '';
+  return time.format(latest.sent_ms) + arrivals;
+}
+
+function showThread(row, group, sizes) {
+  if (!group) return row.replaceChildren();
+  const doc = row.ownerDocument;
+  if (!row.firstChild) row.append(doc.createElement('span'), doc.createElement('small'));
+  text(row.firstChild, group.title);
+  text(row.lastChild, threadInfo(group, sizes));
+  row.classList.toggle('fresh', group.count > 0);
+  row.title = group.title;
+}
+
 export function mountThreads(host, signal) {
   const doc = host.ownerDocument;
   const nav = doc.getElementById('threads'), title = doc.getElementById('thread-title');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
+  const current = doc.getElementById('current-thread');
   const links = new Map();
   let active, boundary;
   signal.addEventListener('abort', () => {
     nav.replaceChildren();
-    title.textContent = people.textContent = '';
+    current.removeAttribute('title');
+    current.textContent = title.textContent = people.textContent = '';
     title.hidden = people.hidden = end.hidden = true;
     end.replaceChildren();
     delete host.dataset.threadId;
@@ -108,12 +128,13 @@ export function mountThreads(host, signal) {
         link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: group.id });
         links.set(group.id, link);
       }
-      text(link, group.title);
+      showThread(link, group, views.threadSizes);
       if (link !== next) nav.insertBefore(link, next);
       next = link.nextElementSibling;
     }
     title.hidden = people.hidden = !thread;
     end.hidden = !thread || !!thread.count;
+    showThread(current, thread, views.threadSizes);
     if (!thread) return null;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));

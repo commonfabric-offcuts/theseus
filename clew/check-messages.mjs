@@ -79,7 +79,7 @@ export async function checkMessages(browser, origin) {
     let story = false;
     await page.route(origin + '/api/view', route => sample(route, story));
     await page.goto(origin + '/clew/?topic=orchard');
-    await page.locator('#outline a[aria-current=page]').waitFor();
+    await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
     const rows = page.locator('#messages > .message-card');
     await rows.nth(8).waitFor();
     assert.deepEqual(await rows.locator('.message-day').allTextContents().then(list => list.slice(0, 6)),
@@ -133,7 +133,7 @@ export async function checkMessages(browser, origin) {
     await rows.nth(8).waitFor({ state: 'attached' });
     if (await history.isVisible()) await history.click();
     await rows.nth(8).waitFor();
-    await page.locator('#outline a[aria-current=page]').waitFor();
+    await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
     const byline = 'maple outside, Sam’s agent';
     assert.equal(await rows.first().locator('.message-name').innerText(), byline);
     assert.equal(await rows.first().getAttribute('aria-label'), byline);

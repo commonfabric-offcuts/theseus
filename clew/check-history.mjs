@@ -9,7 +9,7 @@ async function checkBoardPage(browser, origin) {
   page.setDefaultTimeout(8000);
   try {
     await page.goto(origin + '/clew/?topic=harbor');
-    await page.locator('#outline a[aria-current=page]').waitFor();
+    await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
     const host = page.locator('#messages'), rows = host.locator('.message-card');
     const root = await host.getAttribute('data-thread-id');
     const initial = await rows.count();
@@ -86,7 +86,7 @@ export async function checkHistory(browser, origin, arrive) {
         return route.fulfill({ json: { ...meta, items: batch, next_cursor: older.length > batch.length ? batch[0].seq : null } });
       });
       await page.goto(origin + '/clew/?topic=orchard');
-      await page.locator('#outline a[aria-current=page]').waitFor();
+      await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
       const fold = page.locator('#messages button.stack-run');
       if (size > 300) {
         await fold.waitFor();
@@ -202,7 +202,7 @@ export async function checkHistory(browser, origin, arrive) {
       }
       await page.locator('#outline a[data-topic-id=trail]').evaluate(link => link.click());
       await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
-      await page.locator('#outline a[data-topic-id=trail][aria-current=page]').waitFor();
+      await page.locator('#outline a[data-topic-id=trail][aria-current=page]').waitFor({ state: 'attached' });
       // Complete the independent writer and opening receipt before starting
       // another navigation. WebKit reports a cancelled view as a page error.
       const confirmed = page.waitForResponse(response => {
@@ -217,7 +217,7 @@ export async function checkHistory(browser, origin, arrive) {
       assert.equal(await y(16), before, 'Back changed the reading line');
       assert.equal(await page.evaluate(() => history.state.clewReply.id), id(size));
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
-      await page.locator('#outline a[data-topic-id=orchard][aria-current=page]').waitFor();
+      await page.locator('#outline a[data-topic-id=orchard][aria-current=page]').waitFor({ state: 'attached' });
       assert.equal((await confirmed).status(), 200);
       assert.equal(await page.evaluate(() => history.state.clew.top), before);
       await page.reload();
