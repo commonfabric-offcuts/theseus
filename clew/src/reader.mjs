@@ -4,6 +4,7 @@ import { readTopicOpening } from '../../web/topic-opening.mjs';
 import { TopicViews } from '../../web/topic-views.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
 import { reloader } from '../../web/live.mjs';
+import { refreshQueue } from './refresh.mjs';
 
 // A topic opening is a sparse set of dossier previews. Its dossier cursor
 // cannot be used as a cursor for a contiguous topic_messages read.
@@ -41,8 +42,9 @@ export function workingSet(views, count) {
 // through the reader's private scope without moving the topic version.
 // Advance the pair only after both windows finish. On a relevant change,
 // the next confirmed opening itself supplies both new checkpoints.
-function followOpening(api, bootstrap, live, topicId, signal) {
-  const read = args => api.view('changes', args, { readClass: 'background', signal });
+function followOpening(api, bootstrap, live, topicId, options) {
+  const { signal } = options;
+  const read = args => api.view('changes', args, options);
   const batch = live && changeWindows(live, bootstrap, read);
   return async ({ cursors, version, ids }) => {
     const next = [];
@@ -79,8 +81,10 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
-  const follow = followOpening(api, bootstrap, live, topicId, signal);
+export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview,
+  refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
+  const background = refreshes.options(signal, warn);
+  const follow = followOpening(api, bootstrap, live, topicId, background);
   let state;
   async function update() {
     if (signal.aborted) return;
@@ -94,10 +98,10 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
         return;
       }
     }
-    const opening = await read(api, bootstrap, topicId, {
+    const opening = await read(api, bootstrap, topicId, initial ? {
       signal, retryBusy: 'opening', whileBusy: () => !signal.aborted,
-      readClass: initial ? 'foreground' : 'background',
-    }, undefined, messageId);
+      readClass: 'foreground',
+    } : background, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
     if (state && opening.commit <= state.commit) return;
@@ -134,5 +138,6 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
       if (!error.renewal || !await error.renewal || signal.aborted) throw error;
       await update();
     }
+    if (!signal.aborted) confirmed?.();
   });
 }

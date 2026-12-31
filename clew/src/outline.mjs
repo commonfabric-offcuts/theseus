@@ -360,10 +360,10 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         get('messages').removeAttribute('aria-busy');
       }
     },
-    busy(active) {
+    busy(active, retryable = false) {
       // Native disabled blurs Retry in Chromium, so the next Enter misses it.
       more.disabled = active;
-      retry.setAttribute('aria-disabled', String(active));
+      retry.setAttribute('aria-disabled', String(active && !retryable));
     },
     failed(error) {
       if (error && expired(error)) return;
@@ -372,7 +372,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
   });
   retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {

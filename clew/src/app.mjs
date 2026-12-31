@@ -5,6 +5,7 @@ import { ClewOpening, observeVisibility } from './opening.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
+import { refreshQueue } from './refresh.mjs';
 import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
@@ -487,7 +488,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
-    selection, signal, changed, preview(views, opening) {
+    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -591,13 +592,13 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
       timing?.report(session, signal, opening);
     }, error => timing?.report(session, signal, null, error));
   }
-  const confirmed = () => {
+  function confirmed() {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || !notice.topicFailed) return;
     notice.clear();
     status.textContent = messages.childElementCount ? '' : 'Nothing here yet';
-  };
-  reload = () => read().then(confirmed, failed);
+  }
+  reload = () => read().catch(failed);
   await reload();
 }
 
@@ -754,6 +755,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.refreshes = refreshQueue(session.api);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -800,7 +802,9 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refresh, { signal });
+  retry.addEventListener('click', () => {
+    if (!session.refreshes.retry(visit?.signal)) void refresh();
+  }, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {

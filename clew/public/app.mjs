@@ -2675,6 +2675,85 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   };
 }
 
+// One backoff for the painted topic and outline in this tab. Each owner
+// still checks its own cursors and folds arrivals into one follow-up pass.
+// Rotate after a refusal so neither owner can starve the other.
+function refreshQueue(api) {
+  const pending = new Set();
+  let running, sleeping = false;
+  async function drain() {
+    sleeping = false;
+    for (const turn of pending) {
+      let answer, failed = false;
+      try { answer = await turn.dispatch(); }
+      catch (error) { answer = error; failed = true; }
+      if (!pending.delete(turn)) continue; // navigation during dispatch
+      if (isBusy(answer)) {
+        pending.add(turn);
+        turn.timer ??= setTimeout(() => turn.warn(answer), 30000);
+        sleeping = true;
+        return answer;
+      }
+      turn.finish(failed, answer);
+    }
+  }
+  async function run() {
+    if (running || !pending.size) return;
+    running = new AbortController();
+    const { signal } = running;
+    try {
+      await api.retryBusy(drain, signal, null, { read: true, current: () => pending.size > 0 });
+    } catch (error) {
+      if (!signal.aborted) {
+        for (const turn of pending) turn.finish(true, error);
+        pending.clear();
+      }
+    } finally {
+      running = null;
+      if (pending.size) void run();
+    }
+  }
+  function enqueue(dispatch, signal, warn) {
+    return new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      const turn = { dispatch, signal, warn, finish(failed, value) {
+        clearTimeout(turn.timer);
+        signal.removeEventListener('abort', cancel);
+        if (failed) reject(value);
+        else resolve(value);
+      } };
+      function cancel() {
+        pending.delete(turn);
+        turn.finish(true, signal.reason);
+        if (!pending.size) running?.abort();
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+      pending.add(turn);
+      void run();
+    });
+  }
+  return {
+    options(signal, warn) {
+      // Only the shared loop owns the delay. Dispatch still goes through
+      // the API's session check, background admission and transport bound.
+      return { signal, readClass: 'background', quietBusy: true, retryBusy: false,
+        whileBusy: () => !signal.aborted, readTurn: dispatch => enqueue(dispatch, signal, warn) };
+    },
+    retry(signal) {
+      const turn = [...pending].find(row => row.signal === signal && row.timer != null);
+      if (!turn) return false;
+      if (sleeping) {
+        // Wake the same work, without cancelling any active transport.
+        for (const other of [...pending]) {
+          if (other !== turn) { pending.delete(other); pending.add(other); }
+        }
+        running.abort();
+      }
+      return true;
+    },
+  };
+}
+
 // Same tab, reader, key and schema as Opened in web/outline-rail.mjs.
 // A failed storage write still changes the open folders in this tab.
 function folderState(bootstrap, tab) {
@@ -2799,7 +2878,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
+function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -2808,8 +2887,12 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
+    const background = refreshes.options(signal, error => {
+      busy(true, true);
+      failed(error);
+    });
     const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background' });
+      const answer = await api.view(name, args, painted ? background : { signal, readClass: 'background' });
       signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };
@@ -2861,7 +2944,9 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         levels: new Map([[null, page]]) };
     }
     async function initial() {
-      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+      // Once painted, keep one outstanding turn for this list even
+      // when a projection needs rebuilding. Keep first load parallel.
+      const [{ title, conversation }, loaded] = painted ? [await info(), await roots()] : await Promise.all([info(), roots()]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       return { ...loaded, title };
     }
@@ -2991,6 +3076,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
   }
   function retire() {
     current?.controller.abort();
+    failed(null);
     current = null;
     paint([], '', false);
   }
@@ -3004,6 +3090,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
+    retry: () => refreshes.retry(current?.controller.signal) || current?.refresh(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
@@ -3369,10 +3456,10 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
         get$1('messages').removeAttribute('aria-busy');
       }
     },
-    busy(active) {
+    busy(active, retryable = false) {
       // Native disabled blurs Retry in Chromium, so the next Enter misses it.
       more.disabled = active;
-      retry.setAttribute('aria-disabled', String(active));
+      retry.setAttribute('aria-disabled', String(active && !retryable));
     },
     failed(error) {
       if (error && expired(error)) return;
@@ -3381,7 +3468,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
   });
   retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
@@ -9933,8 +10020,9 @@ function workingSet(views, count) {
 // through the reader's private scope without moving the topic version.
 // Advance the pair only after both windows finish. On a relevant change,
 // the next confirmed opening itself supplies both new checkpoints.
-function followOpening(api, bootstrap, live, topicId, signal) {
-  const read = args => api.view('changes', args, { readClass: 'background', signal });
+function followOpening(api, bootstrap, live, topicId, options) {
+  const { signal } = options;
+  const read = args => api.view('changes', args, options);
   const batch = live && changeWindows(live, bootstrap, read);
   return async ({ cursors, version, ids }) => {
     const next = [];
@@ -9971,8 +10059,10 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
-  const follow = followOpening(api, bootstrap, live, topicId, signal);
+function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview,
+  refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
+  const background = refreshes.options(signal, warn);
+  const follow = followOpening(api, bootstrap, live, topicId, background);
   let state;
   async function update() {
     if (signal.aborted) return;
@@ -9986,10 +10076,10 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
         return;
       }
     }
-    const opening = await read(api, bootstrap, topicId, {
+    const opening = await read(api, bootstrap, topicId, initial ? {
       signal, retryBusy: 'opening', whileBusy: () => !signal.aborted,
-      readClass: initial ? 'foreground' : 'background',
-    }, undefined, messageId);
+      readClass: 'foreground',
+    } : background, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
     if (state && opening.commit <= state.commit) return;
@@ -10026,6 +10116,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
       if (!error.renewal || !await error.renewal || signal.aborted) throw error;
       await update();
     }
+    if (!signal.aborted) confirmed?.();
   });
 }
 
@@ -18658,7 +18749,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
-    selection, signal, changed, preview(views, opening) {
+    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -18762,13 +18853,13 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
       timing?.report(session, signal, opening);
     }, error => timing?.report(session, signal, null, error));
   }
-  const confirmed = () => {
+  function confirmed() {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || !notice.topicFailed) return;
     notice.clear();
     status.textContent = messages.childElementCount ? '' : 'Nothing here yet';
-  };
-  reload = () => read().then(confirmed, failed);
+  }
+  reload = () => read().catch(failed);
   await reload();
 }
 
@@ -18925,6 +19016,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.refreshes = refreshQueue(session.api);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -18971,7 +19063,9 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refresh, { signal });
+  retry.addEventListener('click', () => {
+    if (!session.refreshes.retry(visit?.signal)) void refresh();
+  }, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {

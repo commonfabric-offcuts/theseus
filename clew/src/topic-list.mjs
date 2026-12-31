@@ -3,6 +3,7 @@
 // access or ending the session can retire it.
 import { checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { reloader } from '../../web/live.mjs';
+import { refreshQueue } from './refresh.mjs';
 import { folderState, folderTree, outlineRows } from './folders.mjs';
 import { orderOf } from '../../web/outline-order.mjs';
 
@@ -59,7 +60,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
+export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -68,8 +69,12 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
+    const background = refreshes.options(signal, error => {
+      busy(true, true);
+      failed(error);
+    });
     const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background' });
+      const answer = await api.view(name, args, painted ? background : { signal, readClass: 'background' });
       signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };
@@ -121,7 +126,9 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         levels: new Map([[null, page]]) };
     }
     async function initial() {
-      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+      // Once painted, keep one outstanding turn for this list even
+      // when a projection needs rebuilding. Keep first load parallel.
+      const [{ title, conversation }, loaded] = painted ? [await info(), await roots()] : await Promise.all([info(), roots()]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       return { ...loaded, title };
     }
@@ -251,6 +258,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   }
   function retire() {
     current?.controller.abort();
+    failed(null);
     current = null;
     paint([], '', false);
   }
@@ -264,6 +272,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
+    retry: () => refreshes.retry(current?.controller.signal) || current?.refresh(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
