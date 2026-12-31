@@ -181,3 +181,31 @@ checks the day, count, reading position, keyboard, taps, Reader and writer.
 `check-history.mjs` also traverses gaps inside the expanded history.
 The tab stores up to 300 manual fold choices per reader and topic by
 message ID. The message text stays in the existing reader.
+
+### Menus
+
+Use the dots on a message, thread or topic, right-click it, or press
+Shift-F10 while it has focus. A single menu is built on demand. Arrows,
+Home and End move between actions. Escape returns focus to the opener.
+The phone sheet has the same commands and a caption for the selected item.
+
+With focus on a message, Return or R starts a reply, Space opens Reader
+and Option-K opens filing for the message's public thread. Command-Return
+also replies from the message menu. The editor keeps its own keys. These
+shortcuts use the focused card ID, so they can be tested independently of
+the arrow navigation change. The writer keeps a separate draft per target.
+
+For actions that need more than the loaded thread previews, Clew opens
+the full page at the selected item. This includes moving or joining
+threads, renaming, moving to Trash, starting from a quote and topic
+settings. The address can open a control but cannot commit a change.
+Direct writes use the current reader's authority and the relevant Core
+revision. If the result is uncertain, choosing the same action again in
+this tab retries the original operation. Reloading drops this in-memory
+retry state. Check the current record before trying again after a reload.
+
+Run `node clew/check-menus.mjs FIXTURE SCRATCH [CHECKOUT]` with the same
+browser environment as the entry checks. Use only the disposable fixture.
+The driver changes reader preferences and records in a fresh instance per
+width and engine. Set `CLEW_PICTURES` to an existing directory to capture
+all three menus. The optional checkout serves the base to the same driver.

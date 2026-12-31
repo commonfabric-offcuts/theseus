@@ -790,8 +790,8 @@ class AttemptError extends Error {
 // Whatever depends on these listens (heard) and works its answer out from
 // them afresh each time: a connection line (lines.mjs), and what waits on
 // Theseus (app.mjs owe).
-let clock$1 = 0;
-const tick$2 = () => ++clock$1;
+let clock$2 = 0;
+const tick$2 = () => ++clock$2;
 const contact = { answered: 0, live: false };
 const listeners = new Set();
 const heard = listener => { listeners.add(listener); return () => listeners.delete(listener); };
@@ -1058,7 +1058,7 @@ const PEOPLE_CHECKING = Symbol('people identity check in progress');
 async function attempted(api, attempt, signal, read = null, quietBusy = false) {
   if (read && api.peopleChecking) return PEOPLE_CHECKING;
   if (api.signedOut || api.peopleChecking) throw signInNeeded(api.signedOut ? null : api.peopleCheck);
-  const began = clock$1, entry = { began }, connection = api.connectionFence;
+  const began = clock$2, entry = { began }, connection = api.connectionFence;
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
@@ -1782,6 +1782,418 @@ class Api {
   }
 }
 
+const trays = new WeakMap();
+const limit = 3;
+const gap = 8;
+const clock$1 = { setTimeout: (run, delay) => setTimeout(run, delay), clearTimeout: timer => clearTimeout(timer) };
+
+function positionTray(tray, doc, host) {
+  const win = doc.defaultView;
+  const local = host !== doc.body;
+  const windows = local ? null : doc.getElementById('message-windows');
+  const phone = win.matchMedia('(max-width:760px)');
+  const sendButton = local ? host.querySelector('.compose-send') : doc.getElementById('inline-send');
+  const sheet = doc.getElementById('new-message-sheet');
+  const writing = local && host !== sheet ? host.querySelector('#reader-composer') : sheet;
+  const feed = sheet?.parentElement;
+  const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
+  let panel, frame, reservation, directComposer, warningPage;
+  const schedule = () => { frame ??= win.requestAnimationFrame(place); };
+  const sizes = new win.ResizeObserver(schedule);
+  const moves = new win.MutationObserver(schedule);
+  const children = new win.MutationObserver(schedule);
+  sizes.observe(tray);
+  if (windows) children.observe(windows, { childList: true });
+  children.observe(tray, { childList: true });
+  if (local) sizes.observe(host);
+  if (sendButton) sizes.observe(sendButton);
+  if (writing && writing !== host) sizes.observe(writing);
+  win.addEventListener('scroll', schedule, true);
+  win.addEventListener('resize', schedule);
+  win.visualViewport?.addEventListener('resize', schedule);
+  win.visualViewport?.addEventListener('scroll', schedule);
+
+  // At rest the sheet already occupies its own height in the feed. When
+  // raised, its holder does. Reserve only the notice and its two gaps.
+  function reserve(node, pixels) {
+    if (node !== reservation) {
+      reservation?.style.removeProperty('--phone-notice-room');
+      if (feed && !local) {
+        if (node) sizes.observe(feed);
+        else sizes.unobserve(feed);
+      }
+      reservation = node;
+    }
+    if (node && node.style.getPropertyValue('--phone-notice-room') !== pixels + 'px') {
+      node.style.setProperty('--phone-notice-room', pixels + 'px');
+    }
+  }
+
+  function place() {
+    frame = null;
+    const next = windows?.querySelector('.for-you-window');
+    if (next !== panel) {
+      if (panel) sizes.unobserve(panel);
+      moves.disconnect();
+      panel = next;
+      if (panel) {
+        sizes.observe(panel);
+        moves.observe(panel, { attributes: true, attributeFilter: ['style', 'hidden', 'data-folded'] });
+      }
+    }
+
+    const inset = parseFloat(win.getComputedStyle(doc.documentElement).fontSize) || 16;
+    const set = (name, value) => {
+      const pixels = value + 'px';
+      if (tray.style.getPropertyValue(name) !== pixels) tray.style.setProperty(name, pixels);
+    };
+    const height = () => Math.max(tray.scrollHeight, tray.offsetHeight);
+    // A page notice can outlive the action. Keep the whole composer clear,
+    // including its first row above Send, as the feed moves underneath.
+    const pageNotice = tray.querySelector('.page-toast');
+    // A late topic summary can move the whole feed under a phone warning
+    // without resizing the sheet or Send. Stop watching when it goes away.
+    const page = !local && phone.matches && tray.querySelector('.draft-save-warning')
+      ? doc.getElementById('main') : null;
+    if (page !== warningPage) {
+      if (warningPage) sizes.unobserve(warningPage);
+      warningPage = page;
+      if (page) sizes.observe(page);
+    }
+    // A body tray can predate the DM view or outlive its composer.
+    const pill = pageNotice && phone.matches && !local
+      ? doc.querySelector('#messages[data-direct] #inline-composer') : null;
+    if (pill !== directComposer) {
+      if (directComposer) sizes.unobserve(directComposer);
+      directComposer = pill;
+      if (directComposer) sizes.observe(directComposer);
+    }
+    const composer = pageNotice && writing?.getBoundingClientRect();
+    const button = sendButton?.getBoundingClientRect();
+    const send = composer?.width && composer.height &&
+      Math.max(composer.top, win.innerHeight - composer.bottom) >= (button?.height || 0) + gap + inset
+      ? composer : button;
+    const avoidsSend = (right, bottom) => {
+      if (!send?.width || !send.height) return true;
+      const x = win.innerWidth - right, y = win.innerHeight - bottom;
+      return x <= send.left || x - tray.offsetWidth >= send.right ||
+        y <= send.top || y - height() >= send.bottom;
+    };
+    const top = local ? Math.max(inset, host.getBoundingClientRect().top + inset) : inset;
+    const placeAt = (right, bottom, available = win.innerHeight - top - bottom) => {
+      set('--toast-right', right);
+      set('--toast-bottom', bottom);
+      const scroll = height() > available;
+      tray.toggleAttribute('data-scroll', scroll);
+      if (scroll) set('--toast-max-height', Math.max(0, available));
+      else tray.style.removeProperty('--toast-max-height');
+    };
+    const placeClearOfSend = (right, bottom) => {
+      if (avoidsSend(right, bottom)) return placeAt(right, bottom);
+      const above = win.innerHeight - send.top + gap;
+      const aboveRoom = win.innerHeight - top - above;
+      const belowRoom = win.innerHeight - bottom - send.bottom - gap;
+      if (height() <= aboveRoom || aboveRoom >= belowRoom) return placeAt(right, above);
+      // Keep the corner and limit the scrollport to the space under Send.
+      return placeAt(right, bottom, belowRoom);
+    };
+    const update = tray.querySelector('[data-reload]');
+    // A reload row can be wider than the For you panel or the dialog.
+    const fitRight = edge => update ? Math.min(edge, win.innerWidth - inset - tray.offsetWidth) : edge;
+    const reload = update && phone.matches && sheet && (!local || host === sheet);
+    const raised = local && reload;
+    const visibleTop = win.visualViewport?.offsetTop ?? 0;
+    const visibleBottom = win.visualViewport
+      ? Math.round(win.visualViewport.offsetTop) + Math.round(win.visualViewport.height) : win.innerHeight;
+    // Leave the 9rem writing box intact. On very short screens wait until
+    // the row fits below the pinned bar with room for the feed footer.
+    const bar = raised && doc.querySelector('.topic-header-bar[data-pinned]');
+    const clearTop = bar ? Math.max(visibleTop, bar.getBoundingClientRect().bottom) + 2 * inset : visibleTop;
+    const defer = raised && visibleBottom - host.getBoundingClientRect().height - gap - clearTop < update.offsetHeight;
+    tray.toggleAttribute('data-defer-reload', !!defer);
+    // Retain the measured height for the composer while deferred, without
+    // reserving an invisible row at the end of the feed.
+    reserve(reload ? (raised && !defer ? feed : sheet) : null, reload ? height() + 2 * gap : 0);
+    const placeAbove = (box, edge) => {
+      // The open phone sheet is fixed to the visible bottom. WebKit can
+      // still report its old scroll offset while the feed gets shorter after
+      // a keyboard pan. Match the rounded viewport used by trackKeyboard.
+      const above = (raised ? visibleBottom - box.height : box.top) - gap;
+      // Above the raised sheet the top inset is optional. If several
+      // notices need to scroll, keep their scrollport outside the writing.
+      const room = above - visibleTop - (raised ? 0 : inset);
+      if (!box.height || (raised ? room <= 0 : room < height()) || (reload && above > visibleBottom)) return false;
+      placeAt(edge, win.innerHeight - above, room);
+      return true;
+    };
+    if (local) {
+      const { right, bottom, width } = host.getBoundingClientRect();
+      const edge = fitRight(Math.max(inset, win.innerWidth - right + inset));
+      const base = Math.max(inset, win.innerHeight - bottom + inset);
+      set('--toast-width', Math.max(0, width - inset * 2));
+      if (reload || (pageNotice && host === sheet) || tray.querySelector('.draft-move-notice')) {
+        // Keep the writing and actions visible during the Undo window.
+        // A full-height Wiki may only have space above its sticky footer.
+        if (placeAbove(host.getBoundingClientRect(), edge)) return;
+        const footer = host.querySelector('.new-wiki-actions');
+        if (footer) return placeAt(edge, win.innerHeight - footer.getBoundingClientRect().top + gap);
+      }
+      placeClearOfSend(edge, base);
+      return;
+    }
+    if (!panel || panel.hidden || phone.matches) {
+      for (const name of positionProperties) tray.style.removeProperty(name);
+      if (reload && placeAbove(sheet.getBoundingClientRect(), inset)) return;
+      const base = parseFloat(win.getComputedStyle(tray).bottom);
+      // In a direct message the Send circle sits inside the sticky writing pill.
+      const box = directComposer?.getBoundingClientRect();
+      if (box?.height && box.top > inset && box.top < win.innerHeight)
+        return placeAt(inset, Math.max(base, win.innerHeight - box.top + inset / 2));
+      placeClearOfSend(inset, reload ? Math.max(base, win.innerHeight - visibleBottom + inset) : base);
+      return;
+    }
+
+    const box = panel.getBoundingClientRect();
+    const width = Math.min(box.width, win.innerWidth - inset * 2);
+    const right = win.innerWidth - box.right;
+    const aligned = fitRight(right);
+    const above = win.innerHeight - box.top + gap;
+    const beside = win.innerHeight - box.bottom;
+    set('--toast-width', width);
+    if (box.top - gap - height() >= inset && avoidsSend(aligned, above)) {
+      placeAt(aligned, above);
+      return;
+    }
+    const leftRoom = box.left - gap - inset, rightRoom = win.innerWidth - box.right - gap - inset;
+    for (const [room, left] of [[leftRoom, true], [rightRoom, false]]) {
+      if (room < 120 || (update && room < tray.offsetWidth)) continue;
+      set('--toast-width', Math.min(width, room));
+      const edge = left ? win.innerWidth - box.left + gap : right - gap - tray.offsetWidth;
+      const bottom = Math.max(inset, Math.min(beside, win.innerHeight - inset - height()));
+      if (avoidsSend(edge, bottom)) {
+        placeAt(edge, bottom);
+        return;
+      }
+    }
+    set('--toast-width', width);
+    const below = beside - gap - height();
+    if (below >= inset && avoidsSend(aligned, below)) {
+      placeAt(aligned, below);
+      return;
+    }
+    // A window expanded to the viewport can leave no space outside it.
+    // Keep the actions reachable in the corner until the window moves.
+    placeClearOfSend(inset, inset);
+  }
+
+  schedule();
+  return () => {
+    if (frame != null) win.cancelAnimationFrame(frame);
+    win.removeEventListener('resize', schedule);
+    win.visualViewport?.removeEventListener('resize', schedule);
+    win.visualViewport?.removeEventListener('scroll', schedule);
+    win.removeEventListener('scroll', schedule, true);
+    reserve(null);
+    sizes.disconnect();
+    moves.disconnect();
+    children.disconnect();
+  };
+}
+
+function bucketFor(doc, host) {
+  let page = trays.get(doc);
+  if (!page) trays.set(doc, page = new Map());
+  let bucket = page.get(host);
+  if (bucket && host.contains(bucket.tray)) return bucket;
+  // In-place navigation can clear the body's children while keeping the body.
+  bucket?.retire();
+  const tray = doc.createElement('div');
+  tray.className = 'toast-tray';
+  if (host !== doc.body) tray.dataset.local = '';
+  host.append(tray);
+  const win = doc.defaultView;
+  const stop = win?.requestAnimationFrame && win.ResizeObserver && win.MutationObserver
+    ? positionTray(tray, doc, host) : null;
+  bucket = {
+    tray, shown: [], waiting: [],
+    layer() {
+      if (!tray.showPopover) return;
+      const elevated = this.shown.some(entry => entry.topLayer);
+      if (elevated && !tray.hasAttribute('popover')) {
+        tray.setAttribute('popover', 'manual');
+        tray.showPopover();
+      } else if (!elevated && tray.hasAttribute('popover')) {
+        tray.hidePopover();
+        tray.removeAttribute('popover');
+      }
+    },
+    retire() {
+      const entries = [...this.shown.splice(0), ...this.waiting.splice(0)];
+      this.close();
+      for (const entry of entries) entry.dismiss();
+    },
+    close() {
+      if (page.get(host) !== this) return;
+      win?.removeEventListener?.('pagehide', retire);
+      stop?.();
+      tray.remove();
+      page.delete(host);
+    },
+  };
+  const retire = () => bucket.retire();
+  page.set(host, bucket);
+  win?.addEventListener?.('pagehide', retire, { once: true });
+  return bucket;
+}
+
+// A docked reader can host its own menu and tray, but it shares the
+// page's layer. Only a modal dialog separates it from surrounding notices.
+function toastLayer(doc, host) {
+  if (host === doc.body || !doc.defaultView?.HTMLDialogElement) return host;
+  return host.closest('dialog:modal') ?? doc.body;
+}
+
+function activeToastScope(doc) {
+  return (doc.defaultView?.HTMLDialogElement && doc.activeElement?.closest?.('dialog:modal')) ?? doc.querySelector?.('dialog:modal') ?? doc.body;
+}
+
+function mountToast(doc, notice, { duration, tone = 'done', undo = false, persistent = false,
+  topLayer = false, host = activeToastScope(doc), followClose = true, expire, removed = () => {},
+  whenShown, now = Date.now, timers = clock$1 } = {}) {
+  let remaining = duration, began, timer, bucket, active = true, held = false, over = false, focused = false;
+  notice.dataset.tone = tone;
+
+  const listeners = [
+    ['pointerenter', () => { over = true; updateClock(); }],
+    ['pointerleave', () => { over = false; updateClock(); }],
+    ['focusin', () => { focused = true; updateClock(); }],
+    ['focusout', event => { focused = Boolean(event.relatedTarget && notice.contains(event.relatedTarget)); updateClock(); }],
+  ];
+  for (const [event, run] of listeners) notice.addEventListener(event, run);
+
+  const dismissible = () => undo && !persistent && notice.dataset.tone !== 'trouble';
+  function menuOpen() {
+    const layer = toastLayer(doc, host);
+    for (const menu of layer.querySelectorAll?.('.message-menu-list') ?? []) {
+      // A dialog loses [open] before its close handler removes the menu.
+      if (menu.closest('dialog:not([open])')) continue;
+      if (toastLayer(doc, menu.closest('dialog[open]') ?? doc.body) === layer) return true;
+    }
+    return false;
+  }
+  const entry = {
+    topLayer,
+    menuOpened() {
+      if (!dismissible()) return;
+      // A pressed Undo still owns its work. Detach the view without
+      // firing removed or starting an expiry while that work is pending.
+      if (held) leave();
+      else entry.evict();
+    },
+    protected: () => persistent || notice.dataset.tone === 'trouble' || held || focused || over,
+    show(tray) {
+      tray.append(notice);
+      over = false;
+      focused = Boolean(doc.activeElement && notice.contains(doc.activeElement));
+      updateClock();
+      const show = whenShown;
+      whenShown = null;
+      show?.();
+      // A queued offer or a late pin receipt can arrive under an open
+      // menu. Let the caller store its dismiss handle before retiring it.
+      if (dismissible() && menuOpen()) {
+        queueMicrotask(() => {
+          if (bucket?.shown.includes(entry) && menuOpen()) entry.menuOpened();
+        });
+      }
+    },
+    dismiss,
+    evict() {
+      dismiss();
+      // Lifecycle cleanup keeps its own deadline when the button leaves early.
+      if (expire && Number.isFinite(remaining)) timers.setTimeout(expire, remaining);
+    },
+  };
+  const returnToPage = () => move(doc.body);
+  function stopClock() {
+    if (timer === undefined) return;
+    timers.clearTimeout(timer);
+    timer = undefined;
+    remaining = Math.max(0, remaining - (now() - began));
+  }
+  function updateClock() {
+    if (held || over || focused || !bucket?.shown.includes(entry)) {
+      stopClock();
+      return;
+    }
+    if (!Number.isFinite(remaining) || timer !== undefined) return;
+    began = now();
+    timer = timers.setTimeout(() => {
+      dismiss();
+      expire?.();
+    }, remaining);
+  }
+  function leave() {
+    if (!bucket) return;
+    if (followClose && host !== doc.body) host.removeEventListener('close', returnToPage);
+    stopClock();
+    const { shown, waiting, tray } = bucket;
+    for (const rows of [shown, waiting]) {
+      const index = rows.indexOf(entry);
+      if (index >= 0) rows.splice(index, 1);
+    }
+    notice.remove();
+    if (shown.length < limit && waiting.length && host.contains(tray)) {
+      const next = waiting.shift();
+      shown.push(next);
+      next.show(tray);
+    }
+    if (shown.length) bucket.layer();
+    else if (waiting.length) bucket.retire();
+    else bucket.close();
+    bucket = null;
+  }
+  function move(nextHost) {
+    if (!active || (bucket && nextHost === host && host.contains(bucket.tray))) return;
+    leave();
+    host = nextHost;
+    bucket = bucketFor(doc, host);
+    if (followClose && host !== doc.body) host.addEventListener('close', returnToPage, { once: true });
+    if (bucket.shown.length === limit) {
+      const oldest = bucket.shown.find(row => !row.protected());
+      if (oldest) {
+        // Admit this row before dismiss promotes an older queued row.
+        bucket.waiting.unshift(entry);
+        oldest.evict();
+        return;
+      }
+      if (!undo && !entry.protected()) { dismiss(); return; }
+      bucket.waiting.push(entry);
+    } else {
+      bucket.shown.push(entry);
+      entry.show(bucket.tray);
+      bucket.layer();
+    }
+  }
+  function dismiss() {
+    if (!active) return;
+    active = false;
+    leave();
+    for (const [event, run] of listeners) notice.removeEventListener?.(event, run);
+    removed();
+  }
+  move(host);
+  return {
+    dismiss, move,
+    pause() { held = true; updateClock(); },
+    resume() {
+      held = false;
+      if (active && !bucket) move(activeToastScope(doc));
+      else updateClock();
+    },
+  };
+}
+
 // A dismissal belongs to this page's notice node, including later paints of it.
 // The shell replaces page nodes on navigation; moving the same host keeps it.
 const notices = new WeakMap();
@@ -2156,6 +2568,21 @@ class RevisionTargets {
     return target > ref.revision ? target : null;
   }
 }
+
+// The keys that move through the three panes, as Finder's column view does
+// (docs/interaction.md, "Keys across the panes"): ↑ and ↓ within a pane,
+// → and ← between them, and with ⌘ the same arrows open, fold and reorder.
+// One map for every pane, so each pane names what a key means and decides for
+// itself whether it acts: the outline (outline-rail.mjs), the right rail
+// (things-rail.mjs) and the feed between them (rails.mjs). The feed leaves its
+// ⌘ arrows to its own pieces (reply stacks), which read the same map.
+//
+// Keys never act in writing: in a text field, the Reader or a composer ⌘← and
+// ⌘→ are the line's start and end, and ⌘↑ ⌘↓ the writing's.
+
+
+const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
+  !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
 
 // The small glyphs a menu's items show beside their words (items 602 and 601,
 // docs/links.md, "A message's menu"): each a line drawing in the text's own
@@ -2591,7 +3018,7 @@ const uploadWork = editor => Boolean(editor.uploadOpaque || editor.uploadState &
 const refusedAtDraft = (item, draft) => !item.detached && !item.correctedBy && item.status === 'refused' &&
   item.receipt?.kind === 'submission.prepare' && (draft === undefined || Boolean(draft &&
     item.snapshot.id === draft.id && item.snapshot.generation === draft.generation && item.snapshot.revision === draft.revision));
-const known = (object, keys) => object && Object.keys(object).every(k => keys.includes(k));
+const known$1 = (object, keys) => object && Object.keys(object).every(k => keys.includes(k));
 function currentImages(editor) {
   return (Array.isArray(editor.uploadState?.entries) ? editor.uploadState.entries : []).filter(e => e?.owner?.kind === 'cycle' && e.owner.id === editor.clientCycleId && e.selected);
 }
@@ -2608,21 +3035,21 @@ function readableUploads(snapshot) {
   try {
   const s = snapshot?.uploadState;
   return snapshot?.format === 2 && s?.format === 2 && typeof s.client_cycle_id === 'string' && s.client_cycle_id === snapshot.clientCycleId &&
-    known(s, ['format','revision','client_cycle_id','entries','submission_links']) &&
+    known$1(s, ['format','revision','client_cycle_id','entries','submission_links']) &&
     Number.isInteger(s.revision) && Array.isArray(s.entries) && s.submission_links && typeof s.submission_links === 'object' &&
     s.entries.every(e => typeof e.selection_id === 'string' && ['file', 'retained-ref'].includes(e.origin) &&
-      known(e, ['selection_id','origin','binding','owner','version','selected','file','bytes_ref','bytes_state','choice','attempts','ready_descriptor','association','local_error','retained_ref','carrier','discarded','moved_to','remove_requested']) &&
-      (!Object.hasOwn(e, 'carrier') || e.origin === 'retained-ref' && known(e.carrier, ['kind', 'id']) &&
+      known$1(e, ['selection_id','origin','binding','owner','version','selected','file','bytes_ref','bytes_state','choice','attempts','ready_descriptor','association','local_error','retained_ref','carrier','discarded','moved_to','remove_requested']) &&
+      (!Object.hasOwn(e, 'carrier') || e.origin === 'retained-ref' && known$1(e.carrier, ['kind', 'id']) &&
         e.carrier.kind === 'message' && typeof e.carrier.id === 'string' && e.carrier.id.length > 0) &&
-      known(e.binding, ['instance_id','actor_id','editor_key','source_ref','topic_id','captured_cycle_id','authority','draft_at_selection']) &&
-      known(e.owner, ['kind','id']) && (!e.file || known(e.file, ['name','size','type','last_modified','sha256'])) &&
+      known$1(e.binding, ['instance_id','actor_id','editor_key','source_ref','topic_id','captured_cycle_id','authority','draft_at_selection']) &&
+      known$1(e.owner, ['kind','id']) && (!e.file || known$1(e.file, ['name','size','type','last_modified','sha256'])) &&
       ['cycle', 'submission'].includes(e.owner?.kind) && typeof e.owner.id === 'string' && typeof e.selected === 'boolean' &&
       (!Object.hasOwn(e, 'remove_requested') || e.remove_requested === true && e.origin === 'file' &&
         e.selected && e.owner.kind === 'cycle' && ['cover', 'message-edit'].includes(e.binding.source_ref?.kind) &&
         e.bytes_state === 'durable' && typeof e.bytes_ref === 'string' && e.bytes_ref.length > 0) &&
       ['memory-only', 'capturing', 'durable', 'released', 'moved'].includes(e.bytes_state) && Array.isArray(e.attempts) &&
       e.attempts.every(a => ['image', 'file', 'explicit-download'].includes(a.role) &&
-        known(a, ['role','media_id','begin_operation_id','publish_operation_id','content_type','phase','begin_envelope','publish_envelope','begin_response','publish_response','last_attempt_error','ready_descriptor','retry_allowed']) &&
+        known$1(a, ['role','media_id','begin_operation_id','publish_operation_id','content_type','phase','begin_envelope','publish_envelope','begin_response','publish_response','last_attempt_error','ready_descriptor','retry_allowed']) &&
         ['captured', 'prepared', 'begin-unknown', 'begun', 'publish-unknown', 'ready', 'refused', 'authority-blocked'].includes(a.phase)));
   } catch { return false; }
 }
@@ -3213,6 +3640,112 @@ function actorName(person) {
   return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
 }
 
+const STATES = ['active', 'waiting', 'review', 'done'];
+// Who organises an outcome, read from its workspace or one of its topics: its
+// owner, and its coordinator while it has one. Organising is everything the owner
+// may do but hand the outcome on (docs/openings.md); Core decides the same way.
+const organises = (record, actor) => actor != null && [record?.owner_id, record?.coordinator_id].includes(actor);
+// Older rows can lack both the reader flag and the outcome fields.
+const managesTopic = (topic, actor, outcome) => {
+  if (typeof topic?.reader_manages === 'boolean') return topic.reader_manages;
+  return organises(topic, actor) || (actor != null && topic?.creator_id === actor) ||
+    (topic?.owner_id === undefined && organises(outcome, actor));
+};
+const known = state => STATES.includes(state) ? state : 'active';
+// What Core holds for each field of the topic itself, as last read.
+const HELD = { title: topic => topic.title, archived: topic => topic.archived === true, state: topic => known(topic.state),
+  note: topic => topic.state_note ?? '', waiting_on: topic => Array.isArray(topic.waiting_on) ? topic.waiting_on : [] };
+const topicFieldKeys = (topic, name) => name === 'state' || name === 'people'
+  ? ['state', 'waiting_on', ...(topic.state_message_id ? ['note'] : [])] : [name];
+const topicFieldFences = (topic, name) => Object.fromEntries(topicFieldKeys(topic, name).map(key => [key, HELD[key](topic)]));
+function topicUpdateEnvelope(bootstrap, topic, args, fields, operation_id = crypto.randomUUID()) {
+  const { authority_id, authority_epoch } = bootstrap.authority;
+  return { v: 1, instance_id: bootstrap.instance_id, operation_id, kind: 'topic.update', target: { topic_id: topic.id },
+    expected: { topic_fields: fields, authority: { authority_id, authority_epoch } }, args };
+}
+
+// The order a person keeps their outcomes in, and each outcome's topics
+// (docs/outline-order.md). Core keeps it for them alone (outline.order_set)
+// and hands it back on every outcome list and topic list (`order`). What the
+// outline shows is worked out here, from what Core lists and what the person
+// placed:
+//
+// - what they placed keeps their order;
+// - what they never placed goes where it goes today relative to the rest:
+//   right after whatever Core lists just before it (or first, when nothing
+//   is), so a new outcome or topic never moves the placed ones around;
+// - what Core no longer lists (gone, left, archived out of the list) simply
+//   drops out, and an id this page does not know is passed over.
+//
+// Nothing else moves a row: only the person's own move changes the order.
+
+// Ids in the order to show: saved ones first in their order, each unplaced
+// one right after the one listed before it.
+function placeIn(listed, saved = []) {
+  const present = new Set(listed), seen = new Set(), out = [];
+  for (const id of saved) if (present.has(id) && !seen.has(id)) { out.push(id); seen.add(id); }
+  if (!out.length) return [...listed];
+  let previous = null;
+  for (const id of listed) {
+    if (!seen.has(id)) { out.splice(previous === null ? 0 : out.indexOf(previous) + 1, 0, id); seen.add(id); }
+    previous = id;
+  }
+  return out;
+}
+
+// Items (each with an id) in the order to show.
+function arrangeItems(items, saved) {
+  const byId = new Map(items.map(item => [item.id, item]));
+  return placeIn(items.map(item => item.id), saved).map(id => byId.get(id));
+}
+
+// The order shown after moving id one place (delta -1 up, +1 down), or null
+// when it cannot move that way. visible: the ids on screen, when some are not
+// (only what is new is shown, say): id then trades places with the next one
+// on screen, and those out of sight between stay where they are.
+function moved(shown, id, delta, visible = null) {
+  const at = shown.indexOf(id);
+  if (at < 0 || ![-1, 1].includes(delta)) return null;
+  let to = at + delta;
+  while (visible && to >= 0 && to < shown.length && !visible.has(shown[to])) to += delta;
+  if (to < 0 || to >= shown.length) return null;
+  const next = [...shown];
+  [next[at], next[to]] = [next[to], next[at]];
+  return next;
+}
+
+// What to save once the person has placed what is shown: everything shown,
+// in its order, and what an earlier save placed that is not shown here (a
+// page not loaded on this device, say) kept after the place it had, at most
+// max places in all.
+function toSave(previous, shown, max = 500) {
+  const kept = new Set(shown), listed = [...previous, ...shown.filter(id => !previous.includes(id))];
+  const whole = placeIn(listed, shown);
+  // Over the bound, what this page does not show goes first, then the end of the list.
+  return whole.length <= max ? whole : [...whole.filter(id => kept.has(id)), ...whole.filter(id => !kept.has(id))].slice(0, max);
+}
+
+// The order Core sent, or null when it sent none (an older Core). A shape
+// with more than it knows is read for what it knows; one it cannot read is
+// refused, as the rest of the list would be.
+function orderOf(answer, allowLevel = false) {
+  if (!answer || !Object.hasOwn(answer, 'order')) return null;
+  const order = answer.order;
+  const invalid = () => { throw Error('The saved order could not be confirmed.'); };
+  if (!order || !Number.isSafeInteger(order.revision) || order.revision < 0) invalid();
+  if (allowLevel && Object.hasOwn(order, 'entries')) {
+    if (!Array.isArray(order.entries) || !order.entries.every(entry => ['folder', 'topic'].includes(entry?.kind) &&
+        typeof entry.id === 'string' && entry.id)) invalid();
+    const ids = order.entries.map(({ kind, id }) => rowKey(kind, id));
+    if (new Set(ids).size !== ids.length) invalid();
+    return { ids, revision: order.revision, level: true };
+  }
+  if (!Array.isArray(order.ids) || !order.ids.every(id => typeof id === 'string' && id)) invalid();
+  return { ids: [...order.ids], revision: order.revision };
+}
+
+const rowKey = (kind, id) => `${kind}:${id}`;
+
 // The label alone is never a destination. Only Core's scheduled receipt
 // and the same person's committed choice can open a completion follow-up.
 
@@ -3227,6 +3760,7 @@ function completionTarget(choice) {
 
 // Addresses may open UI, never execute a record-changing menu command.
 const UI_MENU_KEYS = new Set(['reply', 'Move to topic…', 'Move dossier to a new topic', 'Edit', 'Start a topic from this', 'Add to pipeline', 'Start a new dossier']);
+const dossierMenuRoute = key => key === 'rename' ? { act: 'rename' } : { act: UI_MENU_KEYS.has(key) ? 'ui' : 'menu', choice: key };
 function menuRouteValid(route) {
   if (!route.act) return !route.choice;
   if (route.act === 'agent-ask') return route.kind === 'conversation' &&
@@ -3791,6 +4325,63 @@ function oldestUnreadOf(answer) {
     (sent === undefined || sent === null || Number.isSafeInteger(sent))) || !Number.isSafeInteger(at) || at < 0)
     throw Object.assign(Error('The oldest unread message is malformed.'), { code: 'INVALID_FRESHNESS_VIEW' });
   return { value, at };
+}
+
+const DOSSIER_UNDO_MS = 6500;
+
+function dossierNoticeWords(status, words, dossierTitle) {
+  status.textContent = words;
+  if (dossierTitle === undefined) return;
+  status.className = 'dossier-notice-line';
+  status.setAttribute('aria-label', words);
+  return;
+}
+
+function dossierUndoNotice(doc, words, undo, label = 'Undo ⌘Z', dossierTitle) {
+  const notice = doc.createElement('div');
+  notice.className = 'release-toast kept-dossier-toast';
+  const status = doc.createElement('span');
+  status.setAttribute('role', 'status');
+  dossierNoticeWords(status, words, (undo && label === 'Undo ⌘Z' ? '' : undefined));
+  notice.append(status);
+  if (undo) {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    const shortcut = label.endsWith(' ⌘Z');
+    button.textContent = shortcut ? label.slice(0, -3) : label;
+    if (shortcut) {
+      const key = doc.createElement('kbd');
+      key.textContent = '⌘Z';
+      key.setAttribute('aria-hidden', 'true');
+      button.setAttribute('aria-keyshortcuts', 'Meta+Z');
+      button.append(' ', key);
+    }
+    button.onclick = undo;
+    notice.append(button);
+  }
+  return notice;
+}
+
+function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { duration = DOSSIER_UNDO_MS,
+  expired, removed, preserveFocus = false, onNotice, whenShown, afterNavigation, dismissOnUndo = true,
+  tone = undo && label !== 'Open' ? 'done' : 'note' } = {}) {
+  if (!doc?.body) return;
+  let toast;
+  const pressUndo = () => {
+    if (dismissOnUndo) {
+      toast.dismiss();
+      return undo();
+    }
+    toast.pause();
+    return Promise.resolve().then(undo).finally(() => toast.resume());
+  };
+  const notice = dossierUndoNotice(doc, words, undo && pressUndo, label);
+  if (preserveFocus) notice.querySelector('button')?.addEventListener('mousedown', event => event.preventDefault());
+  toast = mountToast(doc, notice, { duration, expire: expired, removed, whenShown: () => whenShown?.(notice), tone, undo: Boolean(undo && label.endsWith('Undo')) ||
+    Boolean(undo && label === 'Undo ⌘Z') });
+  onNotice?.(notice);
+  if (afterNavigation) void afterNavigation.then(() => toast.move(activeToastScope(doc)), () => {});
+  return toast.dismiss;
 }
 
 // A caller may replace only its own waiting write at the tail of a queue.
@@ -8113,7 +8704,7 @@ async function topics(api, bootstrap, workspace, signal) {
   if (!workspace) workspace = (await read('workspaces', {})).items[0]?.id;
   if (!workspace) return [];
   const page = await read('workspace_topics', { workspace_id: workspace });
-  return [page.conversation_topic, ...page.items].filter(item =>
+  return [page.conversation_topic, ...arrangeItems(page.items, orderOf(page)?.ids)].filter(item =>
     item?.workspace_id === workspace && typeof item.id === 'string' && typeof item.title === 'string');
 }
 
@@ -8224,7 +8815,7 @@ function leaveFormattedText() {
 }
 
 const pending = new WeakMap();
-const flights = new WeakMap();
+const flights$1 = new WeakMap();
 const layouts = new WeakMap();
 
 function measureLayoutJobs(jobs) {
@@ -8296,7 +8887,7 @@ function afterPaint(win, read) {
     batch = { jobs: new Set() };
     pending.set(win, batch);
     const finish = () => {
-      const landing = flights.get(win);
+      const landing = flights$1.get(win);
       if (landing) { landing.then(finish); return; }
       measureLayoutJobs(batch.jobs)();
     };
@@ -10852,6 +11443,7 @@ function mountThreads(host, signal) {
       if (!link) {
         link = doc.createElement('a');
         link.dataset.threadId = group.id;
+        link.setAttribute('aria-keyshortcuts', 'Shift+F10');
         link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: group.id });
         links.set(group.id, link);
       }
@@ -11202,7 +11794,7 @@ function separation(item, previous, now) {
   return { day, wait, run, sameMinute, space };
 }
 
-function row(doc, id, topic) {
+function row$1(doc, id, topic) {
   const make = (tag, name) => {
     const node = doc.createElement(tag);
     node.className = name;
@@ -11335,7 +11927,7 @@ function mountCards(host, signal, session) {
     for (const item of items) {
       let entry = cards.get(item.id);
       if (!entry) {
-        entry = row(doc, item.id, views.topic.id);
+        entry = row$1(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
       const gap = separation(item, previous, now);
@@ -11579,6 +12171,771 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   return { prepare, update };
 }
 
+function newPageCount(facts) {
+  const pages = new Set();
+  for (const fact of facts) {
+    if (fact.page_id == null && fact.new_page) {
+      pages.add(JSON.stringify([fact.new_page.name_key, fact.new_page.kind]));
+    }
+  }
+  return pages.size;
+}
+
+function newPageSuffix(count) {
+  return count > 0 ? ` · ${count.toLocaleString()} new page${count === 1 ? '' : 's'}` : '';
+}
+
+const RECORD_LIMIT = 25;
+const amount = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+// A closing sheet must leave an unconfirmed write recoverable on reopening.
+const attempts$1 = new Map();
+
+const filingKey = ({ instanceId, authority, actorId }, scope) =>
+  JSON.stringify([instanceId, actorId, authority.authority_id, authority.authority_epoch, scope]);
+const notesScope = ({ wikiId, pageId, task }) => [wikiId, pageId, Boolean(task)];
+
+function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, current, read, send, changed, doc = document }) {
+  const { instanceId, authority } = binding;
+  const key = filingKey(binding, notes ? notesScope(notes) : root);
+  const el = (tag, props) => Object.assign(doc.createElement(tag), props);
+  const caption = notes ? (notes.task ? 'Tasks found in Notes' : 'Offer records') : 'File to wiki';
+  const dialog = el('dialog', { className: 'wiki-filing' });
+  dialog.setAttribute('aria-label', caption);
+  const heading = el('h2', { textContent: caption });
+  const status = el('p', { className: 'wiki-filing-status', textContent: 'Reading Wiki proposals…' });
+  status.setAttribute('role', 'status');
+  const wikiLabel = el('label', { className: 'wiki-filing-wiki', textContent: 'Wiki ', hidden: true });
+  const picker = el('select');
+  wikiLabel.append(picker);
+  const moreWikis = el('button', { type: 'button', textContent: 'More Wikis', hidden: true });
+  const list = el('div', { className: 'wiki-filing-facts' });
+  const instruction = el('p', { className: 'wiki-filing-instruction', textContent: 'Nothing is filed until you tick it.', hidden: true });
+  const more = el('button', { type: 'button', textContent: notes?.task ? 'More tasks' : 'More facts', hidden: true });
+  const record = el('button', { type: 'button', textContent: 'Record 0', hidden: true, disabled: true });
+  const ask = el('button', { type: 'button', textContent: 'Ask the keeper to read it', hidden: true, disabled: true });
+  const retry = el('button', { type: 'button', textContent: 'Retry', hidden: true });
+  const cancel = el('button', { type: 'button', textContent: 'Close' });
+  const actions = el('div', { className: 'wiki-filing-actions' });
+  actions.append(cancel, retry, record, ask);
+  dialog.append(heading, wikiLabel, moreWikis, status, instruction, list, more, actions);
+  doc.body.append(dialog);
+  const selected = new Map(), rendered = new Set(), wikis = new Map();
+  let busy = false, wikisCursor = null, factsCursor = null;
+  const wikiId = () => notes?.wikiId ?? picker.value;
+  const active = () => dialog.open && current();
+  const close = () => {
+    if (!dialog.open) return;
+    dialog.close();
+    dialog.remove();
+    if (anchor?.isConnected) anchor.focus({ preventScroll: true });
+  };
+  cancel.onclick = close;
+  dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+  const controls = () => {
+    const locked = busy || attempts$1.has(key);
+    picker.disabled = moreWikis.disabled = more.disabled = locked;
+    let label = `Record ${selected.size}` + (notes ? '' : newPageSuffix(newPageCount(selected.values())));
+    if (notes?.task) {
+      const destinations = new Set([...selected.values()].map(fact =>
+        [fact.page_id !== notes.pageId && (fact.page_title ?? fact.new_page?.name), fact.section].filter(Boolean).join(' › ')));
+      const destination = destinations.size === 1 && [...destinations][0];
+      label = 'Add ' + amount(selected.size, 'task') + (destination ? ' to ' + destination : '');
+    }
+    if (record.textContent !== label) record.textContent = label;
+    record.disabled = locked || selected.size === 0;
+    ask.disabled = locked || wikis.get(picker.value)?.can_ask !== true;
+    for (const input of list.querySelectorAll('input')) {
+      input.disabled = locked || !input.checked && selected.size === RECORD_LIMIT;
+    }
+  };
+  const readPage = (name, args) => read(name, args).then(page => {
+    const correctScope = notes ? page.notes_page_id === notes.pageId : page.dossier_id === root;
+    if (!correctScope || page.partial) throw Error('The Wiki proposals could not all be read. Try again.');
+    return page;
+  });
+  const addFact = fact => {
+    if (rendered.has(fact.fact_id)) return;
+    rendered.add(fact.fact_id);
+    const row = el('label', { className: 'wiki-filing-fact' });
+    const checkbox = el('input', { type: 'checkbox' });
+    const copy = el('span');
+    const newPage = fact.page_id == null ? fact.new_page : null;
+    const destination = fact.page_id
+      ? [fact.page_title, fact.section].filter(Boolean).join(' › ')
+      : newPage ? ['NEW PAGE', fact.section].filter(Boolean).join(' › ') : 'NO PAGE YET';
+    copy.append(el('span', { className: 'wiki-filing-destination', textContent: destination }));
+    if (newPage) copy.append(el('span', { className: 'wiki-filing-page-name', textContent: newPage.name }));
+    copy.append(el('span', { className: 'wiki-filing-value', textContent: fact.words }));
+    if (fact.answers?.words) {
+      copy.append(el('span', { className: 'wiki-filing-answer', textContent: 'Answers: ' + fact.answers.words }));
+    }
+    row.append(checkbox, copy);
+    if (notes) {
+      const entry = el('div', { className: 'wiki-notes-offer' });
+      entry.append(row);
+      if (notes.currentSource(fact) >= 0) {
+        const jump = el('button', { type: 'button', textContent: 'from this line' });
+        jump.onclick = () => {
+          close();
+          notes.highlight(fact);
+        };
+        entry.append(jump);
+      } else {
+        const source = notes.savedSource(fact);
+        if (source) entry.append(source);
+      }
+      list.append(entry);
+    } else list.append(row);
+    checkbox.onchange = () => {
+      if (checkbox.checked) selected.set(fact.fact_id, fact);
+      else selected.delete(fact.fact_id);
+      controls();
+    };
+  };
+
+  async function loadFacts(cursor = null) {
+    const wiki_id = wikiId();
+    if (!wiki_id) return;
+    const query = notes ? { notes_page_id: notes.pageId, task: Boolean(notes.task), ...(notes.task ? { include_labels: true } : {}) }
+      : { dossier_id: root };
+    const page = await readPage('knowledge_proposed', { wiki_id, ...query, limit: RECORD_LIMIT,
+      ...(cursor && { cursor }) });
+    if (!active()) return;
+    if (page.wiki_id !== wiki_id) throw Error('The proposals belong to another Wiki.');
+    const wiki = wikis.get(wiki_id);
+    const keeper = wiki?.keeper_name;
+    ask.textContent = keeper ? 'Ask ' + keeper + ' to read it' : 'Ask the keeper to read it';
+    const available = notes?.task ? page.task_count : notes ? page.count - page.task_count : page.count;
+    if (notes) {
+      const notesKeeper = notes.keeperName() || 'The agent';
+      const noun = notes.task ? 'task' : 'new fact';
+      status.textContent = available ? `${notesKeeper} found ${amount(available, noun)} in these notes.`
+        : notes.task ? 'No tasks offered from these notes yet.' : 'No records offered from these notes yet.';
+    } else if (page.count) {
+      const pageCount = page.page_count + page.new_page_count;
+      const destinations = pageCount
+        ? ` for ${amount(pageCount, 'page')}${page.unplaced_count ? ` · ${page.unplaced_count} without a page` : ''}`
+        : ', none on a page yet';
+      status.textContent = `${keeper ? keeper + ' read ' : 'Facts waiting from '}${title}: ${amount(page.count, 'fact')}${destinations}.`;
+    } else {
+      status.textContent = `Nothing from ${title} is waiting in ${wiki.name}.${wiki.can_ask ? '' : ' This wiki has no available keeper.'}`;
+    }
+    instruction.hidden = record.hidden = available === 0;
+    ask.hidden = Boolean(notes) || page.count !== 0 || !wiki.can_ask;
+    for (const group of page.groups) for (const fact of group.facts) addFact(fact);
+    factsCursor = page.next_cursor;
+    more.hidden = factsCursor === null;
+  }
+
+  async function loadWikis(cursor = null) {
+    const page = await readPage('wiki_dossier_wikis', { message_id: root, done_only: doneOnly,
+      ...(cursor && { cursor }) });
+    if (!active()) return;
+    for (const wiki of page.items) {
+      if (wikis.has(wiki.id)) continue;
+      wikis.set(wiki.id, wiki);
+      picker.append(el('option', { value: wiki.id, textContent: wiki.name }));
+    }
+    wikisCursor = page.next_cursor;
+    moreWikis.hidden = wikisCursor === null;
+    wikiLabel.hidden = picker.options.length < 2;
+    if (cursor !== null) return;
+    if (picker.options.length) await loadFacts();
+    else status.textContent = doneOnly ? 'This Mark done offer has ended.' : 'No wiki in this outcome yet.';
+  }
+
+  const load = action => async () => {
+    if (!active() || busy || attempts$1.has(key)) return;
+    busy = true;
+    retry.hidden = true;
+    retry.textContent = 'Retry';
+    controls();
+    try { await action(); }
+    catch (error) {
+      if (!active()) return;
+      status.textContent = error.message;
+      retry.hidden = false;
+      retry.onclick = load(action);
+    } finally {
+      busy = false;
+      if (active()) controls();
+    }
+  };
+  moreWikis.onclick = load(() => loadWikis(wikisCursor));
+  more.onclick = load(() => loadFacts(factsCursor));
+  picker.onchange = load(() => {
+    selected.clear();
+    rendered.clear();
+    list.replaceChildren();
+    more.hidden = instruction.hidden = record.hidden = ask.hidden = true;
+    status.textContent = 'Reading Wiki proposals…';
+    return loadFacts();
+  });
+
+  const command = (kind, target, args) => ({
+    v: 1, instance_id: instanceId, operation_id: doc.defaultView.crypto.randomUUID(), kind, target,
+    expected: { authority: { authority_id: authority.authority_id, authority_epoch: authority.authority_epoch } }, args,
+  });
+  const sendExact = async request => {
+    let receipt;
+    try { receipt = await send(request); }
+    catch (error) { receipt = attemptOf(error)?.details; }
+    return receipt?.instance_id === instanceId && receipt.operation_id === request.operation_id &&
+      receipt.kind === request.kind ? receipt : null;
+  };
+  const filed = (request, receipt) => {
+    const wikiId = request.target.wiki_id;
+    const count = receipt.result.facts.length;
+    const noun = notes?.task ? 'task' : 'fact';
+    const undoRequest = command('knowledge.record_undo', { wiki_id: wikiId, operation_id: request.operation_id }, {});
+    const undo = async () => {
+      if (!current()) return;
+      const undone = await sendExact(undoRequest);
+      if (!current()) return;
+      if (undone?.status === 'committed') {
+        changed();
+        showDossierUndo(doc, `Returned ${amount(count, noun)} to Proposed`, null, undefined, undefined, { tone: 'done' });
+      } else if (undone?.recorded) {
+        showDossierUndo(doc, undone.error?.message || 'Filing could not be undone.',
+          null, undefined, undefined, { tone: 'trouble' });
+      } else {
+        showDossierUndo(doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo', { tone: 'trouble' });
+      }
+    };
+    changed();
+    showDossierUndo(doc, `${notes?.task ? 'Added' : 'Filed'} ${amount(count, noun)} from ${title}`, undo, undefined, 'Undo');
+  };
+  async function save() {
+    const attempt = attempts$1.get(key);
+    if (!active() || busy || !attempt) return;
+    const { request } = attempt, filing = request.kind === 'knowledge.record_proposed';
+    busy = true;
+    retry.hidden = true;
+    status.textContent = filing ? 'Recording facts…' : 'Asking the keeper…';
+    controls();
+    if (!attempt.receipt) {
+      attempt.flight ??= sendExact(request).then(receipt => {
+        if (receipt?.recorded || receipt?.status === 'committed') attempt.receipt = receipt;
+        return receipt;
+      }).finally(() => { attempt.flight = null; });
+    }
+    const receipt = attempt.receipt ?? await attempt.flight;
+    busy = false;
+    // A topic that retired during the write cannot present its result.
+    // The next current sheet can claim the saved receipt without resending.
+    if (!current()) return;
+    if (attempts$1.get(key) !== attempt) {
+      close();
+      return;
+    }
+    if (receipt?.status === 'committed') {
+      attempts$1.delete(key);
+      close();
+      if (filing) filed(request, receipt);
+      else {
+        changed();
+        showDossierUndo(doc, `Asked ${receipt.result?.keeper_name || 'the keeper'} to read “${title}” · its facts will wait in Proposed`,
+          null, undefined, undefined, { tone: 'done' });
+      }
+      return;
+    }
+    if (receipt?.recorded) {
+      attempts$1.delete(key);
+      if (!active()) return;
+      selected.clear();
+      list.replaceChildren();
+      rendered.clear();
+      more.hidden = instruction.hidden = record.hidden = ask.hidden = true;
+      status.textContent = receipt.error?.message || 'Theseus refused the filing action.';
+      retry.textContent = 'Read again';
+      retry.onclick = load(() => wikiId() ? loadFacts() : loadWikis());
+      retry.hidden = false;
+    } else {
+      if (!active()) return;
+      offerRetry();
+    }
+    controls();
+  }
+  function offerRetry() {
+    status.textContent = 'The Wiki action was not confirmed. Retry checks the same request.';
+    retry.textContent = 'Retry';
+    retry.onclick = save;
+    retry.hidden = false;
+  }
+  const submit = (kind, target, args) => {
+    if (!active() || busy || attempts$1.has(key)) return;
+    attempts$1.set(key, { request: command(kind, target, args), flight: null });
+    void save();
+  };
+  record.onclick = () => {
+    const facts = [...selected.values()].map(({ fact_id, fact_revision }) => ({ fact_id, fact_revision }));
+    if (facts.length) submit('knowledge.record_proposed', { wiki_id: wikiId() }, { facts });
+  };
+  ask.onclick = () => {
+    if (wikis.get(picker.value)?.can_ask) submit('wiki.file_dossier', { wiki_id: picker.value, message_id: root }, {});
+  };
+  dialog.showModal();
+  cancel.focus();
+  const existing = attempts$1.get(key);
+  if (existing?.receipt || existing?.flight) void save();
+  else if (existing) offerRetry();
+  else if (notes?.task && notes.direct) {
+    const { fact_id, fact_revision } = notes.direct;
+    submit('knowledge.record_proposed', { wiki_id: wikiId() }, { facts: [{ fact_id, fact_revision }] });
+  } else void load(() => notes ? loadFacts() : loadWikis())();
+  return { close, get open() { return dialog.open; } };
+}
+
+// Both doors use these descriptors; command and UI owners are supplied by the page.
+function topicMenuItems(topic, { actor, act, includeUnavailable = false, readingMode = false }) {
+  if (!topic || topic.kind === 'conversation') return [];
+  const item = (key, label, glyph) => ({ key, label, glyph, act: () => act(key) });
+  const manages = managesTopic(topic, actor);
+  return [
+    ...(includeUnavailable || topic.reader_may_say ? [item('state', topic.state === 'done' ? 'Back to Active' : 'Mark Done', topic.state === 'done' ? 'back' : 'kept')] : []),
+    ...(includeUnavailable || manages ? [item('archive', topic.archived ? 'Bring back' : 'Archive', topic.archived ? 'back' : 'archive')] : []),
+    item('read', 'Mark all read', 'read'),
+    ...(readingMode && !topic.archived ? [item('dossier-defaults', 'Dossier views…', 'all')] : []),
+    ...(includeUnavailable || manages ? [item('rename', 'Rename', 'pencil')] : []),
+    ...(readingMode && !topic.archived && (includeUnavailable || manages)
+      ? [item('wiki-reading', 'Wiki reading mode…', 'topic')] : []),
+    item('settings', 'Topic settings…', 'topic'), item('copy', 'Copy Link', 'link'),
+    item('up', 'Move up', 'up'), item('down', 'Move down', 'down'),
+  ];
+}
+
+// No menu nodes, per-row listeners, or menu data until the user opens one.
+// Each invocation owns its listeners and the identity it was opened on.
+function presentMenu({ anchor, label, excerpt, groups, choose, current, point, closed, restoreTo = anchor }) {
+  const doc = anchor.ownerDocument, win = doc.defaultView;
+  const make = (tag, className, text = '') => {
+    const node = doc.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    return node;
+  };
+  const controller = new AbortController(), { signal } = controller;
+  const menu = make('div', 'clew-menu');
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', label);
+  const header = make('div', 'menu-caption');
+  header.append(make('strong', '', label), make('span', '', excerpt));
+  menu.append(header);
+  const buttons = [];
+  function add(row, { key, text, shortcut, disabled }) {
+    const button = make('button', '', text);
+    button.type = 'button';
+    button.dataset.command = key;
+    button.setAttribute('role', 'menuitem');
+    button.tabIndex = -1;
+    if (disabled) button.disabled = true;
+    buttons.push(button);
+    if (shortcut) {
+      const hint = make('span', 'menu-hint', shortcut);
+      hint.setAttribute('aria-hidden', 'true');
+      button.append(hint);
+    }
+    row.append(button);
+  }
+  for (const group of groups) {
+    const section = make('div', 'menu-section');
+    for (const entry of group) {
+      if (!entry) continue;
+      const row = make('div', entry.key === 'fold' ? 'menu-row fold-menu' : 'menu-row');
+      if (entry.options) {
+        row.classList.add('menu-choices');
+        row.setAttribute('role', 'group');
+        row.setAttribute('aria-label', entry.label);
+        if (entry.label) row.append(make('span', 'menu-label', entry.label));
+        for (const option of entry.options) add(row, option);
+      } else add(row, entry);
+      section.append(row);
+    }
+    if (section.childElementCount) menu.append(section);
+  }
+  if (!buttons.length) return;
+  const close = (restore = false) => {
+    if (signal.aborted) return;
+    controller.abort();
+    menu.remove();
+    closed();
+    anchor.removeAttribute('aria-expanded');
+    if (restore && restoreTo.isConnected) restoreTo.focus({ preventScroll: true });
+  };
+  const activate = button => {
+    if (!buttons.includes(button) || button.disabled || !current()) return close();
+    close(true);
+    choose(button.dataset.command);
+  };
+  const focus = button => {
+    for (const node of buttons) node.tabIndex = node === button ? 0 : -1;
+    button.focus({ preventScroll: true });
+    const bounds = menu.getBoundingClientRect(), rect = button.getBoundingClientRect();
+    if (rect.bottom > bounds.bottom) menu.scrollTop += rect.bottom - bounds.bottom + 4;
+    if (rect.top < bounds.top) menu.scrollTop -= bounds.top - rect.top + 4;
+  };
+  menu.addEventListener('click', event => {
+    const button = event.target.closest('button:enabled');
+    if (button) activate(button);
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    const enabled = buttons.filter(b => !b.disabled);
+    const at = enabled.indexOf(doc.activeElement);
+    const key = event.key;
+    if (key === 'Tab') return close(true);
+    if (key === 'Escape') {
+      event.preventDefault();
+      return close(true);
+    }
+    if (event.metaKey && key === 'Enter') {
+      const reply = buttons.find(b => b.dataset.command === 'reply');
+      if (reply && !event.repeat) { event.preventDefault(); activate(reply); }
+      return;
+    }
+    if (event.metaKey || event.altKey || event.ctrlKey) return;
+    const index = { Home: 0, End: enabled.length - 1, ArrowLeft: at - 1, ArrowUp: at - 1,
+      ArrowRight: at + 1, ArrowDown: at + 1 }[key];
+    if (Number.isInteger(index)) {
+      event.preventDefault();
+      focus(enabled[(index + enabled.length) % enabled.length]);
+    }
+  });
+  const outside = event => { if (!menu.contains(event.target)) close(); };
+  doc.addEventListener('pointerdown', outside, { signal, capture: true });
+  doc.addEventListener('focusin', outside, { signal });
+  win.addEventListener('resize', () => close(true), { signal });
+  doc.addEventListener('wheel', outside, { signal, passive: true });
+  anchor.setAttribute('aria-expanded', 'true');
+  doc.body.append(menu);
+  if (!win.matchMedia('(max-width: 760px)').matches) {
+    const rect = anchor.getBoundingClientRect();
+    const left = point?.x ?? rect.right - menu.offsetWidth;
+    const top = point?.y ?? rect.bottom;
+    menu.style.left = Math.max(8, Math.min(left, win.innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(top, win.innerHeight - menu.offsetHeight - 8)) + 'px';
+  }
+  focus(buttons.find(b => !b.disabled));
+  function confirm(key, text) {
+    const button = buttons.find(b => b.dataset.command === key);
+    if (signal.aborted || !button) return;
+    if (!text) { button.disabled = true; button.parentElement.remove(); return; }
+    button.textContent = text;
+    button.disabled = false;
+  }
+  return { close, confirm, get open() { return !signal.aborted; }, current };
+}
+
+// A lost reply must not turn a second press into a second operation. Keep
+// uncertain attempts across same-page visits, scoped to this reader and pin.
+const attempts = new Map(), flights = new Set();
+const revision = n => Number.isSafeInteger(n) && n >= 0;
+function menuActions({ bootstrap, api }, signal, current, tell, refresh, list) {
+  const { instance_id, actor } = bootstrap;
+  const { authority_id, authority_epoch } = bootstrap.authority;
+  const authority = { authority_id, authority_epoch };
+  const read = async (name, args) => checkedView(await api.view(name, args,
+    { signal, readClass: 'foreground', whileBusy: current }), instance_id);
+  const command = (kind, target, args, expected = {}) => {
+    if (!Object.values(expected).every(revision)) throw Error('Missing revision');
+    return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };
+  };
+  async function apply(key, id, prepare, topics = false, intent) {
+    const scope = JSON.stringify([instance_id, actor, authority, key, id]);
+    if (!current() || flights.has(scope)) return;
+    flights.add(scope);
+    try {
+      // An updated view can reverse the action (Star becomes Unstar).
+      // Only an identical intent can recover an earlier operation.
+      const prior = attempts.get(scope);
+      if (prior && prior.intent !== intent) attempts.delete(scope);
+      const request = attempts.get(scope)?.request ?? await prepare();
+      if (!request || !current()) return;
+      attempts.set(scope, { request, intent });
+      const answer = await api.command(request, { signal, whileBusy: current });
+      if (answer?.operation_id !== request.operation_id || answer.instance_id !== instance_id ||
+          answer.kind !== request.kind || answer.recorded !== true ||
+          !['committed', 'refused'].includes(answer.status) || answer.status === 'committed' && answer.error) throw Error('No receipt');
+      attempts.delete(scope);
+      if (!current()) return;
+      tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
+      if (topics) void list();
+      void refresh();
+    } catch {
+      if (current()) tell(attempts.has(scope) ? 'Unconfirmed. Choose the same action to check it again.' : 'Couldn’t verify that action.');
+    } finally { flights.delete(scope); }
+  }
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      tell('Copied');
+    } catch { tell('Couldn’t copy. Check clipboard access.'); }
+  }
+  const link = args => location.origin + '/clew/?' + new URLSearchParams(args);
+  function message(item, key, messages, pinned) {
+    const { id, topic_id, acts, stack_position: position } = item;
+    if (key === 'link') return copy(link({ topic: topic_id, message: id }));
+    if (key === 'text') return item.preview ? tell('Open the full message before copying.') : copy(item.body);
+    const target = { message_id: id };
+    const intent = key === 'star' ? !acts?.starred : key === 'pin' ? !pinned : undefined;
+    return apply(key, id, async () => {
+      switch (key) {
+        case 'star': return command('message.star', target, { starred: !acts.starred }, { star_revision: acts.star_revision });
+        case 'update': return command('message.refresh', target, {}, { message_revision: item.revision });
+        case 'cover': return command('stack.cover_refresh', target, {}, { cover_revision: acts.cover_revision });
+        case 'unread': {
+          const page = await read('editor_state', { topic_id, source_ref: { kind: 'message', id }, limit: 1, unsent: true });
+          if (!same$1(page.source_ref, { kind: 'message', id }) || !same$1(page.destination, { topic_id }) ||
+              !page.source_available || !page.destination_available || !page.mark) throw Error('No mark');
+          return command('message.mark', target, { marked: true }, { mark_revision: page.mark.mark_revision });
+        }
+        case 'pin': return command('topic_pin.set', { topic_id, message_id: id }, { kind: 'dossier', pinned: !pinned });
+        case 'mark-done':
+        case 'aside':
+        case 'keep-dossier': {
+          if (position?.root_id !== id || position.below) throw Error('No active thread');
+          let through = item.seq;
+          for (const member of messages.values()) {
+            if (member.topic_id === topic_id && member.stack_position?.root_id === id) through = Math.max(through, member.seq);
+          }
+          if (!revision(through)) throw Error('Missing boundary');
+          const args = key === 'keep-dossier' ? { through, keep: true } :
+            { through, clear_new: true, ...(key === 'mark-done' && { done: true }) };
+          return command('stack.aside', target, args, { aside_revision: position.aside_revision });
+        }
+      }
+    }, false, intent);
+  }
+  function topic(item, key) {
+    const { id, workspace_id } = item;
+    if (key === 'copy') return copy(link({ topic: id }));
+    if (key === 'settings' || key === 'rename') {
+      window.open('/?' + new URLSearchParams({ topic: id }) + '#act=topic-' + key, '_blank', 'noopener');
+      return;
+    }
+    return apply(key, id, async () => {
+      if (key === 'read') {
+        const page = await read('topic_messages', { topic_id: id, audience: 'all', direction: 'before', limit: 1 });
+        if (page.topic_id != null && page.topic_id !== id || !Array.isArray(page.items) || page.items.length > 1) throw Error('Wrong topic');
+        if (!page.items.length) { tell('Nothing to mark read'); return; }
+        const newest = page.items[0];
+        if (newest.topic_id !== id || !revision(newest.seq)) throw Error('Wrong boundary');
+        return command('topic.read_through', { topic_id: id }, { seq: newest.seq });
+      }
+      if (key === 'up' || key === 'down') {
+        const page = await read('workspace_topics', { workspace_id, limit: Math.min(30, bootstrap.limits.page_max) });
+        const order = orderOf(page);
+        if (!order || page.items.some(t => t.workspace_id !== workspace_id)) throw Error('Wrong workspace');
+        const ids = arrangeItems(page.items, order.ids).map(t => t.id);
+        const next = moved(ids, id, key === 'up' ? -1 : 1);
+        if (!next) { tell('No topic in that direction'); return; }
+        return command('outline.order_set', { workspace_id }, { ids: toSave(order.ids, next) }, { order_revision: order.revision });
+      }
+      if (key === 'state' || key === 'archive') {
+        const args = key === 'archive' ? { archived: !item.archived } :
+          { state: item.state === 'done' ? 'active' : 'done', keep_note: true };
+        return topicUpdateEnvelope(bootstrap, item, args, topicFieldFences(item, key === 'archive' ? 'archived' : 'state'));
+      }
+    }, true, key === 'state' ? item.state !== 'done' : key === 'archive' ? !item.archived : undefined);
+  }
+  return { read, message, topic };
+}
+
+const option = (key, text, shortcut) => ({ key, text, shortcut });
+const row = (label, ...options) => ({ label, options });
+const available = item => item && !item.removal && !item.withheld && !item.withdrawal &&
+  !item.acts?.trashed && !item.stack_position?.trashed;
+
+function filingRoot(item, messages, actorKind) {
+  if (actorKind !== 'human' || !available(item) || item.whisper) return;
+  const root = messages.get(item.stack_position?.root_id ?? item.id);
+  if (available(root) && !root.whisper && root.topic_id === item.topic_id &&
+      (root.stack_position?.root_id ?? root.dossier?.root_id) === root.id) return root;
+}
+
+function choices$1(item, card, root, actor) {
+  const link = option('link', 'Copy link'), file = root && option('wiki', 'File to wiki…', '⌥K');
+  const where = [option('window', 'Window'), option('tab', 'Tab')];
+  if (card) {
+    const other = item.author_id !== actor;
+    return [
+      [option('star', item.acts?.starred ? 'Unstar' : 'Star'),
+        !item.whisper && option('reply', 'Reply', 'R'),
+        other && item.author_kind === 'agent' && option('update', 'Ask for update'),
+        other && option('unread', 'Mark unread'),
+        option('fold', card.dataset.foldLines ? 'Open message' : 'Fold', 'X')],
+      [!item.whisper && row('Quote in', option('Start a new dossier', 'This topic'), option('Start a topic from this', 'New topic')),
+        row('Open in', option('reader', 'Reader'), ...where)],
+      [option('text', 'Copy text'), link, file],
+    ];
+  }
+  return [
+    [option('rename', 'Rename'), option('cover', 'Refresh the cover')],
+    [{ ...option('pin', 'Pin'), disabled: true }, row('Open in', ...where)],
+    [(item.stack_position?.can_move || item.dossier?.can_move) && !item.whisper && row('Move to', option('Move dossier to a new topic', 'New topic…'), option('Move to topic…', 'Another…')),
+      row('Join', option('join-up', 'Above'), option('join-down', 'Below')),
+      row('Move', option('move-up', 'Up'), option('move-down', 'Down'))],
+    [link, file],
+    [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→'), option('keep-dossier', 'Close', '⌘→')],
+    [option('trash', 'Move to Trash', '⌘⌫')],
+  ];
+}
+
+// A draft save or another arrival can replace the objects in the working
+// set. Keep a menu across that refresh only while the addressed act is safe.
+function sameMessage(item, next) {
+  return available(next) && next.topic_id === item.topic_id && next.id === item.id &&
+    next.revision === item.revision && next.whisper === item.whisper &&
+    next.stack_position?.root_id === item.stack_position?.root_id &&
+    next.stack_position?.can_move === item.stack_position?.can_move && next.dossier?.can_move === item.dossier?.can_move &&
+    next.stack_position?.aside_revision === item.stack_position?.aside_revision &&
+    next.acts?.star_revision === item.acts?.star_revision &&
+    next.acts?.cover_revision === item.acts?.cover_revision;
+}
+
+const rails = '#threads a[data-thread-id], #outline a[data-topic-id], #thread-title';
+const threadId = node => node?.id === 'thread-title' ? node.ownerDocument.getElementById('messages').dataset.threadId :
+  node?.dataset.threadId;
+function mountMenus(page, signal, session, { reply, refresh, list }) {
+  const { api, bootstrap } = session;
+  const doc = page.ownerDocument, win = doc.defaultView;
+  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
+  let topics = [], messages, tools, menu, sheet, filing;
+  const tell = text => {
+    if (!current()) return;
+    if (tools) tools.tell(text);
+    else doc.getElementById('reader-status').textContent = text;
+  };
+  const actions = menuActions(session, signal, current, tell, refresh, list);
+  function file(root, anchor) {
+    if (!root || sheet?.open) return;
+    filing = root;
+    sheet = openWikiFiling({ root: root.id, title: root.stack_position?.name?.text || root.body?.slice(0, 96) || 'Thread',
+      anchor, current, binding: { instanceId: bootstrap.instance_id, actorId: bootstrap.actor, authority: bootstrap.authority },
+      read: actions.read, send: (request, signal) => api.command(request, { signal, whileBusy: current }), changed: refresh });
+  }
+  function open(event, key) {
+    if (!current() || event.defaultPrevented || doc.querySelector('dialog[open]')) return;
+    const node = event.target;
+    const rail = node.closest(rails), card = node.closest('.message-card');
+    const anchor = rail ?? card?.querySelector('.message-actions');
+    if (!anchor || anchor.closest('[hidden]')) return;
+    const topic = topics.find(t => t.id === rail?.dataset.topicId);
+    let fresh, pinned;
+    const id = card?.dataset.id ?? threadId(rail);
+    const item = messages?.get(id);
+    if (!topic && (!available(item) || item.topic_id !== page.dataset.topic)) return;
+    const root = filingRoot(item, messages, bootstrap.actor_kind);
+    if (key === 'wiki' && !root || key === 'reply' && item.whisper) return;
+    const valid = () => current() && anchor.isConnected && !anchor.closest('[hidden]') &&
+      (topic ? topics.includes(topic) : (card ? card.dataset.id : threadId(rail)) === id && sameMessage(item, messages.get(id)) &&
+        (!root || sameMessage(root, filingRoot(item, messages, bootstrap.actor_kind))));
+    const choose = choice => {
+      if (!valid()) return;
+      if (topic) {
+        if (choice === 'archive' && !fresh?.archived && !win.confirm('Archive “' + fresh.title + '”?')) return;
+        return actions.topic(fresh ?? topic, choice);
+      }
+      if (choice === 'pin' && pinned === undefined) return;
+      if (choice === 'reply') return reply(id);
+      if (choice === 'fold') return tools.toggle(card);
+      if (choice === 'reader') return tools.openReader(card);
+      if (choice === 'wiki') return file(root, anchor);
+      const address = new URLSearchParams({ topic: item.topic_id, message: id });
+      if (choice === 'tab' || choice === 'window') {
+        win.open('/clew/?' + address, '_blank', choice === 'tab' ? 'noopener' : 'popup,noopener');
+      } else if (['rename', 'Start a new dossier', 'Start a topic from this', 'Move dossier to a new topic',
+        'Move to topic…', 'join-up', 'join-down', 'move-up', 'move-down', 'trash'].includes(choice)) {
+        // The full editor owns quote selection, destinations and the confirmed
+        // neighbour order. A sparse opening cannot safely infer an adjacent thread.
+        address.set('land', 'only');
+        win.open('/?' + address + menuRouteHash(dossierMenuRoute(choice)), '_blank', 'noopener');
+      } else actions.message(item, choice, messages, pinned);
+    };
+    if (key) { event.preventDefault(); return choose(key); }
+    const topicChoices = (source, includeUnavailable = false) =>
+      topicMenuItems(source, { actor: bootstrap.actor, includeUnavailable });
+    const groups = topic ? [topicChoices(topic, true).map(t => ({ ...option(t.key, t.label),
+      disabled: !['settings', 'copy'].includes(t.key) }))] : choices$1(item, card, root, bootstrap.actor);
+    if (!groups[0].length) return;
+    event.preventDefault();
+    menu?.close();
+    const shown = menu = presentMenu({ anchor, label: topic ? 'Topic' : card ? card.getAttribute('aria-label') : 'Thread',
+      excerpt: rail?.textContent ?? item.body?.slice(0, 120), current: valid, groups, choose,
+      restoreTo: event.type === 'keydown' ? node : anchor, closed: () => { menu = null; },
+      point: event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : null });
+    // Reserve the rows immediately. Only a matching fresh projection may
+    // enable a write. Never reopen a menu after Escape or navigation.
+    function failed() {
+      if (shown?.open && valid()) { shown.close(true); tell('Couldn’t verify this menu. Try again.'); }
+    }
+    if (topic) {
+      void actions.read('topic', { topic_id: topic.id }).then(answer => {
+        if (!shown.open || !valid()) return;
+        if (answer.topic?.id !== topic.id || answer.topic.workspace_id !== topic.workspace_id) return failed();
+        fresh = answer.topic;
+        const allowed = topicChoices(fresh);
+        for (const entry of groups[0]) shown.confirm(entry.key, allowed.find(t => t.key === entry.key)?.label);
+      }).catch(failed);
+    } else if (rail) {
+      void actions.read('topic_pins', { topic_id: item.topic_id }).then(answer => {
+        if (!shown.open || !valid()) return;
+        if (answer.topic_id !== item.topic_id || !Array.isArray(answer.pins)) return shown.confirm('pin', null);
+        pinned = answer.pins.some(pin => pin.kind === 'dossier' && pin.id === id);
+        shown.confirm('pin', pinned ? 'Unpin' : 'Pin');
+      }).catch(() => shown.confirm('pin', null));
+    }
+  }
+  page.addEventListener('click', event => {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const rail = event.target.closest(rails);
+    if (event.target.closest('.message-actions') ||
+        rail && event.detail && event.clientX >= rail.getBoundingClientRect().right - 44) open(event);
+  }, { signal, capture: true });
+  // WebKit selects the word under a secondary press before contextmenu.
+  // Respect an earlier selection, and leave native link and text tools alone.
+  let secondary;
+  page.addEventListener('pointerdown', event => {
+    secondary = event.button === 2 && doc.getSelection()?.isCollapsed ? event.target : null;
+  }, { signal });
+  page.addEventListener('contextmenu', event => {
+    const picked = secondary === event.target;
+    secondary = null;
+    if (!picked && doc.getSelection()?.isCollapsed === false || event.target.closest('input, textarea, select, [contenteditable], .message-words a, .message-link, .md-code, .md-pre')) return;
+    open(event);
+    if (picked && event.defaultPrevented) doc.getSelection()?.removeAllRanges();
+  }, { signal });
+  page.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
+        event.metaKey || event.ctrlKey || doc.getSelection()?.isCollapsed === false) return;
+    const node = event.target;
+    if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
+    if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
+    if (node.id === 'thread-title' && (event.key === 'Enter' || event.key === ' ')) return open(event);
+    if (!node.matches('.message-card') || event.shiftKey) return;
+    if (fileDossierKey(event)) return open(event, 'wiki');
+    if (event.altKey) return;
+    if (event.key === 'Enter' || event.key.toLowerCase() === 'r') open(event, 'reply');
+    if (event.key === ' ') open(event, 'reader');
+  }, { signal });
+  function check() {
+    if (menu && !menu.current()) menu.close();
+    if (sheet?.open && (!current() || !sameMessage(filing, messages?.get(filing.id)))) sheet.close();
+  }
+  function dismiss() {
+    menu?.close();
+    if (sheet?.open) sheet.close();
+  }
+  signal.addEventListener('abort', dismiss, { once: true });
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
+  return {
+    dismiss,
+    get open() { return menu?.open || sheet?.open; },
+    topics(rows) { topics = rows; check(); },
+    messages(rows, handlers) { messages = rows; tools = handlers; check(); },
+  };
+}
+
 // Older history is independent of a single message's manual fold.
 // Counts refer to the reader's membership, including the opener.
 function protectedMessage(item, reader) {
@@ -11670,15 +13027,10 @@ function choices(win, bootstrap, topicId) {
   };
 }
 
-function mountSingleFolds(host, signal, bootstrap, topicId) {
+function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
-  const menu = doc.createElement('div'), action = doc.createElement('button');
   const note = doc.createElement('div'), reader = doc.createElement('dialog');
-  menu.className = 'fold-menu';
-  menu.hidden = true;
-  action.type = 'button';
-  menu.append(action);
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
   reader.className = 'fold-reader';
@@ -11688,8 +13040,8 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
   close.textContent = 'Close';
   body.className = 'message-words';
   reader.append(close, body);
-  doc.body.append(note, menu, reader);
-  let items, target, reading, lit, hovered, selected, click, scrollTimer, noteTimer, touch;
+  doc.body.append(note, reader);
+  let items, target, reading, lit, hovered, click, scrollTimer, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
@@ -11760,19 +13112,6 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     setLines(card, folding ? height > 69 ? 2 : 1 : 0);
     if (folding && words.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
-  function hide() {
-    menu.hidden = true;
-    selected = null;
-  }
-  function show(card) {
-    const rect = card.querySelector('.message-actions').getBoundingClientRect();
-    selected = card;
-    action.textContent = card.dataset.foldLines ? 'Open message' : 'Fold';
-    menu.hidden = false;
-    menu.style.left = Math.max(8, Math.min(win.innerWidth - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px';
-    menu.style.top = Math.max(8, Math.min(win.innerHeight - menu.offsetHeight - 8, rect.bottom)) + 'px';
-    action.focus({ preventScroll: true });
-  }
   function openReader(card) {
     reading = { card, first: wordsOf(card).firstChild };
     const copy = wordsOf(card).cloneNode(true);
@@ -11780,18 +13119,15 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     body.replaceChildren(...copy.childNodes);
     reader.showModal();
   }
-  action.addEventListener('click', () => {
-    const card = selected;
-    hide();
-    if (card?.isConnected) {
-      toggle(card);
-      card.querySelector('.message-actions')?.focus({ preventScroll: true });
-    }
-  }, { signal });
   close.addEventListener('click', () => reader.close(), { signal });
-  reader.addEventListener('close', () => { reading = null; body.replaceChildren(); }, { signal });
+  reader.addEventListener('close', () => {
+    // A queued close from Escape can arrive after Space on a different card.
+    if (reader.open) return;
+    reading = null;
+    body.replaceChildren();
+  }, { signal });
   doc.addEventListener('pointerdown', event => {
-    if (!menu.contains(event.target)) hide();
+    if (event.target.closest('.clew-menu')) return;
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });
@@ -11801,7 +13137,6 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
   host.addEventListener('click', event => {
     const card = cardAt(event.target);
     if (!card || event.defaultPrevented) return;
-    if (event.target.closest('.message-actions')) return show(card);
     if (interactive(event.target) || !event.target.closest('.message-words') || selectedText()) return;
     if (touch) {
       if (lit !== card) return light(card);
@@ -11824,12 +13159,8 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     openReader(card);
   }, { signal });
   doc.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && selected) {
-      selected.querySelector('.message-actions')?.focus({ preventScroll: true });
-      hide();
-    }
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || reader.open || selected ||
+        event.repeat || event.key.toLowerCase() !== 'x' || reader.open || menus.open ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -11838,7 +13169,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     }
   }, { signal });
   function busy() {
-    return selectedText() || selected || reader.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+    return selectedText() || menus.open || reader.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   win.addEventListener('scroll', () => {
     win.clearTimeout(scrollTimer);
@@ -11853,7 +13184,6 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
   signal.addEventListener('abort', () => {
     for (const id of [scrollTimer, noteTimer]) win.clearTimeout(id);
     reader.close();
-    menu.remove();
     note.remove();
     reader.remove();
   }, { once: true });
@@ -11861,10 +13191,9 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     busy,
     update(messages, active, cards) {
       items = messages;
+      menus.messages(messages, { toggle, openReader, tell });
       target = active;
-      if (selected && (!selected.isConnected || selected.hidden ||
-          items.get(selected.dataset.id)?.removal || items.get(selected.dataset.id)?.withheld)) hide();
-      if (reading && (!reading.card.isConnected || wordsOf(reading.card).firstChild !== reading.first)) {
+      if (reading && (!reading.card.isConnected || reading.card.hidden || wordsOf(reading.card)?.firstChild !== reading.first)) {
         body.replaceChildren();
         reader.close();
       }
@@ -11879,6 +13208,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
           const button = doc.createElement('button');
           button.className = 'message-actions';
           button.type = 'button';
+          button.setAttribute('aria-haspopup', 'menu');
           button.setAttribute('aria-label', 'Message menu');
           const bubble = doc.createElement('div'), words = wordsOf(card);
           bubble.className = 'message-bubble';
@@ -11895,9 +13225,9 @@ const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
-function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
+function mountFolds(host, signal, { api, bootstrap }, topicId, place, menus) {
   const doc = host.ownerDocument, win = doc.defaultView;
-  const single = mountSingleFolds(host, signal, bootstrap, topicId);
+  const single = mountSingleFolds(host, signal, bootstrap, topicId, menus);
   const reply = doc.getElementById('reply'), states = new Map();
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
@@ -12528,12 +13858,13 @@ const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 history.scrollRestoration = 'manual';
-let visit, session, reload, keepReply, visitURL, navigation = 0;
+let visit, session, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
   keepReply = null;
+  dismissMenus = null;
   reload = null;
   retryTopics.hidden = true;
   retryTopics.disabled = false;
@@ -12565,13 +13896,15 @@ function links(items, current) {
     const a = document.createElement('a');
     a.href = '/clew/?' + new URLSearchParams({ topic: item.id });
     a.dataset.topicId = item.id;
+    if (item.kind === 'conversation') a.dataset.conversation = '';
+    else a.setAttribute('aria-keyshortcuts', 'Shift+F10');
     a.textContent = item.title;
     if (item.id === current) a.setAttribute('aria-current', 'page');
     return a;
   }));
 }
 
-async function open(timing) {
+async function open(timing, replyTo) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -12614,6 +13947,7 @@ async function open(timing) {
       const choices = await topics(api, bootstrap, workspace, signal);
       if (signal.aborted) return;
       links(choices, topicId);
+      menus.topics(choices);
       retryTopics.hidden = true;
       if (!topicId) status.textContent = choices.length ? 'Choose a topic.' : 'No topics available.';
     } catch (error) {
@@ -12627,6 +13961,11 @@ async function open(timing) {
       }
     }
   });
+  const menus = mountMenus(page, signal, session, {
+    reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }), location.href).href, { replyTo: id }),
+    refresh, list,
+  });
+  dismissMenus = menus.dismiss;
   retryTopics.addEventListener('click', list, { signal });
   if (!topicId) {
     reload = list;
@@ -12636,7 +13975,7 @@ async function open(timing) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const fold = mountFolds(messages, signal, session, topicId, place);
+  const fold = mountFolds(messages, signal, session, topicId, place, menus);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
@@ -12658,6 +13997,12 @@ async function open(timing) {
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
+    if (replyTo && (selection.id !== replyTo || views.messages.get(replyTo)?.withdrawal)) {
+      reply.dataset.journal = 'read-only';
+      reply.textContent = 'That message is no longer available for a reply.';
+      timing?.report(session, signal, opening);
+      return;
+    }
     if (views.messages.size && !selection.id) {
       reply.dataset.journal = 'read-only';
       reply.textContent = 'No public message to reply to in this thread.';
@@ -12667,7 +14012,10 @@ async function open(timing) {
     if (!messageId) place.rememberReply(selection.id);
     void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
+      if (!signal.aborted) {
+        keepReply = keep;
+        if (replyTo) get('inline-writing-body')?.focus();
+      }
       timing?.report(session, signal, opening);
     }, error => {
       timing?.report(session, signal, null, error);
@@ -12692,7 +14040,7 @@ async function open(timing) {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-async function navigate(href) {
+async function navigate(href, { replyTo } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -12707,13 +14055,16 @@ async function navigate(href) {
   }
   if (life.signal.aborted || step !== navigation) return;
   if (href) history.pushState(null, '', href);
-  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, replyTo).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
+  signal: life.signal, refresh, expired, cover: hidden => {
+    page.hidden = hidden || !get('load-error').hidden;
+    if (page.hidden) dismissMenus?.();
+  },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;

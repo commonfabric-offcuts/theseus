@@ -7,6 +7,7 @@ import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
 import { readingPlace } from './reading-place.mjs';
 import { threadHistory } from './history.mjs';
+import { mountMenus } from './menus.mjs';
 import { mountFolds } from './folds.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, holdReply, replyTarget } from './reply.mjs';
@@ -20,12 +21,13 @@ const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 history.scrollRestoration = 'manual';
-let visit, session, reload, keepReply, visitURL, navigation = 0;
+let visit, session, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
   keepReply = null;
+  dismissMenus = null;
   reload = null;
   retryTopics.hidden = true;
   retryTopics.disabled = false;
@@ -57,13 +59,15 @@ function links(items, current) {
     const a = document.createElement('a');
     a.href = '/clew/?' + new URLSearchParams({ topic: item.id });
     a.dataset.topicId = item.id;
+    if (item.kind === 'conversation') a.dataset.conversation = '';
+    else a.setAttribute('aria-keyshortcuts', 'Shift+F10');
     a.textContent = item.title;
     if (item.id === current) a.setAttribute('aria-current', 'page');
     return a;
   }));
 }
 
-async function open(timing) {
+async function open(timing, replyTo) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -106,6 +110,7 @@ async function open(timing) {
       const choices = await topics(api, bootstrap, workspace, signal);
       if (signal.aborted) return;
       links(choices, topicId);
+      menus.topics(choices);
       retryTopics.hidden = true;
       if (!topicId) status.textContent = choices.length ? 'Choose a topic.' : 'No topics available.';
     } catch (error) {
@@ -119,6 +124,11 @@ async function open(timing) {
       }
     }
   });
+  const menus = mountMenus(page, signal, session, {
+    reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }), location.href).href, { replyTo: id }),
+    refresh, list,
+  });
+  dismissMenus = menus.dismiss;
   retryTopics.addEventListener('click', list, { signal });
   if (!topicId) {
     reload = list;
@@ -128,7 +138,7 @@ async function open(timing) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const fold = mountFolds(messages, signal, session, topicId, place);
+  const fold = mountFolds(messages, signal, session, topicId, place, menus);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
@@ -150,6 +160,12 @@ async function open(timing) {
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
+    if (replyTo && (selection.id !== replyTo || views.messages.get(replyTo)?.withdrawal)) {
+      reply.dataset.journal = 'read-only';
+      reply.textContent = 'That message is no longer available for a reply.';
+      timing?.report(session, signal, opening);
+      return;
+    }
     if (views.messages.size && !selection.id) {
       reply.dataset.journal = 'read-only';
       reply.textContent = 'No public message to reply to in this thread.';
@@ -159,7 +175,10 @@ async function open(timing) {
     if (!messageId) place.rememberReply(selection.id);
     void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
+      if (!signal.aborted) {
+        keepReply = keep;
+        if (replyTo) get('inline-writing-body')?.focus();
+      }
       timing?.report(session, signal, opening);
     }, error => {
       timing?.report(session, signal, null, error);
@@ -184,7 +203,7 @@ async function open(timing) {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-async function navigate(href) {
+async function navigate(href, { replyTo } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -199,13 +218,16 @@ async function navigate(href) {
   }
   if (life.signal.aborted || step !== navigation) return;
   if (href) history.pushState(null, '', href);
-  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, replyTo).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
+  signal: life.signal, refresh, expired, cover: hidden => {
+    page.hidden = hidden || !get('load-error').hidden;
+    if (page.hidden) dismissMenus?.();
+  },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;

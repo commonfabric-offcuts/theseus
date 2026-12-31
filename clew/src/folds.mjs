@@ -7,9 +7,9 @@ const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
-export function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
+export function mountFolds(host, signal, { api, bootstrap }, topicId, place, menus) {
   const doc = host.ownerDocument, win = doc.defaultView;
-  const single = mountSingleFolds(host, signal, bootstrap, topicId);
+  const single = mountSingleFolds(host, signal, bootstrap, topicId, menus);
   const reply = doc.getElementById('reply'), states = new Map();
   let views, timer;
   const near = new win.IntersectionObserver(entries => {

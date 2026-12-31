@@ -1,3 +1,4 @@
+import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { changeWindows, checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { readTopicOpening } from '../../web/topic-opening.mjs';
 import { TopicViews } from '../../web/topic-views.mjs';
@@ -35,7 +36,7 @@ export async function topics(api, bootstrap, workspace, signal) {
   if (!workspace) workspace = (await read('workspaces', {})).items[0]?.id;
   if (!workspace) return [];
   const page = await read('workspace_topics', { workspace_id: workspace });
-  return [page.conversation_topic, ...page.items].filter(item =>
+  return [page.conversation_topic, ...arrangeItems(page.items, orderOf(page)?.ids)].filter(item =>
     item?.workspace_id === workspace && typeof item.id === 'string' && typeof item.title === 'string');
 }
 

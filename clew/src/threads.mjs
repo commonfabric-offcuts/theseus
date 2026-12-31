@@ -105,6 +105,7 @@ export function mountThreads(host, signal) {
       if (!link) {
         link = doc.createElement('a');
         link.dataset.threadId = group.id;
+        link.setAttribute('aria-keyshortcuts', 'Shift+F10');
         link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: group.id });
         links.set(group.id, link);
       }
