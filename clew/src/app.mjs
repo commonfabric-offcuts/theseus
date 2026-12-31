@@ -27,7 +27,7 @@ let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigati
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
-const forYouButton = get('for-you');
+const forYouButton = get('for-you'), retry = get('retry');
 
 function forYouArrivals(counts, sequence) {
   if (life.signal.aborted || !Number.isSafeInteger(sequence) || sequence < countsSequence ||
@@ -140,12 +140,12 @@ function leave() {
   forYouButton.hidden = true;
   dismissMenus = null;
   reload = null;
-  get('retry').hidden = true;
   visit = null;
   delete window[inspection];
   delete page.dataset.topic;
   delete reply.dataset.journal;
   messages.replaceChildren();
+  notice.clear();
   reply.replaceChildren();
   get('current-thread').textContent = '';
   title.textContent = document.title = 'Clew';
@@ -199,8 +199,7 @@ async function open(timing, write, replyTo) {
     if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
-    status.textContent = 'Couldn’t refresh this topic.';
-    get('retry').hidden = false;
+    notice.failed();
   };
   const menus = mountMenus(page, signal, session, {
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
@@ -247,7 +246,7 @@ async function open(timing, write, replyTo) {
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';
-    get('retry').hidden = true;
+    notice.clear();
     if (!initial) return;
     offerForYou(views.topic.workspace_id, signal);
     // List reads must not compete with the first message. A rapid Back
@@ -293,8 +292,8 @@ async function open(timing, write, replyTo) {
   }
   const confirmed = () => {
     // A retry can confirm the same commit without another paint.
-    if (signal.aborted || get('retry').hidden) return;
-    get('retry').hidden = true;
+    if (signal.aborted || !notice.topicFailed) return;
+    notice.clear();
     status.textContent = messages.childElementCount ? '' : 'No messages yet.';
   };
   reload = () => read().then(confirmed, failed);
@@ -342,14 +341,20 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  let watch;
+  const failure = 'Couldn’t refresh this topic.';
+  const topics = get('retry-topics');
+  let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
     const viewport = window.visualViewport;
     const top = viewport?.offsetTop ?? 0;
     const bottom = top + (viewport?.height ?? innerHeight);
     const box = reply.querySelector('.reply-box')?.getBoundingClientRect();
-    const height = note.offsetHeight;
+    const { height, left, right } = note.getBoundingClientRect();
     let y = bottom - 24 - height;
+    const button = forYouButton.getBoundingClientRect();
+    if (button.height && button.left < right && button.right > left && button.bottom > y) {
+      y = Math.min(y, button.top - 12 - height);
+    }
     if (box && box.bottom >= y) {
       const recipient = reply.querySelector('.reply-to')?.getBoundingClientRect();
       const start = recipient?.height ? recipient.top : box.top;
@@ -360,15 +365,29 @@ function connectionNote(note) {
     }
     note.style.top = Math.max(top, y) + 'px';
   }
-  return waiting => {
-    if (waiting === Boolean(watch)) return;
-    if (!waiting) {
-      watch.abort();
+  function render() {
+    // The reader's Retry refreshes both reads. The list's own button only
+    // retries the list. Leave the active control in place on repeated errors.
+    const floating = messages.querySelector('.message-card');
+    const button = topicFailed ? retry : listFailed ? topics : null;
+    const next = waiting ? 'reconnecting' : floating && button;
+    retry.hidden = !topicFailed || Boolean(floating && waiting);
+    topics.hidden = !listFailed || Boolean(floating && (waiting || topicFailed));
+    if (!floating && topicFailed) status.textContent = failure;
+    if (showing === next) return;
+    if (showing === retry) status.after(retry);
+    if (showing === topics) title.before(topics);
+    showing = next;
+    if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
+    else if (next === retry) note.replaceChildren(failure, retry);
+    else if (next === topics) note.replaceChildren(topics);
+    else {
+      note.replaceChildren();
+      watch?.abort();
       watch = undefined;
-      note.textContent = '';
       return;
     }
-    note.textContent = 'Reconnecting. What you write is kept.';
+    if (watch) return place();
     watch = new AbortController();
     const { signal } = watch;
     for (const source of [window, window.visualViewport]) {
@@ -376,13 +395,37 @@ function connectionNote(note) {
       source?.addEventListener('scroll', place, { signal, passive: true });
     }
     const resize = new ResizeObserver(place);
-    for (const node of [page, reply, note]) resize.observe(node);
+    for (const node of [page, reply, note, forYouButton]) resize.observe(node);
     signal.addEventListener('abort', () => resize.disconnect(), { once: true });
     place();
+  }
+  return {
+    get topicFailed() { return topicFailed; },
+    failed() {
+      topicFailed = true;
+      render();
+    },
+    clear() {
+      // A list failure can outlast a visit or precede its first paint.
+      if (!topicFailed && !listFailed) return;
+      topicFailed = false;
+      render();
+    },
+    listFailed(value) {
+      if (listFailed === value) return;
+      listFailed = value;
+      render();
+    },
+    reconnecting(value) {
+      if (waiting === value) return;
+      waiting = value;
+      render();
+    },
   };
 }
+const notice = connectionNote(get('connection-note'));
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
-  reconnecting: connectionNote(get('connection-note')),
+  reconnecting: notice.reconnecting,
   signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => {
     page.hidden = hidden || !get('load-error').hidden;
     if (page.hidden) {
@@ -398,7 +441,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     if (!denied(error)) return false;
     expired();
     return true;
-  });
+  }, notice.listFailed);
   page.addEventListener('click', event => {
     const link = event.target.closest('#outcome-name[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -415,7 +458,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  get('retry').addEventListener('click', refresh, { signal });
+  retry.addEventListener('click', refresh, { signal });
   mountKeys(page, signal, { navigate, reveal: outline.reveal });
   forYouButton.addEventListener('click', openForYou, { signal });
   const off = session.live?.listen(event => {

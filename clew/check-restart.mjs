@@ -13,6 +13,103 @@ const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_CAPTURE_DIR } = process.env;
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 const message = 'Reconnecting. What you write is kept.';
 
+// Check the empty opening, then keep a message in place through two errors.
+// Opening the writer itself can scroll, so measure that case from focus.
+async function refreshFailure(browser, origin, engine, width) {
+  const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
+    isMobile: width === 390, hasTouch: width === 390, colorScheme: 'dark' });
+  page.setDefaultTimeout(8000);
+  const retry = page.locator('#retry'), list = page.locator('#retry-topics');
+  const note = page.locator('#connection-note'), box = page.locator('#reply textarea');
+  const label = 'Couldn’t refresh this topic.';
+  const wake = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  let topicFailed = true, listFailed = false;
+  await page.route(origin + '/api/view', route => {
+    const { name, args } = route.request().postDataJSON();
+    const scope = kind => name === 'changes' && (args.windows ?? [args]).some(row => row.scope.kind === kind);
+    if (topicFailed && (name === 'topic_opening' || scope('topic')) || listFailed && scope('workspace')) {
+      return route.fulfill({ status: 400, json: { error: { code: 'INVALID_ARGUMENT', message: 'Test miss' } } });
+    }
+    return route.continue();
+  });
+  async function layout(button, name) {
+    const result = await button.evaluate(el => {
+      const note = document.getElementById('connection-note');
+      const r = note.getBoundingClientRect(), b = el.getBoundingClientRect();
+      return { text: note.textContent,
+        target: document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === el,
+        inside: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
+        clear: [...document.querySelectorAll('#for-you, #reply .reply-box, #reply .reply-to')].every(other => {
+          const rect = other.getBoundingClientRect();
+          return !rect.height || r.bottom <= rect.top || r.top >= rect.bottom || r.right <= rect.left || r.left >= rect.right;
+        }) };
+    });
+    if (CLEW_CAPTURE_DIR) await page.screenshot({ path: join(CLEW_CAPTURE_DIR, engine + '-' + width + '-' + name + '.png') });
+    return result;
+  }
+  try {
+    await page.goto(origin + '/clew/?topic=trail');
+    await retry.waitFor();
+    assert.equal(await page.locator('#reader-status').textContent(), label);
+    assert.equal(await note.textContent(), '');
+    topicFailed = false;
+    await retry.press('Enter');
+    await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+    await page.locator('#for-you').waitFor();
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
+    const card = page.locator('#messages .message-card').first();
+    for (const mode of ['keyboard', 'writing', 'list']) {
+      if (mode === 'writing') await box.focus();
+      if (mode === 'list') await box.blur();
+      await settle();
+      const before = await card.evaluate(el => {
+        const top = el.getBoundingClientRect().top;
+        const measure = window.readingPosition = { frames: 0, peak: 0 };
+        function sample() {
+          if (window.readingPosition !== measure) return;
+          measure.frames++;
+          measure.peak = Math.max(measure.peak, Math.abs(el.getBoundingClientRect().top - top));
+          requestAnimationFrame(sample);
+        }
+        sample();
+        return top;
+      });
+      topicFailed = mode !== 'list';
+      listFailed = mode !== 'keyboard';
+      await wake();
+      const action = mode === 'list' ? list : retry;
+      await action.waitFor();
+      if (mode !== 'writing') await action.focus();
+      await settle();
+      const during = await card.evaluate(el => el.getBoundingClientRect().top);
+      const result = await layout(action, mode);
+      topicFailed = listFailed = false;
+      if (mode === 'writing') await wake();
+      else await page.keyboard.press('Enter');
+      await action.waitFor({ state: 'hidden' });
+      await list.waitFor({ state: 'hidden' });
+      await settle();
+      const after = await card.evaluate(el => el.getBoundingClientRect().top);
+      const movement = await page.evaluate(() => {
+        const measured = window.readingPosition;
+        delete window.readingPosition;
+        return measured;
+      });
+      console.log(JSON.stringify({ engine, width, mode, before, during, after, ...result, ...movement }));
+      assert.equal(await note.textContent(), '');
+      assert.equal(await page.locator('#reader-status').textContent(), '');
+      if (mode === 'writing') assert(await box.evaluate(el => document.activeElement === el));
+      const text = mode === 'list' ? 'Topic list unavailable. Retry' : label + 'Retry';
+      assert.deepEqual(result, { text, target: true, clear: true, inside: true });
+      assert(movement.frames > 1 && movement.peak <= .5 && Math.abs(during - before) <= .5 && Math.abs(after - before) <= .5);
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 async function exercise(browser, origin, engine, width, end) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
     isMobile: width === 390, hasTouch: width === 390, colorScheme: 'dark' });
@@ -216,6 +313,7 @@ for (const engine of [chromium, webkit]) {
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     await exercise(browser, origin, engine.name(), 1440, 'out');
     await exercise(browser, origin, engine.name(), 390, 'other');
+    for (const width of [1440, 390]) await refreshFailure(browser, origin, engine.name(), width);
   } finally {
     await browser?.close();
     if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');
