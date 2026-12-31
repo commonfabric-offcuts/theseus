@@ -695,6 +695,12 @@ Layout includes the current Dim view. Colors includes the middle tint
 except in Black. Reading holds the typeface, paragraph display and passage
 lighting. Gestures controls Fold on swipe.
 
+Settings → Reading → Type offers System, Instrument Sans, Terminal and
+Editorial. With no saved choice the page uses System. Instrument Sans changes
+the system sans face while keeping the page’s type sizes, emphasis, code and
+display faces. Its regular and italic fonts load from this Theseus only when
+chosen. The choice stays on this device. Selecting System clears it.
+
 Reset to defaults applies the new-person choices, including Paper, Regular,
 Editorial, Vivid and Broken out. It selects Dim 0 without erasing either
 saved view. Undo restores the previous choices. The panel stays open.

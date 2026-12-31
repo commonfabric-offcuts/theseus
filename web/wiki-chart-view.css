@@ -1,7 +1,7 @@
 .wiki-view-bar:has(+ .wiki-view-body > .wiki-chart) { max-inline-size: 610px; }
 .wiki-chart {
   color: var(--knowledge-ink);
-  font: .875rem/1.5 system-ui, sans-serif;
+  font: .875rem/1.5 var(--look-ui, system-ui, sans-serif);
   max-inline-size: 610px;
   container-type: inline-size;
 }
@@ -26,7 +26,7 @@
   padding: 24px .75rem 38px 0;
   box-sizing: border-box;
   color: var(--knowledge-muted);
-  font: .71875rem/1 system-ui, sans-serif;
+  font: .71875rem/1 var(--look-ui, system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
 }
 .wiki-chart-axis, .wiki-chart-plane { position: relative; pointer-events: none; }

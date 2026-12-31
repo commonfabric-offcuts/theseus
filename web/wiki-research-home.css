@@ -186,7 +186,7 @@
 }
 .research-home-source {
   margin-inline-start: .24em;
-  font: 600 .72rem / 1 system-ui, sans-serif;
+  font: 600 .72rem / 1 var(--look-ui, system-ui, sans-serif);
 }
 .research-home-source-button,
 .research-home-page {
