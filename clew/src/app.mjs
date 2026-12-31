@@ -353,7 +353,11 @@ function connectionNote(note) {
     const box = reply.querySelector('.reply-box')?.getBoundingClientRect();
     const { height, left, right } = note.getBoundingClientRect();
     let y = bottom - 24 - height;
-    const button = forYouButton.getBoundingClientRect();
+    // On phones the fixed message actions replace For you. Use their real
+    // bounds, including safe-area padding, without moving the reading column.
+    const actions = document.body.hasAttribute('data-message-bar') && page.querySelector('.message-bar');
+    const obstacle = actions && getComputedStyle(actions).position === 'fixed' ? actions : forYouButton;
+    const button = obstacle.getBoundingClientRect();
     if (button.height && button.left < right && button.right > left && button.bottom > y) {
       y = Math.min(y, button.top - 12 - height);
     }
@@ -397,7 +401,9 @@ function connectionNote(note) {
     }
     const resize = new ResizeObserver(place);
     for (const node of [page, reply, note, forYouButton]) resize.observe(node);
-    signal.addEventListener('abort', () => resize.disconnect(), { once: true });
+    const actions = new MutationObserver(place);
+    actions.observe(document.body, { attributeFilter: ['data-message-bar'] });
+    signal.addEventListener('abort', () => { resize.disconnect(); actions.disconnect(); }, { once: true });
     place();
   }
   return {
