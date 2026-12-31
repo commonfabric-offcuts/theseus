@@ -3006,7 +3006,7 @@ function connector(rail, signal) {
   let current, frame;
   function topicPath() {
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get$1('all-threads').hidden ? title : get$1('overview-title');
+    const target = get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
@@ -3046,8 +3046,12 @@ function connector(rail, signal) {
   for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
   // A short list can move without resizing when the name field opens.
   size.observe(get$1('topic-form'));
+  const team = get$1('team-list');
+  size.observe(team);
+  team.addEventListener('scroll', schedule, { signal, passive: true });
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
+  words.observe(team, { childList: true, characterData: true, subtree: true });
   words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
@@ -3696,6 +3700,19 @@ function fenceOpen(text, next = '') {
 // Fable's green is the color its cards already had (the live --soft); indigo
 // is no one's by default, and anyone can be given it.
 const AGENT_PALETTE = ['green', 'blue', 'indigo', 'violet', 'rose', 'peach', 'cyan', 'olive'];
+const KNOWN = { 'aim-lead': 'blue', 'aim-ux': 'violet', fable: 'green', 'aim-core': 'peach', 'aim-spec': 'rose', warp: 'cyan' };
+
+// Any other agent is olive, which no team agent has and which is the farthest
+// of the free colors from the team's, so no other agent is taken for one of
+// the team.
+function agentColor(id) {
+  if (typeof id !== 'string' || !id) throw Error('An agent color needs the agent id.');
+  return Object.hasOwn(KNOWN, id) ? KNOWN[id] : 'olive';
+}
+
+function defaultColor(id, kind = 'agent') {
+  return kind === 'agent' ? agentColor(id) : null;
+}
 
 // A card's lazy identity and tint, kept in its Notebook words (docs/decks.md).
 // Only a complete, valid line outside fences is metadata; anything else is writing.
@@ -4391,6 +4408,66 @@ const nameForId = id => opaquePersonId(id) ? 'Person' : id;
 function actorName(person) {
   const id = actorId(person);
   return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
+}
+
+const choiceKey = value => value.trim().toLowerCase();
+
+function paletteWords(index) {
+  const colors = [];
+  while (index > 0) {
+    index -= 1;
+    colors.unshift(AGENT_PALETTE[index % AGENT_PALETTE.length]);
+    index = Math.floor(index / AGENT_PALETTE.length);
+  }
+  return colors.join(' / ');
+}
+
+// Keep registered names and handles available. Generated labels have one
+// suffix with no middle dot, so two generated labels can only collide within
+// the same name group. Allocate that group's labels in stable ID order.
+function actorChoice(person, people, colorOf = defaultColor) {
+  const name = actorName(person).trim(), id = actorId(person), folded = choiceKey(name);
+  const peers = new Map([[id, person]]);
+  let handleCollision = false;
+  for (const other of people) {
+    const key = other && actorId(other);
+    if (!key || key === id) continue;
+    if (choiceKey(actorName(other)) === folded && !peers.has(key)) peers.set(key, other);
+    if (choiceKey(key) === folded) handleCollision = true;
+  }
+  if (peers.size === 1 && !handleCollision) return name;
+
+  const reserved = new Set([folded, choiceKey(id)]);
+  for (const other of people) {
+    const key = other && actorId(other);
+    if (!key) continue;
+    reserved.add(choiceKey(actorName(other)));
+    reserved.add(choiceKey(key));
+  }
+  const colors = new Map(), colorCounts = new Map(), colorRanks = new Map();
+  for (const [key, peer] of peers) {
+    if (opaquePersonId(key)) continue;
+    const shown = colorOf(key, peer.kind);
+    const color = AGENT_PALETTE.includes(shown) ? shown : null;
+    colors.set(key, color);
+    colorCounts.set(color, (colorCounts.get(color) ?? 0) + 1);
+  }
+  let paletteRank = 0;
+  for (const key of [...peers.keys()].sort()) {
+    let suffix;
+    if (opaquePersonId(key)) suffix = paletteWords(++paletteRank);
+    else {
+      const color = colors.get(key), rank = (colorRanks.get(color) ?? 0) + 1;
+      colorRanks.set(color, rank);
+      suffix = color && colorCounts.get(color) === 1 ? color : [color, rank].filter(Boolean).join(' ');
+    }
+    const stem = `${actorName(peers.get(key)).trim()} · ${suffix}`;
+    let label = stem;
+    for (let n = 2; reserved.has(choiceKey(label)); n++) label = `${stem} (${n})`;
+    if (key === id) return label;
+    reserved.add(choiceKey(label));
+  }
+  return name;
 }
 
 function paintActorChoice(node, id, label, textNode = node) {
@@ -9984,7 +10061,7 @@ function overview(doc, signal, paint) {
     else show(false);
   }
   function open(trigger) {
-    if (!available || signal.aborted) return;
+    if (!available || signal.aborted || doc.documentElement.classList.contains('show-team')) return;
     if (!list.hidden) return dismiss();
     restore = trigger;
     try { history.pushState({ ...history.state, clewThreads: true }, ''); }
@@ -10004,7 +10081,7 @@ function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && list.hidden && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && list.hidden && !event.target.closest('#team-list') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });
@@ -15577,7 +15654,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reading?.dialog.open || menus.open ||
+        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread], [inert]') || reading?.dialog.open || menus.open ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -15817,6 +15894,99 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
       draw(state);
     }
   };
+}
+
+// Team has one history entry within the visit. Keep the reader and its
+// writing mounted, but stop the covered messages from earning read marks.
+function teamPage(page, signal, session, actions) {
+  const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
+  const host = doc.getElementById('team-list');
+  const tabs = doc.querySelector('#topic-views .topic-tabs');
+  const button = tabs.querySelector('.open-team');
+  const topic = actions.topicId;
+  tabs.querySelector('[data-knowledge]').href = '/?' + new URLSearchParams({ topic, view: 'knowledge' });
+  tabs.querySelector('[data-more]').href = '/?' + new URLSearchParams({ topic });
+  let pending, view, restore, afterClose, behind;
+  function hide() {
+    pending?.abort();
+    pending = view = null;
+    host.hidden = true;
+    // Move the same controls back, including any actions added at the join.
+    if (host.contains(tabs)) {
+      const holder = doc.getElementById('topic-views');
+      holder.append(tabs);
+      holder.style.removeProperty('height');
+      const feed = tabs.querySelector('.open-feed');
+      feed.setAttribute('aria-current', 'page');
+      feed.disabled = true;
+      button.disabled = false;
+      button.removeAttribute('aria-current');
+    }
+    host.replaceChildren();
+    doc.documentElement.classList.remove('show-team');
+    for (const node of behind ?? []) node.inert = false;
+    behind = null;
+    button.setAttribute('aria-expanded', 'false');
+    if (!signal.aborted) {
+      restore?.focus({ preventScroll: true });
+      afterClose?.();
+    }
+    restore = afterClose = null;
+  }
+  function close(then) {
+    if (!pending || afterClose) return;
+    afterClose = then ?? (() => {});
+    if (history.state?.clewTeam) history.back();
+    else hide();
+  }
+  async function show(opener) {
+    if (pending || signal.aborted || session.api.peopleChecking || !page.dataset.topic) return;
+    const owner = pending = new AbortController();
+    restore = opener;
+    actions.dismissMenus();
+    doc.documentElement.classList.add('show-team');
+    if (opener) {
+      try { history.pushState({ ...history.state, clewTeam: true }, ''); }
+      catch { /* Feed and Escape still work without a history entry. */ }
+    }
+    button.setAttribute('aria-expanded', 'true');
+    behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
+      node.id !== 'for-you' && !node.inert);
+    for (const node of behind) node.inert = true;
+    try {
+      const module = await import('./team.mjs');
+      owner.signal.throwIfAborted();
+      const opened = await module.openTeam(host, { ...session, ...actions, signal: owner.signal, tabs, close });
+      if (!owner.signal.aborted) view = opened;
+    } catch {
+      if (owner.signal.aborted) return;
+      close(() => { doc.getElementById('reader-status').textContent = 'Couldn’t open Team. Try again.'; });
+    }
+  }
+  button.addEventListener('click', () => show(button), { signal });
+  doc.addEventListener('keydown', event => {
+    if (!pending || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
+    event.preventDefault();
+    close();
+  }, { signal });
+  // A column action must retire this history entry before creating another.
+  page.addEventListener('click', event => {
+    if (!pending) return;
+    const button = event.target.closest('#thread-heading button');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => button.click());
+  }, { capture: true, signal });
+  signal.addEventListener('abort', hide, { once: true });
+  function restoreEntry() {
+    if (history.state?.clewTeam) void show();
+    else if (pending) hide();
+    else return false;
+    return true;
+  }
+  return { restoreEntry, update: () => view?.update() };
 }
 
 // Use the rendered rows. No topic opening, history read or write is tied to
@@ -16392,7 +16562,8 @@ async function mountReply(host, options) {
     if (field.readOnly !== locked) field.readOnly = add.disabled = locked;
     if (send.disabled !== disabled) send.disabled = disabled;
     if (check.hidden !== hideCheck) check.hidden = hideCheck;
-    const names = [...editor.draft.addressees, ...editor.offeredAddressees];
+    const names = [...editor.draft.addressees, ...editor.offeredAddressees]
+      .map(id => id === newThread?.recipient?.id ? newThread.recipient.label : nameForId(id));
     text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
     text(status, session.recovery || editor.conflict ? 'This draft changed. Review it in the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
@@ -16546,6 +16717,16 @@ async function mountReply(host, options) {
     void submit();
   };
   check.onclick = submit;
+  if (newThread?.recipient) {
+    // A Team action may offer a name on a blank public thread. It must
+    // never change the audience of recovered writing or a pending send.
+    if (holdsWriting(editor.draft) || pendingReply(editor) || editor.uploadState || session.recovery || editor.conflict) {
+      notice = 'Your earlier draft is open. Its recipients haven’t changed.';
+    } else {
+      editor.offerAddressing([newThread.recipient.id], 'tell');
+      notice = 'Everyone in this topic can read this message.';
+    }
+  }
   setWriting(Boolean(newThread || options.retrying || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
@@ -16720,7 +16901,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     delete page.dataset.newThread;
   }, { once: true });
 
-  function unavailable(error, create, retrying) {
+  function unavailable(error, create, retrying, recipient) {
     host.dataset.journal = 'unavailable';
     if (!host.querySelector('[data-retry]')) {
       host.replaceChildren(document.getElementById('reply-unavailable').content.cloneNode(true));
@@ -16736,12 +16917,12 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     retry.onclick = () => {
       retry.disabled = close.disabled = true;
       retry.textContent = 'Trying…';
-      void show(create, { retrying: true });
+      void show(create, { retrying: true, recipient });
     };
     if (retrying) retry.focus({ preventScroll: true });
   }
 
-  async function show(create, { initial, openingEditor, requested = target, retrying } = {}) {
+  async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
     if (signal.aborted || switching || leaving || create && !canStart) return;
     // Close the full list through its own history entry before opening
     // the editor, so Back still returns to the original reading position.
@@ -16813,6 +16994,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
+          recipient,
           close: () => show(false),
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
@@ -16824,7 +17006,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       }
     } catch (error) {
       if (signal.aborted) return;
-      unavailable(error, create, retrying);
+      unavailable(error, create, retrying, recipient);
       if (initial) throw error;
     } finally {
       switching = false;
@@ -16837,6 +17019,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
+        document.documentElement.classList.contains('show-team') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -16853,6 +17036,10 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   const settled = ready.catch(() => {});
   return {
     ready,
+    async message(actor) {
+      await settled;
+      if (!creating && !signal.aborted) return show(true, { recipient: actor });
+    },
     async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },
     // For you shares this visit's journal. Hand off a matching draft
     // only after its final local write, and restore it after panel edits.
@@ -16924,7 +17111,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let team, visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -17189,7 +17376,7 @@ function leave() {
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = forYou = topicWriter = null;
+  team = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = null;
@@ -17271,6 +17458,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
+  if (!session.windowView) team = teamPage(page, signal, session, { topicId, refresh, dismissMenus: menus.dismiss,
+    message: actor => writer?.message(actor), navigate: href => navigate(href) });
   const paint = mountCards(messages, signal, { ...session, refresh, place,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
@@ -17300,6 +17489,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
+    const activity = views.topic.activity_ms;
+    get('topic-views').querySelector('.topic-summary').textContent =
+      activity > 0 ? 'Last ' + shownTime(activity) : '';
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
     if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
@@ -17313,12 +17505,13 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
-    if (!initial) return;
+    if (!initial) return team?.update();
     offerForYou(views.topic.workspace_id, signal);
     // List reads must not compete with the first message. A rapid Back
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
+      team?.restoreEntry();
       menus.start();
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
@@ -17561,6 +17754,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
+    if (visit && location.href === visitURL && team?.restoreEntry()) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
@@ -17619,4 +17813,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { markSourceDecoration as $, pendingReturn as A, rememberReturn as B, rails as C, threadId as D, menuRouteHash as E, dossierMenuRoute as F, sourcePosition as G, rangeOf as H, initials as I, faceTone as J, drawWords as K, mountReply as L, fenceOpen as M, fenceEnd as N, opaquePersonId as O, paintActorChoice as P, appendOutside as Q, sourceSpan as R, atomicLinkSpan as S, inlineSpanAt as T, listIndentColumns as U, hasBlockMarker as V, parseBlocks as W, caretRangeOf as X, cells as Y, paintEdges as Z, inheritSourceSpan as _, listLineParts as a, drawnText as a0, formatWords as a1, caretPosition as a2, imageTypes as a3, rejectedPaste as a4, WRITING_FIELDS as a5, RecoveryJournal as a6, imageBarrier as a7, editorKey as a8, restoreEditor as a9, Editor as aa, EditorSession as ab, Uploads as ac, WaitingWrites as ad, isBusy as ae, SharedReadTiming as af, unconfirmed as ag, timingCall as ah, pngPicture as ai, shownSize as aj, shownTime as ak, afterPaint as al, RuntimeAuthority as am, actorId as an, actorName as ao, nameForId as ap, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, glyph as j, attemptOf as k, laterMenu as l, mountAsk as m, mayReact as n, reactionChips as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, label as s, reactionsOf as t, thumbed as u, orderOf as v, arrangeItems as w, moved as x, toSave as y, same$1 as z };
+export { listIndentColumns as $, pendingReturn as A, rememberReturn as B, rails as C, threadId as D, menuRouteHash as E, dossierMenuRoute as F, dayStart as G, messagePreview as H, actorName as I, watchDays as J, shownTime as K, spokenTime as L, initials as M, faceTone as N, actorChoice as O, sourcePosition as P, rangeOf as Q, drawWords as R, mountReply as S, fenceOpen as T, fenceEnd as U, opaquePersonId as V, paintActorChoice as W, appendOutside as X, sourceSpan as Y, atomicLinkSpan as Z, inlineSpanAt as _, listLineParts as a, hasBlockMarker as a0, parseBlocks as a1, caretRangeOf as a2, cells as a3, paintEdges as a4, inheritSourceSpan as a5, markSourceDecoration as a6, drawnText as a7, formatWords as a8, caretPosition as a9, imageTypes as aa, rejectedPaste as ab, WRITING_FIELDS as ac, RecoveryJournal as ad, imageBarrier as ae, editorKey as af, restoreEditor as ag, Editor as ah, EditorSession as ai, Uploads as aj, WaitingWrites as ak, isBusy as al, SharedReadTiming as am, unconfirmed as an, timingCall as ao, pngPicture as ap, shownSize as aq, afterPaint as ar, RuntimeAuthority as as, actorId as at, nameForId as au, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, glyph as j, attemptOf as k, laterMenu as l, mountAsk as m, mayReact as n, reactionChips as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, label as s, reactionsOf as t, thumbed as u, orderOf as v, arrangeItems as w, moved as x, toSave as y, same$1 as z };

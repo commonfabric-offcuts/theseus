@@ -10,6 +10,8 @@ import { readingPlace } from './reading-place.mjs';
 import { threadHistory } from './history.mjs';
 import { loadMenus, mountMenus } from './menu-load.mjs';
 import { mountFolds } from './folds.mjs';
+import { shownTime } from '../../web/times.mjs';
+import { teamPage } from './team-load.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
@@ -38,7 +40,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let team, visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -303,7 +305,7 @@ function leave() {
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = forYou = topicWriter = null;
+  team = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = null;
@@ -385,6 +387,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
+  if (!session.windowView) team = teamPage(page, signal, session, { topicId, refresh, dismissMenus: menus.dismiss,
+    message: actor => writer?.message(actor), navigate: href => navigate(href) });
   const paint = mountCards(messages, signal, { ...session, refresh, place,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
@@ -414,6 +418,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
+    const activity = views.topic.activity_ms;
+    get('topic-views').querySelector('.topic-summary').textContent =
+      activity > 0 ? 'Last ' + shownTime(activity) : '';
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
     if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
@@ -427,12 +434,13 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
-    if (!initial) return;
+    if (!initial) return team?.update();
     offerForYou(views.topic.workspace_id, signal);
     // List reads must not compete with the first message. A rapid Back
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
+      team?.restoreEntry();
       menus.start();
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
@@ -675,6 +683,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
+    if (visit && location.href === visitURL && team?.restoreEntry()) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();

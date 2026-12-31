@@ -65,6 +65,16 @@
       <h1 id="topic-title">Clew</h1>
       <button type="button" id="open-pins" data-pins="large" aria-haspopup="dialog" hidden>Pinned</button>
     </header>
+    <div id="topic-views">
+      <div class="topic-summary"></div>
+      <nav class="topic-tabs" aria-label="Topic views">
+        <button type="button" class="open-feed" aria-current="page" disabled>Feed</button>
+        <button type="button" class="open-team" aria-controls="team-list" aria-expanded="false">Team</button>
+        <a data-knowledge target="_blank" rel="noopener" title="Open in the full app">Knowledge</a>
+        <a data-more target="_blank" rel="noopener" title="Open in the full app">More</a>
+      </nav>
+    </div>
+    <section id="team-list" hidden aria-labelledby="team-title"></section>
     <section id="all-threads" hidden aria-labelledby="thread-total">
       <button type="button" id="back-to-thread">‹ Back</button>
       <div id="overview-path"></div>

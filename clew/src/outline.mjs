@@ -65,7 +65,7 @@ function connector(rail, signal) {
   let current, frame;
   function topicPath() {
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get('all-threads').hidden ? title : get('overview-title');
+    const target = get('team-topic-title') ?? (get('all-threads').hidden ? title : get('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
@@ -105,8 +105,12 @@ function connector(rail, signal) {
   for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get('overview-title')]) size.observe(node);
   // A short list can move without resizing when the name field opens.
   size.observe(get('topic-form'));
+  const team = get('team-list');
+  size.observe(team);
+  team.addEventListener('scroll', schedule, { signal, passive: true });
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
+  words.observe(team, { childList: true, characterData: true, subtree: true });
   words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   for (const node of [name, active, get('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get('threads'), get('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });

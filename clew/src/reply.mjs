@@ -1,5 +1,6 @@
+import { nameForId } from '../../web/actor-names.mjs';
 import { PencilInput } from '../../web/pencil-keys.mjs';
-import { keyAction, written } from '../../web/editor.mjs';
+import { holdsWriting, keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
 import { imageTypes } from '../../web/upload-state.mjs';
@@ -249,7 +250,8 @@ export async function mountReply(host, options) {
     if (field.readOnly !== locked) field.readOnly = add.disabled = locked;
     if (send.disabled !== disabled) send.disabled = disabled;
     if (check.hidden !== hideCheck) check.hidden = hideCheck;
-    const names = [...editor.draft.addressees, ...editor.offeredAddressees];
+    const names = [...editor.draft.addressees, ...editor.offeredAddressees]
+      .map(id => id === newThread?.recipient?.id ? newThread.recipient.label : nameForId(id));
     text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
     text(status, session.recovery || editor.conflict ? 'This draft changed. Review it in the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
@@ -403,6 +405,16 @@ export async function mountReply(host, options) {
     void submit();
   };
   check.onclick = submit;
+  if (newThread?.recipient) {
+    // A Team action may offer a name on a blank public thread. It must
+    // never change the audience of recovered writing or a pending send.
+    if (holdsWriting(editor.draft) || pendingReply(editor) || editor.uploadState || session.recovery || editor.conflict) {
+      notice = 'Your earlier draft is open. Its recipients haven’t changed.';
+    } else {
+      editor.offerAddressing([newThread.recipient.id], 'tell');
+      notice = 'Everyone in this topic can read this message.';
+    }
+  }
   setWriting(Boolean(newThread || options.retrying || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';

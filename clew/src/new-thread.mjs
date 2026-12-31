@@ -109,7 +109,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     delete page.dataset.newThread;
   }, { once: true });
 
-  function unavailable(error, create, retrying) {
+  function unavailable(error, create, retrying, recipient) {
     host.dataset.journal = 'unavailable';
     if (!host.querySelector('[data-retry]')) {
       host.replaceChildren(document.getElementById('reply-unavailable').content.cloneNode(true));
@@ -125,12 +125,12 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     retry.onclick = () => {
       retry.disabled = close.disabled = true;
       retry.textContent = 'Trying…';
-      void show(create, { retrying: true });
+      void show(create, { retrying: true, recipient });
     };
     if (retrying) retry.focus({ preventScroll: true });
   }
 
-  async function show(create, { initial, openingEditor, requested = target, retrying } = {}) {
+  async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
     if (signal.aborted || switching || leaving || create && !canStart) return;
     // Close the full list through its own history entry before opening
     // the editor, so Back still returns to the original reading position.
@@ -202,6 +202,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
+          recipient,
           close: () => show(false),
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
@@ -213,7 +214,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       }
     } catch (error) {
       if (signal.aborted) return;
-      unavailable(error, create, retrying);
+      unavailable(error, create, retrying, recipient);
       if (initial) throw error;
     } finally {
       switching = false;
@@ -226,6 +227,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
+        document.documentElement.classList.contains('show-team') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -242,6 +244,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   const settled = ready.catch(() => {});
   return {
     ready,
+    async message(actor) {
+      await settled;
+      if (!creating && !signal.aborted) return show(true, { recipient: actor });
+    },
     async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },
     // For you shares this visit's journal. Hand off a matching draft
     // only after its final local write, and restore it after panel edits.

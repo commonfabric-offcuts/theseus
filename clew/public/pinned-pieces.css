@@ -14,7 +14,7 @@
   gap: 12px;
 }
 
-#open-pins, .pins-bar button, .pins-piece-name, .pins-actions button,
+:where(#open-pins), .pins-bar button, .pins-piece-name, .pins-actions button,
 .pins-details button, .pins-picker button {
   min-height: 44px;
   padding: 0;
