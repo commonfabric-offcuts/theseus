@@ -137,8 +137,10 @@ Double-click a desktop thread title or choose Rename in its menu to edit the
 title in place. The field wraps up to four lines. Return saves a nonempty
 title and Escape cancels. On phones, use the menu and the Save or Cancel
 buttons. If the title changes elsewhere, the editor shows the current title
-alongside the typed words and offers Save mine. Editing from the held title
-returns to the same reading position when the editor closes.
+alongside the typed words and offers Save mine. If the current title cannot
+be read, Check again retries the read and keeps the typed words. A confirmed
+save updates the heading immediately. Editing from the held title returns
+to the same reading position when the editor closes.
 
 ## Reply
 

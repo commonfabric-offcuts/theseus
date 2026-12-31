@@ -1,9 +1,25 @@
 export function mountThreadRename(page, signal, { api, bootstrap }, current, find, refresh, renamePlace) {
   const doc = page.ownerDocument;
   const title = doc.getElementById('thread-title');
+  const heldTitle = doc.querySelector('#held .held-title span');
   const { instance_id } = bootstrap;
   const { authority_id, authority_epoch } = bootstrap.authority;
-  let editor;
+  let editor, committed;
+
+  function visibleName(id) {
+    const latest = find(id);
+    if (!latest || committed?.id !== id) return latest;
+    if (latest.revision >= committed.revision) {
+      committed = null;
+      return latest;
+    }
+    // The command receipt can arrive before the projection. Keep the
+    // confirmed name until the reader has caught up.
+    for (const heading of [title, heldTitle]) {
+      if (heading.textContent !== committed.name) heading.textContent = committed.name;
+    }
+    return committed;
+  }
 
   function close(restore = false) {
     if (!editor) return;
@@ -28,26 +44,44 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
   }
 
   function update() {
+    if (!editor && !committed) return;
+    const latest = visibleName(editor?.id ?? committed?.id);
     if (!editor || editor.attempt) return;
-    const { id, revision, form, save, notice } = editor;
-    const latest = find(id);
+    const { revision, requiredRevision, checking, form, save, notice } = editor;
+    const stale = latest && latest.revision < requiredRevision;
+    const conflict = latest && latest.revision !== revision;
+    let words;
     if (!latest) {
-      notice.textContent = 'This thread is unavailable. Your typed title is still here.';
-    } else if (latest.revision !== revision) {
-      const words = 'Someone else renamed this to “' + title.textContent + '”. Your title is still here.';
-      if (notice.textContent !== words) notice.textContent = words;
+      words = 'This thread is unavailable. Your typed title is still here.';
+    } else if (stale) {
+      words = checking ? 'Checking the current title…' : "Couldn't check the current title. Your title is still here.";
+    } else if (conflict) {
+      words = 'Someone else renamed this to “' + title.textContent + '”. Your title is still here.';
     }
-    save.disabled = !latest || latest.revision < editor.requiredRevision;
-    save.textContent = latest && latest.revision !== revision ? 'Save mine' : 'Save';
-    form.dataset.conflict = String(Boolean(latest && latest.revision !== revision));
+    if (words && notice.textContent !== words) notice.textContent = words;
+    save.disabled = !latest || Boolean(stale && checking);
+    save.textContent = stale ? 'Check again' : conflict ? 'Save mine' : 'Save';
+    form.dataset.conflict = String(Boolean(stale || conflict));
+  }
+
+  async function checkTitle(state) {
+    if (state.checking) return;
+    state.checking = true;
+    update();
+    try { await refresh(); }
+    finally {
+      state.checking = false;
+      if (editor === state) update();
+    }
   }
 
   async function submit(state) {
     if (!current() || editor !== state || state.saving) return;
     const { id, input, notice, save, cancel } = state;
-    const latest = find(id);
+    const latest = visibleName(id);
     if (!state.attempt) {
-      if (!latest || latest.revision < state.requiredRevision) return;
+      if (!latest) return;
+      if (latest.revision < state.requiredRevision) return checkTitle(state);
       const name = input.value.replace(/[\s\u0085\u001c-\u001f]+/gu, ' ').trim();
       if (!name || [...name].length > 200) {
         notice.textContent = name ? 'Use at most 200 characters.' : 'Enter a title before saving.';
@@ -73,6 +107,8 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
           receipt.result.topic_id === page.dataset.topic && receipt.result.name === request.args.name &&
           Number.isSafeInteger(receipt.result.name_revision) &&
           receipt.result.name_revision === request.expected.name_revision + (receipt.result.changed ? 1 : 0)) {
+        committed = { id, revision: receipt.result.name_revision, name: receipt.result.name };
+        visibleName(id);
         close(true);
         void refresh();
         return;
@@ -81,8 +117,7 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
       state.attempt = null;
       if (receipt.error.code === 'REVISION_CONFLICT') {
         state.requiredRevision = request.expected.name_revision + 1;
-        notice.textContent = 'Someone else renamed this. Your title is still here. Checking the current title…';
-        void refresh();
+        if (visibleName(id)?.revision < state.requiredRevision) void checkTitle(state);
       } else {
         notice.textContent = receipt.error.message || 'Couldn’t rename this thread. Your title is kept.';
       }
@@ -103,7 +138,7 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
   function begin(id, returnFocus) {
     if (!current() || title.hidden || page.hasAttribute('data-new-thread')) return;
     if (editor) return editor.input.focus();
-    const latest = find(id);
+    const latest = visibleName(id);
     if (!latest) return;
     const win = doc.defaultView;
     const from = win.getComputedStyle(title).visibility === 'hidden' ? { left: win.scrollX, top: win.scrollY } : null;

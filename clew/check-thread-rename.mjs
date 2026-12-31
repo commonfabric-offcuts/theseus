@@ -36,6 +36,23 @@ async function fromMenu(page, phone) {
 async function shown(page, words) {
   await title(page).and(page.getByText(words, { exact: true })).waitFor({ state: 'attached', timeout: 6500 });
 }
+
+async function refuseViews(page, origin) {
+  const url = origin + '/api/view';
+  let refusals = 0;
+  let gate;
+  const busy = async route => {
+    if (gate) {
+      await gate;
+      return route.continue();
+    }
+    refusals++;
+    return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
+  };
+  await page.route(url, busy);
+  return { count: () => refusals, hold: pending => { gate = pending; }, resume: () => page.unroute(url, busy) };
+}
+
 async function scenario(browser, origin, width) {
   const phone = width === 390, preview = width === 1280;
   const settings = { hasTouch: phone, viewport: { width, height: phone ? 844 : 900 } };
@@ -142,10 +159,8 @@ async function scenario(browser, origin, width) {
     second = await browser.newPage(settings);
     await open(second, origin + '/clew/?topic=orchard&message=' + id);
     await shown(second, typed);
-    const view = origin + '/api/view';
-    const paused = [];
-    const hold = route => { paused.push(route); };
-    await page.route(view, hold);
+    const reads = await refuseViews(page, origin);
+    let allow;
     try {
       await fromMenu(second, phone);
       saved = 'Newer title at Core ' + suffix;
@@ -161,18 +176,27 @@ async function scenario(browser, origin, width) {
       const receipt = await (await refused).json();
       assert.equal(receipt.error?.code, 'REVISION_CONFLICT');
       assert.equal(await field.inputValue(), stale);
+      const check = page.getByRole('button', { name: 'Check again', exact: true });
+      await notice(page).and(page.getByText("Couldn't check the current title. Your title is still here.", { exact: true }))
+        .waitFor({ timeout: 12000 });
+      assert(reads.count() > 0);
+      assert(await check.isEnabled());
+      assert.equal(writes.length, 3);
+      await picture('check-again');
+      // Keep the read pending until we see the action enter its checking state.
+      reads.hold(new Promise(resolve => { allow = resolve; }));
+      const checking = page.waitForRequest(origin + '/api/view');
+      await gesture(phone, check);
+      await checking;
+      assert.equal(await notice(page).textContent(), 'Checking the current title…');
+      assert.equal(writes.length, 3);
     } finally {
-      await page.unroute(view, hold);
-      for (const route of paused) {
-        try { await route.continue(); }
-        catch (error) {
-          // Command invalidation can cancel a background read while held.
-          if (!error.message.includes('Route is already handled!')) throw error;
-        }
-      }
+      allow?.();
+      await reads.resume();
     }
     await shown(page, saved);
     assert(await page.getByRole('button', { name: 'Save mine', exact: true }).isEnabled());
+    assert.equal(await field.inputValue(), stale);
     await gesture(phone, page.getByRole('button', { name: 'Cancel', exact: true }));
     await shown(page, saved);
 
@@ -183,6 +207,7 @@ async function scenario(browser, origin, width) {
       const held = page.locator('#held-more');
       await held.waitFor({ timeout: 6500 });
       for (const exit of ['Cancel', 'Escape', 'Save']) {
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const before = await page.evaluate(() => {
           const inset = document.querySelector('#held .held-line').getBoundingClientRect().bottom;
           for (const row of document.querySelectorAll('#messages .message-card[data-id]:not([hidden])')) {
@@ -195,20 +220,33 @@ async function scenario(browser, origin, width) {
         assert(before, 'A message is readable below the held title');
         const menuButton = await held.boundingBox();
         await page.mouse.click(menuButton.x + menuButton.width / 2, menuButton.y + menuButton.height / 2);
-        await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+        const rename = page.getByRole('menuitem', { name: 'Rename', exact: true });
+        await rename.waitFor({ timeout: 6500 });
+        assert(await rename.evaluate(button => button === document.activeElement));
+        await page.keyboard.press('Enter');
         await field.waitFor({ timeout: 6500 });
         if (exit === 'Cancel') {
           await field.fill(longTitle);
           await picture('held');
         }
-        if (exit === 'Save') await field.fill('Orchard inventory after the winter pruning');
-        if (exit === 'Escape') await page.keyboard.press('Escape');
-        else await page.getByRole('button', { name: exit, exact: true }).click();
-        await field.waitFor({ state: 'detached' });
-        await held.waitFor({ timeout: 6500 });
-        const after = await page.locator('#messages [data-id="' + before.id + '"] .message-words')
-          .evaluate(node => ({ top: node.getBoundingClientRect().top, scroll: scrollY }));
-        assert(Math.abs(after.top - before.top) <= 1, 'Reading position after ' + exit + ' ' + JSON.stringify({ before, after }));
+        const words = 'Orchard inventory after the winter pruning';
+        const blocked = exit === 'Save' ? await refuseViews(page, origin) : null;
+        try {
+          if (exit === 'Save') await field.fill(words);
+          if (exit === 'Escape') await page.keyboard.press('Escape');
+          else await page.getByRole('button', { name: exit, exact: true }).click();
+          await field.waitFor({ state: 'detached' });
+          await held.waitFor({ timeout: 6500 });
+          if (blocked) {
+            assert.equal(await title(page).textContent(), words);
+            assert.equal(await page.locator('#held .held-title span').textContent(), words);
+          }
+          const after = await page.locator('#messages [data-id="' + before.id + '"] .message-words')
+            .evaluate(node => ({ top: node.getBoundingClientRect().top, scroll: scrollY }));
+          assert(Math.abs(after.top - before.top) <= 1, 'Reading position after ' + exit + ' ' + JSON.stringify({ before, after }));
+        } finally {
+          await blocked?.resume();
+        }
       }
     }
 
@@ -222,8 +260,8 @@ async function scenario(browser, origin, width) {
     await page.locator('#messages[data-thread-id="' + nextId + '"]').waitFor({ state: 'attached' });
     assert.equal(await field.count(), 0);
     assert.deepEqual(errors, []);
-    console.log(suffix + ' title, menu, wrapping, empty, cancel, save, conflict, stale revision, list click' +
-      (phone ? '' : ', held-title return'));
+    console.log(suffix + ' title, menu, wrapping, empty, cancel, save, conflict, refused read recovery, list click' +
+      (phone ? '' : ', held-title return and confirmed name before refresh'));
   } finally {
     await second?.close();
     await page.close();
