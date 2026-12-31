@@ -40,7 +40,7 @@ export async function runCase(browser, info, topic, side, send, result, options 
   }
   await wait('topic link', s => document.querySelector(s)?.getBoundingClientRect().width, link);
   if (result.mode === 'stress') result.stress = await js(loadHistory, info);
-  await js(installProbe, {topic, link, box, card, fold});
+  await js(installProbe, {topic, link, box, card, fold, side});
   const type = async text => {
     for (const letter of text) {
       await key(box, letter);

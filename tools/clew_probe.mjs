@@ -17,7 +17,7 @@ export function weight(resources, side, stamp) {
   return {bundle, scripts: sum(/\.m?js$/), styles: sum(/\.css$/)};
 }
 
-export function installProbe({topic, link, box, card, fold}) {
+export function installProbe({topic, link, box, card, fold, side = 'today'}) {
   const now = () => performance.now();
   const mark = name => performance.mark('speedtest:' + name).startTime;
   const painted = callback => requestAnimationFrame(() => requestAnimationFrame(callback));
@@ -105,8 +105,11 @@ export function installProbe({topic, link, box, card, fold}) {
         const start = now();
         if (openedButton && button !== openedButton) state.fault = 'Closing a different fold';
         openedButton ??= button;
-        pendingFold = {button, start, sameButton: button === openedButton, y: button.getBoundingClientRect().top,
-          before: cards().filter(sized).length, open: button.getAttribute('aria-expanded') === 'false'};
+        const y = button.getBoundingClientRect().top;
+        const shown = cards().filter(sized);
+        const open = button.getAttribute('aria-expanded') === 'false';
+        pendingFold = {button, start, sameButton: button === openedButton, y, before: shown.length, open,
+          known: open && side === 'clew' ? new Set(shown.map(n => n.dataset.id)) : null};
       }
     }, true);
     window.addEventListener('keydown', e => {
@@ -129,8 +132,22 @@ export function installProbe({topic, link, box, card, fold}) {
       });
     }, true);
   }
+  function revealed({button, known}) {
+    if (!known) return sized(button.previousElementSibling) &&
+      !button.previousElementSibling.classList.contains('stack-run-more');
+    // Clew keeps the button above its run. Stop at the first laid-out
+    // message so a later arrival cannot stand in for the hidden history.
+    for (let n = button.nextElementSibling; n; n = n.nextElementSibling) {
+      if (n.matches(fold)) break;
+      if (!n.matches(card) || !sized(n)) continue;
+      return n.dataset.id && !known.has(n.dataset.id) && visible(n) &&
+        n.getBoundingClientRect().top >= button.getBoundingClientRect().bottom;
+    }
+    return false;
+  }
   const measureShift = (row, node, y) => {
-    if (node.dataset.id) node = document.querySelector(card + '[data-id="' + node.dataset.id + '"]');
+    // Only live updates may reacquire a card by ID. Follow the original fold button.
+    if (row.id && node.dataset.id) node = document.querySelector(card + '[data-id="' + node.dataset.id + '"]');
     if (!sized(node)) { row.lostAnchor = true; return; }
     row.shift = Math.max(row.shift ?? 0, Math.abs(node.getBoundingClientRect().top - y));
   };
@@ -178,20 +195,32 @@ export function installProbe({topic, link, box, card, fold}) {
         });
       }
     }
-    if (pendingFold && pendingFold.button.getAttribute('aria-expanded') === String(pendingFold.open) &&
-        (!pendingFold.open || (sized(pendingFold.button.previousElementSibling) &&
-         !pendingFold.button.previousElementSibling.classList.contains('stack-run-more')))) {
-      const change = pendingFold;
-      pendingFold = null;
-      painted(() => {
-        const row = {open: change.open, sameButton: change.sameButton, ms: now() - change.start, before: change.before,
-            after: cards().filter(sized).length};
-        if (change.button.getAttribute('aria-expanded') !== String(change.open)) state.fault = 'fold reverted';
-        state.folds.push(row);
-        settle(row, change.button, change.y);
-      });
-    }
+    checkFold();
   };
+  function checkFold() {
+    const change = pendingFold;
+    if (!change || change.button.getAttribute('aria-expanded') !== String(change.open)) return;
+    if (change.open && !revealed(change)) {
+      // A style change can show a card without another observed mutation.
+      // Sample only while waiting for Clew to lay out the expanded history.
+      if (change.known && change.frame == null) {
+        change.frame = requestAnimationFrame(() => {
+          change.frame = null;
+          if (pendingFold === change) checkFold();
+        });
+      }
+      return;
+    }
+    pendingFold = null;
+    painted(() => {
+      const row = {open: change.open, sameButton: change.sameButton, ms: now() - change.start, before: change.before,
+          after: cards().filter(sized).length};
+      if (change.button.getAttribute('aria-expanded') !== String(change.open)) state.fault = 'fold reverted';
+      if (change.known && !revealed(change)) state.fault = 'revealed message disappeared';
+      state.folds.push(row);
+      settle(row, change.button, change.y);
+    });
+  }
   new MutationObserver(changed).observe(document.body, {subtree: true, childList: true,
     attributes: true, attributeFilter: ['aria-expanded', 'hidden', 'data-id']});
   state.scroll = () => {
