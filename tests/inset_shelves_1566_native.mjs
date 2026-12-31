@@ -31,7 +31,6 @@ async function seed() {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     return receipt.result;
   }
-  const tag = target => send('stack.tag', target, { name: 'Survey', applied: true }, { tag_revision: 0 });
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Harbor restoration' }] });
   for (const [i, title] of ['Pier repairs', 'Walking route', 'Waterfront access', 'Shoreline planting',
     'Survey drawings', 'Lighting design', 'Harbor map', 'Field notes'].entries()) {
@@ -41,12 +40,9 @@ async function seed() {
         (i ? 'The next visit will cover the east pier and the footpath.' : '[Site plan](' + origin + '/preview/plan)'),
       attachments: i ? [] : [{ name: 'Pier notes.txt', text: 'Notes for the survey.' }, { name: 'Map.png', png: [60, 45] }] });
     assert.equal(posted.status, 'committed', JSON.stringify(posted));
-    if (i < 4) await tag({ message_id: posted.result.message_id });
   }
-  for (const offset of [0, 1]) await tag({ topic_id: topic, media_id: 'harbor-0-media-' + offset });
-  const link = await send('workspace.link_set', { workspace_id: 'w1' },
+  await send('workspace.link_set', { workspace_id: 'w1' },
     { url: origin + '/preview/plan', title: 'Site plan', removed: false }, { link_revision: 0 });
-  await tag({ workspace_id: 'w1', link_seq: link.link.seq });
   return origin;
 }
 
@@ -71,12 +67,8 @@ async function check(origin, width, look, colorScheme) {
     if (!report.build) report.build = await verifyPencilBuild(page, build);
     if (phone) await page.locator('#things-open').tap();
     await row.waitFor();
-    const filter = rail.locator('.tag-switch[data-tag-key=survey]');
-    await filter.waitFor();
     await shot('feed');
-    // Ordinary topics show only Dossiers until a tag selects Files and Links.
-    await filter.click();
-    for (const key of ['dossiers', 'notebook', 'images', 'previews']) {
+    for (const key of ['dossiers']) {
       const section = rail.locator('.things-sec[data-key=' + key + ']');
       await section.locator('summary').waitFor();
       if (!await section.evaluate(el => el.open)) await section.locator('.things-disclosure').click();
@@ -101,7 +93,7 @@ async function check(origin, width, look, colorScheme) {
         overflow: el.scrollWidth - el.clientWidth, edge: getComputedStyle(el.parentElement, '::after').boxShadow };
     });
     cell.rest = await metrics();
-    for (const name of ['dossiers', 'notebook', 'images', 'previews']) {
+    for (const name of ['dossiers']) {
       assert.ok(cell.rest.shelves.some(s => s.key === name));
     }
     const png = await shot('rest');
@@ -122,7 +114,6 @@ async function check(origin, width, look, colorScheme) {
       cell.scrolled = await metrics();
       const scrolled = await shot('scrolled');
       await verifyBench(page, cell, png, scrolled, width, look);
-      await rail.locator('.rail-tag-clear').click();
       const inactive = rail.locator('button[data-open-dossier]:not([aria-current=true])').nth(2);
       const id = await inactive.getAttribute('data-open-dossier');
       const target = rail.locator('button[data-open-dossier="' + id + '"]');

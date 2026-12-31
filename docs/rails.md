@@ -697,7 +697,7 @@ on screen, and reads a place's messages and images again only when that topic
 has moved on (its version), when one of its files changes, or after an
 update gap. On an in-place return, the rail checks the reader's actor
 changes through the opening checkpoint and confirms topic access before
-showing a saved pair. A file-tag or carrier change drops the pair for its topic,
+showing a saved pair. A file carrier change drops the pair for its topic,
 even when that topic is closed. Changes to the messages that supply Files,
 Links and PRs also expire the affected pair. A missed update window drops
 every saved pair before updates resume. Changes to the reader's workspace

@@ -1,5 +1,4 @@
 import { omitTitle, searchExcerpt } from './search-excerpt.mjs';
-import { tagMark } from './glyphs.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
@@ -191,14 +190,14 @@ export class PencilSearch {
         const others = this.groups.filter(group => group.kind !== 'knowledge');
         const groups = next ? [next, ...others] : others;
         const scope = this.everywhere ? '' : ` in ${this.scopeName()}`;
-        const tag = this.tagPresentation(answer);
+        const place = this.placePresentation(answer);
         this.paint(groups, { ...this.lastPaint, unfollowedMatches,
-          selected: this.rows[this.index], scopeLine: groups.length ? tag?.scopeLine : '',
-          words: groups.length ? '' : tag?.empty ?? `Nothing${scope} matches "${query}".` });
+          selected: this.rows[this.index], scopeLine: groups.length ? place?.scopeLine : '',
+          words: groups.length ? '' : place?.empty ?? `Nothing${scope} matches "${query}".` });
         return;
       }
-      if (Array.isArray(answer.tag_suggestions)) {
-        this.paint([], { suggestions: answer.tag_suggestions });
+      if (Array.isArray(answer.places)) {
+        this.paint([], { places: answer.places });
         return;
       }
       const byKind = new Map(answer.groups.map(group => [group.kind, group]));
@@ -207,11 +206,11 @@ export class PencilSearch {
         return group?.results.length ? [{ ...group, results: group.results.slice(0, LIMIT) }] : [];
       });
       const scope = this.everywhere ? '' : ` in ${this.scopeName()}`;
-      const tag = this.tagPresentation(answer);
-      const empty = tag?.empty ?? `Nothing${scope} matches "${query}".`;
-      this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), words: groups.length ? '' : empty,
-        scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true, wordTag: answer.tag_suggestion,
-        unfollowedMatches: answer.unfollowed_matches === true, researchQuery: tag ? null : query });
+      const place = this.placePresentation(answer);
+      const empty = place?.empty ?? `Nothing${scope} matches "${query}".`;
+      this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty,
+        scopeLine: groups.length ? place?.scopeLine : '', offerScope: true,
+        unfollowedMatches: answer.unfollowed_matches === true, researchQuery: place ? null : query });
     } catch (error) {
       if (!current()) return;
       if (refresh && error.details?.error?.code !== 'FORBIDDEN') return;
@@ -240,8 +239,8 @@ export class PencilSearch {
       const results = [...group.results, ...next.results.slice(0, MORE_LIMIT).filter(row => !existing.has(row.id))];
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true, requestedKinds, partial: answer.partial } : value);
       const selected = this.rows[this.index];
-      this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), selectedIndex, selected: selected?.more === group ? null : selected,
-        scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: true, wordTag: this.wordTag,
+      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected,
+        scopeLine: this.placePresentation(answer)?.scopeLine, offerScope: true,
         unfollowedMatches: this.lastPaint.unfollowedMatches, researchQuery: this.lastPaint.researchQuery });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
@@ -251,47 +250,29 @@ export class PencilSearch {
     }
   }
 
-  tagPresentation(answer) {
-    if (typeof answer.tag !== 'string') return null;
+  placePresentation(answer) {
+    if (typeof answer.tag_place !== 'string') return null;
     const outcome = this.everywhere ? '' : this.scopeName();
     const scope = outcome ? `In ${outcome}` : 'Everywhere';
     const where = outcome ? ` in ${outcome}` : '';
-    const tag = `“${answer.tag}”`;
     const words = answer.tag_words && `“${answer.tag_words}”`;
-    if (answer.tag_place) {
-      const state = answer.tag_place.toLowerCase();
-      let empty = words ? `Nothing ${state}${where} matches ${words}.` : `Nothing${where} is ${state}.`;
-      if (state === 'trash') {
-        const trash = outcome ? `${outcome}'s Trash` : 'your Trash';
-        empty = words ? `Nothing in ${trash} matches ${words}.` : outcome ? `${trash} is empty.` : 'Your Trash is empty.';
-      }
-      return { scopeLine: `${scope} · ${answer.tag_place}` + (words ? ` · matching ${words}` : ''), empty };
+    const state = answer.tag_place.toLowerCase();
+    let empty = words ? `Nothing ${state}${where} matches ${words}.` : `Nothing${where} is ${state}.`;
+    if (state === 'trash') {
+      const trash = outcome ? `${outcome}'s Trash` : 'your Trash';
+      empty = words ? `Nothing in ${trash} matches ${words}.` : outcome ? `${trash} is empty.` : 'Your Trash is empty.';
     }
-    return {
-      scopeLine: `${scope} · tagged ${tag}` + (words ? ` · matching ${words}` : ''),
-      empty: words ? `Nothing tagged ${tag}${where} matches ${words}.` : `Nothing${where} is tagged ${tag}.`,
-    };
+    return { scopeLine: `${scope} · ${answer.tag_place}` + (words ? ` · matching ${words}` : ''), empty };
   }
 
   paint(groups, options = {}) {
-    const { words = '', partial = false, tagged = false, selectedIndex, selected = null,
-      offerScope = false, scopeLine = '', suggestions = [], wordTag = null, researchQuery = null } = options;
+    const { words = '', partial = false, selectedIndex, selected = null,
+      offerScope = false, scopeLine = '', places = [], researchQuery = null } = options;
     this.lastPaint = options;
     this.groups = groups;
-    this.wordTag = wordTag;
     this.rows = []; this.options = []; this.index = -1;
     const nodes = [];
-    if (wordTag) {
-      const row = { suggestion: wordTag, wordTag: true, title: `tag: ${wordTag.name}` };
-      const option = this.option(row, 0);
-      this.rows.push(row);
-      this.options.push(option);
-      nodes.push(option);
-    }
-    nodes.push(...groups.map(group => this.group(group, group.partial ?? partial, tagged)));
-    const tags = suggestions.filter(suggestion => !suggestion.place);
-    const places = suggestions.filter(suggestion => suggestion.place);
-    if (tags.length) nodes.push(this.suggestions('tags', `Your tags in ${this.scopeName()}`, tags));
+    nodes.push(...groups.map(group => this.group(group, group.partial ?? partial)));
     if (places.length) nodes.push(this.suggestions('places', 'Places', places));
     if (offerScope) {
       const row = { scope: true, title: this.everywhere ? 'Search this outcome' : 'Search everywhere' };
@@ -340,8 +321,7 @@ export class PencilSearch {
         if (selected.research) return row.research === selected.research;
         return row.kind === selected.kind && row.id === selected.id;
       }) : -1;
-      const first = wordTag && this.rows.length > 1 ? 1 : 0;
-      const index = retained >= 0 ? retained : Math.min(selectedIndex ?? first, this.rows.length - 1);
+      const index = retained >= 0 ? retained : Math.min(selectedIndex ?? 0, this.rows.length - 1);
       // A saved request is available for recovery, but typing a new search
       // must never select it implicitly, including during the debounce.
       if (retained >= 0 || selectedIndex !== undefined || !pendingResearch || !this.rows[index].research) {
@@ -352,12 +332,12 @@ export class PencilSearch {
     if (!this.card) this.cardRequest = null;
   }
 
-  group(group, partial, tagged) {
+  group(group, partial) {
     const doc = this.list.ownerDocument;
     const section = doc.createElement('div');
     const heading = doc.createElement('h3');
     heading.id = `${this.list.id}-${group.kind}-heading`;
-    heading.textContent = tagged && group.kind === 'page' ? 'Notebook pages' : GROUP_LABELS[group.kind];
+    heading.textContent = GROUP_LABELS[group.kind];
     if (!partial && Number.isSafeInteger(group.total)) {
       const count = doc.createElement('span');
       count.textContent = ' ' + group.total;
@@ -387,8 +367,8 @@ export class PencilSearch {
     section.setAttribute('role', 'group');
     section.setAttribute('aria-labelledby', heading.id);
     section.append(heading);
-    for (const suggestion of items) {
-      const row = { suggestion, title: suggestion.name };
+    for (const place of items) {
+      const row = { place, title: place };
       const option = this.option(row, this.rows.length);
       this.rows.push(row);
       this.options.push(option);
@@ -405,22 +385,6 @@ export class PencilSearch {
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', 'false');
 
-    if (row.wordTag) {
-      option.className = 'pencil-search-word-tag';
-      const label = doc.createElement('span'), count = doc.createElement('small');
-      label.textContent = row.title;
-      count.textContent = ` · ${row.suggestion.count}${row.suggestion.count_more ? '+' : ''}`;
-      option.append(tagMark(doc, { class: 'glyph', 'data-glyph': 'tag', 'aria-hidden': 'true' }), label, count);
-      option.tabIndex = 0;
-      option.addEventListener('focus', () => this.select(index));
-      option.addEventListener('keydown', event => {
-        if (event.key !== 'Enter' || event.isComposing) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.repeat) this.choose(index);
-      });
-      return option;
-    }
 
     const title = doc.createElement('strong');
     if (row.research) {
@@ -432,14 +396,9 @@ export class PencilSearch {
       option.append(title, detail);
       return option;
     }
-    if (row.suggestion) {
+    if (row.place) {
       title.textContent = row.title;
       option.append(title);
-      if (Number.isSafeInteger(row.suggestion.count)) {
-        const count = doc.createElement('small');
-        count.textContent = `${row.suggestion.count}${row.suggestion.count_more ? '+' : ''}`;
-        option.append(count);
-      }
       return option;
     }
     if (row.more || row.scope) {
@@ -484,23 +443,7 @@ export class PencilSearch {
     const nameMatch = row.kind === 'person' && row.excerpt?.startsWith(row.title + ' ') &&
       row.match.end <= [...row.title].length;
     this.markMatch(title, presentation.title);
-    if (row.kind === 'dossier' && row.tags?.length) {
-      const line = doc.createElement('div');
-      line.className = 'pencil-search-tagged-title';
-      const tags = doc.createElement('span');
-      tags.className = 'pencil-search-tags';
-      const labels = doc.createElement('span');
-      labels.textContent = row.tags.join(', ');
-      tags.append(tagMark(doc, { class: 'glyph', 'data-glyph': 'tag', 'aria-hidden': 'true' }), labels);
-      if (row.more_tags > 0) {
-        const more = doc.createElement('span');
-        more.textContent = `+${row.more_tags}`;
-        more.setAttribute('aria-label', `${row.more_tags} more ${row.more_tags === 1 ? 'tag' : 'tags'}`);
-        tags.append(more);
-      }
-      line.append(title, tags);
-      option.append(line);
-    } else option.append(title);
+    option.append(title);
 
     const dossier = row.kind === 'dossier' || row.kind === 'trash';
     if (row.kind === 'page') {
@@ -552,8 +495,6 @@ export class PencilSearch {
     const include = event.key === 'Tab' && this.status.querySelector('button');
     if (include && this.current()) {
       include.focus();
-    } else if (event.key === 'Tab' && this.rows[0]?.wordTag && this.current()) {
-      this.options[0].focus();
     } else if (event.key === 'ArrowUp' && !this.rows.length) {
       this.tab.focus();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -583,9 +524,8 @@ export class PencilSearch {
       return;
     }
     if (row.research) return this.startResearch(row, index);
-    if (row.suggestion) {
-      const { name, place } = row.suggestion;
-      return this.chooseTag(name, place);
+    if (row.place) {
+      return this.choosePlace(row.place);
     }
     if (row.kind === 'knowledge') {
       this.select(index);
@@ -638,9 +578,8 @@ export class PencilSearch {
     }
   }
 
-  chooseTag(name, place = false) {
-    const value = place ? name.toLowerCase() : /[\s"]/.test(name) ? JSON.stringify(name) : name;
-    this.input.value = 'tag:' + value;
+  choosePlace(name) {
+    this.input.value = 'tag:' + name.toLowerCase();
     this.input.focus();
     this.changed(0);
   }

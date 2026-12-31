@@ -15,7 +15,7 @@ let browser;
 
 try {
   const { origin, actor } = await control({ method: 'ready' });
-  const topics = ['trash-after-archive', 'trash-after-tags'];
+  const topics = ['trash-after-archive', 'trash-short-list'];
   await control({ method: 'navigation_topics', topics: topics.map(id => ({ id, title: 'Field notes' })) });
   let sequence = 0;
   const commit = async request => {
@@ -27,12 +27,11 @@ try {
     divergence_reason: 'An independent survey note.', read: true })).message_id;
   const act = (topic_id, kind, message_id, args) => commit({ method: 'stack_act', topic_id, kind, message_id, args });
   for (const [index, topic] of topics.entries()) {
-    const source = await post(topic, 'Current observations');
+    await post(topic, 'Current observations');
     const archived = await post(topic, 'Archived observations');
     const { seq } = await control({ method: 'agent_view', actor, name: 'source',
       args: { source_ref: { kind: 'message', id: archived } } });
     await act(topic, 'stack.aside', archived, { through: seq });
-    if (index) await act(topic, 'stack.tag', source, { name: 'Survey', applied: true });
     for (let number = 1; number <= (index ? 2 : 25); number++) {
       const id = await post(topic, 'Old field notes ' + number);
       await act(topic, 'stack.trash', id, { trashed: true });
@@ -61,7 +60,6 @@ try {
         const summary = trash.locator(':scope > summary');
         const actions = trash.locator('.archive-trash-action');
         const more = trash.locator(':scope > button');
-        const tags = page.locator('#things > .tag-shelf');
         const from = shelf.locator('.archive-shelf-row .shelf-dossier').last();
         await from.and(page.locator('[role=treeitem]')).waitFor();
         await summary.waitFor();
@@ -70,14 +68,6 @@ try {
         assert.equal(await trash.evaluate(node => node === node.parentElement.lastElementChild), true);
         const focused = locator => locator.evaluate(node => node === document.activeElement);
         const press = key => page.keyboard.press(key);
-        if (index) {
-          const tag = tags.locator('.tag-switch, .tag-switch-more:not([hidden])').last();
-          await tag.focus();
-          await press('ArrowDown');
-          assert.equal(await focused(from), true, 'Down from Tags reaches the archived dossier');
-          await press('ArrowUp');
-          assert.equal(await focused(tag), true, 'Up from Archived returns to the tag switch');
-        } else assert.equal(await tags.isHidden(), true, 'An untagged topic hides the Tags panel');
         await from.focus();
         assert.equal(await focused(from), true);
         await press('ArrowDown');
@@ -122,7 +112,7 @@ try {
         await press('ArrowUp');
         assert.equal(await focused(from), true, 'Up from Trash returns to the preceding stop');
         assert.deepEqual(issues, []);
-        report.cases.push({ width, colorScheme, tagsBeforeArchived: Boolean(index), trashPredecessor: 'Archived', ring });
+        report.cases.push({ width, colorScheme, shortList: Boolean(index), trashPredecessor: 'Archived', ring });
         await page.close();
       }
     } finally {

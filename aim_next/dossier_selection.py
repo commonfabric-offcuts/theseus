@@ -2,11 +2,9 @@ from __future__ import annotations
 
 """The selected roots and their Core batch write preconditions."""
 
-from collections import Counter
 import json
 
 from .contract import LIMITS, Refusal, _identifier
-from .dossier_tags import MAX_TAGS, _tag_name, shown_tags
 from .stacks import EMPTY, StackRoots, current_acts, dossier_members
 
 
@@ -23,14 +21,6 @@ class DossierSelection:
         if len(set(ids)) != len(ids):
             raise Refusal("INVALID_ARGUMENT", "Choose each dossier only once")
         topic = self._topic(db, actor, args.get("topic_id"))
-        may_tag = self._actor_kind(db, actor) == "human"
-        requested = None
-        if "tag_name" in args:
-            self._tag_reader(db, actor)
-            name, key = _tag_name(args["tag_name"])
-            existing = self._dossier_tag_name(db, actor, topic["workspace_id"], key)
-            requested = {"key": key, "name": existing["name"] if existing else name}
-
         roots = StackRoots(db, actor)
         available, unavailable = {}, []
         for mid in ids:
@@ -80,30 +70,7 @@ class DossierSelection:
                         raise
             for kind in ("star", "fold", "aside", "trash"):
                 item[kind + "_revision"] = state.get(kind + "_revision", 0)
-            if requested is not None:
-                _, item["tag_revision"] = self._dossier_tag_state(db, actor, mid, requested["key"])
             items.append(item)
 
-        tags, full = _tag_summary(db, actor, topic["workspace_id"], ids) if may_tag else ([], 0)
-        result = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "unavailable": unavailable,
-                  "tags": tags, "at_tag_limit": full, "commit_seq": self._commit_seq(db)}
-        if requested is not None:
-            result["requested_tag"] = requested
-        return result
-
-
-def _tag_summary(db, actor, workspace, roots):
-    applied = Counter(tag["key"] for tags in shown_tags(db, actor, roots).values() for tag in tags)
-    tags = []
-    for row in db.execute(
-            "SELECT name_key,name FROM tag_names WHERE actor_id=? AND workspace_id=? AND holding_count>0 ORDER BY name_key",
-            (actor, workspace)):
-        count = applied[row["name_key"]]
-        state = "none" if count == 0 else "all" if count == len(roots) else "some"
-        tags.append({"key": row["name_key"], "name": row["name"], "applied_count": count, "state": state})
-    full = db.execute(
-        "SELECT count(*) FROM (SELECT g.target_id FROM json_each(?) i "
-        "CROSS JOIN target_tags g INDEXED BY target_tags_held_dossier "
-        "ON g.target_id=i.value AND g.actor_id=? AND g.target_kind='dossier' AND g.state!='cleared' "
-        "GROUP BY g.target_id HAVING count(*)>=?)", (json.dumps(roots), actor, MAX_TAGS)).fetchone()[0]
-    return tags, full
+        return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items,
+                "unavailable": unavailable, "commit_seq": self._commit_seq(db)}

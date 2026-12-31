@@ -75,7 +75,7 @@ test('marking a page read keeps the expanded Knowledge preview, but changed cont
     grid: { replaceChildren() {} }, panels: { replaceChildren() {} }, currentPage() {},
     count: {}, more: { setAttribute() {} }, older: {}, shelf: {}, tile: tile => ({ ...tile, anchor: {}, panel: {} }),
   });
-  const item = { ...page(1), revision: 2, read_revision: 1, body: 'Plan', tags: [] };
+  const item = { ...page(1), revision: 2, read_revision: 1, body: 'Plan' };
   const draw = changes => {
     shelf.update({ notebook: [{ ...item, ...changes }], images: [] }, []);
     return shelf.rows.get('page:p1').panel;
@@ -83,7 +83,7 @@ test('marking a page read keeps the expanded Knowledge preview, but changed cont
   const original = draw({});
   assert.equal(draw({ read_revision: 2 }), original);
   assert.equal(shelf.pages[0].read_revision, 2);
-  for (const change of [{ revision: 3 }, { body: 'Steps' }, { withheld: true }, { draft: true }, { tags: ['urgent'] }]) {
+  for (const change of [{ revision: 3 }, { body: 'Steps' }, { withheld: true }, { draft: true }]) {
     const prior = draw({});
     assert.notEqual(draw(change), prior);
   }

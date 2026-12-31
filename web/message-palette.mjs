@@ -47,7 +47,7 @@ function groupRows(rows, families) {
 const actionSections = [
   ['mark-done', 'aside', 'keep-dossier', 'Snooze', 'Withdraw question'],
   [...quote.choices.keys(), ...open.choices.keys(), 'open-link-tab', 'Open in Reader'],
-  [...view.choices.keys(), ...pin.choices.keys(), 'Tags…', 'File to wiki…', ...move.choices.keys(), 'cover-refresh'],
+  [...view.choices.keys(), ...pin.choices.keys(), 'File to wiki…', ...move.choices.keys(), 'cover-refresh'],
 ];
 const actionOrder = new Map(actionSections.flat().map((key, index) => [key, index]));
 const actionKey = item => keyOf(item) === 'aside' && item.glyph === 'close' ? 'keep-dossier' : keyOf(item);
@@ -92,7 +92,7 @@ function dossierPaletteParts(items, showRename) {
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   const rows = [
     ...pick(['floating-window', 'open-tab', 'open-window', ...view.choices.keys(), 'Snooze', 'keep-dossier', 'mark-done', 'aside',
-      COVER_REQUEST_KEY, 'File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(),
+      COVER_REQUEST_KEY, 'File to wiki…', ...pin.choices.keys(), ...quote.choices.keys(),
       ...move.choices.keys(), 'split-sources', ...(showRename ? ['rename'] : [])]),
     ...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined),
     ...pick(['select']),

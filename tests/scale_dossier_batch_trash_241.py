@@ -25,8 +25,6 @@ def main():
             seed.post("target", "Earlier reply", root)
             marked = seed.post("target", "Marked reply", root)
             seed.command("message.mark", {"marked": True}, {"message_id": marked}, {"mark_revision": 0}, actor="reader")
-            seed.command("stack.tag", {"name": "Trash batch", "applied": True}, {"message_id": root}, {"tag_revision": 0},
-                         actor="reader")
         through = seed.ledger[-1]["seq"]
         for root in roots:
             seed.post("target", "Newer reply outside the boundary", root)
@@ -48,8 +46,6 @@ def main():
     deliveries = sum(each["deliveries"] for each in cleared)
     marks = sum(each["marks"] for each in cleared)
     assert deliveries >= 299 and marks == 100, (deliveries, marks)
-    names = seed.view("dossier_tag_names", {"workspace_id": "w"})
-    assert not names["items"]
     unread = seed.view("dossier_trash", {"topic_id": "target", "message_ids": roots[:24]})
     assert len(unread["items"]) == 24 and all(each["unread"] == 1 for each in unread["items"])
     print(json.dumps({"action": "move to Trash", "targets": len(roots), "write_hold_ms": measured[0],

@@ -910,7 +910,7 @@ function withPreferences(t, store, records) {
 test('a cover pin uses the feed footer and Ask context of the current public or private root', async t => {
   const { configureCoverActions } = await import('../web/dossier-cover.mjs');
   const targets = [];
-  configureCoverActions({ writeAsk: (_, target) => targets.push(target), privateReply() {}, useExample() {} });
+  configureCoverActions({ writeAsk: (_, target) => targets.push(target), privateReply() {} });
   t.after(() => configureCoverActions(null));
   const f = renderedPins(t, [], args => ({ items: args.message_ids.map(id => ({
     id, topic_id: topic, stack_position: { root_id: id }, whisper: id === 'private',
@@ -923,18 +923,12 @@ test('a cover pin uses the feed footer and Ask context of the current public or 
   const [open, whisper] = f.pins.rows.values();
   await open.button.onclick();
   assert.match(open.panel.text, /How this card works/);
-  assert.match(open.panel.text, /Use as example/);
   assert.ok(open.panel.querySelector('.cover-ask-field'));
-  const example = open.panel.querySelector('.cover-example-button');
-  assert.equal(f.pins.coverFor('public', example).cover.owner, 'reader');
-  assert.equal(f.pins.coverFor('old', example), null);
-  assert.equal(f.pins.coverFor('public', whisper.button), null);
   assert.deepEqual(targets.map(({ id, topicId, keeper, quote }) => [id, topicId, keeper, quote.source]),
     [['public', topic, 'writer', { kind: 'cover', id: 'public', revision: 4, part: 'stands' }]]);
   await whisper.button.onclick();
   assert.match(whisper.panel.text, /Reply privately/);
   await open.button.onclick();
-  assert.equal(f.pins.coverFor('public', example), null);
   assert.equal(targets.length, 1);
 });
 

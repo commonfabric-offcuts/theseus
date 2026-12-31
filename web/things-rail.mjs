@@ -22,7 +22,7 @@ import { displayRead } from './read-notices.mjs';
 // the page when there is room; it reads only while it shows. What it shows
 // is drawn for one topic: when it changes, what was shown goes at once, and a
 // read for a topic left behind draws nothing.
-import { DossierSelection, dossierRailRow } from './dossier-selection.mjs';
+import { DossierSelection } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
 import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, landsOnWaiting, hasReaderWait, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
 import { bindImageTile } from './image-window-links.mjs';
@@ -34,8 +34,6 @@ import { pipelineHref } from './pipeline.mjs';
 import { refreshesContent, reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
-import { noTagMatches, tagPanelRows } from './dossier-tag-panel.mjs';
-import { paintRailTileTags, railTagRowSelector, railTagShortcut, railTileTagNames } from './dossier-tag-picker.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
@@ -47,7 +45,7 @@ import { keyAction, writing } from './pane-keys.mjs';
 import { dismissMenuIn } from './message-menu.mjs';
 import { revealSelection } from './reveal.mjs';
 import { controls, nearest } from './arrow-reach.mjs';
-import { glyph, tagMark } from './glyphs.mjs';
+import { glyph } from './glyphs.mjs';
 import { lineText } from './lines.mjs';
 
 // A Notebook page's first words: its body's lines without Markdown marks, joined, after its own title when it opens with
@@ -82,10 +80,6 @@ function olderFileCursor(cursor, previous) {
 
 const validFileCursor = cursor => Array.isArray(cursor) && cursor.length === 2 &&
   Number.isSafeInteger(cursor[0]) && cursor[0] > 0;
-
-function railImageLabel(resource) {
-  return resource?.tags.length ? `Open image in a new tab, tags: ${railTileTagNames(resource.tags)}` : 'Open image in a new tab';
-}
 
 // How far back the rail looks for links in the current topic.
 export const MESSAGES = 50;
@@ -333,7 +327,6 @@ export class ThingsRail {
     listen(doc, 'keyup', event => { if (event.key === 'Shift' && !event.shiftKey) this.dossierSelection.endSweep(); }, true);
     listen(win, 'blur', () => this.dossierSelection.endSweep());
     this.host.addEventListener('keydown', event => {
-      if (this.tagShortcut(event)) return;
       if (!this.dossierShortcut(event) && !this.dossierSelection.key(event)) this.gridKey(event);
     }, true);
     this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(false),
@@ -342,15 +335,11 @@ export class ThingsRail {
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
-      const canFilter = Boolean(this.handles?.pickedTag);
-      if (canFilter && !this.host.contains(event.target) && writing(event.target)) return;
+      if (!this.host.contains(event.target) && writing(event.target)) return;
       const pending = this.dossierExtension;
       this.dossierExtension = null;
-      if (this.dossierSetMenu.dismiss(true) || (canFilter && dismissMenuIn(this.host)) || this.dossierSelection.clear()) {
+      if (this.dossierSetMenu.dismiss(true) || dismissMenuIn(this.host) || this.dossierSelection.clear()) {
         event.preventDefault();
-      } else if (this.shows() && this.handles?.pickedTag?.()) {
-        event.preventDefault();
-        this.clearPickedTag();
       } else if (this.isOpen()) {
         event.preventDefault(); this.close(true);
       } else if (pending) event.preventDefault();
@@ -388,19 +377,7 @@ export class ThingsRail {
       (selected || this.closer).focus({ preventScroll: true });
     };
     this.selectionBar = element(doc, 'div', { className: 'things-selection-bar', hidden: true }, this.selectionCount, done);
-    this.tagName = element(doc, 'span', { className: 'rail-tag-name' });
-    this.tagCount = element(doc, 'span', { className: 'rail-tag-count' });
-    this.tagClear = element(doc, 'button', { type: 'button', className: 'quiet rail-tag-clear', textContent: '✕' });
-    this.tagClear.setAttribute('aria-label', 'Clear tag');
-    this.tagClear.onclick = () => this.clearPickedTag();
-    const tagLabel = element(doc, 'span', { className: 'rail-tag-status' },
-      tagMark(doc, { 'aria-hidden': 'true' }), this.tagName, this.tagCount);
-    tagLabel.setAttribute('aria-hidden', 'true');
-    this.tagStatus = element(doc, 'span', { className: 'sr-only' });
-    this.tagStatus.setAttribute('role', 'status');
-    this.tagStatus.setAttribute('aria-atomic', 'true');
-    this.tagBar = element(doc, 'div', { className: 'rail-tag-bar', hidden: true }, tagLabel, this.tagClear);
-    const controls = element(doc, 'div', { className: 'rail-top-controls' }, this.tagStatus, this.tagBar, this.selectionBar);
+    const controls = element(doc, 'div', { className: 'rail-top-controls' }, this.selectionBar);
     controls.dataset.selectionOccluder = 'top';
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
@@ -439,7 +416,7 @@ export class ThingsRail {
       // What the person folds or opens is kept; the rail sets a fold only as its section appears (paint).
       details.addEventListener('toggle', () => {
         paintDisclosure();
-        if (this.folds && !this.knowledgeResources?.contains(details) && !this.handles?.pickedTag?.()) this.folds.set(key, details.open);
+        if (this.folds && !this.knowledgeResources?.contains(details)) this.folds.set(key, details.open);
         if (key === 'dossiers') this.handles?.openDossiers?.shown();
       });
       holder.append(details);
@@ -490,18 +467,6 @@ export class ThingsRail {
       if (control) { consume(); control.focus({ preventScroll: true, focusVisible: true }); revealSelection(control); }
     }
   }
-  tagShortcut(event) {
-    if (!railTagShortcut(event) || writing(event.target) || writing(this.doc.activeElement)) return false;
-    const dossier = dossierRailRow(event.target);
-    const opened = dossier
-      ? this.handles?.tagRailDossier?.(dossier.dataset.openDossier ?? dossier.dataset.id, dossier)
-      : this.handles?.tagRailResource?.(event.target.closest?.(railTagRowSelector), event.target);
-    if (!opened) return false;
-    event.preventDefault();
-    event.stopPropagation();
-    return true;
-  }
-
   dossierShortcut(event) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
         event.altKey || event.ctrlKey || writing(event.target) || writing(this.doc.activeElement))
@@ -677,10 +642,6 @@ export class ThingsRail {
   }
   treeRows(syncSelection = true) {
     const rows = this.sectionRows(this.holder);
-    const tags = this.host.querySelector('.tag-shelf');
-    if (this.drawnOnce && tags && !tags.hidden) {
-      tagPanelRows(tags.querySelector('.tag-switches'), rows);
-    }
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
       const trash = shelf.querySelector('.shelf-trash-toggle'), bin = shelf.querySelector('.archive-trash');
@@ -722,8 +683,6 @@ export class ThingsRail {
       return this.handles?.undoRailDossier?.((words, title) => this.dossierSetMenu.message(words, null, title ?? '')) ?? false;
     }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
-    if (action === 'left' && row.key?.startsWith('tag:') &&
-        this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;
     // A plain Left always crosses the pane; folding is an explicit action.
     if (action === 'left') { panes.step('things', 'left', this.doc); return; }
     if (row.key === 'done' || row.key === 'archived' || row.key === 'trash') {
@@ -782,9 +741,6 @@ export class ThingsRail {
     // need their own read before they can show a whole Notebook count.
     this.retireReads();
     this.lastFound = null;
-    // Knowledge ignores the Feed tag. A failed read must not reuse Links
-    // from the other scope in either direction.
-    if (this.handles?.pickedTag?.()) this.links.resetScope();
     this.knowledgeResources = host;
     this.knowledgeAccessChanged = accessChanged;
     this.knowledgeResourceKeys = new AbortController();
@@ -801,7 +757,7 @@ export class ThingsRail {
     host.before(this.selectionBar);
     this.listenForSelection(host, signal);
     host.addEventListener('keydown', event => {
-      if (!this.tagShortcut(event)) this.dossierSelection.key(event);
+      this.dossierSelection.key(event);
     }, { capture: true, signal });
     this.knowledgeShelf = knowledge.mountShelf(this, expanded);
     status.append(this.message, this.retry, announcement);
@@ -821,15 +777,14 @@ export class ThingsRail {
     this.knowledgeAccessChanged = null;
     this.imageMenus.reset();
     this.notebookMenus.reset();
-    if (this.handles?.pickedTag?.()) this.links.resetScope();
-    else this.links.close(false);
+    this.links.close(false);
     // A Feed read must repaint its own controls and rows after the shelf.
     for (const part of this.sections.values()) part.drawn = null;
     this.host.append(this.message, this.retry);
     this.retireReads();
     this.lastFound = null;
     this.stale = true;
-    if (!this.handles?.pickedTag?.()) for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
+    for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
   }
   readingVisible() { return this.shows() || this.knowledgeResources?.isConnected; }
   // The joined Feed surface depends on the rail being part of this page,
@@ -904,46 +859,6 @@ export class ThingsRail {
     this.stale = true;
     if (this.readingVisible()) this.reload();
   }
-  clearPickedTag() {
-    const key = this.handles?.pickedTag?.()?.key;
-    if (!key) return;
-    this.handles.clearTag?.();
-    const switches = [...this.host.querySelectorAll('.tag-switch')];
-    const control = switches.find(button => button.dataset.tagKey === key) ?? switches[0];
-    if (control) control.focus({ preventScroll: true });
-    else if (this.isOpen()) this.closer.focus({ preventScroll: true });
-    else this.tree.focus();
-  }
-  tagChanged(reload = true) {
-    const tag = this.handles?.readable?.() === false ? null : this.handles?.pickedTag?.();
-    const previous = this.resourceTagKey ?? null;
-    this.resourceTagKey = tag?.key ?? null;
-    if (reload && previous !== this.resourceTagKey) {
-      this.retireReads();
-      this.notebookWant = NOTEBOOK_PAGE; this.notebookFrom = null;
-      this.filesWant = 24; this.filesFrom = null;
-      this.imageMenus?.reset(); this.imageReturn = null; this.links?.resetScope(); this.notebookMenus?.reset();
-      for (const [key] of SECTIONS) {
-        const part = this.sections.get(key);
-        part.drawn = null; part.details.hidden = true;
-        part.body.replaceChildren();
-        part.sum.textContent = '';
-      }
-      for (const creator of this.creators.values()) creator.setAvailable(false);
-      this.nothing.hidden = true;
-      this.changed();
-    }
-    this.tagBar.hidden = !tag;
-    if (!tag) {
-      this.tagStatus.textContent = '';
-      return;
-    }
-    const count = `${tag.count_more ? '100+' : tag.count} here`;
-    const status = `Tagged “${tag.name}”, ${count}`;
-    this.tagName.textContent = tag.name;
-    this.tagCount.textContent = count;
-    if (this.tagStatus.textContent !== status) this.tagStatus.textContent = status;
-  }
   changed(openingTrigger = 'recorded') {
     this.stale = true;
     if (this.readingVisible() && this.doc.visibilityState === 'visible') this.reload(openingTrigger);
@@ -986,7 +901,6 @@ export class ThingsRail {
     }
     return held;
   }
-  notebookTagsChanged() { this.changed(); }
   filesChanged(id = this.topicId) {
     if (id) this.kept.delete(id); else this.kept.clear();
     if (id && id !== this.topicId) return;
@@ -1005,7 +919,6 @@ export class ThingsRail {
   // with its words, until this one's read lands.
   clear() {
     this.knowledgeShelf?.clear();
-    this.tagChanged(false);
     this.dossierSelection?.clear(true);
     this.dossierSetMenu?.reset();
     this.imageMenus?.reset(); this.imageReturn = null; this.links?.reset(); this.notebookMenus?.reset();
@@ -1060,9 +973,8 @@ export class ThingsRail {
     this.stale = false;
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;
-    const tag = this.knowledgeResources ? null : handles.pickedTag?.();
     const conversation = handles.topic?.kind === 'conversation';
-    if (!conversation && this.host.getAttribute('data-topic-dock') !== null && !tag && !this.knowledgeResources) {
+    if (!conversation && this.host.getAttribute('data-topic-dock') !== null && !this.knowledgeResources) {
       for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
       this.lastFound = null;
       this.holder.removeAttribute('aria-busy');
@@ -1070,18 +982,18 @@ export class ThingsRail {
       this.drawnOnce = true;
       return true;
     }
-    const pipeline = settle(tag || this.knowledgeResources ? Promise.resolve(null) : this.readPipeline(view, workspace));
-    const tools = tag || !readable(topicId) ? settle(Promise.resolve(null))
+    const pipeline = settle(this.knowledgeResources ? Promise.resolve(null) : this.readPipeline(view, workspace));
+    const tools = !readable(topicId) ? settle(Promise.resolve(null))
       : settle(view('topic_tools', { topic_id: topicId }).then(answer => answer.linked.map(tool => ({ ...tool, home: tool.home_workspace_id }))));
     const notebook = conversation || !readable(topicId) ? settle(Promise.resolve(null)) :
       settle(this.readNotebook(view, { kind: 'topic', id: topicId },
-        this.knowledgeResources ? Infinity : this.notebookWant, openingNotebook, tag));
-    const links = this.links ? settle(readable(topicId) ? this.links.read(handles, view, tag) : Promise.resolve(null)) : settle(Promise.resolve(undefined));
+        this.knowledgeResources ? Infinity : this.notebookWant, openingNotebook));
+    const links = this.links ? settle(readable(topicId) ? this.links.read(handles, view) : Promise.resolve(null)) : settle(Promise.resolve(undefined));
     const places = [this.topicPlace(handles)].filter(place => readable(place.id));
     if (serial !== this.serial || handles !== this.handles) return true;
     const otherSections = Promise.all([pipeline, notebook, tools, links]);
     const reads = places.map(place => settle(this.knowledgeResources ? this.readKnowledgeFileShelf(view, place, tools, otherSections)
-      : tag ? this.readTaggedFiles(view, place, tag) : this.readPlace(view, place, 24, tools)));
+      : this.readPlace(view, place, 24, tools)));
     const [[pipe, notes, toolsRead, linksRead], found] = await Promise.all([otherSections, Promise.all(reads)]);
     if (serial !== this.serial || handles !== this.handles) return true;
     const failed = [pipe, notes, toolsRead, linksRead, ...found].filter(read => read.error && !denied(read.error));
@@ -1098,7 +1010,7 @@ export class ThingsRail {
     }
     const messages = found.flatMap(read => read.value ? read.value.messages.map(message => ({ ...message, place: read.value.place })) : []);
     const images = found.flatMap(read => (read.value?.images ?? []).map(image => ({ ...image, place: read.value.place })));
-    this.paint({ topicId, tag, pipeline: pipe.value ?? (pipe.error ? undefined : null),
+    this.paint({ topicId, pipeline: pipe.value ?? (pipe.error ? undefined : null),
       notebook: notes.value === null || denied(notes.error) ? null : notes.value?.items ?? (notes.error ? undefined : []),
       links: linksRead.value ?? (linksRead.error && denied(linksRead.error) ? null : undefined),
       notebookMayWrite: notes.value?.reader_may_write === true, notebookNext: notes.value?.next ?? null,
@@ -1166,27 +1078,6 @@ export class ThingsRail {
     }
     if (keep && serial === this.serial) this.kept.set(place.id, { version: place.version, limit, value });
     return value;
-  }
-  async readTaggedFiles(view, place, tag) {
-    const images = [], want = this.filesWant;
-    let cursor = null;
-    do {
-      const limit = Math.min(24, want - images.length);
-      const answer = await view('topic_files_by_tag', { topic_id: place.id, name: tag.name, limit,
-        ...(cursor !== null ? { cursor } : {}) });
-      const next = answer.next_cursor, last = answer.items?.at?.(-1);
-      const validCursor = next === null || Array.isArray(next) && next.length === 2 &&
-        Number.isSafeInteger(next[0]) && next[0] > 0 && typeof next[1] === 'string' && next[1] === last?.attachment?.id &&
-        (cursor === null || next[0] < cursor[0] || next[0] === cursor[0] && afterId(cursor[1], next[1]));
-      if (answer.topic_id !== place.id || answer.key !== tag.key || !Array.isArray(answer.items) ||
-          answer.items.length > limit || !validCursor || answer.items.some(row => row?.topic_id !== place.id ||
-            typeof row.attachment?.id !== 'string' || !row.attachment.id || row.source_ref?.kind !== 'message' ||
-            typeof row.source_ref.id !== 'string' || !row.source_ref.id))
-        throw Error('Could not confirm the tagged Files page.');
-      images.push(...answer.items);
-      cursor = next;
-    } while (cursor !== null && images.length < want);
-    return { place, messages: [], images, imagesNext: cursor };
   }
   async readKnowledgeFiles(view, place, cursor = null) {
     const answer = await view('topic_files', { topic_id: place.id, limit: 24, ...(cursor === null ? {} : { cursor }) });
@@ -1311,23 +1202,17 @@ export class ThingsRail {
   // (NOTEBOOK_PAGE, and as many again for each More pages), in Core's pages;
   // next says whether there are more, and whether the reader may write in it
   // comes with the first page.
-  async readNotebook(view, owner_scope, want = this.notebookWant, opening = null, tag = null) {
+  async readNotebook(view, owner_scope, want = this.notebookWant, opening = null) {
     const items = [], most = this.handles?.pageMax ?? NOTEBOOK_PAGE;
-    const name = tag ? 'topic_pages_by_tag' : 'memory_items';
-    const scope = tag ? { topic_id: owner_scope.id, name: tag.name } : { owner_scope };
     let cursor = null, mayWrite;
     do {
       const limit = Math.max(1, Math.min(most, want - items.length));
-      const first = !tag && opening && cursor === null && limit === NOTEBOOK_PAGE ? await opening : null;
-      const answer = first ?? await view(name, { ...scope, limit, ...(cursor === null ? {} : { cursor }) });
+      const first = opening && cursor === null && limit === NOTEBOOK_PAGE ? await opening : null;
+      const answer = first ?? await view('memory_items', { owner_scope, limit, ...(cursor === null ? {} : { cursor }) });
       const next = answer.next_cursor;
-      if (tag && (answer.topic_id !== scope.topic_id || answer.key !== tag.key ||
-          !Array.isArray(answer.items) || answer.items.length > limit ||
-          next !== null && (!Number.isSafeInteger(next) || next <= (cursor ?? 0) || answer.items.length === 0)))
-        throw Error('Could not confirm the tagged Notebook page.');
       items.push(...(answer.items ?? [])); cursor = next ?? null; mayWrite ??= answer.reader_may_write;
     } while (cursor !== null && items.length < want);
-    if (!tag && this.notebookCreated?.size) {
+    if (this.notebookCreated?.size) {
       const recent = await Promise.all([...this.notebookCreated].map(async id => {
         const listed = items.find(item => item.id === id);
         if (listed) return listed;
@@ -1425,7 +1310,7 @@ export class ThingsRail {
     }));
     const { previews, prs } = fromTopic ? {
       previews: this.knowledgeResources ? fromTopic : fromTopic.filter(row => row.kind !== 'PR'),
-      prs: this.knowledgeResources || found.tag ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
+      prs: this.knowledgeResources ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
     } : thingsIn(found.messages);
     this.files?.paint();
     // The pencil of the Notebook listed shows only to someone Core lets write it (reader_may_write).
@@ -1442,7 +1327,7 @@ export class ThingsRail {
       pipeline: found.pipeline === undefined ? undefined : this.pipelineSection(items, found, nowMs),
       waiting: items ? this.waitingSection(waitingFor({ reader, now: items.now, next: items.next, topic: found.topicId }), nowMs) : null,
       notebook: found.notebook === undefined ? undefined : this.notebookSection(found.notebook, found),
-      previews: this.links ? this.links.section(found.tag ? [] : previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
+      previews: this.links ? this.links.section(previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
       prs: this.linkSection(prs, nowMs, reader, pr => pr.href, 'Whether each is open or merged is not recorded here.'),
       images: found.images === undefined ? undefined : this.imageSection(found.images, reader, found.imagesNext),
       tools: found.tools === undefined ? undefined : this.toolSection(found.tools),
@@ -1450,19 +1335,10 @@ export class ThingsRail {
     const focusedImage = this.doc.activeElement?.matches?.('img.image-thumb')
       ? this.doc.activeElement.closest('[data-rail-image]')?.dataset.railImage : null;
     const linkFocus = this.links?.focusKey();
-    const emptyTagged = found.tag && {
-      notebook: found.notebook?.length === 0,
-      previews: found.links?.items?.length === 0,
-      images: found.images?.length === 0,
-    };
     let any = false;
     for (const [key] of SECTIONS) {
       const part = this.sections.get(key);
-      let section = shown[key];
-      if (emptyTagged && emptyTagged[key]) {
-        section = { sum: '0', key: 'tag-empty:' + found.tag.key,
-          node: () => element(this.doc, 'p', { className: 'things-quiet', textContent: noTagMatches(found.tag) }) };
-      }
+      const section = shown[key];
       if (section === undefined) {
         any ||= !part.details.hidden && part.drawn !== 'note-none';
         continue;
@@ -1482,7 +1358,7 @@ export class ThingsRail {
         part.drawn = section.key;
         part.body.replaceChildren(section.node());
       }
-      if (appears) part.details.open = Boolean(found.tag) || this.folds.isOpen(key);
+      if (appears) part.details.open = this.folds.isOpen(key);
     }
     // More pages and More topics, pressed with the focus on them, hand the focus to the first row they brought once they have gone.
     const brought = this.notebookFrom === null ? null : this.sections.get('notebook').body.querySelectorAll('.things-list a.row')[this.notebookFrom];
@@ -1587,7 +1463,7 @@ export class ThingsRail {
         ? { sum: '', key: 'note-none', node: () => this.doc.createTextNode('') } : null;
     }
     const doc = this.doc, scope = { kind: 'topic', id: found.topicId }, more = found.notebookNext !== null;
-    return { sum: `${items.length}${more ? '+' : ''}`, key: JSON.stringify(['note', scope, more, items.map(item => [item.id, item.title, item.revision, item.read_revision, item.draft === true, item.tags])]), node: () => {
+    return { sum: `${items.length}${more ? '+' : ''}`, key: JSON.stringify(['note', scope, more, items.map(item => [item.id, item.title, item.revision, item.read_revision, item.draft === true])]), node: () => {
       const list = element(doc, 'ul', { className: 'things-list' }, ...items.map(item => {
         const name = this.notebookName(item);
         const link = this.placeLink({ ...scope, page: item.id }, name);
@@ -1601,21 +1477,6 @@ export class ThingsRail {
         paintChanged(link, item);
         const words = openingWords(item.body, name);
         if (words) link.append(element(doc, 'span', { className: 'things-opening', textContent: words }));
-        if (Array.isArray(item.tags)) {
-          link.railTagResource = { target: { page_id: item.id, topic_id: found.topicId },
-            title: this.notebookName(item), tags: item.tags };
-          if (item.tags.length) {
-            const names = item.tags.map(tag => tag.name);
-            const marks = element(doc, 'span', { className: 'rail-notebook-tags' }, ...names.slice(0, 2)
-              .map(name => element(doc, 'span', { className: 'rail-notebook-tag', textContent: name })));
-            if (names.length > 2) {
-              const more = element(doc, 'span', { className: 'rail-notebook-tag-more', textContent: `+${names.length - 2}` });
-              more.setAttribute('aria-label', names.slice(2).join(', '));
-              marks.append(more);
-            }
-            link.append(marks);
-          }
-        }
         return element(doc, 'li', {}, link);
       }));
       if (!more) return list;
@@ -1661,14 +1522,6 @@ export class ThingsRail {
     if (!images.length) return this.files?.available()
       ? { sum: '', key: 'files-none', node: () => element(doc, 'p', { className: 'things-quiet', textContent: 'No files yet.' }) }
       : null;
-    const markFile = (link, image) => {
-      if (bootstrap.actor_kind !== 'human') return link;
-      const { attachment, topic_id, file_tag_labels = [] } = image;
-      const tags = image.tags ?? file_tag_labels.map(name => ({ name }));
-      link.railTagResource = { target: { media_id: attachment.id, topic_id }, title: attachment.name ?? 'Attachment', tags };
-      paintRailTileTags(link, tags);
-      return link;
-    };
     const grid = () => element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
       const attachment = image.attachment;
       if (attachment.content_type === 'application/pdf') {
@@ -1690,7 +1543,7 @@ export class ThingsRail {
         };
         wireFileOpen(link, { attachment, source: image.source_ref, topicId: image.topic_id, api,
           instanceId: bootstrap.instance_id, current, notice });
-        return markFile(link, image);
+        return link;
       }
       if (image.download) {
         const name = attachment.name ?? 'Attachment';
@@ -1704,21 +1557,20 @@ export class ThingsRail {
           handles.current?.() !== false && handles.readable?.() !== false;
         wireFileOpen(link, { attachment, source: image.source_ref, topicId: image.topic_id, api,
           instanceId: bootstrap.instance_id, current, notice: error => { if (error) this.imageMenus.notice(error.message); } });
-        return markFile(link, image);
+        return link;
       }
       const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : handles.displayPerson?.(image.author_id) ?? nameForId(image.author_id)}, ${datedTime(image.sent_ms)}`;
       const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
       link.className = 'thumb'; link.setAttribute('aria-label', label);
       link.dataset.railImage = image.attachment.id; link.railImage = image;
-      markFile(link, image);
       bindImageTile(link, { ...image, pictures: [], files: false });
       paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
         () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
-        undefined, { linkModifiers: true, alt: railImageLabel(link.railTagResource) });
+        undefined, { linkModifiers: true, alt: 'Open image in a new tab' });
       return link;
     }));
     const key = JSON.stringify(['img', next, images.map(image =>
-      [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.tags ?? image.file_tag_labels])]);
+      [image.source_ref.id, image.attachment.id, image.attachment.sha256])]);
     return { sum: `${images.length}${next === null ? '' : '+'}`, key, node: () => {
       const tiles = grid();
       if (next === null) return tiles;

@@ -216,9 +216,8 @@ const readSubjects = {
   topic_unread: 'the feed', message_acts: 'the feed', stack_positions: 'the feed', dossier_moves: 'the feed',
   workspace_topics: 'the sidebar', workspaces: 'the sidebar', workspace_counts: 'the sidebar',
   unfollowed_outcomes: 'the sidebar', outcome_light: 'the sidebar', workspace: 'this outcome', workspace_opening: 'this outcome',
-  topic_images: 'the images', topic_files: 'the files', topic_files_by_tag: 'the files',
-  topic_links: 'the links', workspace_links: 'the links', topic_links_by_tag: 'the links',
-  topic_pages_by_tag: 'the Notebook', dossier_tag_names: 'the tags',
+  topic_images: 'the images', topic_files: 'the files',
+  topic_links: 'the links', workspace_links: 'the links',
   topic_tools: 'the tools', memory_items: 'the Notebook', memory_current: 'this page', pipeline: 'the pipeline',
   for_you: 'For you', attention: 'For you', workspace_team: 'the team', workspace_members: 'the team',
   actors: 'the team', source: 'this item', changes: 'this page', stars: 'your stars',
@@ -479,8 +478,8 @@ export async function waitForConnection(ready, options, error) {
 
 const openingBackgroundViews = new Set([
   'health_light', 'attention', 'conversation', 'memory_items', 'changes', 'actors', 'pipeline_row', 'marks',
-  'outcome_light', 'workspace_members', 'pipeline', 'topic_open_dossiers', 'topic_open_dossiers_by_tag',
-  'workspace_counts', 'workspace_topics', 'outline_star_pages', 'topic_dossier_counts', 'dossier_topic_tags',
+  'outcome_light', 'workspace_members', 'pipeline', 'topic_open_dossiers',
+  'workspace_counts', 'workspace_topics', 'outline_star_pages', 'topic_dossier_counts',
   'people', 'capabilities', 'coming_up', 'for_you', 'colors', 'topic_pulse', 'topic_links',
   'topic_pins', 'topic_unread', 'wakes', 'stars', 'dossier_moves', 'message_acts',
 ]);
