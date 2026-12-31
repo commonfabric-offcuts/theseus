@@ -326,6 +326,14 @@ class ZipFilteringTest(unittest.TestCase):
 
 
 class NormalizationTest(unittest.TestCase):
+    def test_module_content_hash_is_volatile_but_module_name_is_not(self):
+        normalize = compare_judged.normalize_browser_error
+        left = "Failed /c/lib/a.abcdef123456.mjs"
+        self.assertEqual(normalize(left), normalize("Failed /c/lib/a.123456abcdef.mjs"))
+        self.assertNotEqual(normalize(left), normalize("Failed /c/lib/b.123456abcdef.mjs"))
+        self.assertNotEqual(normalize(left), normalize("Failed /c/lib/a.123456abcdef.js"))
+
+
     def test_browser_normalization_handles_dynamic_tokens_without_hiding_real_diffs(self):
         err_a = (
             "AssertionError: http://127.0.0.1:51234/b/abcdef0123456789abcd/app.mjs:12:4 "

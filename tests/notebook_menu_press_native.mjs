@@ -5,8 +5,7 @@ import { sheet, sheetPage, pageAction } from './notebook_view_native.mjs';
 // the native press instead of hoping the network happens to land it there.
 // The server response, shelf rendering, focus, hit testing and click are real.
 async function holdReadPaint(id) {
-  const app = [...document.scripts].find(script => script.src.includes('/app.mjs'));
-  const { KnowledgeShelf } = await import(new URL('./knowledge-shelf.mjs', app.src));
+  const { KnowledgeShelf } = await import('/knowledge-shelf.mjs');
   const paint = KnowledgeShelf.prototype.paint;
   const trace = window.menuPress = { events: [], openings: 0 };
   const menus = new MutationObserver(records => {

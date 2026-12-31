@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -67,7 +68,7 @@ try {
       page.on('pageerror', error => firstErrors.push(error.message));
       let finishLoad;
       const ready = new Promise(resolve => { finishLoad = resolve; });
-      const module = /\/agent-creation\.mjs(?:\?|$)/;
+      const module = modulePattern('agent-creation.mjs', '(?:\\?.*)?');
       await page.route(module, async route => {
         await ready;
         await route.continue();

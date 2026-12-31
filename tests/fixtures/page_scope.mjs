@@ -36,7 +36,12 @@ export function loadPageScope(context, root, webSource) {
     const exports = [...source.matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]);
     // A local export list can forward imported bindings. Include those values
     // in the namespace, leaving the lexical declarations above intact.
-    const body = source.replace(/^import [^;]*;\n/gm, '')
+    // vm.Script has no import.meta. Resolve the relative literals against
+    // this module in the fixture's unbundled graph before compiling it.
+    const body = source
+      .replace(/\bimport\.meta\.resolve\('(\.\.?\/[^']+)'\)/g,
+        (_, name) => JSON.stringify(new URL(name, new URL(file, 'https://fixture/')).href))
+      .replace(/^import [^;]*;\n/gm, '')
       .replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, '')
       .replace(/^export (\{[^}]*\});$/gm, (_, clause) => {
         for (const [local, alias] of bindings(clause)) exports.push(`${alias}: ${local}`);

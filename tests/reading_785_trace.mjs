@@ -1,3 +1,4 @@
+import { servedGraph } from './served_modules.mjs';
 // Test-only observations of unchanged source. No product handler is invoked.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -76,11 +77,8 @@ export async function installTrace785(p,origin) {
  }
  // Before navigation, resolve the same immutable module the page will run.
  // The unstamped /app.mjs can have different bytes and line numbers.
- const stamp=await fetch(new URL('/api/build',origin),{redirect:'error'});
- assert.ok(stamp.ok,`Reading trace build returned HTTP ${stamp.status}`);
- const {build}=await stamp.json();
- assert.match(build,/^[a-f0-9]+$/,'Reading trace requires a build stamp');
- const appUrl=new URL(`/b/${build}/app.mjs`,origin).href;
+ const {entry}=await servedGraph(origin);
+ const appUrl=new URL(entry,origin).href;
  const response=await fetch(appUrl,{redirect:'error'});
  assert.ok(response.ok,`Reading trace module returned HTTP ${response.status}`);
  const source=await response.text();

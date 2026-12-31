@@ -1,3 +1,4 @@
+import { styleUrl } from './page-modules.mjs';
 import { nextWikiRun } from './wiki-schedule.mjs';
 import { finishPaint } from './action-timing.mjs';
 import { NOT_TAKEN, notTaken } from './api.mjs';
@@ -28,7 +29,7 @@ export function loadResearchHomeStyle(doc) {
   if (styles.has(doc)) return styles.get(doc);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
-  link.href = new URL('./wiki-research-home.css', import.meta.url).href;
+  link.href = styleUrl(doc, './wiki-research-home.css', import.meta.url);
   const ready = new Promise((resolve, reject) => {
     link.onload = resolve;
     link.onerror = () => {

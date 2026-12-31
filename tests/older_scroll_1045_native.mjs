@@ -1,3 +1,4 @@
+import { loadedAsset } from './served_modules.mjs';
 // Actual bounded older-page reads and native scroll/placement. No product loader invocation.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -45,7 +46,7 @@ try{
    for(let i=0;i<69;i++){const sent=await control({method:'agent_message',operation_id:`scroll1045-${key}-${i}`,topic_id:row.topic,sender:'person',whole_topic:true,body:`Scroll history ${String(i).padStart(3,'0')}.`,read:i===68});assert.equal(sent.status,'committed');row.seed.push(sent.result.message_id);}
    row.coreFirst=await control({method:'agent_view',actor:facts.actor,name:'topic_messages',args:{topic_id:row.topic,audience:'all',direction:'before',limit:30}});assert.ok(row.coreFirst.next_cursor);
    await page.goto(facts.origin+'/?topic='+row.topic);await page.locator('body[data-ready=true]').waitFor();await frame();
-   for(const p of files){if(p==='index.html'){const html=(await(await page.request.get(facts.origin+'/')).body()).toString();await writeFile(out+'/'+key+'-served/index.html',html);row.servedURLs[p]=facts.origin+'/';row.servedHTMLHash=sha(html);row.served[p]=sha(html.replace(/(<meta name="aim-next-session" content=")[^"]+(">)/,'$1__AIM_SESSION_TOKEN__$2'));}else{const url=await page.evaluate(p=>performance.getEntriesByType('resource').find(x=>new URL(x.name).pathname.endsWith('/'+p))?.name,p);assert.ok(url,'loaded '+p);row.servedURLs[p]=url;const body=await(await page.request.get(url)).body();await writeFile(out+'/'+key+'-served/'+p,body);row.served[p]=sha(body);}assert.equal(row.served[p],servedExpected[p]);}
+   for(const p of files){if(p==='index.html'){const html=(await(await page.request.get(facts.origin+'/')).body()).toString();await writeFile(out+'/'+key+'-served/index.html',html);row.servedURLs[p]=facts.origin+'/';row.servedHTMLHash=sha(html);row.served[p]=sha(html.replace(/(<meta name="aim-next-session" content=")[^"]+(">)/,'$1__AIM_SESSION_TOKEN__$2'));}else{const url=await loadedAsset(page, p);assert.ok(url,'loaded '+p);row.servedURLs[p]=url;const body=await(await page.request.get(url)).body();await writeFile(out+'/'+key+'-served/'+p,body);row.served[p]=sha(body);}assert.equal(row.served[p],servedExpected[p]);}
    row.initial=await ids();assert.equal(row.initial.length,30);assert.equal(new Set(row.initial).size,30);row.look=await page.locator('html').getAttribute('data-look');assert.equal(row.look??'bookends',look);
    const older=()=>row.reads.filter(q=>Object.hasOwn(q.args,'cursor'));
    row.focusBeforeScroll=await page.evaluate(()=>({id:document.activeElement?.id,tag:document.activeElement?.tagName}));

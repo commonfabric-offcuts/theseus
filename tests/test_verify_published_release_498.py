@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import quote
 
 from aim_next import web_build
+from served_modules import page_imports
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'landing'))
 import verify_published_release as verification  # noqa: E402
@@ -118,12 +119,13 @@ class VerifyPublishedRelease(unittest.TestCase):
 
     def serve(self):
         build = web_build.load(self.live / 'web')
-        prefix = '/b/' + build.stamp + '/'
+        imports = page_imports(build.index, build.stamp)
         responses = {'/': build.index, '/api/build': json.dumps({'build': build.stamp}).encode()}
         for name in build.files.keys() | build.startup_modules.keys():
-            content = build.asset(prefix + name)
+            path = imports.get('/' + name, '/b/' + build.stamp + '/' + name)
+            content = build.asset(path)
             if content is not None:
-                responses[quote(prefix + name)] = content
+                responses[quote(path)] = content
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -144,7 +146,7 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.write(self.config / 'deploy-trains.json',
                    dict(self.settings, port=server.server_port))
-        return prefix, responses
+        return imports, responses
 
     def verify(self, folder):
         remote = self.records[0]['commit'] + '\trefs/heads/release\n'
@@ -154,15 +156,24 @@ class VerifyPublishedRelease(unittest.TestCase):
 
     def test_group_checks_both_approved_carries_and_every_served_asset(self):
         folder = self.source(group=True)
-        prefix, responses = self.serve()
+        imports, responses = self.serve()
         receipt = self.verify(folder)
         self.assertEqual(receipt['items'], [498, 499])
         self.assertEqual(len(receipt['approved_heads']), 2)
         self.assertEqual(receipt['runtime']['served_assets']['startup-app.mjs'],
-                         hashlib.sha256(responses[prefix + 'startup-app.mjs']).hexdigest())
+                         hashlib.sha256(responses[imports['/startup-app.mjs']]).hexdigest())
         self.assertEqual(receipt['runtime']['build']['startup_modules'], 2)
-        responses[prefix + 'startup-app.mjs'] = b'broken asset'
+        responses[imports['/startup-app.mjs']] = b'broken asset'
         with self.assertRaisesRegex(verification.Refused, 'startup-app.mjs differs'):
+            self.verify(folder)
+
+    def test_wrong_map_is_refused_even_when_the_entry_and_stamp_match(self):
+        folder = self.source(group=True)
+        imports, responses = self.serve()
+        path = imports['/startup-app.mjs'].encode()
+        self.assertIn(path, responses['/'])
+        responses['/'] = responses['/'].replace(path, b'/c/unrelated.0123456789ab.mjs', 1)
+        with self.assertRaisesRegex(verification.Refused, 'import map differs'):
             self.verify(folder)
 
     def test_group_refuses_an_unapproved_change_in_one_carry(self):

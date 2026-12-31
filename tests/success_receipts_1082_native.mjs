@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Real scratch Core/HTTP/IndexedDB and trusted keyboard/pointer proof for1082.
 import assert from 'node:assert/strict';
 import { spawn,execFileSync } from 'node:child_process';
@@ -12,7 +13,8 @@ const start={};for(const name of inputs){const b=await readFile(name);start[name
 const ps=()=>execFileSync('/bin/ps',['-axo','pid=,ppid=,command='],{encoding:'utf8'}).trim().split('\n').map(l=>{const m=l.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);return{pid:+m[1],ppid:+m[2],command:m[3]};});
 const owned=new Set(),cleanup={errors:[]},rows=[],served={},responseErrors=[],jobs=[];let browser,profile,origin,fixture,facts,control,exit,errors,bodyError=null,bodyCompleted=false;
 function retain(){const all=ps();for(let changed=true;changed;){changed=false;for(const p of all)if(p.pid!==process.pid&&!p.command.startsWith('/bin/ps')&&(p.ppid===process.pid||owned.has(p.ppid)||profile&&p.command.includes(profile))&&!owned.has(p.pid)){owned.add(p.pid);changed=true;}}}
-const capture=async page=>{page.on('response',response=>{const name='web/'+new URL(response.url()).pathname.split('/').at(-1);if(!Object.hasOwn(start,name))return;const job=response.body().then(async b=>{assert.equal(hash(b),start[name],name+' actual served bytes');served[name]=hash(b);const p=out+'/served/'+name;await mkdir(p.slice(0,p.lastIndexOf('/')),{recursive:true});await writeFile(p,b);}).catch(e=>responseErrors.push(e.stack));jobs.push(job);});};
+const capture=async page=>{const assetName = await servedNames(origin);
+page.on('response',response=>{const name='web/'+assetName(new URL(response.url()).pathname);if(!Object.hasOwn(start,name))return;const job=response.body().then(async b=>{assert.equal(hash(b),start[name],name+' actual served bytes');served[name]=hash(b);const p=out+'/served/'+name;await mkdir(p.slice(0,p.lastIndexOf('/')),{recursive:true});await writeFile(p,b);}).catch(e=>responseErrors.push(e.stack));jobs.push(job);});};
 const topicRows=()=>new Promise((resolve,reject)=>{const r=indexedDB.open('theseus-topic-close',1);r.onsuccess=()=>{const db=r.result,tx=db.transaction('actions'),q=tx.objectStore('actions').getAll();tx.oncomplete=()=>{db.close();resolve(q.result);};tx.onerror=()=>reject(tx.error);};r.onerror=()=>reject(r.error);});
 const deletionRows=()=>new Promise((resolve,reject)=>{const r=indexedDB.open('theseus-notebook-writing-v1',3);r.onsuccess=()=>{const db=r.result,tx=db.transaction('deletions'),q=tx.objectStore('deletions').getAll();tx.oncomplete=()=>{db.close();resolve(q.result);};tx.onerror=()=>reject(tx.error);};r.onerror=()=>reject(r.error);});
 const waitRows=async(page,read,predicate)=>{const end=Date.now()+10000;let rows;while(Date.now()<end){rows=await page.evaluate(read);if(rows.some(predicate))return rows;await page.waitForTimeout(30);}throw Error('Journal state not reached: '+JSON.stringify(rows));};

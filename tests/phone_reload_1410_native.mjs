@@ -62,8 +62,7 @@ try {
       for (let i = 0; i < 5; ++i) await new Promise(requestAnimationFrame);
     });
     const offer = () => page.evaluate(async ({ instance_id, actor }) => {
-      const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-      const { releaseToastsFor } = await import(new URL('release-toasts.mjs', entry).href);
+      const { releaseToastsFor } = await import('/release-toasts.mjs');
       releaseToastsFor(document, instance_id, actor, () => {}).offerReload(() => { window.reloaded = true; });
     }, { instance_id, actor });
     const shot = phase => page.screenshot({ path: join(out, [engine, look, phase].join('-') + '.png'), animations: 'disabled' });
@@ -197,8 +196,7 @@ try {
         }), 'Send and the draft are in reach together without scrolling the composer');
         // A deferred update must not push a timed Undo out of the tray.
         await page.evaluate(async () => {
-          const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-          const { offerMove } = await import(new URL('draft-move.mjs', entry).href);
+          const { offerMove } = await import('/draft-move.mjs');
           window.undone = false;
           offerMove({ doc: document }, ['Quote'], () => (window.undone = true));
         });

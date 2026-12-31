@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 //1051 isolated native deletion, departure and restoration; strict owned cleanup.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -30,7 +31,8 @@ try {
   const seeded=await control({method:'agent_topic',operation_id:`delete1051-${engine}-${key}`,title:'Delete Notebook1051',body:'A topic without Notebook pages.',team:true});
   const result={key,errors:[],requests:[],observations:[]},context=await browser.newContext({viewport:{width,height:900},hasTouch:width<=760,isMobile:width<=760,colorScheme:'light'});
   await context.addInitScript(look=>localStorage.setItem('theseus-look',look),look);const page=await context.newPage();page.setDefaultTimeout(9000);page.on('pageerror',e=>result.errors.push(e.stack));
-  const served={},jobs=[];page.on('response',response=>{const path='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,path)){const j=response.body().then(async b=>{served[path]=createHash('sha256').update(b).digest('hex');if(!savedResponses.has(path)){savedResponses.add(path);const saved=`${evidence}/served/${path}`;await mkdir(saved.slice(0,saved.lastIndexOf('/')),{recursive:true});await writeFile(saved,b);}});j.catch(()=>{});jobs.push(j);}});
+  const assetName = await servedNames(origin);
+  const served={},jobs=[];page.on('response',response=>{const path='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,path)){const j=response.body().then(async b=>{served[path]=createHash('sha256').update(b).digest('hex');if(!savedResponses.has(path)){savedResponses.add(path);const saved=`${evidence}/served/${path}`;await mkdir(saved.slice(0,saved.lastIndexOf('/')),{recursive:true});await writeFile(saved,b);}});j.catch(()=>{});jobs.push(j);}});
   const views=new Set(),viewWaiters=[];let viewStarts=0;
   const viewDone=request=>{if(views.delete(request))for(const done of viewWaiters.splice(0))done();};page.on('requestfinished',viewDone);page.on('requestfailed',viewDone);
   const drainViews=async()=>{let rounds=0;for(;;){while(views.size)await new Promise(resolve=>viewWaiters.push(resolve));const before=viewStarts;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));rounds++;if(!views.size&&viewStarts===before){(result.viewDrains??=[]).push({requests:viewStarts,pending:views.size,rounds});return;}}};

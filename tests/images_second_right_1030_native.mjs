@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Actual thumbnail geometry, native keys and retained image menu/opening controls.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -35,8 +36,8 @@ try{
   const move=async(from,press,to)=>{await thumb(from.id).focus();await page.keyboard.press(press);const at=await active();observations.push({from:from.id,press,expected:to.id,active:at});assert.equal(at.image,to.id,press+' follows actual thumbnail placement');};
   try{
    await page.goto(origin+'/?topic=t1');await page.waitForFunction(()=>document.body.dataset.ready==='true');
-   const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);assert.equal(createHash('sha256').update(await(await page.request.get(new URL('./things-rail.mjs',app).href)).body()).digest('hex'),sourceHash,'exact served grid owner');
-   for(const[path,hash]of Object.entries(sourceHashes)){assert.equal(createHash('sha256').update(await(await page.request.get(new URL('./'+path,app).href)).body()).digest('hex'),hash,'exact served '+path);}
+   const asset=await pageAssets(page);assert.equal(createHash('sha256').update(await(await page.request.get(asset('things-rail.mjs'))).body()).digest('hex'),sourceHash,'exact served grid owner');
+   for(const[path,hash]of Object.entries(sourceHashes)){assert.equal(createHash('sha256').update(await(await page.request.get(asset(path))).body()).digest('hex'),hash,'exact served '+path);}
    await page.evaluate(n=>document.documentElement.dataset.probeImageCount=n,count);await ensure();await page.waitForFunction(()=>{const rows=[...document.querySelectorAll('#things a[data-rail-image]')];return rows.length===Number(document.documentElement.dataset.probeImageCount)&&rows.every(row=>row.querySelector('img.image-thumb')?.checkVisibility());});
    const ringPaint=()=>page.evaluate(()=>{
     const focus=document.activeElement,tile=focus.closest('[data-rail-image]');

@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 //1077: paired author/position controls on scratch Core with real browser input.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -56,8 +57,9 @@ try {
   });
   const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',e=>row.errors.push(e.stack));
   const captures=[];
+  const assetName = await servedNames(origin);
   page.on('response',response=>{
-    const f=files.find(f=>f.startsWith('web/')&&f!=='web/index.html'&&new URL(response.url()).pathname.endsWith('/'+f.split('/').at(-1)));
+    const f=files.find(f=>f.startsWith('web/')&&f!=='web/index.html'&&assetName(new URL(response.url()).pathname) === f.slice(4));
     if(!f)return;
     captures.push((async()=>{const b=await response.body();assert.equal(sha(b),hashes[f]);await mkdir(out+'/executed-bodies',{recursive:true});await writeFile(out+'/executed-bodies/'+sha(b),b);row.executed[f]={url:response.url(),sha256:sha(b)};})().catch(e=>row.captureErrors.push(e.stack)));
   });

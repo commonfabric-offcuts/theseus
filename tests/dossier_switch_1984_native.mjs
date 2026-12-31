@@ -48,8 +48,7 @@ async function seed(actor) {
 // detach. Hold only the next import for one paint so a quick refill cannot
 // conceal stale rows. This is a rendering check, not a timing measurement.
 async function observeSwitch() {
-  const src = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-  const { shell } = await import(new URL('in-place-navigation.mjs', src));
+  const { shell } = await import('/in-place-navigation.mjs');
   const rail = document.querySelector('#things'), list = rail.querySelector('.open-dossiers-list');
   const popup = document.querySelector('#open-dossiers-popup'), box = popup.querySelector('.open-dossiers-list');
   const shelf = rail.querySelector('.archive-shelf-head');

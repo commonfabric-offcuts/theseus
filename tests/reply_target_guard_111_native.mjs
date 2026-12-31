@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -189,7 +190,7 @@ try {
       // without the archive choice. At 1280 retain an explicit false.
       // In both cases the review runs the current app module.
       if (phone) {
-        await page.route(/\/reader\.mjs$/, async route => {
+        await page.route(modulePattern('reader.mjs'), async route => {
           const response = await route.fetch(), body = await response.text();
           const legacy = body.replace(/const archive = editor\.sourceRef\?\.kind === 'message'[^;]+;/u, 'const archive = undefined;');
           assert.notEqual(legacy, body);

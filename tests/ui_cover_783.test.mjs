@@ -42,7 +42,11 @@ function pageModel() {
   const cover={...rect(good.cover),querySelector:s=>s==='.cover-stands'?stands:s==='.cover-payload-text'?words:null,querySelectorAll:s=>s==='.cover-wait'?[wait]:s==='a'?[link]:[]};
   const folder={...rect(good.folder),dataset:{fold:'folded'},firstElementChild:cover,querySelector:s=>s.includes('dossier-cover')?cover:s==='.stack-head'?rect({bottom:60}):null,querySelectorAll:s=>s==='.message-card'?[card]:[]};
   const reader={...folder,...rect({bottom:50}),open:true};
-  const cite={}; const document={activeElement:cite,documentElement:{scrollWidth:320},querySelector:s=>s==='cite'?cite:s==='toggle'?{dataset:{state:'folded'}}:s.includes('stack-name')?{textContent:'Literal dossier 783'}:s.includes('data-id="private"')?null:s.includes('data-id="lone"')?card:s==='#reader-cover'?reader:s==='#source-body'?rect({top:51}):s.startsWith('script')?{src:'/b/stamp/app.mjs'}:folder,querySelectorAll:()=>[card]};
+  const entry='/c/app.123456789abc.mjs';
+  const imports={'/':'/b/stamp/','/app.mjs':entry,'/c/app.mjs':entry};
+  const cite={}; const document={
+    scripts:[{type:'module',getAttribute:name=>name==='src'?entry:null}],
+    activeElement:cite,documentElement:{scrollWidth:320},querySelector:s=>s==='cite'?cite:s==='toggle'?{dataset:{state:'folded'}}:s.includes('stack-name')?{textContent:'Literal dossier 783'}:s.includes('data-id="private"')?null:s.includes('data-id="lone"')?card:s==='#reader-cover'?reader:s==='#source-body'?rect({top:51}):s==='script[type="importmap"]'?{textContent:JSON.stringify({imports})}:s==='meta[name="aim-next-build"]'?{content:'stamp'}:folder,querySelectorAll:()=>[card]};
   const style={backgroundColor:good.background,backgroundImage:good.backgroundImage,boxShadow:good.shadow};
   for(const side of ['Top','Right','Bottom','Left']) {
     style['border'+side+'Width']='1px';

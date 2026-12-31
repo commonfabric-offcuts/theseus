@@ -1,3 +1,4 @@
+import { styleUrl } from './page-modules.mjs';
 import { mixedWaitWords, waitWords } from './dossier-waits.mjs';
 import { actorName, paintActorChoice } from './actor-names.mjs';
 import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
@@ -165,7 +166,7 @@ function cardSignature(row, page, name, color, waiting) {
 export function mountAgentCardStyle(doc) {
   const style = element(doc, 'link', '');
   style.rel = 'stylesheet';
-  style.href = new URL('./team-agent-cards.css', import.meta.url).href;
+  style.href = styleUrl(doc, './team-agent-cards.css', import.meta.url);
   doc.head.append(style);
   return style;
 }

@@ -20,6 +20,16 @@ import {
   outcomeCards, pressFileTile, stream, test, walk, webSource,
 } from './ui_inline_wiring.mjs';
 
+test('2138 page scope resolves a relative entry against its importing module', () => {
+  const modules = {
+    'app.mjs': "import { entry } from './dir/shell.mjs';",
+    'dir/shell.mjs': "export const entry = import.meta.resolve('./app.mjs') + '#place=2';",
+  };
+  const scope = vm.createContext({});
+  loadPageScope(scope, 'app.mjs', file => modules[file]);
+  assert.equal(scope.entry, 'https://fixture/dir/app.mjs#place=2');
+});
+
 test('1810 page scope preserves local exports of imported bindings across aliases', () => {
   const modules = {
     'app.mjs': "import { check as allowed } from './controls.mjs';",

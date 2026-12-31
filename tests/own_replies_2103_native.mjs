@@ -25,8 +25,7 @@ async function send(fields) {
 }
 
 async function inspect(section, ids) {
-  const src = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-  const { stackState, drawn } = await import(new URL('reply-stacks.mjs', src).href);
+  const { stackState, drawn } = await import('/reply-stacks.mjs');
   const list = document.getElementById('messages'), state = stackState(list);
   const stack = state.stacks.find(s => s.id === section.dataset.stack);
   const loaded = stack.replies.filter(m => ids.includes(m.id)).length;

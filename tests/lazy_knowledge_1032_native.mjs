@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -48,7 +49,7 @@ async function verify(browser, origin, name, action) {
   let release;
   let fail = false;
   const held = new Promise(resolve => { release = resolve; });
-  const moduleUrl = '**/topic-knowledge.mjs';
+  const moduleUrl = modulePattern('topic-knowledge.mjs');
   await page.route(moduleUrl, async route => {
     requests.push(route.request().url());
     await held;

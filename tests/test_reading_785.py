@@ -13,6 +13,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from aim_next.web_build import load
+from served_modules import page_imports
 from aim_next import Store, initialize
 
 MODULE_PATH = ROOT / "tests/fixtures/reading_785_runtime.py"
@@ -38,7 +39,7 @@ def control(module, destination):
         expected = candidate.files[name].replace(old.encode(), new.encode())
         assert server.build.files[name] == expected != candidate.files[name], "actual served mutant bytes"
         assert all(server.build.files[n] == data for n, data in candidate.files.items() if n != name), "unrelated Build bytes"
-        assert ("/b/%s/app.mjs" % receipt["stamp"]).encode() in server.build.index, "generated page selects mutant Build"
+        page_imports(server.build.index, receipt["stamp"])
         assert all(digest in server.csp for digest in server.build.script_hashes), "CSP binds generated Build"
         restored = runtime.select("restored")
         assert restored["hashes"] == original_hashes and server.build is candidate, "byte exact Build restoration"

@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Run the retained372 own cases with native Playwright input and strict owned
 // cleanup. The main reading producer continues to offer the same cases.
 import assert from 'node:assert/strict';
@@ -61,8 +62,8 @@ try{
         throw Error('Unsupported372 native operation '+method);
       }};
     await beforeNavigate(wrapped);await pw.goto(url);
-    const moduleURL=await pw.evaluate(()=>new URL('./topic-navigation.mjs',[...document.scripts].find(s=>s.src.includes('/app.mjs')).src).href);
-    for(const file of ['topic-navigation.mjs','outline-rail.mjs']) assert.equal(createHash('sha256').update(await (await pw.request.get(new URL(file,moduleURL).href)).body()).digest('hex'),hashes['web/'+file]);
+    const asset=await pageAssets(pw);
+    for(const file of ['topic-navigation.mjs','outline-rail.mjs']) assert.equal(createHash('sha256').update(await (await pw.request.get(asset(file))).body()).digest('hex'),hashes['web/'+file]);
     return wrapped;
   };
   const check=async(name,act)=>{

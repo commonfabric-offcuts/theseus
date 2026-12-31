@@ -1,3 +1,4 @@
+import { pageGraph } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -117,7 +118,7 @@ try {
       await page.waitForLoadState('networkidle');
       const oldHealth = await health.getAttribute('class');
       const oldRail = await reading.evaluate(row => row.getBoundingClientRect().top);
-      const oldBuild = await page.locator('script[type=module][src]').first().getAttribute('src');
+      const oldBuild = (await page.evaluate(pageGraph)).build;
       await page.evaluate(() => { globalThis.keptDocument = true; });
       let words = 'Writing kept during ' + name;
       await writing.fill(words);
@@ -245,7 +246,7 @@ try {
         await press(reload);
         await page.locator('body[data-ready=true]').waitFor();
         await waitForPage(() => !globalThis.keptDocument);
-        assert.notEqual(await page.locator('script[type=module][src]').first().getAttribute('src'), oldBuild);
+        assert.notEqual((await page.evaluate(pageGraph)).build, oldBuild);
         const review = page.locator('#inline-review-versions');
         await waitForPage(words =>
           document.querySelector('#inline-writing-body').value === words ||

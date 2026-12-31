@@ -23,8 +23,7 @@ const session = await browser.newBrowserCDPSession();
 // sending anything. The Feed measurements are complete before this probe.
 async function staleSource(page, stack, run, press, shot) {
   await stack.evaluate(async section => {
-    const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-    const { drawCoverActions, finishCoverRecovery, runServices } = await import(new URL('cover-actions.mjs', entry).href);
+    const { drawCoverActions, finishCoverRecovery, runServices } = await import('/cover-actions.mjs');
     const host = section.querySelector('.cover-actions');
     const state = { ready: false, current: true, sends: 0 };
     const services = runServices({ writingReady: () => state.ready, canRun: () => true,

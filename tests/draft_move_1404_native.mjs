@@ -178,8 +178,7 @@ try {
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
   await page.locator('#topic-knowledge .topic-knowledge-home').waitFor();
   await page.evaluate(async ({ instance_id, actor, source }) => {
-    const app = document.querySelector('script[type=module][src$="/app.mjs"]').src;
-    const { NewWikiSheet, loadNewWikiStyle } = await import(new URL('wiki-new-wiki.mjs', app));
+    const { NewWikiSheet, loadNewWikiStyle } = await import('/wiki-new-wiki.mjs');
     await loadNewWikiStyle(document);
     window.openSuggestion = async id => {
       const box = new NewWikiSheet({ host: document.querySelector('#topic-knowledge'), opener: document.body, topic: { id: source },

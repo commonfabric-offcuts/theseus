@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Scratch Core/HTTP and actual page geometry. No physical-phone claim.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -71,7 +72,8 @@ try {
         assert.ok(Date.now() < deadline, 'API queue settles before navigation');
       }
     };
-    page.on('response', r => { const file = 'web/' + new URL(r.url()).pathname.split('/').at(-1); if (!Object.hasOwn(hashes, file)) return;
+    const assetName = await servedNames(origin);
+    page.on('response', r => { const file = 'web/' + assetName(new URL(r.url()).pathname); if (!Object.hasOwn(hashes, file)) return;
       const job = r.body().then(async bytes => { result.served[file] = sha(bytes); const out = `${evidence}/served-${key}/${file}`; await mkdir(out.slice(0, out.lastIndexOf('/')), { recursive: true }); await writeFile(out, bytes); }); job.catch(() => {}); jobs.push(job); });
     const settled = async () => {
       await page.locator('body[data-ready=true]').waitFor();
