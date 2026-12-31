@@ -417,6 +417,9 @@
 .topic-tabs :is(button:enabled, a):hover { color: var(--ink); text-decoration: underline; }
 @media (max-width: 760px) {
   .topic-tabs :is(button, a) { min-height: 44px; min-width: 44px; }
-  .topic-tabs { column-gap: 12px; }
+  .topic-tabs { column-gap: 18px; }
+  .topic-tabs :is(button, a) { justify-content: center; }
+  .topic-tabs .open-feed { margin-left: -4px; }
+  .topic-tabs [data-knowledge] { margin-inline: 4px; }
   #topic-views { margin-bottom: 18px; }
 }

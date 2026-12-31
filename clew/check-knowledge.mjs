@@ -60,6 +60,10 @@ async function exercise(browser, width, { origin, instance, message }) {
     await row.waitFor();
     assert.match(await row.innerText(), /40%/);
     await panel.locator('.kl a[href="https://example.org/preview/garden"]').waitFor();
+    const titleTop = await panel.locator('h1').evaluate(el => el.getBoundingClientRect().top);
+    const scrolled = await panel.evaluate(el => { el.scrollTop = 400; return el.scrollTop; });
+    if (scrolled > 0) assert.equal(await panel.locator('h1').evaluate(el => el.getBoundingClientRect().top), titleTop);
+    await panel.evaluate(el => { el.scrollTop = 0; });
     await query.fill('cRoCuSeS');
     await panel.locator('.kp a').waitFor();
     assert.equal(await row.count(), 0);
@@ -68,6 +72,11 @@ async function exercise(browser, width, { origin, instance, message }) {
     await query.fill('check the posts');
     await row.click();
     assert.equal(await panel.locator('button.wkf time').count(), 2);
+    const stamp = panel.locator('button.wkf time').first();
+    assert.equal(await stamp.innerText(), 'Today');
+    const leftOfField = await stamp.evaluate(el => el.getBoundingClientRect().left <
+      el.parentElement.querySelector('span').getBoundingClientRect().left);
+    assert.equal(leftOfField, !phone);
     await press('‹ Orchard work');
     assert.equal(await query.inputValue(), 'check the posts');
     await back();

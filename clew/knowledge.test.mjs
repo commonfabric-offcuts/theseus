@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { knowledgeData, visibleLinks, webAddress, wikiRows } from './src/knowledge-data.mjs';
+import { factDay, knowledgeData, visibleLinks, webAddress, wikiRows } from './src/knowledge-data.mjs';
 import { additions } from './src/knowledge-write.mjs';
 
 function context(api) {
@@ -129,4 +129,11 @@ test('Reconfirming the reader releases queued sections without replaying complet
   await tick();
   await tick();
   assert.equal(data.pages.error, false);
+});
+
+test('Fact days use the local calendar and only add a year for older dates', () => {
+  const now = new Date(2026, 11, 31, 8).getTime();
+  const day = n => factDay(new Date(2026, 11, n, 15).getTime(), now);
+  assert.deepEqual([31, 30, 29, 24].map(day), ['Today', 'Yesterday', 'Tuesday', 'Dec 24']);
+  assert.equal(factDay(new Date(2025, 11, 24).getTime(), now), 'Dec 24, 2025');
 });

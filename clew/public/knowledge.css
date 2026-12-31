@@ -12,13 +12,23 @@
   z-index: 2;
   box-sizing: border-box;
   width: inherit;
-  padding: 20px var(--end) max(90px, env(safe-area-inset-bottom)) var(--start);
+  padding: 0 var(--end) max(90px, env(safe-area-inset-bottom)) var(--start);
   overflow-y: auto;
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   background: var(--room);
   color: var(--read);
+}
+#knowledge .knowledge-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--room);
+  padding: 20px var(--end) 6px var(--start);
+  margin: 0 calc(-1 * var(--end)) -6px calc(-1 * var(--start));
+  max-height: 45dvh;
+  overflow-y: auto;
 }
 #knowledge h1 { margin: 0 0 4px; color: var(--ink); font-size: 38px; line-height: 1.12; font-weight: 600; letter-spacing: -.04em; }
 #knowledge :where(button, a) {
@@ -73,7 +83,7 @@
 #knowledge .wkr b { font-weight: 600; }
 #knowledge .wkr b small { display: block; font-weight: 400; }
 #knowledge .wkr small { color: var(--read); font-size: 13.5px; }
-#knowledge .wkr em { font-style: normal; font-weight: 650; text-align: right; }
+#knowledge .wkr em { font-style: normal; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
 #knowledge .wkr:hover b { text-decoration: underline; text-underline-offset: 4px; }
 #knowledge .wkr:hover b small { display: inline-block; }
 #knowledge .wkbar { display: block; height: 8px; border-radius: 4px; background: var(--hair); overflow: hidden; }
@@ -115,7 +125,16 @@
 #knowledge .kf button { align-items: start; grid-template-columns: minmax(0, 1fr); }
 #knowledge .kadd, #knowledge .kl a { flex-wrap: wrap; }
 #knowledge .tm { margin-left: auto; color: var(--read); font-size: 13px; }
-#knowledge .wkr { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) auto minmax(0, 1fr); }
+#knowledge .wkr { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) 4.1em minmax(0, 1fr); }
+@media (min-width: 761px) {
+  #knowledge .wkf .tm {
+    flex: 0 0 65px;
+    margin: 0 7px 0 -77px;
+    order: -1;
+    text-align: right;
+    text-wrap: balance;
+  }
+}
 #knowledge .wkr:hover b small { display: block; }
 #knowledge .wkr:hover, #knowledge .wkf:hover { text-decoration: none; }
 #knowledge .knowledge-main { padding-top: 22px; }
@@ -153,11 +172,14 @@
   .show-knowledge #clew #reply[data-writing] ~ #for-you { display: flex; }
 }
 @media (max-width: 760px) {
-  #knowledge { padding-top: max(4px, env(safe-area-inset-top)); }
+  #knowledge .knowledge-heading { padding-top: max(4px, env(safe-area-inset-top)); }
   #knowledge h1 { font-size: 27px; letter-spacing: -.035em; }
   #knowledge .wkr { grid-template-columns: minmax(0, 1fr) auto; }
   #knowledge :is(button, a, .kfind, .kfind input) { min-height: 44px; min-width: 44px; }
-  #knowledge .kadd { gap: 8px; }
+  #knowledge .kadd { column-gap: 18px; row-gap: 8px; }
+  #knowledge .kadd button { justify-content: center; }
+  #knowledge .kadd button:first-child { margin-left: 10px; }
+  #knowledge .vh > a { justify-content: flex-end; }
   #knowledge .vh button, #knowledge .kl a { min-height: 44px; }
   #knowledge .kp a { min-height: 172px; }
   #knowledge .wkf .tm { font-size: 12px; }

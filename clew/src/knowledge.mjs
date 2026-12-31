@@ -1,7 +1,7 @@
 import { writtenLink } from '../../web/links.mjs';
 import { actorName } from '../../web/actor-names.mjs';
 import { shownTime } from '../../web/times.mjs';
-import { factText, knowledgeData, visibleLinks, webAddress, wikiRows } from './knowledge-data.mjs';
+import { factDay, factText, knowledgeData, visibleLinks, webAddress, wikiRows } from './knowledge-data.mjs';
 import { additions } from './knowledge-write.mjs';
 
 let stylesheet;
@@ -39,7 +39,6 @@ function outside(parent, text, params) {
 }
 
 const nameOf = id => id && actorName(typeof id === 'string' ? { id } : id);
-const date = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const action = { Page: 'New page', File: 'Add file', Link: 'Add link', Wiki: 'New wiki', Fact: 'Add a fact', Ask: 'Ask' };
 const fields = {
   Page: [['title', 'Title'], ['body', 'Page text', 'textarea']],
@@ -119,17 +118,22 @@ export async function openKnowledge(host, options) {
     authority_id === bootstrap.authority.authority_id && authority_epoch === bootstrap.authority.authority_epoch;
   await loadStyle();
   if (!current()) throw Error('Visit ended.');
-  const phone = node(host, 'nav', 'knowledge-phone');
+  const header = node(host, 'div', 'knowledge-heading');
+  const phone = node(header, 'nav', 'knowledge-phone');
   const switchPanel = id => close(() => doc.querySelector('#phone-nav [aria-controls=' + id + ']').click());
   button(phone, '‹ Topics', () => switchPanel('topic-panel'));
   button(phone, 'Threads', () => switchPanel('all-threads'));
-  const path = node(host, 'div', 'knowledge-path');
-  const title = node(host, 'h1');
+  const path = node(header, 'div', 'knowledge-path');
+  const title = node(header, 'h1');
   title.id = 'knowledge-topic-title';
-  const summary = node(host, 'div', 'topic-summary');
+  const summary = node(header, 'div', 'topic-summary');
   const holder = get('topic-views');
   holder.style.height = holder.getBoundingClientRect().height + 'px';
-  host.append(tabs);
+  header.append(tabs);
+  // Keep keyboard navigation and scrollIntoView below the pinned controls.
+  const size = new ResizeObserver(() => { host.style.scrollPaddingTop = header.offsetHeight + 'px'; });
+  size.observe(header);
+  signal.addEventListener('abort', () => size.disconnect(), { once: true });
   const feed = tabs.querySelector('.open-feed'), tab = tabs.querySelector('[data-knowledge]');
   feed.disabled = false;
   feed.removeAttribute('aria-current');
@@ -274,7 +278,7 @@ export async function openKnowledge(host, options) {
       node(fact, 'span', '', item.field || item.section || 'Fact');
       node(fact, 'b', '', factText(item));
       if (item.created_ms) {
-        const day = node(fact, 'time', 'tm', date.format(item.created_ms));
+        const day = node(fact, 'time', 'tm', factDay(item.created_ms));
         day.dateTime = new Date(item.created_ms).toISOString();
       }
     }
@@ -378,7 +382,9 @@ export async function openKnowledge(host, options) {
       card.dataset.key = item.id;
       node(card, 'b', '', item.title || 'Untitled page');
       node(card, 'span', '', item.body + (item.preview ? '…' : ''));
-      node(card, 'small', '', [nameOf(item.author), item.draft && 'Draft'].filter(Boolean).join(' · '));
+      // Topic memory_items currently omits edited_ms. Never use topic activity in its place.
+      const by = [nameOf(item.author), item.edited_ms && shownTime(item.edited_ms)].filter(Boolean).join(', ');
+      node(card, 'small', '', [by, item.draft && 'Draft'].filter(Boolean).join(' · '));
     }, data.pages.info?.reader_may_write === true);
     section('File', data.files, 'kf', data.files.items.filter(item =>
       match(item.attachment.name, item.attachment.content_type, nameOf(item.author_id))), (grid, item) => {

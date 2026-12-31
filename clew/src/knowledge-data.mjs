@@ -1,4 +1,12 @@
 import { checkedView } from '../../web/freshness.mjs';
+import { dayStart, nextDayStart, spokenTime } from '../../web/times.mjs';
+
+export function factDay(ms, now = Date.now()) {
+  const today = dayStart(now);
+  if (dayStart(ms) === today) return 'Today';
+  if (nextDayStart(ms) === today) return 'Yesterday';
+  return spokenTime(ms, 'day', now);
+}
 
 export function webAddress(text) {
   if (typeof text !== 'string' || /[\s\x00-\x1f\x7f\\]/u.test(text)) return;
