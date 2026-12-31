@@ -131,12 +131,14 @@ async function exercise(browser, origin, width, post) {
         const first = parts.filter(rect => rect.top < parts[0].bottom);
         const start = thread.getPointAtLength(0), end = thread.getPointAtLength(thread.getTotalLength());
         const turn = document.querySelector('#thread-panel').getBoundingClientRect().left + 15;
-        return { lines: head.firstElementChild.offsetHeight / 25, gap: start.x - Math.max(...first.map(rect => rect.right)),
+        const lines = head.firstElementChild.offsetHeight / 25;
+        const edge = lines === 1 ? head.getBoundingClientRect().right : Math.max(...first.map(rect => rect.right));
+        return { lines, gap: start.x - edge,
           endGap: row.left - end.x, dy: end.y - row.top, turn,
           path: thread.getAttribute('d'), topics: document.querySelector('#topic-line').getAttribute('d') };
       });
       assert(geometry.lines >= (width === 1280 ? 2 : 1) && geometry.lines <= 4);
-      assert(Math.abs(geometry.gap - 10) < 0.1 && Math.abs(geometry.endGap - 8) < 0.1);
+      assert(Math.abs(geometry.gap - (geometry.lines === 1 ? 8 : 10)) < 0.1 && Math.abs(geometry.endGap - 8) < 0.1);
       assert(geometry.dy > 5 && geometry.dy < 16);
       assert(geometry.topics.includes(' Q62 ') && geometry.topics.includes(' V'));
       assert(geometry.path.includes(' Q' + geometry.turn + ' '));
@@ -158,6 +160,7 @@ async function exercise(browser, origin, width, post) {
     const place = await visible();
     const top = await page.evaluate(() => scrollY);
     assert(top > 0);
+    if (phone) assert(await page.locator('.held-back').isVisible(), 'Topics remains reachable when the title starts to scroll away');
     if (overview) {
       // Once the title is held it covers the phone's top buttons. A
       // locator tap there scrolls back to the page header before pressing.

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -28,13 +29,12 @@ async function exercise(browser, origin, width) {
   const picture = name => CLEW_PICTURES && (phone || width === 1280)
     ? page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-' + name + '.png') }) : null;
   let withCover = false, short = false;
-  const errors = [];
+  const visits = watchPage(page);
   await page.addInitScript(() => {
     Object.defineProperty(navigator.clipboard, 'writeText', {
       value: async text => { window.threadCopied = text; },
     });
   });
-  page.on('pageerror', error => errors.push(error.message));
   try {
     for (let index = 0; index < 16; index++) {
       fixtureProcess.stdin.write('orchard\n');
@@ -65,7 +65,7 @@ async function exercise(browser, origin, width) {
       await route.fulfill({ response, json });
     });
     async function open() {
-      await page.goto(origin + '/clew/?topic=orchard' + (withCover ? '&view=cover' : short ? '&view=short' : ''));
+      await visits.goto(origin + '/clew/?topic=orchard' + (withCover ? '&view=cover' : short ? '&view=short' : ''));
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
       await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
       await title.and(page.getByRole('button', { name: short ? shortWords : words })).waitFor();
@@ -82,6 +82,8 @@ async function exercise(browser, origin, width) {
     await open();
     assert(await page.getByRole('heading', { level: 2, name: words }).isVisible());
     assert(await info.isHidden());
+    if (!phone) await page.mouse.move(1, 1);
+    await picture('wrapped-rest');
     await at(title);
     assert(await info.isVisible(), 'The first click opens the info card immediately');
     assert.match(await info.textContent(), /Started.+People.+Messages/s);
@@ -263,7 +265,7 @@ async function exercise(browser, origin, width) {
     }
     await at(page.locator(phone ? '#close-thread' : '#held-close-thread'));
     await page.locator('#all-threads').waitFor();
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     console.log(engine, width, 'inline title, info, cover, menus, selection, held title and close');
   } finally {
     await page.close();

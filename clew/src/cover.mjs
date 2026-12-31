@@ -133,25 +133,55 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
+  const phone = doc.defaultView.matchMedia('(max-width: 760px)');
+  const titleWords = [title.firstElementChild, name.firstElementChild];
+  function caretAfterWords(words) {
+    if (!desktop.matches) return;
+    const bounds = words.getBoundingClientRect();
+    if (!bounds.width) return;
+    const range = doc.createRange();
+    range.selectNodeContents(words);
+    const text = range.getBoundingClientRect();
+    // Leave the caret at the edge when the last line is clipped. Otherwise
+    // follow the last word without changing the wrapping or the hit area.
+    let offset = 0;
+    if (text.bottom <= bounds.bottom + 1) {
+      const rects = [...range.getClientRects()].filter(box => box.width && box.bottom > text.bottom - 1);
+      const end = Math.max(bounds.left, ...rects.map(box => box.right));
+      offset = Math.min(0, end - bounds.right);
+    }
+    words.parentElement.style.setProperty('--caret-offset', offset + 'px');
+  }
   let observer;
   function observe() {
     observer?.disconnect();
     const height = header.getBoundingClientRect().height;
     const top = desktop.matches && !doc.documentElement.hasAttribute('data-shrink') && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
+    const early = top > 0 || phone.matches;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
       // On desktop the topic header already covers a partially visible
       // first line. Swap titles at its leading edge without changing flow.
-      held.hidden = top ? entry.boundingClientRect.top >= top :
+      held.hidden = early ? entry.boundingClientRect.top >= top :
         entry.isIntersecting || entry.boundingClientRect.bottom > 0;
       if (held.hidden) position.atTitle();
-    }, { threshold: top ? 1 : 0, rootMargin: '-' + top + 'px 0px 100000px' });
+    }, { threshold: early ? 1 : 0, rootMargin: '-' + top + 'px 0px 100000px' });
     if (active) observer.observe(title);
   }
   const resize = new ResizeObserver(observe);
   resize.observe(header);
+  const sizes = new ResizeObserver(entries => {
+    for (const { target } of entries) caretAfterWords(target);
+  });
+  const letters = new MutationObserver(records => {
+    for (const { target } of records) caretAfterWords(target);
+  });
+  for (const words of titleWords) {
+    sizes.observe(words);
+    letters.observe(words, { childList: true });
+  }
   doc.documentElement.addEventListener('readingchoice', event => {
     if (event.detail === 'shrink') observe();
   }, { signal });
@@ -175,6 +205,8 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   signal.addEventListener('abort', () => {
     clear();
     resize.disconnect();
+    sizes.disconnect();
+    letters.disconnect();
     header.classList.remove('held-header');
     header.parentElement.style.removeProperty('--held-top');
     topics.onclick = null;

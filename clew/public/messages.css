@@ -251,6 +251,10 @@
   transform: rotate(45deg);
 }
 .thread-title-button[aria-expanded=true]::after { transform: rotate(225deg); }
+@media (min-width: 1200px) and (min-height: 640px) {
+  .thread-title-button::after { translate: var(--caret-offset, 0px); }
+  #clew :is(#thread-more, #held-more) { padding-block-start: 3px; }
+}
 #thread-title-heading { grid-column: 2; grid-row: 1; min-width: 0; margin: 0; }
 #thread-title { width: fit-content; max-width: calc(100% + 10px); margin-inline-start: -10px; }
 #thread-more { grid-column: 3; grid-row: 1; }

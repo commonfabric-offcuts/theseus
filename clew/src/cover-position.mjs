@@ -81,6 +81,7 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
     openAtHome = true;
     if (!drop.hidden) move(home);
     doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
+    held.hidden = true;
     focus(title);
   }
   const changes = new doc.defaultView.MutationObserver(describe);
