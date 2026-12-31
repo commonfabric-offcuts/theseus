@@ -6,7 +6,10 @@ export function writingJournal(bootstrap, topicId, signal) {
   const win = {
     get sessionStorage() { return window.sessionStorage; },
     performance,
-    addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
+    // Both journal pagehide handlers must precede app teardown, which
+    // aborts this signal and removes its listeners.
+    addEventListener: (type, listener, options) => window.addEventListener(type, listener,
+      { capture: type === 'pagehide', ...options, signal }),
   };
   return openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
     topicId, person: Boolean(bootstrap.person), win });

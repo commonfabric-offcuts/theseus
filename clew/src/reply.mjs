@@ -156,6 +156,13 @@ export async function mountReply(host, options) {
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
   const { editor, uploads } = session;
+  let localSave;
+  window.addEventListener('beforeunload', event => {
+    const keepingFile = uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state));
+    if (!localSave && !keepingFile && !(editor.journalError && editor.dirty)) return;
+    event.preventDefault();
+    event.returnValue = '';
+  }, { signal });
   host.replaceChildren(document.getElementById('reply-controls').content.cloneNode(true));
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
@@ -352,7 +359,8 @@ export async function mountReply(host, options) {
     if (editor.draft.quotes.length) patch.quotes = editor.draft.quotes.filter(quote =>
       visibleQuote(quote, editor.context.sourceRef, field.value));
     editor.edit(patch);
-    void session.persist(undefined, true).catch(failed);
+    const saving = localSave = session.persist(undefined, true);
+    void saving.catch(failed).finally(() => { if (localSave === saving) localSave = null; });
     schedule();
     changed();
   });

@@ -289,9 +289,19 @@ async function exercise(page, origin, post) {
     delivered.resolve(route.fulfill({ response }));
   };
   await page.route(origin + '/api/command', delaySave);
+  // Capture the page's decision inside input, while the local write is
+  // pending. A browser can suppress native dialogs in automation.
+  await box.evaluate(el => {
+    el.addEventListener('input', () => {
+      window.leavePrevented = !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    }, { once: true });
+  });
   await box.fill(prefix);
+  assert.equal(await page.evaluate(() => window.leavePrevented), true, 'warn while the local save is unfinished');
   const limit = setTimeout(() => committed.reject(Error('Missing delayed save')), 8000);
   assert.equal(await committed.promise.finally(() => clearTimeout(limit)), 'committed');
+  assert(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))),
+    'the local save is durable even while its network receipt is pending');
   // Switch in the same task as a final edit. An ordinary Playwright click
   // waits for stable layout and can hide a pending journal transaction.
   await box.evaluate(el => {
