@@ -118,7 +118,9 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     card.dataset.space = String(gap.space);
   }
   const hideDivider = !gap.day && !gap.wait;
-  const hideMeta = gap.sameMinute;
+  const revised = !item.removal && !item.withheld && Boolean(item.edited_ms || item.struck || item.revision > 1);
+  const hideMeta = gap.sameMinute && !revised;
+  meta.classList.toggle('was-edited', revised);
   if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
   if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
@@ -159,7 +161,8 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       (entry.answered.until ? ask?.snoozed === entry.answered.until && Date.now() < ask.snoozed :
        item.question?.state === 'answered')) return;
   const style = JSON.stringify([ask, item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer), item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
+    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview,
+    item.answered_in, item.wiki_done, item.subjects]);
   if (entry.style === style && entry.body === item.body) return;
   entry.answered = null;
   entry.style = style;
@@ -172,14 +175,14 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     words.replaceWith(entry.words);
   }
   if (ask) {
-    const retire = drawWords(entry.words, item, session, onExpanded);
-    const release = showAsk(entry, ask, session, handlers);
+    const retire = drawWords(entry.words, item, session, onExpanded, name);
+    const release = showAsk(entry, ask, session, handlers, item);
     entry.retire = () => { retire?.(); release(); };
   } else if (item.removal || item.withheld) {
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session, onExpanded);
+    entry.retire = drawWords(entry.words, item, session, onExpanded, name);
   }
 }
 

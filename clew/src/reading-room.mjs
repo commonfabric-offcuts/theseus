@@ -284,7 +284,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
     meta.querySelector('.room-star').replaceWith(starButton(room, item, child.signal, notice));
     retire?.();
     body.replaceChildren();
-    retire = drawWords(body, item, room);
+    retire = drawWords(body, item, room, () => choose(''), meta.querySelector('time'));
     choose('');
   }
   function finishEdit(state, result) {
@@ -417,7 +417,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
     if (item.preview) {
       body.textContent = 'Loading the complete message…';
       void complete(item, current);
-    } else retire = drawWords(body, item, room);
+    } else retire = drawWords(body, item, room, () => choose(''), meta.querySelector('time'));
     if (!item.whisper) void openReply(item, current);
     body.focus({ preventScroll: true });
   }
@@ -433,7 +433,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
       offerEdit();
       preview.textContent = text(item);
       body.replaceChildren();
-      retire = drawWords(body, item, room);
+      retire = drawWords(body, item, room, () => choose(''), meta.querySelector('time'));
       choose('');
     } catch {
       if (!current.aborted) body.replaceChildren(button('Couldn’t load message. Retry', () => {

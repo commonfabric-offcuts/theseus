@@ -1,3 +1,4 @@
+import { subjectLinks } from './message-details.mjs';
 import { mountAsk } from './ask.mjs';
 
 // Only this reader's current, public, addressed question is interactive.
@@ -23,7 +24,7 @@ export function askFor(item, reader, author) {
   };
 }
 
-export function showAsk(entry, ask, session, handlers) {
+export function showAsk(entry, ask, session, handlers, item) {
   const { bootstrap, api } = session;
   const life = new AbortController();
   const host = entry.words.ownerDocument.createElement('div');
@@ -46,7 +47,7 @@ export function showAsk(entry, ask, session, handlers) {
     else host.scrollIntoView({ block: 'start', behavior: 'instant' });
     host.focus({ preventScroll: true });
   };
-  entry.meta.append(jump);
+  entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
   entry.askHost = host;
   mountAsk(host, {
     ask, api, signal: AbortSignal.any([handlers.signal, life.signal]),
@@ -78,6 +79,7 @@ export function showAsk(entry, ask, session, handlers) {
       handlers.refresh();
     },
   });
+  subjectLinks(host.querySelector('.clew-ask-question'), item);
   return () => {
     entry.askHost = null;
     life.abort();

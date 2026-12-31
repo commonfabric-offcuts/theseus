@@ -40,7 +40,11 @@ const formatterVisit = {
 };
 for (const name of ['app.mjs', 'sign-in.mjs']) {
   const input = fileURLToPath(new URL('./src/' + name, import.meta.url));
-  const build = await rollup({ input, preserveEntrySignatures: false, plugins: [formatterVisit, lazyEdit], onwarn(warning, warn) {
+  // fileOpenActions shares a module with Today's file menus. Clew uses
+  // only the opener, so leave unreferenced menu initializers out of startup.
+  const treeshake = { moduleSideEffects: id =>
+    !/\/web\/(?:message-menu|stack-feed|rail-menu-commands|dossier-selection|image-stars|archive-new)\.mjs$/.test(id) };
+  const build = await rollup({ input, treeshake, preserveEntrySignatures: false, plugins: [formatterVisit, lazyEdit], onwarn(warning, warn) {
     if (warning.code === 'CIRCULAR_DEPENDENCY') return warn(warning);
     throw new Error(warning.message);
   } });
