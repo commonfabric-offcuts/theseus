@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const { rollup } = createRequire(new URL('../tools/web-bundle/package.json', import.meta.url))('rollup');
 const check = process.argv.includes('--check');
-const originalUI = /\/web\/(?:app|in-place-navigation|startup-app|inline-composer|stack-feed|pending-sends|reader|notebook(?:-[^/]*)?)\.mjs$/;
+const originalUI = /\/web\/(?:app|in-place-navigation|startup-app|inline-composer|stack-feed|pending-sends|for-you-window|reader|notebook(?:-[^/]*)?)\.mjs$/;
 // The formatter's code-copy controls only need two hooks on navigation.
 // Keep the original page's router, build watcher and prefetcher out of Clew.
 const formatterVisit = {
@@ -19,7 +19,7 @@ const formatterVisit = {
 };
 for (const name of ['app.mjs', 'sign-in.mjs']) {
   const input = fileURLToPath(new URL('./src/' + name, import.meta.url));
-  const build = await rollup({ input, plugins: [formatterVisit], onwarn(warning, warn) {
+  const build = await rollup({ input, preserveEntrySignatures: false, plugins: [formatterVisit], onwarn(warning, warn) {
     if (warning.code === 'CIRCULAR_DEPENDENCY') return warn(warning);
     throw new Error(warning.message);
   } });
@@ -30,11 +30,17 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     // chunk may import the shared emoji catalog, itself strictly on demand.
     const [entry] = result.output;
     const menus = result.output.find(chunk => chunk.fileName === 'menus.mjs');
+    const panel = result.output.find(chunk => chunk.fileName === 'for-you.mjs');
+    const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 3 : 1) ||
-        entry.dynamicImports.join() !== (app ? 'menus.mjs' : '') ||
-        (app && (!menus || !catalog || menus.imports.join() !== name ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 5 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'for-you.mjs,menus.mjs,reading-room.mjs' : '') ||
+        (app && (!panel || panel.dynamicImports.length || panel.imports.join() !== name ||
+          panel.facadeModuleId !== fileURLToPath(new URL('./src/for-you.mjs', import.meta.url)) ||
+          !reader || reader.dynamicImports.length || reader.imports.join() !== name ||
+          reader.facadeModuleId !== fileURLToPath(new URL('./src/reading-room.mjs', import.meta.url)) ||
+          !menus || !catalog || menus.imports.join() !== name ||
           menus.facadeModuleId !== fileURLToPath(new URL('./src/menus.mjs', import.meta.url)) ||
           menus.dynamicImports.join() !== catalog.fileName || catalog.imports.length || catalog.dynamicImports.length ||
           Object.keys(catalog.modules).length !== 1 ||

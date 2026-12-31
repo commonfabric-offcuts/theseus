@@ -69,6 +69,7 @@ export function threadList(doc, signal, session, preview) {
   const full = doc.getElementById('all-threads'), days = doc.getElementById('day-list');
   const past = doc.getElementById('past-list');
   const sync = overview(doc, signal, paint);
+  const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
   let views, items, active, counts, more;
@@ -77,7 +78,9 @@ export function threadList(doc, signal, session, preview) {
     return nodes.get(key);
   }
   function link(row, key, wide = false) {
-    const node = row.id === active && key === 'Open' && !wide ? current : element((wide ? 'full:' : '') + key + ':' + row.id, 'a');
+    // While composing a new thread the previous selection is a normal link.
+    const selected = row.id === active && !page.hasAttribute('data-new-thread');
+    const node = selected && key === 'Open' && !wide ? current : element((wide ? 'full:' : '') + key + ':' + row.id, 'a');
     if (node !== current) {
       node.dataset.threadId = row.id;
       node.setAttribute('aria-keyshortcuts', 'Shift+F10');
@@ -98,7 +101,7 @@ export function threadList(doc, signal, session, preview) {
         if (!node.children[3]) node.append(doc.createElement('p'));
         text(node.children[3], row.preview);
       } else node.children[3]?.remove();
-      if (row.id === active) node.setAttribute('aria-current', 'page');
+      if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
     }
     node.classList.toggle('fresh', row.count > 0);
@@ -244,8 +247,11 @@ export function threadList(doc, signal, session, preview) {
     if (full.hidden) for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
   }, { signal });
   for (const host of [nav, days, past]) host.addEventListener('click', toggle, { signal });
+  const composing = new MutationObserver(paint);
+  composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
   const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });
   signal.addEventListener('abort', () => {
+    composing.disconnect();
     stop();
     nav.replaceChildren();
     nav.before(current);

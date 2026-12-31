@@ -24,7 +24,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map();
-  let current, source, root, loading, epoch = 0, fill;
+  let current, source, root, loading, holes = [], epoch = 0, fill;
   const win = doc.defaultView;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
@@ -110,6 +110,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const rows = unreadBreaks(breaks, current.messages, current.reader, fill,
       id => cards.get(id)?.classList.contains('unread'));
+    holes = rows;
     const keep = new Set();
     for (const [index, gap] of rows.entries()) {
       let button = buttons.get(gap.left);
@@ -204,5 +205,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       if (!signal.aborted) for (const node of buttons.values()) node.disabled = false;
     }
   }
-  return { prepare, update };
+  return {
+    prepare, update,
+    gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
+    load: gap => earlier(gap, true),
+    get sparse() { return holes.length !== 0; },
+  };
 }

@@ -471,7 +471,7 @@ html { overflow-anchor: none; }
 @media (min-width: 761px) {
   /* Borrow the inline list's existing gap. A short name stays legible,
      and the following name starts in the same place. */
-  #threads > a[data-thread-id] { padding-right: 18px; }
+  #threads > a[data-thread-id], #threads > #current-thread { padding-right: 18px; }
   #outline > a[data-topic-id]:not([data-conversation]) {
     padding-right: 22px;
     margin-right: 0;

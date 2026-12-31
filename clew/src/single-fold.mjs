@@ -1,5 +1,14 @@
 import { protectedMessage } from './fold-state.mjs';
 
+// Concurrent dynamic imports can issue separate requests in WebKit.
+let readerModule;
+function loadReader() {
+  return readerModule ??= import('./reading-room.mjs').catch(error => {
+    readerModule = undefined;
+    throw error;
+  });
+}
+
 // Keep decisions within this reader's tab, never the words. A topic
 // refresh or a visit to another thread must not undo a manual choice.
 export function choices(win, bootstrap, topicId) {
@@ -17,20 +26,13 @@ export function choices(win, bootstrap, topicId) {
   };
 }
 
-export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
+export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
-  const note = doc.createElement('div'), reader = doc.createElement('dialog');
+  const note = doc.createElement('div');
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
-  reader.className = 'fold-reader';
-  reader.setAttribute('aria-label', 'Reader');
-  const close = doc.createElement('button'), body = doc.createElement('div');
-  close.type = 'button';
-  close.textContent = 'Close';
-  body.className = 'message-words';
-  reader.append(close, body);
-  doc.getElementById('clew').append(note, reader);
+  doc.getElementById('clew').append(note);
   let items, target, reading, lit, hovered, click, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
@@ -106,20 +108,50 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     setLines(card, folding ? height > 69 ? 2 : 1 : 0);
     if (folding && words.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
-  function openReader(card) {
-    reading = { card, first: wordsOf(card).firstChild };
-    const copy = wordsOf(card).cloneNode(true);
-    for (const node of copy.querySelectorAll('button, .inline-code-badge')) node.remove();
-    body.replaceChildren(...copy.childNodes);
-    reader.showModal();
+  // The menu and double-click share this path. Escape must also work
+  // while the first import is in flight. Each open owns its own dialog.
+  async function openReader(card) {
+    if (signal.aborted || !card?.isConnected || reading?.dialog.open) return;
+    // The close event can arrive after a second gesture. Retire the
+    // previous writer now, before mounting any new reply.
+    reading?.stop(false);
+    const item = items.get(card.dataset.id);
+    if (!item || item.removal || item.withheld) return;
+    const dialog = doc.createElement('dialog'), controller = new AbortController();
+    const place = room.place.visible();
+    const visit = reading = { dialog, card, controller, first: wordsOf(card).firstChild };
+    const stop = visit.stop = (returnFocus = true) => {
+      const current = visit === reading;
+      if (current) reading = null;
+      controller.abort();
+      dialog.remove();
+      if (current && returnFocus && !signal.aborted && card.isConnected &&
+          (doc.activeElement === doc.body || card.contains(doc.activeElement))) {
+        (card.querySelector('.message-actions') || card).focus({ preventScroll: true });
+        if (place) room.place.paint(() => {}, false, null, place);
+      }
+    };
+    dialog.className = 'fold-reader';
+    dialog.setAttribute('aria-label', 'Opening message');
+    dialog.textContent = 'Opening…';
+    dialog.addEventListener('close', () => stop(), { once: true });
+    // Keep both the loading state and the open draft under the People
+    // session cover, including while the Reader module is in flight.
+    host.closest('#clew').append(dialog);
+    dialog.showModal();
+    try {
+      const { showReader } = await loadReader();
+      if (!dialog.open || reading !== visit || signal.aborted) return;
+      await showReader(dialog, room, host, item, controller.signal, id => {
+        visit.card = host.querySelector('.message-card[data-id="' + win.CSS.escape(id) + '"]');
+        visit.first = wordsOf(visit.card).firstChild;
+      });
+    } catch {
+      if (reading === visit && !signal.aborted) tell('Couldn’t open Reader. Please try again.');
+      dialog.close();
+      stop();
+    }
   }
-  close.addEventListener('click', () => reader.close(), { signal });
-  reader.addEventListener('close', () => {
-    // A queued close from Escape can arrive after Space on a different card.
-    if (reader.open) return;
-    reading = null;
-    body.replaceChildren();
-  }, { signal });
   doc.addEventListener('pointerdown', event => {
     if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note')) return;
     touch = event.pointerType === 'touch';
@@ -160,7 +192,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reader.open || menus.open ||
+        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reading?.dialog.open || menus.open ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -169,13 +201,12 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     }
   }, { signal });
   function busy() {
-    return selectedText() || menus.open || reader.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+    return selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   signal.addEventListener('abort', () => {
     win.clearTimeout(noteTimer);
-    reader.close();
+    reading?.stop(false);
     note.remove();
-    reader.remove();
   }, { once: true });
   return {
     busy,
@@ -184,9 +215,8 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
       menus.messages(messages, { toggle, openReader, tell });
       target = active;
       if (reading && (!reading.card.isConnected || reading.card.hidden || wordsOf(reading.card)?.firstChild !== reading.first)) {
-        body.replaceChildren();
-        reader.close();
-      }
+        reading.stop(false);
+      } else room.navigate?.();
       for (const card of cards) {
         const item = items.get(card.dataset.id);
         menus.controls(card, item?.withdrawal || item?.removal || item?.withheld ? null : item);

@@ -121,6 +121,7 @@ export function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
+    if (rail?.id === 'held-more') return open(event);
     if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
           event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });
@@ -167,6 +168,20 @@ export function mountMenus(page, signal, session, actions) {
   if (ready) mount(ready);
   return {
     start, dismiss,
+    more(event, card) {
+      if (live) return live.more(event, card);
+      if (!current() || event.defaultPrevented) return;
+      const { target, currentTarget, type, clientX, clientY } = event;
+      const id = card.dataset.id, revision = messages?.get(id)?.revision;
+      event.preventDefault();
+      pending = () => {
+        if (currentTarget.isConnected && card.isConnected && card.dataset.id === id &&
+            messages?.get(id)?.revision === revision) {
+          live.more({ target, currentTarget, type, clientX, clientY, preventDefault() {} }, card);
+        }
+      };
+      start();
+    },
     get open() { return !!pending || !!live?.open; },
     light(card) {
       if (live) live.light(card);

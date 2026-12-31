@@ -76,7 +76,7 @@ export function readingPlace(host, bootstrap, topic, signal) {
   // height above a draft. Scrolling away hands the anchor back to the text.
   function writing() {
     const reply = doc.getElementById('reply');
-    if (!reply.contains(doc.activeElement)) return;
+    if (reply.closest('dialog') || !reply.contains(doc.activeElement)) return;
     const field = reply.querySelector('textarea');
     if (!field) return;
     const { top, bottom } = field.getBoundingClientRect();

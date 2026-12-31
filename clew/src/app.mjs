@@ -1,6 +1,6 @@
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
-import { readFailure } from '../../web/freshness.mjs';
+import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
 import { connect } from './session.mjs';
 import { reader, workingSet } from './reader.mjs';
@@ -12,8 +12,8 @@ import { mountMenus } from './menu-load.mjs';
 import { mountFolds } from './folds.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
-import { replyTarget } from './reply.mjs';
-import { mountWriting } from './new-thread.mjs';
+import { mountReply, replyTarget } from './reply.mjs';
+import { mountWriting, writingJournal } from './new-thread.mjs';
 
 const get = id => document.getElementById(id);
 const page = get('clew'), messages = get('messages'), reply = get('reply');
@@ -25,10 +25,119 @@ const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
+let forYouWriterRetired = Promise.resolve();
+let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+const forYouButton = get('for-you');
+
+function forYouArrivals(counts, sequence) {
+  if (life.signal.aborted || !Number.isSafeInteger(sequence) || sequence < countsSequence ||
+      !Number.isSafeInteger(counts?.addressed)) return;
+  countsSequence = sequence;
+  const arrivalsChanged = addressed !== undefined && addressed !== counts.addressed;
+  addressed = counts.addressed;
+  return arrivalsChanged;
+}
+
+function showWaitingCount(count) {
+  if (!Number.isSafeInteger(count) || count < 0) return;
+  countRead?.abort();
+  forYouButton.toggleAttribute('data-waiting', count > 0);
+  get('for-you-waiting').textContent = count > 0 ? ' ' + count : '';
+}
+
+function readWaitingCount() {
+  if (!countsStarted || session.api.peopleChecking) return;
+  countRead?.abort();
+  const request = countRead = new AbortController();
+  const signal = AbortSignal.any([life.signal, request.signal]);
+  void session.api.view('for_you', {}, { signal, readClass: 'background' })
+    .then(value => {
+      if (!signal.aborted) showWaitingCount(checkedView(value, session.bootstrap.instance_id).count);
+    }).catch(() => {});
+}
+
+function offerForYou(workspace, signal) {
+  forYouWorkspace = workspace;
+  const cancel = afterPaint(window, () => {
+    if (signal.aborted || !['human', undefined].includes(session.bootstrap.actor_kind)) return;
+    forYouButton.hidden = false;
+    if (countsStarted) return;
+    countsStarted = true;
+    readWaitingCount();
+  });
+  signal.addEventListener('abort', cancel, { once: true });
+}
+
+async function openForYou() {
+  if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
+      session.api.peopleChecking || !visit) return;
+  const { signal } = visit;
+  forYouButton.setAttribute('aria-busy', 'true');
+  try {
+    const module = await import('./for-you.mjs');
+    signal.throwIfAborted();
+    forYou = await module.openForYou({
+      parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
+      navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      usable: () => !session.api.peopleChecking && !page.hidden,
+      updateWaitCount: showWaitingCount,
+    });
+  } catch {
+    if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
+  } finally {
+    forYouButton.removeAttribute('aria-busy');
+  }
+}
+
+async function writeForYouReply(host, item, signal, published, close, beforeSubmit) {
+  const target = { ...item, id: item.source_ref.id, author_id: item.author };
+  const selection = { id: target.id, remember() {} };
+  // A new dialog may open while the old writer is still releasing the
+  // journal. Keep that handoff with the visit, outside either dialog.
+  const previous = forYouWriterRetired;
+  const retired = Promise.withResolvers();
+  forYouWriterRetired = retired.promise;
+
+  await previous;
+  let lease;
+  async function release() {
+    try {
+      if (lease) {
+        await Promise.allSettled(lease.journal.queues.values());
+        await lease.release();
+      }
+    } finally {
+      retired.resolve();
+    }
+  }
+  try {
+    signal.throwIfAborted();
+    if (item.topic_id === page.dataset.topic && topicWriter) {
+      lease = await topicWriter.borrow(target.id);
+    } else {
+      const journal = await writingJournal(session.bootstrap, item.topic_id, signal);
+      lease = { journal, release: () => journal.close() };
+    }
+    signal.throwIfAborted();
+    const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
+      messages: () => new Map([[target.id, target]]), journal: lease.journal, refresh,
+      confirmed: published, close, beforeSubmit, commit: item.commit_seq });
+    signal.throwIfAborted();
+    signal.addEventListener('abort', release, { once: true });
+    keep.field.focus();
+    return keep;
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = null;
+  keepReply = forYou = topicWriter = null;
+  forYouWorkspace = null;
+  forYouButton.hidden = true;
   dismissMenus = null;
   reload = null;
   get('retry').hidden = true;
@@ -100,16 +209,19 @@ async function open(timing, write, replyTo) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  if (!topicId) { menus.start(); return; }
+  if (!topicId) { offerForYou(null, signal); menus.start(); return; }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
   const paint = mountCards(messages, signal, { ...session, refresh, place }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
-  const fold = mountFolds(messages, signal, session, topicId, place, menus);
+  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+    messages: () => currentMessages, get primary() { return writer?.primary(); } };
+  const fold = mountFolds(messages, signal, room, topicId, place, menus);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
+  room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed });
   function changed(update) {
@@ -127,6 +239,8 @@ async function open(timing, write, replyTo) {
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
     if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+    room.views = views;
+    room.commit = opening.commit;
     currentMessages = views.messages;
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
@@ -135,6 +249,7 @@ async function open(timing, write, replyTo) {
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
     if (!initial) return;
+    offerForYou(views.topic.workspace_id, signal);
     // List reads must not compete with the first message. A rapid Back
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
@@ -154,7 +269,7 @@ async function open(timing, write, replyTo) {
     }
     if (!messageId) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {
@@ -170,7 +285,7 @@ async function open(timing, write, replyTo) {
         void navigate(destination.href, { previous: target || priorThread });
       },
     });
-    keepReply = writer.keep;
+    keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();
       timing?.report(session, signal, opening);
@@ -196,7 +311,7 @@ async function navigate(href, { write = false, previous, replyTo } = {}) {
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (keepReply && !await keepReply()) {
+  if (forYou && !await forYou.keep() || keepReply && !await keepReply()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -270,7 +385,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   reconnecting: connectionNote(get('connection-note')),
   signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => {
     page.hidden = hidden || !get('load-error').hidden;
-    if (page.hidden) dismissMenus?.();
+    if (page.hidden) {
+      dismissMenus?.();
+      forYou?.conceal();
+    } else forYou?.reveal();
   },
 }).then(result => {
   if (life.signal.aborted) return;
@@ -299,6 +417,17 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   }, { signal });
   get('retry').addEventListener('click', refresh, { signal });
   mountKeys(page, signal, { navigate, reveal: outline.reveal });
+  forYouButton.addEventListener('click', openForYou, { signal });
+  const off = session.live?.listen(event => {
+    const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);
+    const waitingChanged = event.kind === 'commit' &&
+      (event.forYouChanged ?? (event.contentChanged !== false));
+    if (arrivalsChanged || waitingChanged || event.kind === 'commit' && event.readingChanged) {
+      const countsFromPanel = forYou?.refresh();
+      if (waitingChanged && !countsFromPanel) readWaitingCount();
+    }
+  });
+  if (off) signal.addEventListener('abort', off, { once: true });
   page.dataset.ready = 'true';
   navigate();
 }).catch(expired);

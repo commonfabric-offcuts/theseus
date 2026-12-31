@@ -60,6 +60,8 @@
         <button type="button" class="held-back" aria-label="Topics">‹</button>
         <strong class="held-topic"></strong>
         <button type="button" class="held-title"><span></span></button>
+        <svg id="held-connector" aria-hidden="true"></svg>
+        <button type="button" id="held-more" aria-label="Thread actions" aria-haspopup="menu">⋯</button>
       </div>
       <div id="cover-drop" hidden>
         <div class="cover-actions">
@@ -69,8 +71,10 @@
         </div>
       </div>
     </div>
-    <button type="button" id="close-thread" aria-label="Close thread" aria-controls="all-threads" hidden></button>
-    <h2 id="thread-title" tabindex="0" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" hidden></h2>
+    <div id="thread-head">
+      <button type="button" id="close-thread" aria-label="Close thread" aria-controls="all-threads" hidden></button>
+      <h2 id="thread-title" tabindex="0" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" hidden></h2>
+    </div>
     <div id="thread-people" hidden></div>
     <div id="cover-home">
       <div id="cover-content">
@@ -89,6 +93,9 @@
     <div class="new-line" id="thread-end" hidden></div>
     <h2 id="new-thread-title">New thread</h2>
     <div id="reply"></div>
+    <button id="for-you" type="button" aria-haspopup="dialog" aria-expanded="false" hidden>
+      <strong>For you<span id="for-you-waiting"></span></strong>
+    </button>
     <div id="reading-space" aria-hidden="true"></div>
   </main>
   <div id="connection-note" role="status"></div>

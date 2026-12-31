@@ -2907,6 +2907,9 @@ function connector(rail, signal) {
   const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcomes');
   const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
   const panel = get$1('thread-panel');
+  const held = get$1('held'), heldTitle = held.querySelector('.held-title span');
+  const normalLine = get$1('topic-connector'), heldLine = get$1('held-connector');
+  const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
   let current, frame;
   function topicPath() {
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
@@ -2921,17 +2924,24 @@ function connector(rail, signal) {
       ' ' + route(end, y, box.right - 11, top, head.left - 10);
   }
   function threadPath() {
-    const box = panel.getBoundingClientRect(), clip = get$1('threads').getBoundingClientRect();
-    if (!box.width || name.hidden || !get$1('all-threads').hidden) return;
-    const from = firstLine$1(name), to = firstLine$1(active.firstElementChild);
+    const box = panel.getBoundingClientRect();
+    if (!box.width || !get$1('all-threads').hidden) return;
+    const composing = panel.closest('[data-new-thread]');
+    const clip = composing ? box : get$1('threads').getBoundingClientRect();
+    const from = firstLine$1(composing ? draft : held.hidden ? name : heldTitle);
+    const to = firstLine$1(composing ? writing : active.firstElementChild);
     if (!from || !to || from.y < 0 || from.y > innerHeight ||
         to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
     return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
   }
   function draw() {
     frame = null;
-    const desktop = get$1('topic-connector').getBoundingClientRect().width > 0;
+    const desktop = normalLine.getBoundingClientRect().width > 0;
     const paths = [desktop && topicPath(), desktop && threadPath()];
+    // Draw in the visible title's layer, above its opaque background
+    // and behind its actions. The two rails share the same path.
+    const layer = desktop && !held.hidden && heldLine.getBoundingClientRect().width ? heldLine : normalLine;
+    if (thread.parentNode !== layer) layer.append(thread);
     for (const [i, node] of [line, thread].entries()) {
       if (!paths[i]) node.removeAttribute('d');
       else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
@@ -2939,9 +2949,10 @@ function connector(rail, signal) {
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const size = new ResizeObserver(schedule);
-  for (const node of [rail, title, outcome, panel, name, active, title.parentElement, get$1('overview-title')]) size.observe(node);
+  for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
+  words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
   window.addEventListener('resize', schedule, { signal });
@@ -9668,6 +9679,16 @@ function mountAsk(host, { ask: item, api, instanceId, authority, signal: visit, 
   }
   for (const option of optionButtons) option.setAttribute('aria-pressed', 'false');
   if (optionButtons.length) card.append(choices);
+  const preferred = ask.options.indexOf(ask.compactDefault);
+  if (!ask.goAhead && optionButtons.length > 1 && preferred >= 0) {
+    const alternatives = optionButtons.filter((_, index) => index !== preferred);
+    for (const el of alternatives) el.hidden = true;
+    const other = button(choices, 'Not this, try another', 'clew-ask-link clew-ask-alternatives', () => {
+      for (const el of alternatives) el.hidden = false;
+      other.hidden = true;
+      alternatives[0].focus({ preventScroll: true });
+    });
+  }
   if (ask.canWrite) {
     button(links, 'Answer in your own words', 'clew-ask-link', async el => {
       busy = true;
@@ -9688,7 +9709,7 @@ function mountAsk(host, { ask: item, api, instanceId, authority, signal: visit, 
       }
     });
   }
-  if (ask.canSnooze && optionButtons.length) {
+  if (ask.canSnooze && (optionButtons.length || ask.snoozeWithoutChoices)) {
     const later = button(links, 'Later', 'clew-ask-link', el => laterMenu(el, Date.now(),
       until => { if (alive()) start('ask.snooze', { until_ms: until }, el); }, signal));
     later.setAttribute('aria-haspopup', 'dialog');
@@ -9979,6 +10000,7 @@ function threadList(doc, signal, session, preview) {
   const full = doc.getElementById('all-threads'), days = doc.getElementById('day-list');
   const past = doc.getElementById('past-list');
   const sync = overview(doc, signal, paint);
+  const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
   let views, items, active, counts, more;
@@ -9987,7 +10009,9 @@ function threadList(doc, signal, session, preview) {
     return nodes.get(key);
   }
   function link(row, key, wide = false) {
-    const node = row.id === active && key === 'Open' && !wide ? current : element((wide ? 'full:' : '') + key + ':' + row.id, 'a');
+    // While composing a new thread the previous selection is a normal link.
+    const selected = row.id === active && !page.hasAttribute('data-new-thread');
+    const node = selected && key === 'Open' && !wide ? current : element((wide ? 'full:' : '') + key + ':' + row.id, 'a');
     if (node !== current) {
       node.dataset.threadId = row.id;
       node.setAttribute('aria-keyshortcuts', 'Shift+F10');
@@ -10008,7 +10032,7 @@ function threadList(doc, signal, session, preview) {
         if (!node.children[3]) node.append(doc.createElement('p'));
         text$2(node.children[3], row.preview);
       } else node.children[3]?.remove();
-      if (row.id === active) node.setAttribute('aria-current', 'page');
+      if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
     }
     node.classList.toggle('fresh', row.count > 0);
@@ -10154,8 +10178,11 @@ function threadList(doc, signal, session, preview) {
     if (full.hidden) for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
   }, { signal });
   for (const host of [nav, days, past]) host.addEventListener('click', toggle, { signal });
+  const composing = new MutationObserver(paint);
+  composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
   const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });
   signal.addEventListener('abort', () => {
+    composing.disconnect();
     stop();
     nav.replaceChildren();
     nav.before(current);
@@ -11347,6 +11374,20 @@ const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
 
 const listIndentColumns = indent => indent.replace(/\t/g, '  ').length;
 
+function listLineParts(text) {
+  const item = ITEM.exec(text);
+  if (!item) return null;
+  const [, indent, marker, words] = item, task = TASK.exec(words);
+  const afterMarker = text.length - words.length;
+  return { indent, marker, content: afterMarker + (task?.[0].length ?? 0),
+    checkAt: task ? afterMarker + 1 : null, checked: task ? task[1] !== ' ' : null };
+}
+
+function quoteLinePrefix(text) {
+  const quote = QUOTE.exec(text);
+  return quote ? text.length - quote[1].length : 0;
+}
+
 const BOX = /^[ \t]*[─-╿]/;
 const DASHES = /^:?-+:?$/;
 // A quote in a quote nests this deep; deeper, its words are a paragraph.
@@ -12520,6 +12561,37 @@ function mark(host, added) {
   return host;
 }
 
+// The drawn words that show the characters from to `to` of the text a host
+// drew, as a Range: from the first drawn character at or after from, to the
+// end of the last before to; null when none of them is drawn. sourcePosition
+// read backwards, so a range made here selects back to the same characters.
+function rangeOf(host, from, to, { includeDelimiters = true } = {}) {
+  const position = (node, offset, end) => sourcePosition(node, offset, end, includeDelimiters);
+  const doc = host.ownerDocument, walker = doc.createTreeWalker(host, 4);
+  let start = null, end = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const a = position(node, 0), b = position(node, node.data.length, true);
+    if (a === null || b === null || b <= a) continue;
+    if (!start && b > from) start = [node, offsetAt(node, from, false, position)];
+    if (a < to) end = [node, offsetAt(node, to, true, position)];
+  }
+  if (!start || !end) return null;
+  const range = doc.createRange();
+  range.setStart(...start); range.setEnd(...end);
+  return range.collapsed ? null : range;
+}
+// In a text node: the first offset at or after the character at (a start),
+// or the last offset whose boundary is at or before it (an end).
+function offsetAt(node, at, end, position) {
+  let lo = 0, hi = node.data.length;
+  if (!end) {
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (position(node, mid) >= at) hi = mid; else lo = mid + 1; }
+    return lo;
+  }
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (position(node, mid, true) <= at) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+
 const LIMIT = 200;
 const EMPHASIS = /\*\*|__|~~|`/g;
 
@@ -12840,7 +12912,7 @@ function readingPlace(host, bootstrap, topic, signal) {
   // height above a draft. Scrolling away hands the anchor back to the text.
   function writing() {
     const reply = doc.getElementById('reply');
-    if (!reply.contains(doc.activeElement)) return;
+    if (reply.closest('dialog') || !reply.contains(doc.activeElement)) return;
     const field = reply.querySelector('textarea');
     if (!field) return;
     const { top, bottom } = field.getBoundingClientRect();
@@ -13636,9 +13708,12 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
-      held.hidden = entry.isIntersecting || entry.boundingClientRect.bottom > top;
+      // On desktop the topic header already covers a partially visible
+      // first line. Swap titles at its leading edge without changing flow.
+      held.hidden = top ? entry.boundingClientRect.top >= top :
+        entry.isIntersecting || entry.boundingClientRect.bottom > 0;
       if (held.hidden) position.atTitle();
-    }, { rootMargin: '-' + top + 'px 0px 100000px' });
+    }, { threshold: top ? 1 : 0, rootMargin: '-' + top + 'px 0px 100000px' });
     if (active) observer.observe(title);
   }
   const resize = new ResizeObserver(observe);
@@ -14232,7 +14307,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map();
-  let current, source, root, loading, epoch = 0, fill;
+  let current, source, root, loading, holes = [], epoch = 0, fill;
   const win = doc.defaultView;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
@@ -14318,6 +14393,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const rows = unreadBreaks(breaks, current.messages, current.reader, fill,
       id => cards.get(id)?.classList.contains('unread'));
+    holes = rows;
     const keep = new Set();
     for (const [index, gap] of rows.entries()) {
       let button = buttons.get(gap.left);
@@ -14412,11 +14488,16 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       if (!signal.aborted) for (const node of buttons.values()) node.disabled = false;
     }
   }
-  return { prepare, update };
+  return {
+    prepare, update,
+    gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
+    load: gap => earlier(gap, true),
+    get sparse() { return holes.length !== 0; },
+  };
 }
 
-const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title';
-const threadId = node => node?.id === 'thread-title' ? node.ownerDocument.getElementById('messages').dataset.threadId :
+const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #held-more';
+const threadId = node => node?.id === 'thread-title' || node?.id === 'held-more' ? node.ownerDocument.getElementById('messages').dataset.threadId :
   node?.dataset.threadId;
 
 const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
@@ -14609,6 +14690,7 @@ function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
+    if (rail?.id === 'held-more') return open(event);
     if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
           event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });
@@ -14655,6 +14737,20 @@ function mountMenus(page, signal, session, actions) {
   if (ready) mount(ready);
   return {
     start, dismiss,
+    more(event, card) {
+      if (live) return live.more(event, card);
+      if (!current() || event.defaultPrevented) return;
+      const { target, currentTarget, type, clientX, clientY } = event;
+      const id = card.dataset.id, revision = messages?.get(id)?.revision;
+      event.preventDefault();
+      pending = () => {
+        if (currentTarget.isConnected && card.isConnected && card.dataset.id === id &&
+            messages?.get(id)?.revision === revision) {
+          live.more({ target, currentTarget, type, clientX, clientY, preventDefault() {} }, card);
+        }
+      };
+      start();
+    },
     get open() { return !!pending || !!live?.open; },
     light(card) {
       if (live) live.light(card);
@@ -14767,6 +14863,15 @@ function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
   };
 }
 
+// Concurrent dynamic imports can issue separate requests in WebKit.
+let readerModule;
+function loadReader() {
+  return readerModule ??= import('./reading-room.mjs').catch(error => {
+    readerModule = undefined;
+    throw error;
+  });
+}
+
 // Keep decisions within this reader's tab, never the words. A topic
 // refresh or a visit to another thread must not undo a manual choice.
 function choices(win, bootstrap, topicId) {
@@ -14784,20 +14889,13 @@ function choices(win, bootstrap, topicId) {
   };
 }
 
-function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
+function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
-  const note = doc.createElement('div'), reader = doc.createElement('dialog');
+  const note = doc.createElement('div');
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
-  reader.className = 'fold-reader';
-  reader.setAttribute('aria-label', 'Reader');
-  const close = doc.createElement('button'), body = doc.createElement('div');
-  close.type = 'button';
-  close.textContent = 'Close';
-  body.className = 'message-words';
-  reader.append(close, body);
-  doc.getElementById('clew').append(note, reader);
+  doc.getElementById('clew').append(note);
   let items, target, reading, lit, hovered, click, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
@@ -14873,20 +14971,50 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     setLines(card, folding ? height > 69 ? 2 : 1 : 0);
     if (folding && words.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
-  function openReader(card) {
-    reading = { card, first: wordsOf(card).firstChild };
-    const copy = wordsOf(card).cloneNode(true);
-    for (const node of copy.querySelectorAll('button, .inline-code-badge')) node.remove();
-    body.replaceChildren(...copy.childNodes);
-    reader.showModal();
+  // The menu and double-click share this path. Escape must also work
+  // while the first import is in flight. Each open owns its own dialog.
+  async function openReader(card) {
+    if (signal.aborted || !card?.isConnected || reading?.dialog.open) return;
+    // The close event can arrive after a second gesture. Retire the
+    // previous writer now, before mounting any new reply.
+    reading?.stop(false);
+    const item = items.get(card.dataset.id);
+    if (!item || item.removal || item.withheld) return;
+    const dialog = doc.createElement('dialog'), controller = new AbortController();
+    const place = room.place.visible();
+    const visit = reading = { dialog, card, controller, first: wordsOf(card).firstChild };
+    const stop = visit.stop = (returnFocus = true) => {
+      const current = visit === reading;
+      if (current) reading = null;
+      controller.abort();
+      dialog.remove();
+      if (current && returnFocus && !signal.aborted && card.isConnected &&
+          (doc.activeElement === doc.body || card.contains(doc.activeElement))) {
+        (card.querySelector('.message-actions') || card).focus({ preventScroll: true });
+        if (place) room.place.paint(() => {}, false, null, place);
+      }
+    };
+    dialog.className = 'fold-reader';
+    dialog.setAttribute('aria-label', 'Opening message');
+    dialog.textContent = 'Opening…';
+    dialog.addEventListener('close', () => stop(), { once: true });
+    // Keep both the loading state and the open draft under the People
+    // session cover, including while the Reader module is in flight.
+    host.closest('#clew').append(dialog);
+    dialog.showModal();
+    try {
+      const { showReader } = await loadReader();
+      if (!dialog.open || reading !== visit || signal.aborted) return;
+      await showReader(dialog, room, host, item, controller.signal, id => {
+        visit.card = host.querySelector('.message-card[data-id="' + win.CSS.escape(id) + '"]');
+        visit.first = wordsOf(visit.card).firstChild;
+      });
+    } catch {
+      if (reading === visit && !signal.aborted) tell('Couldn’t open Reader. Please try again.');
+      dialog.close();
+      stop();
+    }
   }
-  close.addEventListener('click', () => reader.close(), { signal });
-  reader.addEventListener('close', () => {
-    // A queued close from Escape can arrive after Space on a different card.
-    if (reader.open) return;
-    reading = null;
-    body.replaceChildren();
-  }, { signal });
   doc.addEventListener('pointerdown', event => {
     if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note')) return;
     touch = event.pointerType === 'touch';
@@ -14927,7 +15055,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reader.open || menus.open ||
+        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reading?.dialog.open || menus.open ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -14936,13 +15064,12 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     }
   }, { signal });
   function busy() {
-    return selectedText() || menus.open || reader.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+    return selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   signal.addEventListener('abort', () => {
     win.clearTimeout(noteTimer);
-    reader.close();
+    reading?.stop(false);
     note.remove();
-    reader.remove();
   }, { once: true });
   return {
     busy,
@@ -14951,9 +15078,8 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
       menus.messages(messages, { toggle, openReader, tell });
       target = active;
       if (reading && (!reading.card.isConnected || reading.card.hidden || wordsOf(reading.card)?.firstChild !== reading.first)) {
-        body.replaceChildren();
-        reader.close();
-      }
+        reading.stop(false);
+      } else room.navigate?.();
       for (const card of cards) {
         const item = items.get(card.dataset.id);
         menus.controls(card, item?.withdrawal || item?.removal || item?.withheld ? null : item);
@@ -14979,9 +15105,10 @@ const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
-function mountFolds(host, signal, { api, bootstrap }, topicId, place, menus) {
+function mountFolds(host, signal, room, topicId, place, menus) {
+  const { api, bootstrap } = room;
   const doc = host.ownerDocument, win = doc.defaultView;
-  const single = mountSingleFolds(host, signal, bootstrap, topicId, menus);
+  const single = mountSingleFolds(host, signal, bootstrap, topicId, menus, room);
   const reply = doc.getElementById('reply'), states = new Map();
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
@@ -15420,11 +15547,22 @@ async function restoreReply(context, state, journal) {
   }
   const draft = editor.draft;
   if (draft.whisper || draft.intent === 'ask' || draft.pencil_destination || draft.wiki_subject ||
-      draft.quotes.length || draft.exchange_id || draft.reply_to && draft.reply_to !== sourceRef.id ||
+      draft.quotes.some(quote => !visibleQuote(quote, sourceRef, draft.body)) ||
+      draft.exchange_id || draft.reply_to && draft.reply_to !== sourceRef.id ||
       draft.source_ref && !same$1(draft.source_ref, sourceRef) || editor.uploadOpaque) {
     throw Error('This draft needs the full editor. Your writing is kept.');
   }
   return { editor, snapshot };
+}
+
+// Reader can restore only citations visible in this very reply, never a
+// private or unrelated source's metadata hidden behind the text field.
+function visibleQuote(quote, ref, body) {
+  const source = quote?.source;
+  return ref.kind === 'message' && source?.kind === 'message' && source.id === ref.id &&
+    Number.isSafeInteger(source.revision) && source.revision > 0 && !quote.withheld &&
+    typeof quote.excerpt === 'string' && !!quote.excerpt.trim() &&
+    ('\n' + body + '\n').includes('\n' + quote.excerpt.split('\n').map(line => '> ' + line).join('\n') + '\n');
 }
 
 function pendingReply(editor) {
@@ -15506,6 +15644,10 @@ function replyPictures(uploads, signal) {
 
 function revealBox(host, field) {
   if (document.activeElement !== field) return;
+  if (host.closest('dialog')) {
+    field.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return;
+  }
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
   const rect = host.querySelector('.reply-box').getBoundingClientRect();
@@ -15588,7 +15730,25 @@ async function mountReply(host, options) {
     selection.remember(null);
     notice = 'Sent.';
     options.confirmed?.(item.receipt.result);
-    void refresh();
+    const follow = !host.closest('dialog') && host.hasAttribute('data-writing');
+    host.dispatchEvent(new Event('clew-sent'));
+    // A pointer send can move focus off the textarea. Follow this receipt
+    // once, after its row is painted, without focusing or reopening a draft.
+    void Promise.resolve(refresh()).then(() => {
+      if (!follow || signal.aborted || document.hidden ||
+          !host.hasAttribute('data-writing') || host.closest('dialog, [inert], [hidden]') ||
+          field.value || (document.activeElement !== document.body && !host.contains(document.activeElement))) return;
+      const box = find('.reply-box').getBoundingClientRect(), viewport = window.visualViewport;
+      const height = viewport?.height ?? innerHeight;
+      const bottom = (viewport?.offsetTop ?? 0) + height;
+      const sent = document.querySelector('#messages .message-card[data-id="' +
+        CSS.escape(item.receipt.result.message_id) + '"]');
+      if (!sent || sent.getBoundingClientRect().top >= bottom) return;
+      const overflow = box.bottom - bottom;
+      if (overflow > 0 && box.height + 8 <= height) {
+        window.scrollBy({ top: Math.ceil(overflow + 8), behavior: 'instant' });
+      }
+    });
   }
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
@@ -15597,6 +15757,8 @@ async function mountReply(host, options) {
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
+  if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
+  if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
   const recipients = find('.reply-to strong');
   if (newThread) {
     field.rows = 3;
@@ -15715,6 +15877,12 @@ async function mountReply(host, options) {
     cancelSave();
     changed();
     try {
+      if (!prior && options.beforeSubmit) {
+        if (options.api.peopleChecking && !await options.confirm()) return;
+        signal.throwIfAborted();
+        await options.beforeSubmit();
+        signal.throwIfAborted();
+      }
       const item = prior ? await checkReply(session, prior) : await session.send();
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
@@ -15734,6 +15902,7 @@ async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    if (options.close) return void options.close();
     if (newThread) return newThread.close();
     setWriting(false);
     field.blur();
@@ -15776,7 +15945,10 @@ async function mountReply(host, options) {
     if (signal.aborted || field.readOnly) return;
     notice = '';
     selection.remember(target?.id);
-    editor.edit({ body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } });
+    const patch = { body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } };
+    if (editor.draft.quotes.length) patch.quotes = editor.draft.quotes.filter(quote =>
+      visibleQuote(quote, editor.context.sourceRef, field.value));
+    editor.edit(patch);
     void session.persist(undefined, true).catch(failed);
     schedule();
     changed();
@@ -15788,7 +15960,7 @@ async function mountReply(host, options) {
   signal.addEventListener('abort', () => input.dispose(), { once: true });
   field.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229 || composing) return;
-    if (event.altKey || event.metaKey) options.shortcut(event, input);
+    if (event.altKey || event.metaKey) options.shortcut?.(event, input);
     if (event.defaultPrevented) return;
     if (event.key === 'Escape') { event.preventDefault(); close(); }
     if (keyAction(event, { context: 'reply' }).startsWith('send-')) {
@@ -15815,7 +15987,16 @@ async function mountReply(host, options) {
     }
   };
   find('[data-close]').onclick = close;
-  send.onclick = check.onclick = submit;
+  send.onclick = event => {
+    // Return the caret as the user clicks. A late receipt must never
+    // steal it back from a different field or a newly opened dialog.
+    if (event.detail && host.id === 'reply' && !newThread &&
+        !host.closest('dialog') && matchMedia('(min-width: 761px) and (pointer: fine)').matches) {
+      field.focus({ preventScroll: true });
+    }
+    void submit();
+  };
+  check.onclick = submit;
   setWriting(Boolean(newThread || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
@@ -15826,7 +16007,7 @@ async function mountReply(host, options) {
   // The journal can replace queued typing while this visit owns the
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
-  return async function keepReply() {
+  async function keepReply() {
     try {
       if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -15843,7 +16024,18 @@ async function mountReply(host, options) {
       failed(error);
       return false;
     }
+  }
+  return Object.assign(keepReply, { target, journal, field, editor, host, save });
+}
+
+function writingJournal(bootstrap, topicId, signal) {
+  const win = {
+    get sessionStorage() { return window.sessionStorage; },
+    performance,
+    addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
   };
+  return openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+    topicId, person: Boolean(bootstrap.person), win });
 }
 
 // The topic and the selected message have distinct journal keys. Switch
@@ -15864,13 +16056,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   // Keep a single lease across editor changes, including a quick
   // Close and reopen before a picture or an autosave has reached Core.
   async function openLease() {
-    const win = {
-      get sessionStorage() { return window.sessionStorage; },
-      performance,
-      addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
-    };
-    journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
-      topicId, person: Boolean(bootstrap.person), win });
+    journal = await writingJournal(bootstrap, topicId, signal);
     if (signal.aborted) return journal.close();
     try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
   }
@@ -15977,6 +16163,20 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   const ready = show(write && canStart, true, editor);
   return {
     ready,
+    async primary() { await ready; return creating || switching || leaving ? null : keep; },
+    // For you shares this visit's journal. Hand off a matching draft
+    // only after its final local write, and restore it after panel edits.
+    async borrow(id) {
+      await ready;
+      if (!journal || leaving || switching || signal.aborted) throw Error('Reply unavailable');
+      if (creating || !keep || target !== id) return { journal, release() {} };
+      if (!await keep()) throw Error('Couldn’t keep your current reply.');
+      signal.throwIfAborted();
+      owner.abort();
+      keep = null;
+      await Promise.allSettled(journal.queues.values());
+      return { journal, release: () => show(false, false, null, id) };
+    },
     async answer(id, done) {
       await ready;
       const current = () => !signal.aborted && !leaving && !creating && !switching &&
@@ -16011,10 +16211,119 @@ const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
 let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
+let forYouWriterRetired = Promise.resolve();
+let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+const forYouButton = get('for-you');
+
+function forYouArrivals(counts, sequence) {
+  if (life.signal.aborted || !Number.isSafeInteger(sequence) || sequence < countsSequence ||
+      !Number.isSafeInteger(counts?.addressed)) return;
+  countsSequence = sequence;
+  const arrivalsChanged = addressed !== undefined && addressed !== counts.addressed;
+  addressed = counts.addressed;
+  return arrivalsChanged;
+}
+
+function showWaitingCount(count) {
+  if (!Number.isSafeInteger(count) || count < 0) return;
+  countRead?.abort();
+  forYouButton.toggleAttribute('data-waiting', count > 0);
+  get('for-you-waiting').textContent = count > 0 ? ' ' + count : '';
+}
+
+function readWaitingCount() {
+  if (!countsStarted || session.api.peopleChecking) return;
+  countRead?.abort();
+  const request = countRead = new AbortController();
+  const signal = AbortSignal.any([life.signal, request.signal]);
+  void session.api.view('for_you', {}, { signal, readClass: 'background' })
+    .then(value => {
+      if (!signal.aborted) showWaitingCount(checkedView(value, session.bootstrap.instance_id).count);
+    }).catch(() => {});
+}
+
+function offerForYou(workspace, signal) {
+  forYouWorkspace = workspace;
+  const cancel = afterPaint(window, () => {
+    if (signal.aborted || !['human', undefined].includes(session.bootstrap.actor_kind)) return;
+    forYouButton.hidden = false;
+    if (countsStarted) return;
+    countsStarted = true;
+    readWaitingCount();
+  });
+  signal.addEventListener('abort', cancel, { once: true });
+}
+
+async function openForYou() {
+  if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
+      session.api.peopleChecking || !visit) return;
+  const { signal } = visit;
+  forYouButton.setAttribute('aria-busy', 'true');
+  try {
+    const module = await import('./for-you.mjs');
+    signal.throwIfAborted();
+    forYou = await module.openForYou({
+      parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
+      navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      usable: () => !session.api.peopleChecking && !page.hidden,
+      updateWaitCount: showWaitingCount,
+    });
+  } catch {
+    if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
+  } finally {
+    forYouButton.removeAttribute('aria-busy');
+  }
+}
+
+async function writeForYouReply(host, item, signal, published, close, beforeSubmit) {
+  const target = { ...item, id: item.source_ref.id, author_id: item.author };
+  const selection = { id: target.id, remember() {} };
+  // A new dialog may open while the old writer is still releasing the
+  // journal. Keep that handoff with the visit, outside either dialog.
+  const previous = forYouWriterRetired;
+  const retired = Promise.withResolvers();
+  forYouWriterRetired = retired.promise;
+
+  await previous;
+  let lease;
+  async function release() {
+    try {
+      if (lease) {
+        await Promise.allSettled(lease.journal.queues.values());
+        await lease.release();
+      }
+    } finally {
+      retired.resolve();
+    }
+  }
+  try {
+    signal.throwIfAborted();
+    if (item.topic_id === page.dataset.topic && topicWriter) {
+      lease = await topicWriter.borrow(target.id);
+    } else {
+      const journal = await writingJournal(session.bootstrap, item.topic_id, signal);
+      lease = { journal, release: () => journal.close() };
+    }
+    signal.throwIfAborted();
+    const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
+      messages: () => new Map([[target.id, target]]), journal: lease.journal, refresh,
+      confirmed: published, close, beforeSubmit, commit: item.commit_seq });
+    signal.throwIfAborted();
+    signal.addEventListener('abort', release, { once: true });
+    keep.field.focus();
+    return keep;
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = null;
+  keepReply = forYou = topicWriter = null;
+  forYouWorkspace = null;
+  forYouButton.hidden = true;
   dismissMenus = null;
   reload = null;
   get('retry').hidden = true;
@@ -16086,16 +16395,19 @@ async function open(timing, write, replyTo) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  if (!topicId) { menus.start(); return; }
+  if (!topicId) { offerForYou(null, signal); menus.start(); return; }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
   const paint = mountCards(messages, signal, { ...session, refresh, place }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
-  const fold = mountFolds(messages, signal, session, topicId, place, menus);
+  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+    messages: () => currentMessages, get primary() { return writer?.primary(); } };
+  const fold = mountFolds(messages, signal, room, topicId, place, menus);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
+  room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed });
   function changed(update) {
@@ -16113,6 +16425,8 @@ async function open(timing, write, replyTo) {
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
     if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+    room.views = views;
+    room.commit = opening.commit;
     currentMessages = views.messages;
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
@@ -16121,6 +16435,7 @@ async function open(timing, write, replyTo) {
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
     if (!initial) return;
+    offerForYou(views.topic.workspace_id, signal);
     // List reads must not compete with the first message. A rapid Back
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
@@ -16140,7 +16455,7 @@ async function open(timing, write, replyTo) {
     }
     if (!messageId) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {
@@ -16156,7 +16471,7 @@ async function open(timing, write, replyTo) {
         void navigate(destination.href, { previous: target || priorThread });
       },
     });
-    keepReply = writer.keep;
+    keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();
       timing?.report(session, signal, opening);
@@ -16182,7 +16497,7 @@ async function navigate(href, { write = false, previous, replyTo } = {}) {
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (keepReply && !await keepReply()) {
+  if (forYou && !await forYou.keep() || keepReply && !await keepReply()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -16256,7 +16571,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   reconnecting: connectionNote(get('connection-note')),
   signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => {
     page.hidden = hidden || !get('load-error').hidden;
-    if (page.hidden) dismissMenus?.();
+    if (page.hidden) {
+      dismissMenus?.();
+      forYou?.conceal();
+    } else forYou?.reveal();
   },
 }).then(result => {
   if (life.signal.aborted) return;
@@ -16285,8 +16603,19 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   }, { signal });
   get('retry').addEventListener('click', refresh, { signal });
   mountKeys(page, signal, { navigate, reveal: outline.reveal });
+  forYouButton.addEventListener('click', openForYou, { signal });
+  const off = session.live?.listen(event => {
+    const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);
+    const waitingChanged = event.kind === 'commit' &&
+      (event.forYouChanged ?? (event.contentChanged !== false));
+    if (arrivalsChanged || waitingChanged || event.kind === 'commit' && event.readingChanged) {
+      const countsFromPanel = forYou?.refresh();
+      if (waitingChanged && !countsFromPanel) readWaitingCount();
+    }
+  });
+  if (off) signal.addEventListener('abort', off, { once: true });
   page.dataset.ready = 'true';
   navigate();
 }).catch(expired);
 
-export { attemptOf as a, reactionsOf as b, arrangeItems as c, moved as d, toSave as e, checkedView as f, glyph as g, rails as h, threadId as i, menuRouteHash as j, dossierMenuRoute as k, label as l, mayReact as m, orderOf as o, reactionChips as r, same$1 as s, thumbed as t };
+export { drawWords as A, mountReply as B, listLineParts as a, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };

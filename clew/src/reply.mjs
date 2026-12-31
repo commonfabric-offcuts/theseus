@@ -3,7 +3,7 @@ import { keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
 import { imageTypes } from '../../web/upload-state.mjs';
-import { checkReply, openWriter, pendingReply } from './writer.mjs';
+import { checkReply, openWriter, pendingReply, visibleQuote } from './writer.mjs';
 
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
@@ -47,6 +47,10 @@ function replyPictures(uploads, signal) {
 
 function revealBox(host, field) {
   if (document.activeElement !== field) return;
+  if (host.closest('dialog')) {
+    field.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return;
+  }
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
   const rect = host.querySelector('.reply-box').getBoundingClientRect();
@@ -129,7 +133,25 @@ export async function mountReply(host, options) {
     selection.remember(null);
     notice = 'Sent.';
     options.confirmed?.(item.receipt.result);
-    void refresh();
+    const follow = !host.closest('dialog') && host.hasAttribute('data-writing');
+    host.dispatchEvent(new Event('clew-sent'));
+    // A pointer send can move focus off the textarea. Follow this receipt
+    // once, after its row is painted, without focusing or reopening a draft.
+    void Promise.resolve(refresh()).then(() => {
+      if (!follow || signal.aborted || document.hidden ||
+          !host.hasAttribute('data-writing') || host.closest('dialog, [inert], [hidden]') ||
+          field.value || (document.activeElement !== document.body && !host.contains(document.activeElement))) return;
+      const box = find('.reply-box').getBoundingClientRect(), viewport = window.visualViewport;
+      const height = viewport?.height ?? innerHeight;
+      const bottom = (viewport?.offsetTop ?? 0) + height;
+      const sent = document.querySelector('#messages .message-card[data-id="' +
+        CSS.escape(item.receipt.result.message_id) + '"]');
+      if (!sent || sent.getBoundingClientRect().top >= bottom) return;
+      const overflow = box.bottom - bottom;
+      if (overflow > 0 && box.height + 8 <= height) {
+        window.scrollBy({ top: Math.ceil(overflow + 8), behavior: 'instant' });
+      }
+    });
   }
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
@@ -138,6 +160,8 @@ export async function mountReply(host, options) {
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
+  if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
+  if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
   const recipients = find('.reply-to strong');
   if (newThread) {
     field.rows = 3;
@@ -256,6 +280,12 @@ export async function mountReply(host, options) {
     cancelSave();
     changed();
     try {
+      if (!prior && options.beforeSubmit) {
+        if (options.api.peopleChecking && !await options.confirm()) return;
+        signal.throwIfAborted();
+        await options.beforeSubmit();
+        signal.throwIfAborted();
+      }
       const item = prior ? await checkReply(session, prior) : await session.send();
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
@@ -275,6 +305,7 @@ export async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    if (options.close) return void options.close();
     if (newThread) return newThread.close();
     setWriting(false);
     field.blur();
@@ -317,7 +348,10 @@ export async function mountReply(host, options) {
     if (signal.aborted || field.readOnly) return;
     notice = '';
     selection.remember(target?.id);
-    editor.edit({ body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } });
+    const patch = { body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } };
+    if (editor.draft.quotes.length) patch.quotes = editor.draft.quotes.filter(quote =>
+      visibleQuote(quote, editor.context.sourceRef, field.value));
+    editor.edit(patch);
     void session.persist(undefined, true).catch(failed);
     schedule();
     changed();
@@ -329,7 +363,7 @@ export async function mountReply(host, options) {
   signal.addEventListener('abort', () => input.dispose(), { once: true });
   field.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229 || composing) return;
-    if (event.altKey || event.metaKey) options.shortcut(event, input);
+    if (event.altKey || event.metaKey) options.shortcut?.(event, input);
     if (event.defaultPrevented) return;
     if (event.key === 'Escape') { event.preventDefault(); close(); }
     if (keyAction(event, { context: 'reply' }).startsWith('send-')) {
@@ -356,7 +390,16 @@ export async function mountReply(host, options) {
     }
   };
   find('[data-close]').onclick = close;
-  send.onclick = check.onclick = submit;
+  send.onclick = event => {
+    // Return the caret as the user clicks. A late receipt must never
+    // steal it back from a different field or a newly opened dialog.
+    if (event.detail && host.id === 'reply' && !newThread &&
+        !host.closest('dialog') && matchMedia('(min-width: 761px) and (pointer: fine)').matches) {
+      field.focus({ preventScroll: true });
+    }
+    void submit();
+  };
+  check.onclick = submit;
   setWriting(Boolean(newThread || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
@@ -367,7 +410,7 @@ export async function mountReply(host, options) {
   // The journal can replace queued typing while this visit owns the
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
-  return async function keepReply() {
+  async function keepReply() {
     try {
       if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -384,5 +427,6 @@ export async function mountReply(host, options) {
       failed(error);
       return false;
     }
-  };
+  }
+  return Object.assign(keepReply, { target, journal, field, editor, host, save });
 }

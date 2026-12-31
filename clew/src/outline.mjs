@@ -58,6 +58,9 @@ function connector(rail, signal) {
   const line = get('topic-line'), title = get('topic-title'), outcome = get('outcomes');
   const thread = get('thread-line'), name = get('thread-title'), active = get('current-thread');
   const panel = get('thread-panel');
+  const held = get('held'), heldTitle = held.querySelector('.held-title span');
+  const normalLine = get('topic-connector'), heldLine = get('held-connector');
+  const draft = get('new-thread-title'), writing = get('writing-thread');
   let current, frame;
   function topicPath() {
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
@@ -72,17 +75,24 @@ function connector(rail, signal) {
       ' ' + route(end, y, box.right - 11, top, head.left - 10);
   }
   function threadPath() {
-    const box = panel.getBoundingClientRect(), clip = get('threads').getBoundingClientRect();
-    if (!box.width || name.hidden || !get('all-threads').hidden) return;
-    const from = firstLine(name), to = firstLine(active.firstElementChild);
+    const box = panel.getBoundingClientRect();
+    if (!box.width || !get('all-threads').hidden) return;
+    const composing = panel.closest('[data-new-thread]');
+    const clip = composing ? box : get('threads').getBoundingClientRect();
+    const from = firstLine(composing ? draft : held.hidden ? name : heldTitle);
+    const to = firstLine(composing ? writing : active.firstElementChild);
     if (!from || !to || from.y < 0 || from.y > innerHeight ||
         to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
     return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
   }
   function draw() {
     frame = null;
-    const desktop = get('topic-connector').getBoundingClientRect().width > 0;
+    const desktop = normalLine.getBoundingClientRect().width > 0;
     const paths = [desktop && topicPath(), desktop && threadPath()];
+    // Draw in the visible title's layer, above its opaque background
+    // and behind its actions. The two rails share the same path.
+    const layer = desktop && !held.hidden && heldLine.getBoundingClientRect().width ? heldLine : normalLine;
+    if (thread.parentNode !== layer) layer.append(thread);
     for (const [i, node] of [line, thread].entries()) {
       if (!paths[i]) node.removeAttribute('d');
       else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
@@ -90,9 +100,10 @@ function connector(rail, signal) {
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const size = new ResizeObserver(schedule);
-  for (const node of [rail, title, outcome, panel, name, active, title.parentElement, get('overview-title')]) size.observe(node);
+  for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get('overview-title')]) size.observe(node);
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
+  words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   for (const node of [name, active, get('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get('threads'), get('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
   window.addEventListener('resize', schedule, { signal });

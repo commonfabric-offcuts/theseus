@@ -19,7 +19,7 @@ export function filingRoot(item, messages, actorKind) {
       (root.stack_position?.root_id ?? root.dossier?.root_id) === root.id) return root;
 }
 
-function choices(item, card, root, actor) {
+function choices(item, card, root, actor, inReader) {
   const link = option('link', 'Copy link'), file = root && option('wiki', 'File to wiki…', '⌥K');
   const where = [option('window', 'Window'), option('tab', 'Tab')];
   if (card) {
@@ -29,9 +29,9 @@ function choices(item, card, root, actor) {
         !item.whisper && option('reply', 'Reply', 'R'),
         other && item.author_kind === 'agent' && option('update', 'Ask for update'),
         other && option('unread', 'Mark unread'),
-        option('fold', card.dataset.foldLines ? 'Open message' : 'Fold', 'X')],
+        !inReader && option('fold', card.dataset.foldLines ? 'Open message' : 'Fold', 'X')],
       [!item.whisper && row('Quote in', option('Start a new dossier', 'This topic'), option('Start a topic from this', 'New topic')),
-        row('Open in', option('reader', 'Reader'), ...where)],
+        row('Open in', ...(inReader ? where : [option('reader', 'Reader'), ...where]))],
       [option('text', 'Copy text'), link, file],
     ];
   }
@@ -88,12 +88,14 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
       anchor, current, binding: { instanceId: bootstrap.instance_id, actorId: bootstrap.actor, authority: bootstrap.authority },
       read: actions.read, send: (request, signal) => api.command(request, { signal, whileBusy: current }), changed: refresh });
   }
-  function open(event, key) {
-    if (!current() || event.defaultPrevented || doc.querySelector('dialog[open]')) return;
+  function open(event, key, readerCard) {
+    const dialog = readerCard && event.currentTarget.closest('dialog.room[open]');
+    if (!current() || event.defaultPrevented || (readerCard ?
+      !dialog || dialog.dataset.message !== readerCard.dataset.id : doc.querySelector('dialog[open]'))) return;
     const node = event.target;
-    const rail = node.closest(rails), card = node.closest('.message-card');
-    if (card && !key) bar.show(card);
-    const anchor = rail ?? card?.querySelector('.message-actions') ?? card;
+    const rail = node.closest(rails), card = readerCard ?? node.closest('.message-card');
+    if (card && !key && !dialog) bar.show(card);
+    const anchor = dialog ? event.currentTarget : rail ?? card?.querySelector('.message-actions') ?? card;
     if (!anchor || anchor.closest('[hidden]')) return;
     const topic = topics.find(t => t.id === rail?.dataset.topicId);
     let fresh, pinned;
@@ -102,13 +104,15 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     if (!topic && (!available(item) || item.topic_id !== page.dataset.topic)) return;
     const root = filingRoot(item, messages, bootstrap.actor_kind);
     if (key === 'wiki' && !root || key === 'reply' && item.whisper) return;
-    const valid = () => current() && anchor.isConnected && !anchor.closest('[hidden]') &&
+    const valid = () => current() && (!dialog || (dialog.open && dialog.dataset.message === id && card.isConnected)) &&
+      anchor.isConnected && !anchor.closest('[hidden]') &&
       (topic ? topics.includes(topic) : (card ? card.dataset.id : threadId(rail)) === id && sameMessage(item, messages.get(id)) &&
         (!root || sameMessage(root, filingRoot(item, messages, bootstrap.actor_kind))));
     const choose = choice => {
       if (!valid()) return;
       if (topic) return actions.topic(fresh ?? topic, choice);
       if (choice === 'pin' && pinned === undefined) return;
+      if (dialog && choice === 'reply') return dialog.querySelector('.room-side textarea')?.focus();
       if (choice === 'reply') return reply(id);
       if (choice === 'fold') return tools.toggle(card);
       if (choice === 'reader') return tools.openReader(card);
@@ -130,12 +134,14 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
         key, label: label.replace('Mark Done', 'Mark done').replace('Copy Link', 'Copy link').replace('Back to Active', 'Back to active'),
       }));
     const groups = topic ? [topicChoices(topic, true).map(t => ({ ...option(t.key, t.label),
-      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor);
+      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog));
     if (!groups[0].length) return;
     event.preventDefault();
     menu?.close();
     const shown = menu = presentMenu({ anchor, label: topic ? 'Topic' : card ? card.getAttribute('aria-label') : 'Thread',
-      excerpt: rail?.textContent ?? item.body?.slice(0, 120), current: valid, groups, choose,
+      excerpt: rail?.id === 'held-more' ? doc.getElementById('thread-title').textContent :
+        rail?.textContent ?? item.body?.slice(0, 120),
+      current: valid, groups, choose,
       restoreTo: event.type === 'keydown' ? node : anchor, closed: () => { menu = null; },
       point: event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : null });
     // Reserve the rows immediately. Only a matching fresh projection may
@@ -175,6 +181,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
     dismiss, invoke: open,
+    more(event, card) { open(event, null, card); },
     light: bar.show,
     controls: bar.update,
     get open() { return menu?.open || sheet?.open || bar.open; },

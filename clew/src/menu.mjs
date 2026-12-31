@@ -102,7 +102,9 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
   win.addEventListener('resize', () => close(true), { signal });
   doc.addEventListener('wheel', outside, { signal, passive: true });
   anchor.setAttribute('aria-expanded', 'true');
-  doc.body.append(menu);
+  const dialog = anchor.closest('dialog[open]');
+  (dialog ?? doc.body).append(menu);
+  dialog?.addEventListener('close', () => close(), { once: true, signal });
   if (!win.matchMedia('(max-width: 760px)').matches) {
     const rect = anchor.getBoundingClientRect();
     const left = point?.x ?? rect.right - menu.offsetWidth;

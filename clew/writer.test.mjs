@@ -38,6 +38,22 @@ test('reject foreign or unavailable state and hidden draft choices without any l
   assert.equal(store.size, 0);
 });
 
+test('Reader restores only complete quoted lines from the public reply target', async () => {
+  const { journal } = setup();
+  const quote = { source: { ...context.sourceRef, revision: 2 }, excerpt: 'One\n\nTwo' };
+  const draft = { id: 'id', revision: 1, generation: 'generation', source_ref: context.sourceRef,
+    body: 'Before\n\n> One\n> \n> Two\n\nAfter', quotes: [quote] };
+  const open = patch => restoreReply(context, { ...state, draft: { ...draft, ...patch } }, journal);
+  assert.deepEqual((await open({})).editor.draft.quotes, [quote]);
+  for (const body of ['', 'Before > One\n> \n> Two', '> One\n> \n> Two more', '> One\n> Two']) {
+    await assert.rejects(open({ body }));
+  }
+  for (const patch of [{ withheld: true }, { excerpt: '' }, { source: { ...quote.source, revision: 0 } },
+    { source: { ...quote.source, kind: 'memory' } }, { source: { ...quote.source, id: 'another' } }]) {
+    await assert.rejects(open({ quotes: [{ ...quote, ...patch }] }));
+  }
+});
+
 test('the journal restores an immediate switch including the caret, and cannot cross an actor', async () => {
   const { journal, store } = setup();
   const { editor } = await restoreReply(context, state, journal);

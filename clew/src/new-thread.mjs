@@ -2,6 +2,16 @@ import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
 import { mountReply } from './reply.mjs';
 
+export function writingJournal(bootstrap, topicId, signal) {
+  const win = {
+    get sessionStorage() { return window.sessionStorage; },
+    performance,
+    addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
+  };
+  return openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+    topicId, person: Boolean(bootstrap.person), win });
+}
+
 // The topic and the selected message have distinct journal keys. Switch
 // between them only after the current writer has kept the last local edit.
 export function mountWriting(host, { editor, ...options }, { write, published, resume, remember, closePanels }) {
@@ -20,13 +30,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   // Keep a single lease across editor changes, including a quick
   // Close and reopen before a picture or an autosave has reached Core.
   async function openLease() {
-    const win = {
-      get sessionStorage() { return window.sessionStorage; },
-      performance,
-      addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
-    };
-    journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
-      topicId, person: Boolean(bootstrap.person), win });
+    journal = await writingJournal(bootstrap, topicId, signal);
     if (signal.aborted) return journal.close();
     try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
   }
@@ -133,6 +137,20 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   const ready = show(write && canStart, true, editor);
   return {
     ready,
+    async primary() { await ready; return creating || switching || leaving ? null : keep; },
+    // For you shares this visit's journal. Hand off a matching draft
+    // only after its final local write, and restore it after panel edits.
+    async borrow(id) {
+      await ready;
+      if (!journal || leaving || switching || signal.aborted) throw Error('Reply unavailable');
+      if (creating || !keep || target !== id) return { journal, release() {} };
+      if (!await keep()) throw Error('Couldn’t keep your current reply.');
+      signal.throwIfAborted();
+      owner.abort();
+      keep = null;
+      await Promise.allSettled(journal.queues.values());
+      return { journal, release: () => show(false, false, null, id) };
+    },
     async answer(id, done) {
       await ready;
       const current = () => !signal.aborted && !leaving && !creating && !switching &&

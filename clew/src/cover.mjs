@@ -121,9 +121,12 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
-      held.hidden = entry.isIntersecting || entry.boundingClientRect.bottom > top;
+      // On desktop the topic header already covers a partially visible
+      // first line. Swap titles at its leading edge without changing flow.
+      held.hidden = top ? entry.boundingClientRect.top >= top :
+        entry.isIntersecting || entry.boundingClientRect.bottom > 0;
       if (held.hidden) position.atTitle();
-    }, { rootMargin: '-' + top + 'px 0px 100000px' });
+    }, { threshold: top ? 1 : 0, rootMargin: '-' + top + 'px 0px 100000px' });
     if (active) observer.observe(title);
   }
   const resize = new ResizeObserver(observe);

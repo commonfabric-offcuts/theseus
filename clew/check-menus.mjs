@@ -21,7 +21,9 @@ async function check(browser, origin, width) {
     viewport: { width, height: phone ? 844 : 900 } });
   page.setDefaultTimeout(6000);
   const errors = [], reads = [], catalogs = [], writes = [];
+  const roomAssets = [];
   page.on('request', request => {
+    if (/reading-room\.(css|mjs)/.test(request.url())) roomAssets.push(request.url());
     if (request.url().endsWith('/emoji-picker-data.mjs')) catalogs.push(request.url());
     if (request.url() === origin + '/api/command') writes.push(request.postDataJSON());
   });
@@ -73,6 +75,7 @@ async function check(browser, origin, width) {
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('.fold-menu, [role=menu], .wiki-filing, .message-bar, .message-actions').count(), 0, 'No menu DOM before pressing');
     assert(!reads.some(row => row.name === 'topic_pins'), 'No pin reads before interaction');
+    assert.deepEqual([...catalogs, ...roomAssets], []);
     const card = cards.nth(1), next = cards.nth(2);
     const id = await card.getAttribute('data-id'), other = await next.getAttribute('data-id');
     const words = card.locator('.message-words');
@@ -132,6 +135,42 @@ async function check(browser, origin, width) {
         if (!el.dispatchEvent(event)) throw Error('Modified or composing key consumed');
       }
     });
+    await words.click({ button: 'right' });
+    let release;
+    const readerGate = new Promise(resolve => { release = resolve; });
+    await page.route('**/reading-room.mjs', async route => { await readerGate; await route.continue(); });
+    const requested = page.waitForRequest('**/reading-room.mjs');
+    await choose('reader');
+    await requested;
+    await press('Escape');
+    await focus(next);
+    await press('Space');
+    await page.locator('.fold-reader[open]').waitFor();
+    release();
+    const won = page.locator('dialog.room[open]');
+    await won.waitFor();
+    assert.equal(await won.getAttribute('data-message'), other);
+    assert.equal(await won.locator('.message-words').textContent(), await next.locator('.message-words').textContent());
+    assert.equal(roomAssets.length, 2);
+    assert.equal(catalogs.length, 0);
+    const more = won.locator('.room-more');
+    await more.click();
+    await won.getByRole('menu').waitFor();
+    assert.equal(await menu.locator('.menu-caption span').textContent(), (await next.locator('.message-words').textContent()).slice(0, 120));
+    assert.equal(page.context().pages().length, 1);
+    for (const key of ['reader', 'fold', 'window', 'tab']) {
+      assert.equal(await menu.locator('[data-command="' + key + '"]').count(), Number(['window','tab'].includes(key)));
+    }
+    await opened('reader-more');
+    await press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    assert(await more.evaluate(el => el === document.activeElement));
+    await more.click();
+    await choose('reply');
+    assert(await won.locator('textarea').evaluate(el => el === document.activeElement));
+    await more.focus();
+    await press('Escape');
+    await won.waitFor({ state: 'detached' });
     await words.click({ button: 'right' });
     await choose('reader');
     const dialog = page.getByRole('dialog', { name: 'Reader' });
@@ -320,6 +359,7 @@ async function check(browser, origin, width) {
     // Check the actual Core receipt, not just the presence of a button.
     async function save(row, choice, kind, target) {
       await focus(row);
+      assert(await row.evaluate(el => el === document.activeElement), 'Failed to focus ' + choice);
       await press('Shift+F10');
       const [result] = await Promise.all([
         page.waitForResponse(r => r.url() === origin + '/api/command' && r.request().postDataJSON().kind === kind),
@@ -346,10 +386,26 @@ async function check(browser, origin, width) {
     const unstar = await save(selected, 'star', 'message.star', { message_id: id });
     assert.equal(unstar.args.starred, false);
     assert.equal(unstar.expected.star_revision, star.expected.star_revision + 1);
-    const pin = await save(page.locator('#thread-title'), 'pin', 'topic_pin.set', { topic_id: 'orchard', message_id: root });
-    assert.equal(pin.args.pinned, true);
-    const unpin = await save(page.locator('#thread-title'), 'pin', 'topic_pin.set', { topic_id: 'orchard', message_id: root });
-    assert.equal(unpin.args.pinned, false);
+    // A hidden title cannot take focus. Check both desktop controls
+    // against the real thread, including the return to the inline title.
+    const title = page.locator('#thread-title'), heldMore = page.locator('#held-more');
+    const pinThread = async row => {
+      for (const pinned of [true, false]) {
+        const sent = await save(row, 'pin', 'topic_pin.set', { topic_id: 'orchard', message_id: root });
+        assert.equal(sent.args.pinned, pinned);
+      }
+    };
+    if (!phone) {
+      await page.evaluate(() => scrollTo(0, 230));
+      await heldMore.waitFor();
+      assert(await title.isHidden());
+      const position = await page.evaluate(() => scrollY);
+      await pinThread(heldMore);
+      assert.equal(await page.evaluate(() => scrollY), position);
+      await page.evaluate(() => scrollTo(0, 0));
+      await heldMore.waitFor({ state: 'hidden' });
+    }
+    await pinThread(title);
     await showPanel('topic');
     // The joined outline retains links. Track each command's own
     // workspace projection through completion, including Archive and Undo.
@@ -367,7 +423,7 @@ async function check(browser, origin, width) {
     await save(topic, 'down', 'outline.order_set', { workspace_id: 'w' });
     await page.waitForFunction(() => document.querySelector('#outline a')?.dataset.topicId !== 'trail');
     // This fixture reader cannot archive. Simulate only the manager projection
-    // and its two receipts, leaving the fifteen real writes above untouched.
+    // and its two receipts, leaving the real writes above untouched.
     const archives = [], ready = Promise.withResolvers(), gate = Promise.withResolvers();
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
@@ -421,7 +477,7 @@ async function check(browser, origin, width) {
       await page.waitForURL(/message=/);
     }
     assert.deepEqual(errors, []);
-    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: 15, moved: true, catalogs: catalogs.length };
+    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: phone ? 15 : 17, moved: true, catalogs: catalogs.length };
   } finally { await page.close(); }
 }
 const directory = await mkdtemp(join(scratch, 'menus-'));
