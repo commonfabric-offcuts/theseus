@@ -177,9 +177,12 @@ function offerPins(signal, { topicId, workspaceId, place }) {
           initialPins: summary, compactOpen: saved?.compact ?? false,
           onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
           remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
-          navigate: (topic, message) => navigate('/clew/?' + new URLSearchParams({
-            topic, ...(message && { message }),
-          })) });
+          navigate: (topic, message) => {
+            const destination = new URL('/clew/', location.href);
+            destination.searchParams.set('topic', topic);
+            if (message) destination.searchParams.set('message', message);
+            return navigate(destination.href);
+          } });
       }
       if (button) await pins.toggle(button);
     } catch {

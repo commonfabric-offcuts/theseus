@@ -1264,7 +1264,13 @@ async function pinContent({ doc, pin, topicId, workspaceId, session, read, alive
   const { api, bootstrap } = session;
   if (pin.gone || pin.moved) return { nodes: [doc.createTextNode(pin.destination ? 'Moved to ' + pin.destination.title : 'Unavailable')] };
   if (pin.kind === 'link') return { nodes: [webLink(doc, pin.url, pin.title)] };
-  if (attachmentPin(pin.kind)) return attachmentContent(doc, pin, api, bootstrap.instance_id, alive, signal);
+  if (attachmentPin(pin.kind)) {
+    const piece = await attachmentContent(doc, pin, api, bootstrap.instance_id, alive, signal);
+    if (piece && pin.kind === 'picture' && mayAskForUpdate(pin.update_message, bootstrap.actor)) {
+      piece.update = pin.update_message;
+    }
+    return piece;
+  }
   if (pin.kind === 'page') {
     const result = await read('memory_current', { item_id: pin.id });
     if (result.source_ref?.id !== pin.id || result.source_ref.kind !== 'memory' ||
