@@ -194,8 +194,7 @@ async function exercise(browser, origin, width) {
       await picture('rename');
       await page.keyboard.press('Escape');
       assert(await info.isVisible(), 'Canceling rename keeps the info card open');
-      await at(title);
-      await info.waitFor({ state: 'hidden' });
+      await open();
     }
     await at(page.locator('#close-thread'));
     await page.locator('#all-threads').waitFor();
