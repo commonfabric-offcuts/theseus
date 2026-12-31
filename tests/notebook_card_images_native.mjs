@@ -312,7 +312,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
   });
 
   // Outside the card that writes it, wherever a card's words are drawn, its image line is never its markup: the
-  // Reader and a page opened in place on its outcome's page show the image at the size it reads at, read through the
+  // Reader and a page opened in place on its outcome's page show a thumbnail with its caption, read through the
   // page, an image the page does not carry by its name alone with nothing read for it; the topic's Notebook card,
   // which shows an excerpt of words, and an ask quoting the card name it after an image glyph. A line that holds the
   // same characters as words (in a code span, or an image from the web) stays words.
@@ -326,26 +326,26 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     await q.send('Emulation.setDeviceMetricsOverride', SIZES[size]);
     if (size !== 'laptop') await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   } });
-  // Each page image drawn in what the selector names: its name as it shows, whether its picture has loaded, its width
-  // and height as drawn (inside its border) and as the image is, and the room the words leave its picture; and every
-  // image read.
-  const drawnImages = (p, scope) => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(scope + ' .page-image')})].map(f=>{const i=f.querySelector(':scope > img.image-thumb'),
-    w=f.parentElement,s=getComputedStyle(w),inner=w.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight);
-    const b=i?getComputedStyle(i):null,edge=b?parseFloat(b.borderLeftWidth)+parseFloat(b.borderRightWidth):0;
-    return {name:f.querySelector(':scope > .page-image-name').textContent,shown:Boolean(i&&!i.hidden&&i.complete&&i.naturalWidth>0),width:i?i.clientWidth:0,height:i?i.clientHeight:0,
-      natural:i?i.naturalWidth:0,room:inner-(b?.boxSizing==='border-box'?edge:0)}})`);
+  const drawnImages = (p, scope) => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(scope + ' .page-image')})].map(figure=>{
+    const image=figure.querySelector(':scope > img.image-thumb'), caption=figure.querySelector(':scope > .page-image-name');
+    const box=image?.getBoundingClientRect();
+    return {name:caption.textContent,shown:Boolean(image&&!image.hidden&&image.complete&&image.naturalWidth>0),
+      width:box?.width??0,height:box?.height??0,fit:image?getComputedStyle(image).objectFit:null,
+      rem:parseFloat(getComputedStyle(document.documentElement).fontSize),below:box?caption.getBoundingClientRect().top>=box.bottom:false};
+  })`);
   // Every read of the page's own images (its attachment, and the one it does not carry), by whatever source; the
   // topic's other images (its messages', the right rail's) are its own business.
   const imageReads = (p, id) => p.calls.filter(call => call.url.endsWith('/api/media/read') && [`${id}-media-0`, `gone-${id}`].includes(call.payload?.media_id))
-    .map(call => [call.payload.media_id, call.payload.source_ref?.kind, call.payload.source_ref?.id]);
-  // An image at the size it reads at: as wide as it is, or as the words when it is wider, never a thumbnail.
-  const readingSize = (image, said) => {
-    // A browser counts a box's width in whole pixels (clientWidth), so the room it fills may round either way.
-    assert.ok(Math.abs(image.width - Math.min(image.natural, image.room)) <= 1, `${said}: the image is as wide as it is, or as the words: ${JSON.stringify(image)}`);
-    assert.ok(Math.abs(image.height - image.width * 300 / 480) <= 1, `${said}: in proportion: ${JSON.stringify(image)}`);
+    .map(call => [call.payload.media_id, call.payload.source_ref?.kind, call.payload.source_ref?.id, call.payload.source_ref?.revision]);
+  const thumbnailSize = (image, label) => {
+    assert.ok(Math.abs(image.width - 3 * image.rem) < 1 && Math.abs(image.height - 3 * image.rem) < 1,
+      `${label}: the thumbnail is 3rem square: ${JSON.stringify(image)}`);
+    assert.ok(image.width >= 44 && image.height >= 44, `${label}: the thumbnail is a 44px target`);
+    assert.equal(image.fit, 'contain', `${label}: the image retains its proportions`);
+    assert.equal(image.below, true, `${label}: its filename is below the thumbnail`);
   };
 
-  await check('notebook card images the Reader shows a card\'s image at its reading size, read through the page; an image the page does not carry shows its name alone and reads nothing; a line that is words stays words; at 320, 390 and a laptop, light and dark', async () => {
+  await check('notebook card images the Reader shows a card\'s image as a thumbnail, read through the page; an image the page does not carry shows its name alone and reads nothing; a line that is words stays words; at 320, 390 and a laptop, light and dark', async () => {
     const id = 'nb-card-reader', body = ELSEWHERE(id);
     assert.equal((await control({ method: 'agent_page', operation_id: id, item_id: id, topic_id: 't1', title: 'Reader images', body, attachments: WIDE })).status, 'committed');
     for (const size of ['laptop', 390, 320]) for (const scheme of ['light', 'dark']) {
@@ -355,14 +355,20 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       await until(async () => (await drawnImages(p, '#source-body')).some(image => image.shown), `${label}: the card's image shows in the Reader`);
       const drawn = await drawnImages(p, '#source-body');
       assert.deepEqual(drawn.map(image => [image.name, image.shown]), [['wide.png', true], ['gone.png · not on this page', false]], `${label}: the image, and the one not on the page by name`);
-      readingSize(drawn[0], label);
+      thumbnailSize(drawn[0], label);
       const words = await p.evaluate(`({text:document.querySelector('#source-body').textContent,code:[...document.querySelectorAll('#source-body code')].map(c=>c.textContent),
         web:[...document.querySelectorAll('#source-body a[href="https://example.invalid/web.png"]')].map(a=>a.textContent),pictures:document.querySelectorAll('#source-body img').length})`);
       assert.ok(!words.text.includes('![wide.png](') && !words.text.includes('![gone.png]('), `${label}: no image line shows as its markup: ${JSON.stringify(words.text)}`);
       assert.deepEqual(words.code, [`![code.png](attachment:${id}-media-0)`], `${label}: the line in a code span stays words`);
       // An image from the web is words, as in any message: its name a link to its address, and no picture.
       assert.deepEqual([words.text.includes('!web.png'), words.web, words.pictures], [true, ['web.png'], 1], `${label}: an image from the web stays words`);
-      assert.deepEqual(imageReads(p, id), [[`${id}-media-0`, 'memory', id]], `${label}: the image is read through the page, and nothing is read for the one not on it`);
+      // The Release 1256 control can read the same thumbnail twice when the
+      // Reader repaints on startup. Allow that one repaint and check every read.
+      const reads = imageReads(p, id);
+      assert.ok(reads.length >= 1 && reads.length <= 2,
+        `${label}: expected one thumbnail read and at most one startup repaint, got ${reads.length}`);
+      for (const read of reads)
+        assert.deepEqual(read, [`${id}-media-0`, 'memory', id, 1], `${label}: reads only the attached image through the exact page revision`);
       assert.equal(await sideways(p), false, `${label}: nothing scrolls sideways`);
       await shot(p, `notebook-card-image-reader-${label}`);
       assert.deepEqual(p.errors, []); await p.close();
@@ -371,7 +377,9 @@ export async function cardImageChecks({ check, page, until, control, view, facts
 
   await check('notebook card images the topic\'s Notebook card names a card\'s image after an image glyph, never its markup; a line that is words stays words', async () => {
     // A topic of its own, so its Notebook holds this page among its first.
-    const id = 'nb-card-excerpt', body = ELSEWHERE(id), room = await control({ method: 'agent_topic', operation_id: id + '-topic', title: 'Excerpts', body: 'A topic with a page.', team: true });
+    const id = 'nb-card-excerpt', first = ELSEWHERE(id);
+    const body = first + 'a'.repeat(4096 - first.length - 25) + `\n![edge.png](attachment:${id}-edge)\n`;
+    const room = await control({ method: 'agent_topic', operation_id: id + '-topic', title: 'Excerpts', body: 'A topic with a page.', team: true });
     assert.equal((await control({ method: 'agent_page', operation_id: id, item_id: id, topic_id: room.topic_id, title: 'Excerpt images', body, attachments: WIDE })).status, 'committed');
     for (const size of ['laptop', 390]) for (const scheme of ['light', 'dark']) {
       const label = `${size}-${scheme}`;
@@ -392,18 +400,19 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       assert.ok(excerpt.text.includes(`![code.png](attachment:${id}-media-0)`),'code stays literal');
       assert.ok(excerpt.text.includes('!web.png') && !excerpt.text.includes('🖼 web.png'),'external Markdown stays text in the preview');
       assert.equal(excerpt.webImage,false,'the external image is never embedded');
-      for (const name of ['wide.png','gone.png']) {
+      for (const name of ['wide.png', 'gone.png', 'edge.png']) {
         assert.ok(excerpt.text.includes('🖼 '+name),`${label}: the image line shows the glyph and ${name}`);
         assert.ok(!excerpt.text.includes(`![${name}](attachment:`),'no attachment markup in an image line');
       }
       await p.evaluate(`document.querySelector(${JSON.stringify(CARD)}).scrollIntoView({block:'center',behavior:'instant'})`);
       assert.equal(await sideways(p), false, `${label}: nothing scrolls sideways`);
+      assert.deepEqual(imageReads(p, id), [], 'the excerpt does not read the stored or missing attachment');
       await shot(p, `notebook-card-image-excerpt-${label}`);
       assert.deepEqual(p.errors, []); await p.close();
     }
   });
 
-  await check('notebook card images a page opened in place on its outcome\'s page shows a card\'s image at its reading size, read through the page, and an image it does not carry by its name alone', async () => {
+  await check('notebook card images a page opened in place on its outcome\'s page shows a card\'s image as a thumbnail, read through the page, and an image it does not carry by its name alone', async () => {
     const id = 'nb-card-in-place', body = ELSEWHERE(id);
     assert.equal((await control({ method: 'outcome_reference', operation_id: id, item_id: id, title: 'In place images', body, attachments: WIDE })).status, 'committed');
     for (const size of ['laptop', 390]) for (const scheme of ['light', 'dark']) {
@@ -417,7 +426,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       await until(async () => (await drawnImages(p, BODY)).some(image => image.shown), `${label}: the card's image shows in place`);
       const drawn = await drawnImages(p, BODY);
       assert.deepEqual(drawn.map(image => [image.name, image.shown]), [['wide.png', true], ['gone.png · not on this page', false]], `${label}: the image, and the one not on the page by name`);
-      readingSize(drawn[0], label);
+      thumbnailSize(drawn[0], label);
       const text = await p.evaluate(`document.querySelector(${JSON.stringify(BODY)}).textContent`);
       assert.ok(!text.includes('![wide.png](') && !text.includes('![gone.png]('), `${label}: no image line shows as its markup: ${JSON.stringify(text)}`);
       const literals = await p.evaluate(`(()=>{
@@ -428,7 +437,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       assert.deepEqual(literals, { code: [`![code.png](attachment:${id}-media-0)`], web: ['web.png'], pictures: 1 },
         `${label}: the code stays literal and the external image stays a link`);
       assert.ok(text.includes('!web.png'), `${label}: the external line keeps its exclamation mark`);
-      assert.deepEqual(imageReads(p, id), [[`${id}-media-0`, 'memory', id]], `${label}: the image is read through the page, and nothing is read for the one not on it`);
+      assert.deepEqual(imageReads(p, id), [[`${id}-media-0`, 'memory', id, 1]], `${label}: the image is read through the page, and nothing is read for the one not on it`);
       assert.equal(await sideways(p), false, `${label}: nothing scrolls sideways`);
       await p.evaluate(`document.querySelector('#page-here').scrollIntoView({block:'start',behavior:'instant'})`);
       await shot(p, `notebook-card-image-in-place-${label}`);

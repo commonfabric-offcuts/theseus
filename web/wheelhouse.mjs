@@ -326,7 +326,7 @@ function cardFor(doc, data, context) {
     return el;
   };
   const { rich } = context;
-  const card = node('article', 'wheelhouse');
+  let card = node('article', 'wheelhouse');
   card.setAttribute('aria-label', rich ? 'Wheelhouse' : workspaceId ? 'Outcome summary' : 'Topic summary');
   const openCount = node('span', 'wh-open-count');
   const coming = () => {
@@ -476,7 +476,7 @@ function cardFor(doc, data, context) {
     const owner = snoozeOwner();
     if (question?.snooze?.woke_ms) detail.append(node('span', 'wh-wake', wakeWords(question.snooze)));
     const actions = node('div', 'wh-actions');
-    const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
+    const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && entry.isConnected, showReason: false };
     if (choice?.group_chat) {
       // Let the link take its accessible name from the loaded title.
       if (chatHeading) description.querySelector('.wh-ask')?.removeAttribute('aria-label');
@@ -561,12 +561,30 @@ function cardFor(doc, data, context) {
   if (!rich) {
     if (workspaceId) return { card };
     const section = node('section', 'wh-moving');
-    const paint = movingList(section, { node, link, current, openDock: context.openDock,
-      more: context.mapOpener, visit: context.visit, expand: context.feedRows, failed: context.status });
+    const actions = context.visit.fixedSummary ? context.fixedActions ?? node('div', 'wh-moving-actions') : null;
+    const body = actions && node('div', 'wh-summary-body');
+    const paint = movingList(section, { node, link, current: () => current() && section.isConnected, openDock: context.openDock,
+      more: context.mapOpener, visit: context.visit, expand: context.feedRows, failed: context.status, actions, body });
     const updateMap = list => { if (list) paint(list); };
     updateMap(rows);
     card.append(section);
     coming();
+    if (actions) {
+      // Keep the heading and controls in the same rows when details open.
+      // Collapsing a tall summary can otherwise require scrolling above the
+      // top of the page to keep Show less under the finger.
+      const status = card.querySelector(':scope > .wh-status');
+      status.remove();
+      body.append(...card.children);
+      if (context.fixedActions) {
+        // Keep the live action row connected while replacing the summary around it.
+        actions.previousElementSibling.replaceWith(status);
+        actions.nextElementSibling.replaceWith(body);
+        card = actions.parentElement;
+      } else {
+        card.append(status, actions, body);
+      }
+    }
     return { card, updateMap };
   }
   if (!pulse) return { card };
@@ -764,11 +782,14 @@ export class TopicWheelhouse {
     try { looked = Number(localStorage.getItem(this.key)); } catch {}
     let rich = Boolean(this.options.workspaceId);
     const canChangeDepth = feed || !this.options.workspaceId;
-    if (canChangeDepth) {
+    const fixedSummary = feed && host.dataset?.fixedFeedSummary !== undefined;
+    // A phone Feed opens compact even after the reader has dived deeper.
+    if (canChangeDepth && !fixedSummary) {
       const depth = this.savedDepth();
       if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
     }
-    this.visit = { host, looked, feed, rich, canChangeDepth, opening, showAll: false, disclosures: new Map(), fallback: [...host.childNodes] };
+    this.visit = { host, looked, feed, rich, canChangeDepth, opening, showAll: false, fixedSummary,
+      disclosures: new Map(), fallback: [...host.childNodes] };
     this.refresh();
   }
 
@@ -882,7 +903,12 @@ export class TopicWheelhouse {
     visit.pending = true;
     const pin = pair(this.options.authority());
     const place = card => {
-      if (feed || this.options.workspaceId) host.replaceChildren(card);
+      if (visit.fixedSummary) {
+        if (card !== this.card) {
+          this.card?.remove();
+          host.append(card);
+        }
+      } else if (feed || this.options.workspaceId) host.replaceChildren(card);
       else {
         // The caught-up controls own the host. Only replace their sibling.
         const { fallback } = visit;
@@ -956,6 +982,8 @@ export class TopicWheelhouse {
             if (restore && upcoming) focusByKey(section, restore);
           };
         }),
+        fixedActions: visit.fixedSummary && !rich && this.card?.parentElement === host
+          ? this.card.querySelector(':scope > .wh-moving-actions') : null,
         mapOpener: this.card?.querySelector('button.wh-more:not(.wh-upcoming-more)'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
@@ -1017,7 +1045,8 @@ export class TopicWheelhouse {
       }
       // A local answer can update counts and the Dock before the command
       // receipt reaches its button. Let the shared saved mark finish first.
-      if (data.messages && data.asks?.length) watchAnswerFeedback(card, () => {
+      const answerPanel = visit.fixedSummary ? card.querySelector(':scope > .wh-summary-body') ?? card : card;
+      if (data.messages && data.asks?.length) watchAnswerFeedback(answerPanel, () => {
         if (!current() || card !== this.card) return;
         visit.holding = data.asks.some(ask => {
           const revision = data.messages.get(ask.message_id)?.revision;

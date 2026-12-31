@@ -50,6 +50,12 @@ function closeKey(event, doc) {
     !doc.querySelector('.message-menu-list');
 }
 
+function removePanel(entry) {
+  if (entry.dockedDraft) entry.dialog.parentElement?.removeAttribute('data-notebook-draft-docked');
+  entry.dialog?.remove();
+  entry.frame.panel.remove();
+}
+
 class NotebookWindow {
   constructor(owner, { id, opener, saved, scope, point, acrossTopics = false, bottomRight = false, dockedDraft = false }) {
     Object.assign(this, { owner, id, opener, scope, acrossTopics });
@@ -139,6 +145,9 @@ class NotebookWindow {
     if (this.dialog.open) this.dialog.close();
     this.dialog.classList.toggle('notebook-docked', docked);
     if (docked) this.dialog.show(); else this.dialog.showModal();
+    // A draft can become a page or be discarded. It must never clear the
+    // saved sheet's independent notebook-docked class.
+    this.owner.doc.body.toggleAttribute('data-notebook-draft-docked', docked);
     if (this.dialog.contains(focus)) focus.focus({ preventScroll: true });
   }
 
@@ -561,8 +570,7 @@ export class NotebookWindows {
     this.created(id, entry.scope);
     this.draft = null;
     if (entry.touch || entry.dockedDraft || !this.desktop.matches) {
-      entry.dialog?.remove();
-      entry.frame.panel.remove();
+      removePanel(entry);
       entry.closed = true;
       return this.openCreated({ id, write: 'first' }, opener);
     }
@@ -608,8 +616,7 @@ export class NotebookWindows {
     }
     entry.closed = true;
     entry.menu?.close(false);
-    entry.dialog?.remove();
-    entry.frame.panel.remove();
+    removePanel(entry);
     if (page) {
       if (!deleted) this.geometry.set(entry.id, { ...entry.frame.state });
       this.windows.delete(entry.id);

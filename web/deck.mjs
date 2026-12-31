@@ -86,7 +86,7 @@ export function lineImage(line) {
 // card), each image line reads as the image's name after an image glyph, never as its markup. partial: the words are
 // an excerpt cut short, so their last line may be an image line cut inside its address, which reads the same way.
 export const IMAGE_GLYPH = '🖼';
-const standIn = name => `${IMAGE_GLYPH} ${name.trim() || 'Image'}`;
+export const imageStandIn = name => `${IMAGE_GLYPH} ${name.trim() || 'Image'}`;
 const CUT_LINE = /^[ \t]*!\[([^\]\n]*)\]\(([A-Za-z0-9._:-]*)$/;
 export function imageStandIns(text, { partial = false } = {}) {
   const lines = stripDetails(String(text ?? ''), {partial}).split('\n');
@@ -96,10 +96,10 @@ export function imageStandIns(text, { partial = false } = {}) {
     fence = fenceAfter(fence, line, lines[i + 1]);
     if (before || fence) return line;
     const image = lineImage(line), end = line.endsWith('\r') ? '\r' : '';
-    if (image) return standIn(image.name) + end;
+    if (image) return imageStandIn(image.name) + end;
     const cut = partial && i === lines.length - 1 && CUT_LINE.exec(line);
     const address = cut && cut[2];
-    return cut && (address.length <= 11 ? 'attachment:'.startsWith(address) : /^attachment:[A-Za-z0-9._-]*$/.test(address)) ? standIn(cut[1]) : line;
+    return cut && (address.length <= 11 ? 'attachment:'.startsWith(address) : /^attachment:[A-Za-z0-9._-]*$/.test(address)) ? imageStandIn(cut[1]) : line;
   }).join('\n');
 }
 // The line that puts one of the page's attachments in a card, as the deck writes it: brackets and line breaks in

@@ -96,6 +96,32 @@ test('1882 a quiet first visit reserves blank space until a measured layout supe
   assert.equal(feed.firstElementChild.style.height, undefined);
 });
 
+test('2034 an unread phone Feed gives each visit the same compact placeholder', () => {
+  const { doc, feed, open, panels } = fixture();
+  doc.defaultView.matchMedia = () => ({ matches: true });
+  const unread = { top: false, unreadFeed: true, summaryEstimate: 'plain' };
+  open(unread);
+  const slot = feed.firstElementChild;
+  assert.equal(slot.getAttribute('aria-hidden'), 'true');
+  assert.equal(slot.dataset.quiet, undefined, 'the compact placeholder has no chart estimate');
+  assert.equal(feed.dataset.fixedFeedSummary, '');
+  assert.equal(slot.style.height, undefined, 'the placeholder takes its size from CSS');
+  assert.equal(slot.style.minBlockSize, undefined);
+  const fresh = new TopicPanelSpace(doc);
+  panels.close();
+  fresh.open(bootstrap, 'roses', { ...unread, single: false, session: 1 });
+  assert.equal(feed.firstElementChild.style.minBlockSize, undefined);
+  assert.equal(feed.dataset.fixedFeedSummary, '');
+  fresh.close();
+  assert.equal(feed.dataset.fixedFeedSummary, undefined);
+  open({ ...unread, unreadFeed: false });
+  assert.equal(feed.children.length, 0, 'a saved place or link keeps its own anchor');
+  doc.defaultView.innerWidth = 1280;
+  doc.defaultView.matchMedia = query => ({ matches: query.includes('pointer: coarse') });
+  open({ summaryEstimate: 'plain' });
+  assert.equal(feed.dataset.fixedFeedSummary, undefined, 'a wide touch screen uses the full Feed summary');
+});
+
 test('1882 the Note glyph follows only the current opening until success, refusal or departure', () => {
   const { doc, open, panels } = fixture();
   const right = doc.byId('right');

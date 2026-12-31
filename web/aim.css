@@ -129,6 +129,16 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 @media(pointer:coarse){.new-above{min-height:44px}}
 .new-below{position:fixed;bottom:var(--arrival-dock-bottom);z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--highlight);color:var(--highlight-ink);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
 .new-below:hover{background:var(--highlight);color:var(--highlight-ink)}
+/* Only the arrival buttons, page tail and composer use these offsets.
+   Stop them at the feed boundary so a move cannot restyle every stack.
+   setNewArrivalRoom gives the composer its own copy of the gap. */
+#messages {
+  --arrival-above-left: initial;
+  --arrival-room: initial;
+  --arrival-tail: initial;
+  --arrival-inset: initial;
+  --arrival-dock-bottom: initial;
+}
 #main{--arrival-dock-bottom:var(--arrival-inset,calc(env(safe-area-inset-bottom) + 3.25rem))}
 #main[data-arrivals-docked]>.new-above{
   top:auto;bottom:var(--arrival-dock-bottom);
@@ -1289,9 +1299,9 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 /* On a phone the topic comes first: the rail folds away behind "☰ Topics" at the top of the topic and opens as a drawer over it (web/rail-drawer.mjs). Its notices stay above the topic while it is closed. Desktop keeps the rail beside the topic. A tap leaves no highlight, which would show over the drawer it opens. */
 #rail-open,#rail-close,.rail-backdrop{display:none;-webkit-tap-highlight-color:transparent}
 @media(max-width:760px){
-.workspace-layout:not(:has(>.rail[hidden])) .eyebrow-row{display:flex;align-items:center;gap:.6rem;margin-bottom:.3rem;min-width:0}
-.workspace-layout:not(:has(>.rail[hidden])) .eyebrow-row .eyebrow{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.workspace-layout:not(:has(>.rail[hidden])) #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
+.workspace-layout>:where(main):not(.rail[hidden]~:where(main)) .eyebrow-row{display:flex;align-items:center;gap:.6rem;margin-bottom:.3rem;min-width:0}
+.workspace-layout>:where(main):not(.rail[hidden]~:where(main)) .eyebrow-row .eyebrow{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-layout>:where(main):not(.rail[hidden]~:where(main)) #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
 /* The folded rail takes no room, so a short topic starts at the top of the screen too. */
 .workspace-layout{align-content:start}
 .rail:not(.open){padding:0;border:0}
@@ -1316,8 +1326,8 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
   .workspace-eyebrow-link:focus-visible{outline-offset:-6px}
 }
 @media(min-width:761px) and (pointer:coarse){
-.workspace-layout:has(.topic-header[data-topic-header-layout="phone"])>main{grid-column:2}
-.workspace-layout:not(:has(>.rail[hidden])) .topic-header[data-topic-header-layout="phone"] #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
+.workspace-layout>main:has(.topic-header[data-topic-header-layout="phone"]){grid-column:2}
+.workspace-layout>:where(main):not(.rail[hidden]~:where(main)) .topic-header[data-topic-header-layout="phone"] #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
 .topic-header[data-topic-header-layout="phone"] .eyebrow-row{display:flex;align-items:center;gap:.6rem}
 }
 .rail.open{--drawer-top:max(.8rem,env(safe-area-inset-top));position:fixed;inset:0 auto 0 0;z-index:25;width:min(22rem,86vw);overflow:hidden auto;overscroll-behavior:none contain;touch-action:pan-y pinch-zoom;background:var(--paper);border-right:1px solid var(--line);border-bottom:0;padding:var(--drawer-top) var(--drawer-right,1rem) max(1rem,env(safe-area-inset-bottom)) var(--drawer-left,1rem);box-shadow:0 6px 24px rgb(0 0 0 / .25)}
@@ -1648,8 +1658,9 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 /* The shared button stays in the outcome title row. Topics move it to Dossiers. */
 .new-message{flex:0 0 auto;display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;padding:0;color:var(--muted);border-color:transparent;background:transparent}
 .new-message:hover{color:var(--ink);background:var(--soft)}
-.topic-header #new-message:not([data-outcome-pencil]),
-body:has(#inline-composer[hidden]) .new-dossier-action{display:none}
+.topic-header #new-message:not([data-outcome-pencil]){display:none}
+/* The composer controls both copies, including the one in the popup. */
+body:has(#inline-composer[hidden]){--new-dossier-display:none}
 #new-message-sheet[data-outcome-pencil]:not([open]){display:none}
 /* What keeps the sheet's place among the dossiers while it is up (sheet-holder.mjs): drawn only while the sheet just after it is open, so the place comes back the moment it closes. This rule alone decides it: no script takes the holder away. */
 .sheet-holder{display:none}.sheet-holder:has(+dialog[open]){display:block}
@@ -1728,6 +1739,10 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-title{margin:0;font-size:1rem;font-weight:700;line-height:1.35}.deck-words{margin-top:.3rem;font-size:.92rem;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.deck-words:empty{display:none}
 .deck-card:not(.deck-asking)>.deck-words:not(.deck-expanded){-webkit-line-clamp:8}
 .deck-words.deck-expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
+/* Closed cards keep the line clamp's original paragraph margins. Expanded
+   cards use blank line boxes with the same line height as the editor. */
+.deck-words:not(.deck-expanded) > .md-p{margin-block-start:var(--deck-blank-margin,0px)}
+.deck-words.deck-expanded > .md-p::before{content:var(--deck-blank-lines,none);display:flow-root;white-space:pre}
 .deck-disclosure{display:inline-flex;justify-self:start;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
 @media(pointer:coarse){.deck-disclosure{min-height:44px}}
 .deck-writing{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:color-mix(in srgb,var(--soft) 45%,var(--panel))}.deck-editor{overflow:hidden}
@@ -1761,7 +1776,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 /* Keep the phone image cap; its writing uses the shared in-place box. */
 @media(max-width:760px){.deck-image>.image-thumb{max-height:min(30dvh,14rem)}}
 .deck-writing.deck-dropping{outline:2px dashed var(--accent);outline-offset:2px}
-/* A card's image where its page is read (the Reader, a page in place): at the size it reads at, never wider than the words nor taller than most of the screen, its name under it; an image the page does not carry is its name alone. */
+/* Notebook images in the Reader and on a page opened in place use a 3rem thumbnail with its name below. Missing images show their name alone. */
 .md-image{display:block}.page-image{display:flex;flex-direction:column;align-items:flex-start;gap:.25rem;margin:.35rem 0;min-width:0;max-width:100%;white-space:normal}
 .page-image>.image-thumb:not([hidden]){display:block;width:3rem;height:3rem;min-width:3rem;min-height:3rem;max-width:100%;object-fit:contain;object-position:center;border-radius:.5rem;border:1px solid var(--line);background:var(--soft)}
 .page-image-name{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}.page-image[data-state=missing]>.page-image-name{padding:.4rem .6rem;border:1px dashed var(--line);border-radius:.5rem}
@@ -1925,11 +1940,13 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 .notebook-sheet-title{flex:0 1 auto;min-width:0;margin:0;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* The same sheet becomes nonmodal; the existing topic feed keeps scrolling.
    The outline stays at left and the Notebook takes the things rail's space. */
+/* Saved pages and new drafts have separate owners. Check their dock state
+   directly, so inserting a reply need not invalidate the whole workspace. */
 @media(min-width:1280px){
-  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) .workspace-layout{grid-template-columns:18rem minmax(0,1fr) minmax(0,1fr)}
-  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) #things{display:none}
+  :is(body.notebook-docked>.workspace-layout,body>.workspace-layout:has(~.notebook-draft-sheet.notebook-docked[open])){grid-template-columns:18rem minmax(0,1fr) minmax(0,1fr)}
+  body:is(.notebook-docked,[data-notebook-draft-docked])>.workspace-layout>#things{display:none}
+  body:is(.notebook-docked,[data-notebook-draft-docked])>.workspace-layout>main{--main-inline-padding:1rem;min-width:0;padding-inline:var(--main-inline-padding)}
   dialog.notebook-sheet-dialog.notebook-docked[open]{border:0;position:fixed;inset:1rem 1rem 1rem auto;margin:0;width:calc((100vw - 18rem)/2 - 1.5rem);max-width:none;height:calc(100dvh - 2rem);max-height:calc(100dvh - 2rem);z-index:21;animation:none}
-  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) main{--main-inline-padding:1rem;min-width:0;padding-inline:var(--main-inline-padding)}
 }
 .notebook-dossier-picker{flex:none;max-height:35vh;overflow:auto;padding:.5rem 1rem;border-bottom:1px solid var(--line);overscroll-behavior:contain}
 .notebook-dossier-choices{display:flex;flex-direction:column;gap:.2rem}
@@ -2252,7 +2269,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 @media (max-width:760px){.card-images[data-whole-pictures]{--picture-minimum:100px}}
 
 #main:has(>#image-page:not([hidden])){max-width:none;min-height:100dvh;margin:0;padding:0;border-radius:0;box-shadow:none}
-#main:has(>#image-page:not([hidden]))>.topic-header{margin:0;padding:.5rem max(.75rem,env(safe-area-inset-right)) .35rem max(.75rem,env(safe-area-inset-left))}
+#main>.topic-header:has(~#image-page:not([hidden])){margin:0;padding:.5rem max(.75rem,env(safe-area-inset-right)) .35rem max(.75rem,env(safe-area-inset-left))}
 .image-page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .6rem;
   margin:0;padding:0 max(.75rem,env(safe-area-inset-right)) .5rem max(.75rem,env(safe-area-inset-left))}
 .image-page-view{max-width:100%;overflow:auto;touch-action:pan-x pan-y pinch-zoom}
@@ -2469,7 +2486,7 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 .dossier-lift-follower { min-height: 44px; display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; align-items: center; gap: .45rem; padding: .25rem .4rem; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
 .dossier-lift-follower input { width: 1rem; height: 1rem; margin: 0; accent-color: #3d7a62; }
 .dossier-lift-follower span:first-of-type { grid-column: 2; }
-.dossier-lift-follower input + span, .dossier-lift-follower > span:first-child { font-weight: 600; }
+.dossier-lift-follower > span:first-of-type { font-weight: 600; }
 .dossier-lift-reason { text-align: end; max-width: min(12rem, 37vw); }
 .dossier-lift-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-block-start: 1rem; }
 .dossier-lift-actions button { min-width: 44px; padding-inline: .9rem; border: 1px solid var(--line); border-radius: .4rem; text-align: center; }
