@@ -12,7 +12,9 @@ export function historyGaps() {
     return prior;
   }
   return {
-    opening(thread, row, membership) {
+    opening(thread, row, membership, copiedThrough = through) {
+      // A concurrent page may have closed a gap only in the old view.
+      if (thread.id === rootId) through = Math.min(through, copiedThrough);
       if (thread.id !== rootId || membership !== revision) {
         // A move in another thread invalidates the pages, but it cannot
         // certify a sparse preview. Keep the confirmed upper edge when

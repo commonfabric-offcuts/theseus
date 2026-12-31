@@ -35,7 +35,7 @@ function showArrival(button, retry) {
 export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
-  const buttons = new Map();
+  const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
   let arrival, retry = false, lastCursor, membership;
   const win = doc.defaultView;
@@ -91,6 +91,9 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     // Confirm the held window against the new reader snapshot before
     // painting. Never transplant old text or private fields into it.
     const prior = current;
+    // A live page can finish while these named reads are pending. Only
+    // the IDs copied at this point can carry its proof to the new view.
+    if (prior) copiedThrough.set(views, gaps.through);
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
@@ -165,7 +168,8 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       buttons.delete(id);
     }
     fold(current, source, target, { buttons, gaps: gapAfter, arriving,
-      newAt: thread?.newAt, open: () => rows.length && earlier(rows[0], true) });
+      newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
+      open: () => rows.length && earlier(rows[0], true) });
   }
   function update(views, opening, initial) {
     const target = initial ? place.resume?.id || messageId || place.replyId : null;
@@ -186,7 +190,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       lastCursor = undefined;
       root = thread?.id;
       ++epoch;
-      if (thread) gaps.opening(thread, row, membership);
+      if (thread) gaps.opening(thread, row, membership, copiedThrough.get(views));
       layout(thread, target, restart);
       return thread;
     }, initial, target);

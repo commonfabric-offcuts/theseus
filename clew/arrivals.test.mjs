@@ -82,6 +82,25 @@ test('a live gap survives replacements until all three pages overlap, leaving ol
   assert.deepEqual(live(other), []);
 });
 
+test('a page finishing during a refresh cannot close the same gap on a sparse replacement', () => {
+  const gaps = historyGaps();
+  const prior = records(1, 3);
+  gaps.opening(thread(prior), { message_cursor: null }, 1);
+  const tail = [...prior, ...records(38, 2)];
+  gaps.opening(thread(tail), { message_cursor: 114 }, 1);
+  const copied = gaps.through;
+  const live = items => gaps.arrivals(thread(items), gaps.breaks(items));
+  assert.equal(live(tail).at(-1).cursor, 114);
+  gaps.loaded(114, records(2, 36), false);
+  assert.deepEqual(live(records(1, 39)), []);
+  assert.equal(gaps.through, 117);
+  // The replacement copied the old tail before the history read landed.
+  gaps.opening(thread(tail), { message_cursor: 114 }, 1, copied);
+  assert.equal(live(tail).at(-1).cursor, 114);
+  gaps.loaded(114, records(2, 36), false);
+  assert.deepEqual(live(records(1, 39)), []);
+});
+
 test('the divider keeps its position, adds missing live messages once and ignores the reader', () => {
   const open = thread(records(1, 15));
   for (const item of open.messages.slice(1)) item.unread = true;

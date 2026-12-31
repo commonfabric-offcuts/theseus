@@ -285,6 +285,14 @@ async function check(page, name, { origin, messages }, ask) {
       assert.equal(await visibleGap.count(), 0);
       assert.equal(await original.innerText(), count + ' new');
       assert.deepEqual(await position(), start);
+      // After the idle fold runs, replies that just loaded must still be
+      // readable without opening an earlier-messages control.
+      await cards.nth(expected.length - n + 3).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(350);
+      assert.equal(await cards.evaluateAll((rows, n) => rows.slice(-n).every(row => !row.hidden), n), true);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await frame();
+      assert.deepEqual(await position(), start);
     } finally {
       update.resolve();
       history.resolve();

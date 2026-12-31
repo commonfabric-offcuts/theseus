@@ -14204,7 +14204,9 @@ function historyGaps() {
     return prior;
   }
   return {
-    opening(thread, row, membership) {
+    opening(thread, row, membership, copiedThrough = through) {
+      // A concurrent page may have closed a gap only in the old view.
+      if (thread.id === rootId) through = Math.min(through, copiedThrough);
       if (thread.id !== rootId || membership !== revision) {
         // A move in another thread invalidates the pages, but it cannot
         // certify a sparse preview. Keep the confirmed upper edge when
@@ -14347,7 +14349,7 @@ function showArrival(button, retry) {
 function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
-  const buttons = new Map();
+  const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
   let arrival, retry = false, lastCursor, membership;
   const win = doc.defaultView;
@@ -14403,6 +14405,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     // Confirm the held window against the new reader snapshot before
     // painting. Never transplant old text or private fields into it.
     const prior = current;
+    // A live page can finish while these named reads are pending. Only
+    // the IDs copied at this point can carry its proof to the new view.
+    if (prior) copiedThrough.set(views, gaps.through);
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
@@ -14477,7 +14482,8 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       buttons.delete(id);
     }
     fold(current, source, target, { buttons, gaps: gapAfter, arriving,
-      newAt: thread?.newAt, open: () => rows.length && earlier(rows[0], true) });
+      newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
+      open: () => rows.length && earlier(rows[0], true) });
   }
   function update(views, opening, initial) {
     const target = initial ? place.resume?.id || messageId || place.replyId : null;
@@ -14498,7 +14504,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       lastCursor = undefined;
       root = thread?.id;
       ++epoch;
-      if (thread) gaps.opening(thread, row, membership);
+      if (thread) gaps.opening(thread, row, membership, copiedThrough.get(views));
       layout(thread, target, restart);
       return thread;
     }, initial, target);
@@ -14868,11 +14874,11 @@ function protectedMessage(item, reader) {
     item.unread && item.author_id !== reader);
 }
 
-function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps, arriving } = {}) {
-  // Keep New at the visit's boundary while any unread or missing rows
-  // remain. A fully read, contiguous run may fold offscreen on idle.
+function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps, arriving, hasArrivals } = {}) {
+  // A reply delivered during this visit can arrive without an unread
+  // flag. An idle scroll must not hide it behind earlier history.
   const fresh = item => item.unread && item.author_id !== reader && !item.removal;
-  const keepBoundary = total !== items.length || gaps?.size || items.some(fresh);
+  const keepBoundary = hasArrivals || total !== items.length || gaps?.size || items.some(fresh);
   const firstNew = keepBoundary ? items.findIndex(item => item.id === newAt || fresh(item)) : -1;
   const keepFrom = Math.max(0, (firstNew < 0 ? items.length : firstNew) - 3);
   const hidden = new Set();
