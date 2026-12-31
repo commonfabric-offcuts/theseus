@@ -192,6 +192,23 @@ the words, author and time at full opacity. At rest its edge, author chip and
 tint use 62% strength over a solid surface. Chat bubbles quiet their outline
 and face instead. A name the page cannot place is never taken for an agent.
 
+## Opening the Reader on a phone (2034)
+
+The first tap on a message's words lights the card and starts opening its reply.
+Scrolling or touching elsewhere cancels a reply that is still opening.
+A second tap on those words opens the same message in the Reader, even if
+the reply is still opening. The tap can land on a different word. A drag
+and the card's own controls retain their own actions.
+
+At widths up to 760 px, the Feed reserves one heading line and a 44 px action row above the
+cards before their first paint on a fresh, unread or in-place opening. A
+muted line marks the heading while it loads. The compact summary keeps the
+same height when the read finishes. Show all shares the action row with the
+counted Dossiers action and reveals the whole summary, including questions
+and Moving titles. Details open below the row without scrolling the page.
+The page can scroll in both states. Show less keeps the action row at the
+reader's touch point as the summary folds to the latest rows.
+
 ## You replied (102)
 
 A card the person has replied to shows a reply arrow on its author line,
@@ -727,7 +744,16 @@ and the same eligibility as the counts. `items` are the existing message preview
 oldest first. `dossiers` lists the admitted roots in page order, each with `root_id`
 and a `message_cursor` when more replies are available. The cursor starts from the
 contiguous recent replies, so an older preview can appear again in an earlier page.
-Clients merge these pages by message ID. `newest_seq` is the topic's latest visible message
+Clients merge these pages by message ID.
+
+In both `topic_dossiers` and the `topic_opening` feed, a dossier with a non-null
+`message_cursor` includes `reply_total`. It counts all replies visible to this
+reader under the current joins, including replies in the preview and excluding
+the root. Complete dossiers omit the field. Only Chat includes `earlier_count`,
+which subtracts the contiguous recent replies from the total. Extra previews
+outside that tail do not move the cursor or reduce the earlier count.
+
+`newest_seq` is the topic's latest visible message
 sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.
@@ -744,8 +770,7 @@ The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
 `counts.archived` includes every dossier on the reader's archive shelf.
 `counts.done` counts the subset marked Done, including zero. Subtract it
-from `counts.archived` to get the ordinary Archived total. The same counts
-on a tag-filtered Dock read cover only roots with that tag.
+from `counts.archived` to get the ordinary Archived total.
 `counts.open_dossiers` includes dossiers kept outside the feed. A star
 keeps a dossier in the Dock unless an Ask choice marked it Done. The Dock
 also keeps a dossier hidden by that reader's aside act with
@@ -818,7 +843,7 @@ One dossier advance until they return.
 If a dossier stays open after a snooze, with no other awake wait or
 pending check there, the row carries `snoozed_until_ms`, the earliest of
 that reader's active wake times. Its stage is `Snoozed` unless a live
-shipment takes precedence. The compact Moving list and tag views use the
+shipment takes precedence. The compact Moving list uses the
 same rule. A timer on a settled Ask, archived or replaced topic, or closed
 outcome does not set this stage or wake time. A snooze does not add to
 the waiting count.
@@ -851,7 +876,7 @@ A row in the feed shows an outline open folder. A kept row shows a solid
 folder and starts its detail with “closed”. The accessible name ends with
 “in the feed” or “closed” after any wait details.
 Archive gestures flash the row. Its menu gives Back to the feed, Unstar,
-Tags…, Copy link and Move to Trash. The last Unstar on a kept archive
+Copy link and Move to Trash. The last Unstar on a kept archive
 moves the dossier to Archived and adds one Undo for the stars removed by
 that choice. A dossier you closed into the Dock stays there when its last
 star is removed. An explicit Archive or Back to the feed clears its hide act.

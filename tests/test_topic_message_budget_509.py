@@ -6,11 +6,10 @@ from unittest.mock import patch
 
 from aim_next import conversation
 from aim_next.contract import LIMITS, Refusal, _json
-from aim_next.file_tags import FILE_MARK_PREVIEW
 from aim_next.message_edit import plain
 from reader_fixture import ReaderCase
 import test_dossier_covers
-import test_file_marks_264
+import test_topic_images
 import test_stacks
 
 
@@ -21,17 +20,6 @@ def legacy_trim(answer, byte_limit, *, named, backwards, dossier, preview_ids):
     def oversized():
         return len(_json(plain(answer)).encode("utf-8")) > byte_limit
 
-    marked_files = [item for item in items if item.get("file_tags")]
-    if marked_files and oversized():
-        for item in marked_files:
-            marks = item["file_tags"]
-            item["file_tag_counts"] = {media: len(tags) for media, tags in marks.items()}
-            item["file_tags"] = {media: tags[:FILE_MARK_PREVIEW] for media, tags in marks.items()}
-        for field in ("file_tags", "file_tag_counts"):
-            if not oversized():
-                break
-            for item in marked_files:
-                del item[field]
     while oversized():
         if named:
             raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
@@ -49,8 +37,7 @@ def legacy_trim(answer, byte_limit, *, named, backwards, dossier, preview_ids):
 
 
 class TopicMessageBudgetCase(ReaderCase):
-    ready = test_file_marks_264.FileMarksCase.ready
-    tag = test_file_marks_264.FileMarksCase.tag
+    ready = test_topic_images.TopicImagesCase.ready
     post = test_stacks.StackCase.post
     cover = test_dossier_covers.CoverCase.cover
 
@@ -64,8 +51,6 @@ class TopicMessageBudgetCase(ReaderCase):
             self.roots.append(root)
             self.committed(self.cover(root, {"stands": "é" * 12800}, actor="owner"))
             self.members.append([root] + [self.file_post(f"Reply {reply}", reply_to=root) for reply in range(6)])
-        for label in range(20):
-            self.tag("notes", "📁" * 24 + f' "{label:02d}"')
 
     def file_post(self, words, **args):
         return self.post(words, actor="owner", attachments=[{"id": "notes"}], **args)
@@ -88,7 +73,7 @@ class TopicMessageBudgetCase(ReaderCase):
 
             def release_425(answer, limit, **scope):
                 size = len(answer["items"])
-                self.assertTrue(any(item.get("file_tags") for item in answer["items"]))
+                self.assertTrue(any(item.get("attachments") for item in answer["items"]))
                 reserve = 4096 if scope["preview_ids"] is not None else 0
                 if name == "topic_opening":
                     self.assertLessEqual(limit, LIMITS["summary_utf8_bytes"] - reserve)
@@ -109,26 +94,20 @@ class TopicMessageBudgetCase(ReaderCase):
                 self.assertTrue(any(item["attachments"] for item in page["items"]))
                 self.assertLessEqual(len(_json(actual).encode("utf-8")), LIMITS["summary_utf8_bytes"])
 
-    def test_file_mark_reduction_and_named_refusal_keep_exact_release_425_bytes(self):
-        # This named reply repeats its root cover once. The marked attachment
-        # can retain its full marks, its preview, only the count, or no marks.
+    def test_attachment_and_named_refusal_keep_exact_release_425_bytes(self):
         message = self.members[0][1]
         args = {"message_ids": [message]}
         bare_size = []
 
         def measure_bare(answer, limit, **scope):
             bare = plain(answer)
-            row, = bare["items"]
-            bare = dict(bare, items=[{key: value for key, value in row.items() if key != "file_tags"}])
             bare_size.append(len(_json(bare).encode("utf-8")))
             legacy_trim(answer, limit, **scope)
 
         with patch.object(conversation, "_trim_topic_messages", side_effect=measure_bare):
             self.assertNotIn("error", self.read("topic_messages", **args))
 
-        modes = ((LIMITS["summary_utf8_bytes"], 20, {}), (30000, FILE_MARK_PREVIEW, {"notes": 20}),
-                 (28200, 0, {"notes": 20}), (bare_size[0], 0, {}), (bare_size[0] - 1, 0, {}))
-        for limit, marks, counts in modes:
+        for limit in (LIMITS["summary_utf8_bytes"], 30000, 28200, bare_size[0], bare_size[0] - 1):
             with self.subTest(limit=limit), patch.dict(LIMITS, summary_utf8_bytes=limit):
                 with patch.object(conversation, "_trim_topic_messages", side_effect=legacy_trim):
                     expected = self.read("topic_messages", **args)
@@ -138,8 +117,8 @@ class TopicMessageBudgetCase(ReaderCase):
                     self.assertEqual(actual["error"]["code"], "VIEW_TOO_LARGE")
                 else:
                     row, = actual["items"]
-                    self.assertEqual(len(row.get("file_tags", {}).get("notes", [])), marks)
-                    self.assertEqual(row.get("file_tag_counts", {}), counts)
+                    self.assertEqual([item["id"] for item in row["attachments"]], ["notes"])
+                    self.assertNotIn("file_tags", row)
 
     def test_final_measurement_serializes_each_decorated_item_once(self):
         final_items = Counter()

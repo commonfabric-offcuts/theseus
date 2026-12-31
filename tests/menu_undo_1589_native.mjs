@@ -9,7 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2).filter(arg => arg !== '--before');
 const before = process.argv.includes('--before');
 const build = pencilBuild(['topic-pins.mjs', 'attachment-open.mjs', 'image-rail-menu.mjs', 'message-menu.mjs',
-  'toast-tray.mjs', 'dossier-tag-picker.mjs']);
+  'toast-tray.mjs']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const files = [{ name: 'West.pdf', pdf: '%PDF-1.4\n%%EOF\n' }, { name: 'Notes.txt', text: 'Meet by the pier.' }];
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});

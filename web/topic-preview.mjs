@@ -47,12 +47,13 @@ export class TopicPanelSpace {
     if (this.visit) {
       // A partial paint is not the height to reuse. An empty schedule can
       // settle without another resize, so check its state on departure.
-      const { pins, summary, sizes, measured } = this.visit;
+      const { pins, summary, sizes, measured, fixedSummary } = this.visit;
       if (measured.pins && !pinsPending(pins)) sizes.pins = measured.pins;
-      if (measured.summary && !summary.querySelector('.wh-upcoming[hidden]'))
+      if (!fixedSummary && measured.summary && !summary.querySelector('.wh-upcoming[hidden]'))
         sizes.summary = measured.summary;
       pins.style.removeProperty('--restored-pin-height');
       summary.style.removeProperty('--restored-summary-height');
+      if (fixedSummary) delete summary.dataset.fixedFeedSummary;
     }
     this.summarySpace?.remove();
     this.pinSpace?.remove();
@@ -62,7 +63,7 @@ export class TopicPanelSpace {
     this.summarySpace = this.pinSpace = this.visit = null;
   }
 
-  open(bootstrap, topicId, { single, top, session, quietFeed, pendingNote, noteIntent, captureNote }) {
+  open(bootstrap, topicId, { single, top, unreadFeed, summaryEstimate, session, quietFeed, pendingNote, noteIntent, captureNote }) {
     this.close();
     const doc = this.doc, win = doc.defaultView;
     if (!win?.ResizeObserver) return;
@@ -70,13 +71,15 @@ export class TopicPanelSpace {
     if (scope !== this.scope) this.sizes.clear();
     this.scope = scope;
     const layout = () => JSON.stringify([topicId, win.innerWidth, doc.documentElement.dataset.look,
-      doc.documentElement.dataset.type]);
+      doc.documentElement.dataset.uiType ?? doc.documentElement.dataset.type]);
     const id = layout(), sizes = this.sizes.get(id) ?? {};
     this.sizes.delete(id);
     this.sizes.set(id, sizes);
     if (this.sizes.size > 100) this.sizes.delete(this.sizes.keys().next().value);
     const pins = doc.getElementById('topic-pins'), summary = doc.getElementById('feed-wheelhouse');
-    const visit = this.visit = { sizes, pins, summary, measured: {} };
+    const fixedSummary = Boolean(summaryEstimate && !single && (top || unreadFeed) &&
+      win.matchMedia?.('(max-width: 760px)').matches);
+    const visit = this.visit = { sizes, pins, summary, measured: {}, fixedSummary };
     const reserve = (name, height) => {
       const space = doc.createElement('div');
       space.className = name;
@@ -84,9 +87,12 @@ export class TopicPanelSpace {
       if (height) space.style.height = height + 'px';
       return space;
     };
-    // Saved places, unread replies and explicit links have a reading anchor
-    // already. Do not add a second hold or change the scroll position here.
-    if (top && !single) {
+    if (fixedSummary) {
+      // The placeholder and the compact card share one CSS size on every visit.
+      summary.dataset.fixedFeedSummary = '';
+      summary.append(this.summarySpace = reserve('feed-summary-space'));
+    } else if (top && !single) {
+      // Saved places and explicit links have their own reading anchors.
       summary.append(this.summarySpace = reserve('feed-summary-space', sizes.summary));
       if (sizes.summary) summary.style.setProperty('--restored-summary-height', sizes.summary + 'px');
       else if (quietFeed) this.summarySpace.dataset.quiet = quietFeed;
@@ -121,7 +127,7 @@ export class TopicPanelSpace {
         // The tile can disappear between this observation and departure.
         // Discard the transient sample even if no further resize arrives.
         if (target === pins) visit.measured.pins = pinsPending(pins) ? null : height;
-        else if (summary.firstElementChild?.classList.contains('wheelhouse')) visit.measured.summary = height;
+        else if (!fixedSummary && summary.firstElementChild?.classList.contains('wheelhouse')) visit.measured.summary = height;
       }
     });
     this.observer.observe(pins);

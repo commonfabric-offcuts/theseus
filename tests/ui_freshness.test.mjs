@@ -238,7 +238,7 @@ test('411 actor catch-up applies off-topic file and workspace changes before adv
       if (args.scope.kind === 'topic') return page(6);
       assert.deepEqual(args.cursor, actorCursor(2));
       return actorPage(10, [
-        { resource_kind: 'file_tags', resource_id: 'other-topic', version: 1, seq: 4 },
+        { resource_kind: 'file_carriers', resource_id: 'other-topic', version: 1, seq: 4 },
         { resource_kind: 'file_carriers', resource_id: 't1', version: 1, seq: 5 },
         { resource_kind: 'workspace', resource_id: 'other-workspace', version: 2, seq: 6 },
         { resource_kind: 'file_carriers', resource_id: 'other-topic', version: 2, seq: 7 },

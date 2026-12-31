@@ -211,7 +211,7 @@ COMMANDS = {
     "message.fold_through": "_command_message_fold_through",
     "stack.archive_for": "_command_stack_archive_for",
     "stack.aside": "_command_stack_aside", "stack.place": "_command_stack_place", "stack.level": "_command_stack_level", "stack.name": "_command_stack_name", "stack.join": "_command_stack_join",
-    "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag", "stack.batch": "_command_stack_batch",
+    "stack.trash": "_command_stack_act", "stack.batch": "_command_stack_batch",
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
     "action.notice_seen": "_command_action_notice_seen",
     "action.schedule": "_command_action_schedule",
@@ -298,7 +298,8 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision", "place_revision"},
             "stack.archive_for": {"request_revision"},
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
-            "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"}, "stack.batch": set(),
+            "stack.trash": {"trash_revision"}, "stack.batch": set(),
+            "stack.tag": {"tag_revision"},  # Validate retries of stored receipts before dispatch.
             "stack.batch_undo": set(), "stack.hide": set(),
             "action.notice_seen": set(), "action.schedule": {"cover_revision"}, "action.run": {"cover_revision"}, "action.result": set(),
             "stack.cover": {"cover_revision"}, "stack.cover_refresh": {"cover_revision"},
@@ -531,9 +532,6 @@ VIEWS = {
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
     "topic_files": {"topic_id", "cursor", "limit"},
-    "topic_files_by_tag": {"topic_id", "name", "cursor", "limit"},
-    "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
-    "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
     "memory_stars": {"topic_id", "cursor", "limit"},
     "image_stars": {"topic_id", "cursor", "limit"},
     "outline_star_pages": {"topic_ids"},
@@ -595,18 +593,13 @@ VIEWS = {
     "dossier_wake_audience": {"topic_id", "reply_to", "addressees"},
     "old_asks": {"recipients"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions", "message_ids"}, "stars": {"topic_id", "cursor", "limit", "jump"},
-    "jump_today": {"time_zone", "limit", "cursor", "search"},
+    "jump_today": {"time_zone", "limit", "cursor", "search", "recent", "through_seq"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to", "include_open_ask"},
     "open_ask_replies": {"topic_id"},
     "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},
     "dossier_archive": {"topic_id", "cursor", "limit", "fold"},
-    "dossier_selection": {"topic_id", "message_ids", "tag_name"},
-    "dossier_tag_names": {"workspace_id", "message_id", "media_id", "page_id", "topic_id", "link_seq", "prefix", "limit", "cursor", "include_applied"},
-    "dossier_topic_tags": {"topic_id", "cursor"},
-    "dossier_tagged": {"topic_id", "name", "cursor"},
-    "topic_open_dossiers_by_tag": {"topic_id", "name", "cursor", "limit", "one_dossier"},
-    "dossier_archive_by_tag": {"topic_id", "name", "cursor", "limit", "fold"},
+    "dossier_selection": {"topic_id", "message_ids"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
 
@@ -710,7 +703,7 @@ def _view_arguments(name, args):
             if len(distinct) > LIMITS["id_links"]:
                 raise Refusal("INVALID_ARGUMENT", f'Give at most {LIMITS["id_links"]} distinct IDs')
         args = {"ids": list(distinct)}
-    if (name in ("dossier_archive", "dossier_archive_by_tag") and "fold" in args
+    if (name == "dossier_archive" and "fold" in args
             and args["fold"] not in ("done", "archived")):
         raise Refusal("INVALID_ARGUMENT", "Archive fold must be done or archived")
     if name == "topic_open_timings" and "reader" in args:
@@ -827,7 +820,7 @@ def _view_arguments(name, args):
             if cursor != "":
                 from .topic_state import order_position
                 order_position(cursor)
-        elif name in ("topic_dossiers", "topic_open_dossiers", "topic_open_dossiers_by_tag"):
+        elif name in ("topic_dossiers", "topic_open_dossiers"):
             from .dossier_feed import cursor_key
             cursor_key(cursor)
         elif name == "rail_pins":
@@ -837,16 +830,12 @@ def _view_arguments(name, args):
         elif name == "topic_links":
             from .message_links import cursor_key
             cursor_key(cursor)
-        elif name in ("topic_files", "topic_files_by_tag"):
+        elif name == "topic_files":
             from .file_tags import file_cursor
-            file_cursor(cursor, message_boundary=name == "topic_files")
-        elif name in ("dossier_archive", "dossier_archive_by_tag"):
+            file_cursor(cursor)
+        elif name == "dossier_archive":
             from .archive_projection import _cursor
             _cursor(args)
-        elif name in ("dossier_topic_tags", "dossier_tag_names"):
-            from .dossier_tags import _tag_cursor
-            error = "Invalid tag fold cursor" if name == "dossier_topic_tags" else "Invalid tag name cursor"
-            _tag_cursor(cursor, error)
         elif name == "workspace_retired":
             if cursor == "":
                 pass

@@ -149,15 +149,43 @@ On desktop, Command K (Control K off Mac) opens a temporary search sheet.
 In an editor this key still inserts a link. Add Shift to open the sheet from
 an editor. Escape backs out of an agent before closing and returning focus.
 The search field stays in place as results change. The list grows below it
-until the sheet fills 70% of the window height, then the list scrolls.
+until the sheet fills 86% of the window height, then the list scrolls.
+It starts 7% down the window and is at most 660 pixels wide.
 Message choices use the existing dossier landing route at the selected ID.
+
+With an empty search the sheet shows up to three messages under **You sent**,
+then three under **Sent to you**, followed by **Agents today** and Starred.
+Return opens the newest sent message when there is one. Typing hides both
+groups and filters agents and stars. Clearing the field brings the groups back.
+The reader’s messages appear in black outlined bubbles on the right.
+Incoming bubbles sit on the left with the sender’s name in bold. A single
+line above each bubble shows names, time and dossier. An earlier message
+also shows its date. The bubble holds up to two lines of words or the first
+available filename for a wordless post. Drilling into an agent uses the
+same presentation. Each option’s accessible name starts with the sender
+or recipients, then gives the words or filename, dossier and time.
+Agent totals and stars remain plain rows.
+
+A white outline identifies the selected bubble. The whole row opens it.
+A stationary pointer does not change the selection when the sheet opens
+or redraws. Moving the pointer selects the row under it.
+
+A single `jump_today` request with `recent: true` and `time_zone` reads the
+two groups across days. It takes no search, limit or cursor. The groups use
+publication sequence, including the reader's posts to people or a whole topic.
+Incoming messages name the reader, whisper to the reader or reply to the
+reader's public message. A message that qualifies twice appears once.
+Core seeks the author's posts, addresses in readable topics and replies to
+the reader's public posts, then loads current words for at most six results.
+Removed and withheld messages cannot take a place. These results never
+contribute to the agent counts.
 
 The sheet reads `stars` in star order with `jump: true` for the canonical
 `dossier_id` and `dossier_title` on each visible message. A star on the
 opener represents the dossier. A starred reply also shows its own excerpt.
 This option is for the cross-topic list. Other star responses are unchanged.
 
-`jump_today` takes an IANA `time_zone`, optional `limit` and the preceding
+The regular `jump_today` read takes an IANA `time_zone`, optional `limit` and the preceding
 page's opaque `cursor`. Core chooses the current local date and seeks only
 that day's timed publications. Each visible exchange has a message ID,
 sent time, sequence, current words, topic and dossier, a direction relative
@@ -174,8 +202,15 @@ longer, the sheet also asks for a case-insensitive match against the complete
 current text with the optional `search` argument (up to 256 characters).
 That request returns the same permitted rows with a match flag. Changing
 the query cancels the previous search. Closing the sheet cancels all reads.
-When a result is removed, the list keeps the current search and level.
-If the selected result disappears, the next result takes its place, or the
-previous result at the end. A gap in updates, a removed dossier title or
-a removal during a read clears stale results and reloads them in place.
-If the refresh fails, the sheet closes and restores focus to the opener.
+New messages appear on the next opening. Arrivals alone do not change an
+open list. Every retraction, even outside the visible results, triggers a
+fresh read because the removed message can be the parent of a listed reply.
+The sheet supplies the highest opening sequence as the inclusive `through_seq`
+bound on recent rechecks (zero for an empty result). Core applies the bound
+before each limit, while rechecking current visibility, words and files.
+The sheet also excludes later arrivals from refreshed agent totals.
+A gap in updates, a message edit, a file change, a dossier move or a change
+to workspace or topic access also clears the old rows before rereading.
+The sheet keeps the query, level, selection and scroll position. If the
+selected result disappears, the next result takes its place, or the previous
+one at the end. A failed recheck closes the sheet and restores focus.

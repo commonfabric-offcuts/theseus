@@ -28,7 +28,7 @@ test('816 editChangeMark keeps revised words and timestamp inside one inline spa
 
 test('816 card menu keeps Close at both widths when offered, with Ask for update on the icon row', () => {
   const choices = ['keep-dossier','fold','Copy text','Ask for update','Copy Link','star','Mark unread',
-    'reply','open-reader','mark-done','aside','trash','Tags…','move-up','split-sources','cover-refresh',
+    'reply','open-reader','mark-done','aside','trash','move-up','split-sources','cover-refresh',
     'Start a topic from this','Start a new dossier','File to wiki…'].map(key => ({ key, label: key }));
   const wide = cardPaletteParts(choices);
   const { leading, marks, keys } = wide;

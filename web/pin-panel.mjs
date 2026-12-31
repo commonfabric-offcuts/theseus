@@ -1,5 +1,6 @@
 import { stripDetails } from './card-details.mjs';
 import { formatWords } from './message-format.mjs';
+import { imageStandIn, imageStandIns, lineImage } from './deck.mjs';
 import { glyph } from './glyphs.mjs';
 import { shownTime } from './times.mjs';
 import { wikiFactParts } from './wiki-fact-words.mjs';
@@ -19,7 +20,7 @@ export function pinPanel(owner, symbol) {
 // A Knowledge tile has a bounded Notebook prefix. Project that prefix first
 // and leave the existing title on its own if there are no words to show.
 export function pinSheetExcerpt(item) {
-  const visible = stripDetails(item.body ?? '', { partial: item.preview === true });
+  const visible = imageStandIns(item.body, { partial: item.preview === true });
   return Array.from(visible).slice(0, 160).join('');
 }
 
@@ -30,7 +31,19 @@ export function pinPagePreview(owner, page, edited) {
   const body = page.body.includes('<!-- theseus-card: ') ? stripDetails(page.body) : page.body;
   const prefix = body.slice(0, 4096).split('\n', 16).join('\n');
   const text = prefix.replace(/\r\n/g, '\n');
-  formatWords(preview, text);
+  const last = text.lastIndexOf('\n') + 1;
+  // The final line may be cut inside an attachment address. Classify the
+  // full line, and let the formatter keep image syntax in quotes and fences literal.
+  const cutLine = prefix.length === 4096 && body.length > prefix.length;
+  const nextLine = cutLine ? body.indexOf('\n', prefix.length) : -1;
+  const clipped = cutLine ? lineImage(body.slice(prefix.lastIndexOf('\n') + 1, nextLine < 0 ? undefined : nextLine)) : null;
+  formatWords(preview, text, { images: {
+    of: (line, start) => cutLine && start === last ? clipped : lineImage(line),
+    node: (image, doc) => {
+      const caption = imageStandIn(image.name);
+      return doc.createTextNode(image === clipped ? Array.from(caption).slice(0, text.length - last).join('') : caption);
+    },
+  } });
   // A clipped action must not take focus. Keep the excerpt itself readable.
   for (const link of preview.querySelectorAll('a')) link.replaceWith(...link.childNodes);
   for (const button of preview.querySelectorAll('button')) button.remove();

@@ -1662,6 +1662,10 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
   Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, y))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
 }
 
+export function touchMenuSheet(win) {
+  return Boolean(win.matchMedia?.('(max-width: 760px) and (hover: none) and (pointer: coarse)').matches);
+}
+
 // anchor: a ⋯ button, or the card a right-click landed on; at: where the
 // pointer was for a right-click, else the menu sits under the anchor. items:
 // [{ label, glyph, act, keys }] in order; glyph, the name of the glyph shown
@@ -1673,6 +1677,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, showRename = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, wrapStatus = false, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
+  const touchSheet = sheet && touchMenuSheet(win);
   const railSelection = sheet && phoneRailSelection(anchor);
   const select = selectRow && railSelection && railSelection.phoneItem(anchor);
   if (select) items = [...items, select];
@@ -1725,7 +1730,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     }
     // The glyph follows the words in the document and is drawn before them (aim.css), so the row reads as its words.
     button.append(glyphs[index]);
-    if (item.keys || item.submenu) {
+    if (item.submenu || (item.keys && !touchSheet)) {
       const keys = element(doc, 'span', { className: 'menu-keys', textContent: item.submenu ? '▸' : item.keys });
       if (item.submenu) keys.setAttribute('aria-hidden', 'true');
       button.append(keys);
@@ -1734,7 +1739,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     return button;
   };
   const dossier = label === 'This dossier';
-  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader,
+  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader, touchSheet,
     glyphFor: item => glyphs[items.indexOf(item)], showRename: showRename || Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
@@ -1771,6 +1776,14 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
       event.stopPropagation();
     });
   }
+  // A sheet can be shorter than its contents even without desktop fitting.
+  // Reveal keyboard and requested focus without moving the underlying page.
+  const focusButton = (button, reveal = false) => {
+    if (!button) return;
+    button.focus({ preventScroll: true });
+    if ((reveal || root.classList.contains('menu-sheet')) && root.scrollHeight > root.clientHeight)
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   const requested = focusKey === null ? null : palette?buttons.find(button=>button.dataset.menuKey===focusKey):buttons[items.findIndex(item => item.key === focusKey)];
   const first = requested && !requested.disabled ? focusTarget(requested) : palette?.first ?? buttons
     .filter(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true')
@@ -1823,8 +1836,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     if (!enabled.length) return;
     const now = enabled.indexOf(doc.activeElement);
     const next = step === -Infinity ? 0 : step === Infinity ? enabled.length - 1 : ((now < 0 ? 0 : now) + step + enabled.length) % enabled.length;
-    enabled[next].focus({ preventScroll: true });
-    if (fit && root.scrollHeight > root.clientHeight) enabled[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    focusButton(enabled[next], fit);
   };
   const dismissal = dismissPopoverOnPress(doc, root,
     target => root.contains(target) || (!restoreOnOutside && at === null && anchor.contains(target)),
@@ -1858,7 +1870,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     button.dataset.menuLabel = label;
     button.setAttribute('aria-label', label);
   }
-  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), refreshBringBackLabel, settle(confirmed, words = '') {
+  const menu = { anchor, root, focusButton, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), refreshBringBackLabel, settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));
@@ -1913,7 +1925,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   mountMessageMenu(doc, anchor, root);
   const box = anchor.getBoundingClientRect();
   placeMessageOverlay(root, box, { anchor, at, sheet, fit, win });
-  first?.focus({ preventScroll: true });
+  focusButton(first);
   return menu;
 }
 

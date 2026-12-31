@@ -637,11 +637,7 @@ aim-next cover MESSAGE --nature Build --stands "Draft the route map."
 | Hand-off | Pass work and its context to someone else. |
 | Tracking | Follow an ongoing activity and its next step. |
 
-The prompt can list up to two dossiers with the current outcome owner's
-Example tag, newest first. The list includes only dossiers you can read in
-that outcome. Each example includes a command to read its cover.
-When there are no readable examples, the CLI includes starter covers for
-Question and Decision dossiers.
+The CLI includes starter covers for Question and Decision dossiers.
 
 A dossier you are working has a cover: the first sheet of its folder, right
 under its tab, that the outcome's owner reads before any message in it. Write

@@ -141,8 +141,7 @@ can also choose Bring back to return it.
 Core positions include the reader's visible starred message IDs for the
 dossier, including messages outside the loaded page. In a topic or
 Conversation, a starred dossier keeps its place in Dossiers when archived.
-The feed and Archived exclude it, and its tagged row carries the same kept
-state. Removing its last star moves it to Archived.
+The feed and Archived exclude it. Removing its last star moves it to Archived.
 
 Schema 38 adds `aside` to the existing act table plus reply/join edge indexes.
 Upgrade preserves act ids, revisions and the sequence high-water mark. Downgrade

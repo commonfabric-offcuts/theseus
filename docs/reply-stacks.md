@@ -192,7 +192,6 @@ another revised act, the root's `revision`. The other args and target fields are
 | --- | --- | --- |
 | `message.star` | `starred: true` | `stars` and `fold_revision` on the root |
 | `message.star` | `starred: false` | `stars` |
-| `stack.tag` | `name`, `applied` | none. `revision` is for this normalized tag, including a previously cleared assignment |
 | `stack.aside` | optional `clear_new: true`, `notices_only: true` and `done: true` | `through`, the observed message sequence through which to move this dossier below More |
 | `stack.clear_new` | none | `through`, the opening message's sequence. Omit `revision`. |
 | `stack.trash` | `trashed: true` | `through`, the observed message sequence through which to clear New |
@@ -225,7 +224,7 @@ Batch Move to Trash always clears New through each supplied boundary.
 Core selects eligible deliveries and marks for the set after preflight,
 then settles the deliveries and their group counts together. Replies past
 each boundary remain New. A changed Trash batch also returns `acts_before`.
-These acts are personal, including in ended outcomes. Only people can tag.
+These acts are personal, including in ended outcomes.
 
 Core checks access, canonical roots, revisions and constraints in one
 snapshot. It refuses the entire batch with `BATCH_REFUSED` and
@@ -248,8 +247,7 @@ last `acts_version`. A refresh batch cannot be undone.
 For the personal actions, the committed receipt records `changed`, `unchanged` root IDs and `changes`
 per changed root. Star and fold changes give each affected message's prior
 value and revision and its resulting revision. Clearing a star also records
-the affected message's retained fold state and revision. Tag changes keep
-the normalized tag identity and prior assignment state. Archive changes keep
+the affected message's retained fold state and revision. Archive changes keep
 the prior aside value and previous and resulting order records. Trash
 changes keep the saved aside value, revision and order. Undo uses
 these facts from the original receipt (item 248). A changed batch has one
@@ -258,8 +256,8 @@ does not advance that version. The regular operation journal retains the
 whole result for a retry of the same request.
 
 `dossier_selection` reads the state for the dossier set menu in one
-snapshot. Its arguments are `topic_id`, `message_ids` (1–100 distinct
-canonical roots), and an optional `tag_name` for a named tag action. Items
+snapshot. Its arguments are `topic_id` and `message_ids` (1–100 distinct
+canonical roots). Items
 are in request order. Each gives `message_id`, the latest visible member
 sequence as `through`, `starred`, the `stars` revision map, and its root's
 `star_revision`, `fold_revision`, `aside_revision` and `trash_revision`.
@@ -268,30 +266,21 @@ and `cover_refresh_eligible`. Eligible means a new request would be sent
 now, including for a first cover. Count and submit only those roots.
 The read omits writer and request details. A pending request stays visible
 even if the outcome has since closed.
-With a requested tag, each also gives `tag_revision`, including the
-retained revision of a cleared assignment or zero for a new one.
 
 `unavailable` lists IDs Core could not admit as canonical roots in that
 topic. Unreadable, unknown, unsent and out-of-topic IDs have the same shape
-and give no metadata. Only the returned items count toward the tag summary.
-For a person, `tags` gives the reader's held tag names in the outcome with
-`key`, `name`, `applied_count` and a `state` of `all`, `some` or `none`.
-`at_tag_limit` counts admitted dossiers already holding 20 tags.
-`requested_tag` gives the normalized key and display name when requested.
-Tags are personal to human readers. The view records no change.
+and give no metadata. The view records no change.
 
-Core stores dossier assignments under the canonical root message ID.
-Schema 79 adds storage for other taggable things under the same personal
-outcome names. A saved link uses its outcome and saved link row ID. A
-Notebook page uses its page ID in the assignment's outcome, so a topic
-move in the same outcome can keep the assignment. A file uses its topic
-and attachment ID, so the same attachment can be tagged separately in
-two topics. The schema upgrade adds storage only. A rollback to schema
-78 refuses when any non-dossier assignment exists, including resting
-and cleared assignments.
+Earlier versions stored personal assignments under canonical dossier IDs
+and, from schema 79, under saved link rows, Notebook page IDs and file
+IDs scoped to a topic. Keep these records and their counts for rollback.
+A downgrade to schema 78 refuses if even one non-dossier assignment
+exists, including resting and cleared assignments. A matching recorded
+operation still returns its own receipt. A fresh assignment, batch or
+Undo from an old client fails without recording a new operation.
 
-The things rail uses this read when a selected Dock, Archived or
-Tags row receives a context-menu gesture. An answer belongs to the selection
+The things rail uses this read when a selected Dock or Archived
+row receives a context-menu gesture. An answer belongs to the selection
 that requested it. The menu closes if a selected dossier leaves that section.
 After Star or Unstar, Update N covers counts only eligible covers without a
 pending request. The row is absent at zero. It sends one refresh batch with
@@ -299,11 +288,9 @@ the observed revisions. The notice distinguishes new requests from ones
 already pending. An unconfirmed send retries the same operation. A confirmed
 refresh creates no Undo entry.
 
-The menu copies links in selection order. A mixed tag can be applied to the whole
-set, and a fully applied tag can be removed from the whole set. Before writing,
-the picker reads the revisions for the chosen tag. A batch refusal leaves
+The menu copies links in selection order. A batch refusal leaves
 the set unchanged in Core and offers an explicit choice after refreshing the
-remaining selection. The feed, selected dossier rows and the set picker take
+remaining selection. The feed and selected dossier rows take
 keyboard Undo from the same topic history. Notebook rows keep their page
 Undo. The set notice's Undo takes that batch's entry from the topic history
 and uses the operation ID from the committed batch.
@@ -358,11 +345,10 @@ in Trash and make its Undo stale.
 Returning the order numbers to their former values leaves that newer
 placement in effect. Hide does not change the order, so its Undo leaves
 later placement and reply order in effect while restoring the aside.
-Refusals identify the affected roots as for `stack.batch`. A tag restore
-also checks that the prior tag state still fits the dossier and outcome.
+Refusals identify the affected roots as for `stack.batch`.
 
 The restore writes new revisions for changed acts and publishes one
-`acts_version`. It restores exact per-message stars, folds, tag states
+`acts_version`. It restores exact per-message stars, folds
 and aside placement, including the saved order. Undo of Move to Trash
 restores the previous Trash value when the saved personal placement
 still holds. It retains the resulting read state. A forward operation that
@@ -429,7 +415,7 @@ Reads:
   On an `acts` change the page asks for `message_acts {topic_id, message_ids}`
   with one to 100 distinct loaded IDs per batch. It returns that same
   `version` and one `{message_id, seq, acts}` row per visible message in the
-  topic, including empty acts and the reader’s dossier tags. Unknown,
+  topic, including empty acts. Unknown,
   hidden and other-topic IDs are omitted. No paging or version arguments
   accompany the IDs. If a batch exceeds the response budget, Core refuses
   the whole batch with `VIEW_TOO_LARGE` and the page retries smaller groups.
@@ -551,6 +537,14 @@ arrival Record. Reopening the dossier leaves it there. A deferred Record
 applies the same choice when the reader scrolls away. Opening Record reveals
 the original and groups folded messages by exchange where the dossier has
 named exchanges.
+
+In an open feed dossier,
+a visible focused reply keeps the opening, earlier-replies control and
+cards above it in place until focus leaves the reply, the reader makes a
+reading gesture, the dossier leaves the screen or the reader chooses New
+above. If the reader selects text across replies before or after an arrival,
+the automatic fold waits for the selection to clear.
+
 In the feed, a fold that would leave blank space above the reader waits until
 the dossier is off screen. New above applies waiting folds and places the
 first new message below the header if the top of the feed would hide it.
@@ -570,9 +564,23 @@ The feed checks the author, addressees and personal folds on each draw.
 In Cards it keeps these messages out of folded runs and shows them even
 under a settled exchange. Chat also shows your own replies before its
 recent window without displacing other bubbles. The rule applies to paged
-topic and conversation feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
-centering a dossier or using a separate dossier window turns the rule off.
+topic and conversation feeds that supply `headerUnread`. Closing the dossier,
+viewing Only new or centering a dossier turns the feed rule off.
 Dossiers beside the centered one also use their ordinary selection.
+
+In a separate dossier window, incoming messages addressed to you stay
+outside the Record until you fold them. This includes read replies when
+you open or restore the window, earlier pages and later arrivals. A cover
+window includes those replies alongside its unread and new messages.
+Keeping a read reply visible does not mark it new. Withdrawn, removed
+and withheld messages follow the usual window rules.
+
+The saved window remembers the IDs of those replies, including new arrivals.
+After placing the window, it requests only IDs missing from the loaded pages
+in bounded batches. A reply must still belong to this dossier, be available
+and address the reader, and remain unfolded. The reader can start a reply
+while the read is pending. This does not search for older messages that the
+window never saw or advance the Earlier messages cursor.
 
 An arrival still files read cards in the same order. In an open dossier the
 Record counts only the messages it hides. Opening it puts whole addressed
@@ -856,10 +864,14 @@ Message, cover and dossier panels read `topic_messages` with read marks.
 A cover pin requests just the current root and uses the feed’s cover, including
 its Ask field, quote, footer and refresh request. The cover alone never marks
 the opening message read. Opening the reply composer brings the original
-dossier into view. Applying the Example tag works from the pin even when
-that dossier is outside the loaded messages. A whole dossier still previews its cover above the
+dossier into view. A whole dossier still previews its cover above the
 messages. A message pin
-requests only the pinned ID. The tile’s accessible name ends with **Message**
+requests only the pinned ID. An open message or dossier panel reads `source`
+only for messages marked as previews and shows the entire matching revision
+in the card. Short messages and cover panels need no extra read. The panel
+discards late results after a fold or edit. Only visible message cards count
+as read, never loading or unavailable placeholders.
+The tile’s accessible name ends with **Message**
 when the reply count is zero or absent, **Message + 1 reply** for one, or
 **Message + 2 replies** and so on. The open card’s **Open in topic** link
 shows only positive reply counts, updates as replies arrive and takes the
@@ -867,23 +879,6 @@ reader to the message in the feed.
 Opening the pin leaves unseen replies unread. In one-dossier
 view, **Open in topic** brings the dossier to the center. Changes made on another
 device appear on the next visit.
-
-## Personal tag switches
-
-In a topic and the outcome Conversation, the Tags panel shows the reader’s six most recently
-applied tags and the total number of names with matches. **More tags** reads
-up to 24 more names with `dossier_topic_tags` and the two-part tag cursor.
-
-Selecting a tag narrows the Dock, Archived, Notebook, Files and Links
-to the reader’s matches. Each section pages through its own scoped view.
-Files keeps its grid and adds **Show more files** when more matches are
-available. The title count and its Dock pop-up cover the full topic.
-The feed links to the Dock with “N closed · in the Dock →” when it
-counts closed dossiers. The Dock belongs to topic pages.
-
-The first Archived page provides the Tags panel’s names and counts in
-`tag_folds`. The `dossier_tagged` view remains available to clients that read
-a single page of matching dossiers.
 
 ## Minted names (479)
 
@@ -1708,11 +1703,6 @@ lands, so the card shows what Core holds as they go. A read begun before it
 nothing; a failed read is read again as the page's reads are. The status line
 is left alone when something else has written on it since.
 
-If two tag refusals have the same wording, the notice shows that sentence
-once, even for different dossiers with the same title. Each attempt keeps
-its own operation. The sentence stays until a read that began after the
-last matching refusal lands, or the reader dismisses the notice.
-
 The other commands a person makes on a card, which the page does not send
 again itself (a 👍 or a go-ahead answer on the card's bar or a folded row,
 Mark unread or Mark read in its ⋯), say what Theseus answered the same way and
@@ -2143,52 +2133,16 @@ The existing actor-scoped withdrawal event can update a reply's loaded context
 without fetching its off-page parent. The button uses starred landing for a
 readable original and focuses the dossier when Unsend removed the original.
 
-## Search by personal dossier tag
+## Search by place
 
-The tag picker and outcome page use `dossier_tag_names` with `workspace_id`.
-It lists the reader's visible tag names and `shown_count` across things in
-that outcome. `dossier_count` is the dossier subtotal. Each saved link
-counts once in the outcome total and once in each topic's local count.
-The first read defaults to 10 names. Pass back `next_cursor` as `cursor` to
-read the following page, which defaults to 24 names. An explicit `limit` can
-request 1 to 24 names on any page. A null `next_cursor` means the list is
-complete. The cursor is the last name's `[used_ms, key]`. The list sorts by
-most recent use, then by key; with a `prefix` it sorts by key and still
-returns the separate `exact` match. Pass the same outcome, prefix and
-optional `message_id` when requesting more. The message identifies the
-dossier whose applied state the picker shows.
-
-Search accepts `tag:name` and `tag:"two words"`.
-Results group into Dossiers, Notebook pages, Files and Links. Optional
-words match each kind's own text. A file appears once per attachment and
-opens a readable message in a topic where the reader tagged it.
-The tag name is exact, with the same case and spacing rules as the tag picker.
-Archived dossiers can match. Trash, inaccessible dossiers, and other readers’
-tags are absent. Only a person can use the tag filter.
-
-The rail remembers a pick while this tab's
-document moves between topics. Reloading, opening a new tab, or changing the
-reader starts with an empty pick. The bar announces the selected tag and its
-count. Escape closes the menu or picker, then clears a set selection, then
-clears the tag, then closes the phone rail.
-
-Core seeks the reader’s tag index and caps eligible candidates at 1,536.
-It checks scope and access, chooses eligible file carriers, and deduplicates
-attachments before the cap. It reads search documents and filenames under
-the existing search time and result limits. The sheet marks a partial answer and names
-the outcome, tag and any search words above the results. The empty state
-also names the words when the search included them. The existing search
-request carries the whole query.
-
-Entering `tag:` lists up to eight recent personal tag names and their
-counts in the chosen outcome or topic, together with Starred, Archived and Trash.
-Choosing an option fills the filter; the search field stays ready for
-matching words. These places use the reader’s existing acts and search
-visibility. Search everywhere seeks the same named tag in each readable
-outcome you follow and keeps the same candidate and time limits.
+Entering `tag:` offers Starred, Archived and Trash in the search sheet.
+The `search` view returns these names in `places` for that query. Choosing a
+place fills the filter and leaves the field ready for more words. Results
+use the reader’s existing acts and visibility. A saved filter with an
+unrecognized name returns an error, even if the words alone have matches.
 
 The Core `search` view with `everywhere: true` skips unfollowed outcomes
-before counting matches, including tags, places and suggestions. People
+before counting matches, including places. People
 remain searchable. Only an empty first page can return `unfollowed_matches: true`,
 when the same search finds a readable match in an unfollowed outcome.
 An empty continuation never triggers this check.
@@ -2204,51 +2158,21 @@ the query with `include_unfollowed: true`, including on further pages and
 fact refreshes for that run. Editing the query, switching scope or leaving
 Search clears the choice. It never changes which outcomes you follow.
 
-Ordinary search can include one `tag_suggestion` with the reader’s tag name
-and its count. An exact name wins, otherwise the most recently used name
-with the typed prefix wins. The seek uses the active tag-name index under
-the existing search time budget. The topic scope counts the reader's visible
-tagged resources there and caps the count at 100+. Outcome search uses the
-visible tag count, and Search everywhere sums those totals for the same name.
-The pencil puts the suggestion above the ordinary word results.
-Selecting it by click or by Tab then Return runs the exact tag search.
+## Files and the Dock
 
-Use **Tags…** in an image, PDF or other file tile's menu.
-Alt+T works on the focused file, saved Link, Notebook page or dossier in
-the Things rail, including the Dock, Tags and Archived. The glyph shows the number when there is more than one tag.
-The tile's accessible label and menu list all the names.
+The image picker and Files rail show files with an eligible carrier.
+Unsend, an edit hold, a move or operator removal can leave a file with
+no readable carrier in a topic. An edit hold ends when it is saved or
+closed, or a writer records its lapse. A message keeps its original
+attachment description. The Files rail invalidates its cached reads
+when eligible carriers change.
 
-Files use `stack.tag` with `target: {media_id, topic_id}`, `args: {name, applied}`
-and the expected `tag_revision` for that name. Read the revision with
-`dossier_tag_names` using the same `media_id` and `topic_id`. A tag belongs to
-the reader's file in one topic, even when multiple messages there carry it.
-A carrier in another topic can have its own tag. Unsend, an edit hold, a move
-and operator attachment removal can leave a file with no readable carrier in
-the topic. The assignment then rests until a carrier is readable there again.
-An edit hold ends when it is saved or closed, or a writer records its lapse.
-Dossier Trash leaves the file's tags available.
-A person's existing image, PDF and message attachment reads include tag marks
-on eligible files. The image picker and Files rail both omit ineligible
-carriers. A message keeps its original attachment description. When full
-marks exceed the read's byte budget, the file keeps its place and the read
-can return a short mark preview and tag count. The Files rail asks for the
-file list with full names through `topic_images`. When its picker opens,
-`dossier_tag_names` takes `include_applied: true` with `workspace_id`,
-`topic_id` and `media_id` on the empty-prefix read. It supplies all applied
-assignments in `applied_tags` alongside the ordinary suggestions. The Files
-rail invalidates its
-cached reads when its reader's file tags or its eligible carriers change.
-
-`topic_open_dossiers_by_tag` and `dossier_archive_by_tag` take `topic_id`,
-`name`, and optional `limit` and `cursor`. Both require a person who can
-read the topic. They return the ordinary Dock rows or Archived replica
-rows for the person's tag. An Archived row carries its current `through`
-and `aside_revision` for Bring back. The Dock has no rows in the
-outcome Conversation. Pass the same tag name and the cursor from that
-section to read its next page. The archive read also accepts the optional
+An Archived row carries its current `through` and `aside_revision` for
+Bring back. The Dock has no rows in the outcome Conversation. The
+archive read accepts the optional
 [`fold` filter](archived-dossier-shelf.md). Keep the same fold on each page.
 
-Both Dock reads include a placement for each available root. It
+Each available Dock row includes a placement. It
 carries `observed_through` (the newest visible member's sequence), the saved
 `through` or null, `order_key`, `aside_keep`, `aside_revision`,
 `place_revision`, and `trash_revision`. A row quiets with one `stack.aside`
@@ -2262,7 +2186,7 @@ marks. A jump can use the feed's loaded dossier without reading messages
 again.
 
 The Dock row's `activity_ms` is the send time of that same visible member.
-When the message predates saved send times, ordinary and tagged Dock rows
+When the message predates saved send times, Dock rows
 omit the field and Calendar groups the row under “Date unavailable.”
 Calendar orders the loaded Dock rows by this date while continuing to load
 pages on demand with the ordinary Dock cursor. Sticky groups and row dates
@@ -2285,29 +2209,13 @@ uses the bootstrap value before first paint and repaints the open Dock and
 popup on confirmation. Other devices pick up the change on reload. Resetting
 device preferences leaves this choice alone.
 
-`topic_files_by_tag`, `topic_pages_by_tag` and `topic_links_by_tag` take
-`topic_id`, `name` and optional `limit` and `cursor`. The first page
-returns the total before pagination. Pass the section's last `next_cursor`
-back with the same tag to continue. Files uses the newest eligible carrier
-in that topic and returns up to 24 files by default. Its cursor carries
-the message sequence and attachment ID. Notebook pages use their ordinary
-Notebook order and row shape. Saved Links use the outcome's visible saved
-rows and require outcome access.
-
 `topic_files` takes `topic_id` and optional `limit` and `cursor`. Each page
 considers up to 1,000 reader-visible messages and lists each media ID once
-at its newest eligible carrier in that window. Each result has the tagged
-Files fields and a `cursor` for that carrier. The first page returns `total`
+at its newest eligible carrier in that window. Each result has an
+`attachment`, `download` flag, `source_ref`, `topic_id`, `author_id`,
+`sent_ms` and a `cursor` for that carrier. The first page returns `total`
 if it reaches the start of the visible
 history, or `total_at_least` for the files in the window. Continue through
 short or empty pages until `next_cursor` is null. Keep the first occurrence
 of each media ID across pages. A cursor is `[message sequence, media ID]`.
 A null media ID resumes below the entire message at the window boundary.
-
-The first Archived read carries the Tags panel in `tag_folds`. Its total
-counts names with eligible matches in the current topic, before the panel's
-page limit. Each name counts the distinct resources that the reader can page
-with the tag. The first tagged Archived read also carries
-`tag_folds.selected_count` for the filter bar's “N here” count. Both counts
-cap at 100 and set `count_more` when the count exceeds 100. A Conversation
-counts its currently archived dossiers and eligible resources.

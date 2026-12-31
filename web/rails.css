@@ -19,9 +19,10 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
    the drawer available beside the reload notice. */
 @media (max-width: 760px), (pointer: coarse) {
   body:not([data-ready]) #rail > #outcomes-home,
-  .topic-header:not([data-topic-header-layout]) :where(#rail-open, #things-open, #topic-team-link, #new-message) { visibility: hidden; }
-  .topic-header:has(#topic-people[hidden]) :where(#rail-open, #new-message),
-  .workspace-layout:has(#start-reload) #rail-open { visibility: visible; }
+  .topic-header:not([data-topic-header-layout]) :where(#things-open, #topic-team-link, #new-message) { visibility: hidden; }
+  .workspace-layout:has(#start-reload) { --rail-open-visibility: visible; }
+  .topic-header:not([data-topic-header-layout]) :where(#rail-open) { visibility: var(--rail-open-visibility, hidden); }
+  .topic-header:has(#topic-people[hidden]) :where(#rail-open, #new-message) { visibility: visible; }
 }
 /* The rail keeps its scroll from page to page, so the page's notices (a start that failed, with
    Reload this page; an act not settled; why a move stayed) stay pinned at the top of it rather than
@@ -343,13 +344,6 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 #things .file-tile .file-kind svg{width:14px;height:14px;flex:none;color:var(--muted)}
 #things .file-tile .file-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:.68rem;line-height:1.25;overflow-wrap:anywhere}
 
-.rail-tagged-tile{position:relative}
-.rail-tile-tags{position:absolute;bottom:.18rem;right:.18rem;display:flex;align-items:center;gap:.12rem;
-  min-height:.95rem;padding:.04rem .18rem;border-radius:.28rem;background:var(--paper);color:var(--accent);
-  font-size:.65rem;line-height:1;pointer-events:none}
-.rail-tile-tags svg{width:.7rem;height:.7rem}
-#things .things-thumbs a.file-tile.rail-tagged-tile,.outcome-link.rail-tagged-tile{padding-bottom:1.2rem}
-
 .message-menu-list:is([aria-label="Image"],[aria-label="PDF"],[aria-label="File"],[aria-label="Link"]){
   max-height:calc(100dvh - 16px);overflow-y:auto}
 .message-menu-list:is([aria-label="Image"],[aria-label="PDF"],[aria-label="File"],[aria-label="Link"]) .menu-description{overflow-wrap:anywhere}
@@ -382,7 +376,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   .things-close{display:none}
 }
 /* The outcome grid fills the space returned by its absent right rail. */
-[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards) #main{max-width:none}
+[data-rails] .workspace-layout #main:has(#outcome-page:not([hidden]) .outcome-topic-cards){max-width:none}
 [data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards){max-width:none}
 [data-rails] body[data-topic-knowledge] #main{max-width:none}
 [data-rails] body[data-topic-knowledge] :is(#things,#things-open,#things-backdrop){display:none}
@@ -409,7 +403,6 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   [data-rails] .things:has(.things-selection-bar:not([hidden])){--things-top-inset:0rem}
   #things .things-selection-bar:not([hidden]){position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
     gap:.5rem;padding-inline:.25rem;background:var(--paper);border-bottom:1px solid var(--line)}
-  #things .rail-top-controls:has(.rail-tag-bar:not([hidden]))>.things-selection-bar:not([hidden]){position:static;margin-top:.35rem}
   #things .things-selection-count{color:var(--accent);font-weight:650;font-size:.85rem}
   #things .things-selection-done{min-width:44px;min-height:44px;color:var(--accent)}
   #things :is(button[data-open-dossier],.archive-shelf-row .shelf-dossier,
@@ -423,7 +416,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   /* After "☰ Outcomes" the name's place costs nothing beyond the one gap between the pills: it reaches back over the gap
      before it and starts its words that far in, so at no width it adds no second gap, and "Pipeline & pages" stays on
      the line whenever the two pills fit with one gap between them. */
-  [data-rails] .workspace-layout:not(:has(>.rail[hidden])) #rail-open+.eyebrow{margin-left:-.6rem;text-indent:.6rem}
+  [data-rails] .workspace-layout>:where(main):not(.rail[hidden]~:where(main)) #rail-open+.eyebrow{margin-left:-.6rem;text-indent:.6rem}
   [data-rails] #outline-elsewhere:not([hidden]){display:flex;align-items:center;gap:.4rem;width:100%;min-height:2.75rem;margin:-.4rem 0 .8rem;padding:.3rem .7rem;border-color:var(--line);border-radius:.6rem;background:var(--panel);color:var(--ink);font-size:.85rem;text-align:left;white-space:normal}
   [data-rails] #outline-elsewhere .outcome-light[hidden]{display:none}
   [data-rails] #outline-elsewhere .ol-go{margin-left:auto;color:var(--muted)}
@@ -456,7 +449,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 
 /* Option-number assignments (1160). The cap stays in the title's inline
    flow; existing unread/waiting marks keep their own reserved right edge. */
-#rail .rail-hotkeycap{display:inline-block;float:right;vertical-align:middle;flex:none;margin:.15em 0 0 .45rem;padding:1px 4px 2px;border:1px solid var(--line);border-radius:4px;font:600 .65rem/1.1 -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;color:var(--muted);letter-spacing:0;text-indent:0}
+#rail .rail-hotkeycap{display:inline-block;float:right;vertical-align:middle;flex:none;margin:.15em 0 0 .45rem;padding:1px 4px 2px;border:1px solid var(--line);border-radius:4px;font:600 .65rem/1.1 var(--look-ui, -apple-system,BlinkMacSystemFont,sans-serif);font-variant-numeric:tabular-nums;color:var(--muted);letter-spacing:0;text-indent:0}
 #rail a:hover .rail-hotkeycap,#rail a[aria-current=page] .rail-hotkeycap{color:var(--ink)}
 #rail .ol-name-line>.rail-hotkeycap{margin-left:auto}
 .rail-hotkey-row{padding:6px 8px;border-top:1px solid var(--line);margin-top:4px}
@@ -469,7 +462,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .rail-hotkey-guide{font-size:.75rem;line-height:1.5}
 @media(pointer:coarse){.message-menu-list .rail-hotkey-chips>button{min-height:44px}}
 
-.open-dossiers-count{position:relative;display:inline-flex;align-items:center;vertical-align:baseline;margin-inline:10px;
+.open-dossiers-count{position:relative;display:var(--dossiers-count-display,inline-flex);align-items:center;vertical-align:baseline;margin-inline:10px;
   min-height:0;padding:.05rem .35rem;border:1px solid transparent;border-radius:.35rem;background:transparent;color:var(--muted);
   font-size:.82rem;font-weight:550;line-height:1.3}
 .open-dossiers-count::after{content:"";position:absolute;z-index:1;inset:50% auto auto 50%;transform:translate(-50%,-50%);
@@ -963,7 +956,7 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 }
 .ol-topic-drag-tag[hidden] { display:none }
 .ol-topic-drag-tag span:first-child { overflow:hidden;text-overflow:ellipsis }
-.ol-topic-drag-tag span+span { flex:none;margin-inline-start:.45rem;color:var(--accent) }
+.ol-topic-drag-tag span:last-child { flex:none;margin-inline-start:.45rem;color:var(--accent) }
 .message-menu-list[aria-label="Move folder to"] {
   width:min(20rem,calc(100vw - 16px));
   max-height:calc(100dvh - 16px);
@@ -979,7 +972,7 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   white-space:nowrap;
 }
 
-.new-dossier-action{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;min-height:0;
+.new-dossier-action{display:var(--new-dossier-display,inline-grid);place-items:center;flex:none;width:28px;height:28px;min-height:0;
   margin-inline-start:auto;padding:0;border:0;border-radius:.45rem;background:transparent;color:var(--muted)}
 .new-dossier-action>[data-pencil-glyph]{display:none}
 .new-dossier-action>[data-folder-plus-glyph]{width:18px;height:18px}
@@ -1047,17 +1040,16 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 [data-single-dossier-dock] .open-dossiers-list{max-height:none;overflow:visible;mask-image:none}
 [data-single-dossier-dock] .open-dossiers-below,[data-single-dossier-dock] .open-dossiers-hide{display:none}
 .open-dossiers-popup[data-single-dossier-dock]{overflow:auto;overscroll-behavior:contain}
-.pinned-dock-button{margin-inline-start:auto}
+.pinned-dock-button{margin-inline-start:auto;display:var(--pinned-dock-display,inline-grid)}
 .pinned-dock-button[data-new]::before{content:"";position:absolute;inset-block-start:11px;inset-inline-end:9px;
   inline-size:7px;block-size:7px;border-radius:50%;background:var(--highlight)}
-.pinned-dock-button[hidden],
-body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pinned-dock-button{display:none}
+.pinned-dock-button[hidden]{display:none}
+body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])){--pinned-dock-display:none}
 @media(min-width:1181px){
-  body:has(#things:not([hidden]) [data-key=dossiers]:not([hidden])) .pinned-dock-button{display:none}
+  body:has(#things:not([hidden]) [data-key=dossiers]:not([hidden])){--pinned-dock-display:none}
 }
 @media(max-width:1180px){
-  body:not([data-topic-agents],[data-topic-knowledge]):has(#messages:not([hidden])):has(.topic-header-bar:not([hidden]) .pinned-dock-button:not([hidden]))
-    .open-dossiers-count{display:none}
+  body:not([data-topic-agents],[data-topic-knowledge]):has(#messages:not([hidden])):has(.topic-header-bar:not([hidden]) .pinned-dock-button:not([hidden])){--dossiers-count-display:none}
 }
 .open-notices-row { border-top: 1px solid var(--line); margin-top: .35rem; padding-top: .35rem; }
 
@@ -1206,7 +1198,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   content:attr(data-needs);position:absolute;top:-4px;right:-4px;box-sizing:border-box;
   min-width:14px;height:14px;padding:0 3px;border-radius:99px;text-align:center;
   background:var(--paper);color:var(--ask-gold);border:1px solid currentColor;box-shadow:0 0 0 2px var(--paper);
-  font:700 9px/12px system-ui,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums
+  font:700 9px/12px var(--look-ui, system-ui,sans-serif);letter-spacing:0;font-variant-numeric:tabular-nums
 }
 .ol-strip-tip,.rail-tile::before{
   position:fixed;z-index:30;pointer-events:none;width:max-content;max-width:12.5rem;padding:.3rem .55rem;
@@ -1303,7 +1295,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 #outline .rail-pip[data-lands]{pointer-events:auto}
 #outline :is(.rail-need,.ol-conversation-waiting:not([hidden]),.rail-reply){
   flex:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
-  min-width:22px;height:22px;padding:0 6px;border-radius:99px;font:700 12px/1 system-ui,sans-serif;
+  min-width:22px;height:22px;padding:0 6px;border-radius:99px;font:700 12px/1 var(--look-ui, system-ui,sans-serif);
   font-variant-numeric:tabular-nums
 }
 /* Black and Bookends keep dark rails in either system color scheme. */

@@ -122,18 +122,6 @@ test('1021 a tile removed while its sheet is open cannot perform an old Remove',
 });
 
 
-test('a tagged saved Link explains its current names in the menu of a closed outcome', t => {
-  const f = fixture('human'); t.after(f.cleanup);
-  const tagged = f.paint([{ ...f.record, tags: [{ name: 'Reading notes' }, { name: 'For next week' }] }], false);
-  assert.equal(tagged.getAttribute('aria-label'), 'Old title, tags: Reading notes, For next week');
-  f.links.menu(tagged);
-  const choice = f.links.openMenu.root.children.find(node => node.textContent.startsWith('Tags…'));
-  assert.ok(choice);
-  assert.equal(choice.disabled, true);
-  assert.equal(choice.querySelector('small').textContent, 'Reading notes, For next week');
-});
-
-
 test('Escape can close the rail-owned menu after its anchor was repainted', t => {
   const f = fixture(); t.after(f.cleanup);
   f.rail.host.id = 'things';

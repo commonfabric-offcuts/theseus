@@ -7,6 +7,7 @@ from hashlib import sha256
 from io import BytesIO
 from unittest.mock import patch
 
+from aim_next import edit_placement
 from aim_next.contract import LIMITS, Refusal, _json
 from aim_next.dossier_feed import _archived, recent_members
 from aim_next.message_edit import Reading, reading
@@ -222,6 +223,57 @@ class TopicDossiersCase(StackCase):
         self.assertEqual([row["id"] for row in older_replies["items"]], replies[-7:-2])
         self.assertIsNotNone(older_replies["next_cursor"])
 
+    def test_cut_short_cards_and_chat_share_one_visible_reply_count(self):
+        cards, chat, intact = [self.post(title) for title in ("Cards", "Chat", "Complete")]
+        self.committed(self.command("stack.level", {"view": "chat"}, {"message_id": chat},
+                                    {"level_revision": 0}))
+        self.post("Only reply", reply_to=intact)
+        for root, count in ((cards, 4), (chat, 5)):
+            for i in range(count):
+                self.post("Update %d" % i, reply_to=root)
+        branch = self.post("Another root")
+        self.post("Nested", reply_to=branch)
+        self.committed(self.join(branch, cards))
+
+        def check(name, expected):
+            statements = []
+
+            def connect(*args, **kwargs):
+                db, runtime = _connect(*args, **kwargs)
+                db.set_trace_callback(statements.append)
+                return db, runtime
+
+            with patch("aim_next.store._connect", connect):
+                answer = self.store.view("owner", name, {"topic_id": "t1"})
+            rows = {d["root_id"]: d for d in answer.get("feed", answer)["dossiers"]}
+            self.assertEqual(rows[cards]["reply_total"], expected)
+            self.assertNotIn("earlier_count", rows[cards])
+            self.assertEqual((rows[chat]["reply_total"], rows[chat]["earlier_count"]), (5, 3))
+            self.assertNotIn("reply_total", rows[intact])
+            self.assertIsNone(rows[intact]["message_cursor"])
+            grouped = [q for q in statements if "FROM members" in q and cards in q and chat in q and "GROUP BY" in q]
+            self.assertEqual(len(grouped), 1, grouped)
+            return rows[cards]["message_cursor"]
+
+        for name in ("topic_dossiers", "topic_opening"):
+            cursor = check(name, 6)
+            history = self.store.view("owner", "topic_messages", {
+                "topic_id": "t1", "dossier_id": cards, "cursor": cursor})
+            self.assertEqual(len(history["items"]), 4)
+        self.committed(self.join(branch, None, revision=1))
+        check("topic_opening", 4)
+
+    def test_reply_count_survives_an_empty_edit_timeline(self):
+        root = self.post("Withdrawn questions")
+        for i in range(3):
+            question = self.post("Ready %d?" % i, actor="owner", reply_to=root, addressees=["agent-a"], intent="ask")
+            self.committed(self.command("message.withdraw", target={"message_id": question}))
+        feed = self.page()
+        row = next(d for d in feed["dossiers"] if d["root_id"] == root)
+        self.assertEqual(row["reply_total"], 3)
+        self.assertIsNotNone(row["message_cursor"])
+        self.assertNotIn("new_after_sent", row)
+
     def test_last_sent_reply_survives_four_new_replies_without_moving_history(self):
         root = self.post("Closed dossier")
         self.committed(self.command("stack.level", {"level": "folded"}, {"message_id": root},
@@ -278,10 +330,11 @@ class TopicDossiersCase(StackCase):
             db, _ = _connect(self.path)
             token = reading.set(Reading(True, 0, {held}, "test"))
             try:
-                own = {}
-                tail = recent_members(db, "owner", "t1", [{"id": root}], sent=own)[root]
-                self.assertEqual([row["id"] for row in tail], [newest, held, removed])
-                self.assertEqual(own[root]["id"], sent)
+                tails = recent_members(db, "owner", "t1", [{"id": root}])
+                summary = edit_placement.reply_summaries(db, "owner", tails, {})[root]
+                self.assertEqual([row["id"] for row in tails[root]], [newest, held, removed])
+                self.assertEqual(summary["id"], sent)
+                self.assertEqual(summary["reply_total"], 4)
             finally:
                 reading.reset(token)
                 db.close()
@@ -372,6 +425,9 @@ class TopicDossiersCase(StackCase):
         self.participation("agent-b", True)
         other = self.store.view("agent-b", "topic_dossiers", {"topic_id": "t1"})
         self.assertNotIn("error", other)
+        for feed, total in ((page, 5), (other, 4)):
+            row = next(d for d in feed["dossiers"] if d["root_id"] == root)
+            self.assertEqual(row["reply_total"], total)
         self.assertNotIn(sent, {row["id"] for row in other["items"]})
         self.assertNotIn(public, {row["id"] for row in other["items"]})
 
@@ -578,12 +634,15 @@ class TopicDossiersCase(StackCase):
 
         complete = self.page(limit=1)
         self.assertIsNone(complete["dossiers"][0]["message_cursor"])
+        self.assertNotIn("reply_total", complete["dossiers"][0])
         with patch.dict(LIMITS, summary_utf8_bytes=22000):
             partial = self.page(limit=1)
         cards = {row["id"]: row for row in partial["items"]}
         self.assertEqual(list(cards), [root, waiting, *recent])
         self.assertNotIn("dossier_layout_extra", cards[waiting])
         self.assertEqual(partial["dossiers"][0]["message_cursor"], cards[recent[0]]["seq"])
+        self.assertEqual(partial["dossiers"][0]["reply_total"], 15)
+        self.assertNotIn("earlier_count", partial["dossiers"][0])
 
     def test_recent_reply_fallback_seeks_members_even_with_unrelated_history(self):
         history = self.post("Independent history", actor="owner")
@@ -593,8 +652,8 @@ class TopicDossiersCase(StackCase):
         seed = self.post("An unrelated reply", actor="owner", reply_to=history)
 
         def grow(count, start):
-            # Keep the tip full of replies in another dossier. Only the
-            # direct fallback query is measured against these synthetic rows.
+            # Keep the tip full of unrelated replies while measuring the
+            # tail fallback and grouped preview for the target alone.
             with sqlite3.connect(str(self.path)) as db:
                 columns = [row[1] for row in db.execute("PRAGMA table_info(messages)") if row[1] != "seq"]
                 names = ",".join(columns)
@@ -618,8 +677,9 @@ class TopicDossiersCase(StackCase):
 
             db.set_progress_handler(count, 1)
             try:
-                rows = recent_members(db, "owner", "t1", [{"id": target}])[target]
-                self.assertEqual([row["id"] for row in rows], list(reversed(replies)))
+                tails = recent_members(db, "owner", "t1", [{"id": target}])
+                self.assertEqual([row["id"] for row in tails[target]], list(reversed(replies)))
+                self.assertEqual(edit_placement.reply_summaries(db, "owner", tails, {})[target]["reply_total"], 3)
                 return steps[0]
             finally:
                 db.close()

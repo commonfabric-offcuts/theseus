@@ -5,10 +5,15 @@ from __future__ import annotations
 import os
 import sqlite3
 
+from . import sqlite_runtime
 from .contract import StoreError
 
 
 def preferred():
+    # BINARY is set only for the pinned installation. Importing Core also
+    # checks its ABI and source ID before this module can open a database.
+    if sqlite_runtime.BINARY is None:
+        return 'delete'
     # https://sqlite.org/wal.html#the_wal_reset_bug. A vendor may ship an
     # earlier version with an unpublished backport. Never assume that it did.
     version = sqlite3.sqlite_version_info

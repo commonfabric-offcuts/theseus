@@ -618,10 +618,10 @@ test('1907 same clock samples in either order, no fill until first card and read
   const key = Symbol.for('theseus.dossierMilestone'), previous = globalThis[key];
   t.after(() => { if (previous) globalThis[key] = previous; else delete globalThis[key]; });
   for (const cardFirst of [true, false]) {
-    let clock = 0;
+    let clock = 1;
     const events = [], frames = [];
     globalThis[key] = (...args) => events.push(args);
-    const timing = new TopicOpeningTiming('switch', { clock: () => ++clock, paint: f => frames.push(f), later: () => {} });
+    const timing = new TopicOpeningTiming('switch', { clock: () => clock, paint: f => frames.push(f), later: () => {} });
     const queue = new DossierFill(() => true, () => new Map([['a', { cursor: 9, limit: 5 }]]),
       (id, cursor, limit) => events.push([id, cursor, limit]), assert.fail);
     timing.cardsShown('topic');
@@ -630,10 +630,12 @@ test('1907 same clock samples in either order, no fill until first card and read
       timing.finish({ topicId: 'topic', current: () => false });
       void queue.ready(timing.firstCard);
     };
+    clock = 2;
     (cardFirst ? paint : ready)();
     queue.changed();
     await tick();
     assert.equal(events.length, 1);
+    clock = 3;
     (cardFirst ? ready : paint)();
     await tick();
     assert.deepEqual(events, [['topic', cardFirst ? 'first_card' : 'ready', 1, 2],

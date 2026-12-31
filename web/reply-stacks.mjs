@@ -45,7 +45,7 @@ import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
-import { glyph, showGlyph, tagMark } from './glyphs.mjs';
+import { glyph, showGlyph } from './glyphs.mjs';
 import { cardRevisionTime, makeDossierEditEcho, placeDossierEditEcho } from './edit-echo.mjs';
 import { coverRefreshTool, coverRequestError, firstCoverTarget, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
@@ -1592,7 +1592,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, totalReplies = null, hasRecord = false }) {
+function paintHead(card, stack, section, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, totalReplies = null, hasRecord = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -1734,6 +1734,9 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   };
   const fresh = checking?.kind === 'fresh' || (!checking && (forYou ?? head.fresh))
     ? newMark('stack-fresh', checking ? '✓' : forYou === null ? ' · ' + head.fresh + ' new' : ' · ' + forYou + ' for you') : null;
+  // Reading New can remove the badge before the next touch. Keep the room
+  // the badge occupied on this head for the rest of the phone Feed visit.
+  if (fresh) section.dataset.stackNewRoom = '';
   detailChildren(meta, [count, ...(repliers ? [repliers] : []), ...(fresh ? [fresh] : [])]);
   const minted = head.mintedBy ? piece('minted', () => element(doc, 'span', 'stack-named')) : null;
   if (minted) {
@@ -1772,30 +1775,6 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   state.on?.starAvailability?.(star, dossierOf(stack));
   const newHead = forYou === null && (checking?.kind === 'head' || (!checking && head.headNew))
     ? newMark('stack-new', checking ? '✓' : 'New') : null;
-  const tags = original ? stack.head.acts?.tags : null;
-  const tagLine = tags?.length ? piece('tags', () => element(doc, 'span', 'stack-tags')) : null;
-  if (tagLine) {
-    const mark = piece('tag-mark', () => tagMark(doc, { class: 'stack-tag-mark', role: 'img', 'aria-label': 'Tags' }));
-    const labels = [mark];
-    for (const [index, { name }] of tags.slice(0, 2).entries()) {
-      if (index > 0) {
-        const comma = piece('tag-comma', () => element(doc, 'span', 'stack-tag-comma'));
-        detailText(comma, ', ');
-        labels.push(comma);
-      }
-      const label = piece('tag-' + index, () => element(doc, 'span', 'stack-tag'));
-      detailText(label, name);
-      labels.push(label);
-    }
-    if (tags.length > 2) {
-      const hidden = tags.length - 2;
-      const more = piece('tags-more', () => element(doc, 'span', 'stack-tags-more'));
-      detailText(more, `+${hidden}`);
-      more.setAttribute('aria-label', `${hidden} more ${hidden === 1 ? 'tag' : 'tags'}`);
-      labels.push(more);
-    }
-    detailChildren(tagLine, labels);
-  }
   const hide = open ? piece('hide', () => act('hide', 'stack-hide')) : null;
   if (hide) detailText(hide, hasRecord ? 'Close dossier' : 'Show latest and unread replies');
   const titleLine = piece('title-line', () => element(doc, 'span', 'stack-tab-title'));
@@ -1807,7 +1786,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   detailChildren(detailLine, [
     who,
     ...(carried ? [carried] : []),
-    ...[minted, newHead, star, closed, meta, tagLine, removal, update].filter(Boolean),
+    ...[minted, newHead, star, closed, meta, removal, update].filter(Boolean),
   ]);
   detailChildren(row, [titleLine, detailLine, hide].filter(Boolean));
   row.dataset.renaming = String(state.renaming === stack.id);
@@ -1845,7 +1824,7 @@ export function paintHeadReading(card, messages, unread, nameOf) {
   const current = { ...stack, head: messages.get(stack.head.id) ?? stack.head,
     replies: stack.replies.map(item => messages.get(item.id) ?? item) };
   const host = row.parentElement;
-  paintHead(host, current, { state, unread, nameOf, doc: card.ownerDocument,
+  paintHead(host, current, section, { state, unread, nameOf, doc: card.ownerDocument,
     open: Boolean(row.querySelector('.stack-hide')), separate: host.classList.contains('stack-frame-head'),
     hasRecord: hasDossierRecord(state, current) });
 }
@@ -2529,11 +2508,47 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
     // a card while drawing it and must not change what unpinning restores.
     const now = staying.size && !state.arrivalFolds.has(stack.id)
       ? sorted(ids, item => state.peeked.has(item.id) && state.landingPeeks.has(item.id)) : null;
-    if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
-    else if (!now?.lifted.size || now.items.length) {
+    // Keeping just the focused message out of the archive is not enough:
+    // switching to Record also replaces the opening and expanded run above
+    // it. Save the arrival snapshot before that switch can discard the run.
+    const pending = state.deferredArrivalFolds.get(stack.id);
+    // When all addressed cards stay visible there is no new Record to
+    // defer or release. Retire any older reading hold on the same run.
+    if (now?.lifted.size && !now.items.length && (!pending || pending.readingId)) {
+      if (pending) state.deferredArrivalFolds.delete(stack.id);
+      return { skippedArchive: ids };
+    }
+    if (level === 'open' && state.replyPlaces.has(stack.id) && (!pending || pending.readingId)) {
+      // Match the feed's reading anchor at the moving end of a selection.
+      // Dragging text need not leave keyboard focus on either reply.
+      const visibleReply = node => node && stack.replies.find(item => {
+        const entry = byId.get(item.id);
+        return entry?.contains(node) && inViewport(entry, doc);
+      });
+      const selected = ranges.length && (visibleReply(selection.focusNode) || visibleReply(selection.anchorNode));
+      const reading = selected || visibleReply(doc.activeElement);
+      if (reading) {
+        fold.readingId = reading.id;
+        fold.fromSelection = Boolean(selected);
+      }
+    }
+    // A second arrival can beat the idle release while the reader selects
+    // text elsewhere in the run. Keep the new snapshot waiting too.
+    if (pending?.readingId && !fold.readingId && ranges.length) {
+      const section = state.sections.get(stack.id);
+      if (section && ranges.some(range => range.intersectsNode(section))) {
+        fold.readingId = pending.readingId;
+        fold.fromSelection = true;
+      }
+    }
+    if (fold.readingId || pending && !pending.readingId) state.deferredArrivalFolds.set(stack.id, fold);
+    else {
+      // Focus can leave just before a second arrival, ahead of the idle
+      // release. Apply the new snapshot instead of stranding the first one.
+      if (pending) state.deferredArrivalFolds.delete(stack.id);
       for (const id of fold.ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
       state.arrivalFolds.set(stack.id, fold);
-    } else return { skippedArchive: ids };
+    }
   }
   // The pin can be removed before the page releases a deferred fold.
   includeLatePins(stack, state.deferredArrivalFolds.get(stack.id), state.messagePins, options);
@@ -2866,7 +2881,7 @@ function paintStack(section, stack, byId, context) {
   // closed Chat header must not describe hidden resident replies as shown.
   const totalReplies = chatClosed && Number.isSafeInteger(earlierReplies?.remaining)
     ? earlierReplies.remaining + stack.replies.filter(item => item.seq >= earlierReplies.cursor).length : null;
-  const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
+  const shown = paintHead(separate ? p.header : cardIn(head), stack, section, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
     moreReplies: Boolean(earlierReplies) && totalReplies == null, totalReplies, hasRecord });
   const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
     namer: shown.typed?.by, dossierName: shown.name,
@@ -2915,9 +2930,15 @@ function paintStack(section, stack, byId, context) {
   };
   const desired = [];
   const reading = readingReply(state, sent, kept);
+  // The selection endpoint can be the page's temporary reading anchor.
+  // It is already visible inside the expanded run. Promoting it to a
+  // standalone reply would put a Fold button inside the selected text.
+  const inHeldRun = runView && state.deferredArrivalFolds.get(stack.id)?.readingId &&
+    runView.opened.has(state.heldReply) ? state.heldReply : null;
   const rowOptions = { level: repliesLevel, pins: state.messagePins, kept: state.only ? kept : item => state.kept.has(item.id),
     writing: item => state.writing.has(item.id), unread, newReply: retainedReply,
-    reading: item => reading(item) || folded?.readAfterAsk.has(item.id), revealed: item => !sent && state.revealedFilled.has(item.id),
+    reading: item => item.id !== inHeldRun && reading(item) || folded?.readAfterAsk.has(item.id),
+    revealed: item => !sent && state.revealedFilled.has(item.id),
     peeked: item => state.peeked.has(item.id) || Boolean(byId.get(item.id)?.dataset.windowReference),
     landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
   const withJoin = row => stack.joins.has(row.item.id)
@@ -3329,9 +3350,10 @@ function paintStack(section, stack, byId, context) {
   // run of whole cards a sheet gap apart, below the faces it showed: none
   // overlaps another or covers the face above it, so nothing above moves
   // and each card follows the one before as the first follows the last.
-  for (const entry of [head, answerPeek, ...desired]) if (entry?.dataset.id) {
-    entry.dataset.stackOverlap = 'false'; entry.dataset.stackCovered = 'false';
-    entry.dataset.stackFilled = String(Boolean(stack.filled?.has(entry.dataset.id)));
+  const faces = [head, answerPeek, ...desired];
+  for (const entry of faces) if (entry?.dataset.id) {
+    const filled = String(Boolean(stack.filled?.has(entry.dataset.id)));
+    if (entry.dataset.stackFilled !== filled) entry.dataset.stackFilled = filled;
   }
   // The cover is first in the folder under its tab, before any message face.
   // A reply-headed or singleton folder takes the same cover from its dossier.
@@ -3352,15 +3374,25 @@ function paintStack(section, stack, byId, context) {
     rootId, section, name: shown.name, cover, head: stack.head, replies: stack.replies,
   }) ?? p.cover);
   // The cover precedes every message; adjacent message faces overlap as usual.
+  // Derive both edges before writing them. Clearing and restoring an
+  // unchanged edge makes the browser restyle that card on every arrival.
+  const overlappingFaces = new Set(), coveredFaces = new Set();
   let previousFace = whole && (!headRevision || headRevision.hidden) ? head : null;
   for (const entry of withEchoes) {
     if (entry.hidden) continue;
     if (record) continue;
     if (chat) continue;
     if (!entry.dataset.id || entry.dataset.stackFilled === 'true') { previousFace = null; continue; }
-    entry.dataset.stackOverlap = String(Boolean(previousFace));
-    if (previousFace) previousFace.dataset.stackCovered = 'true';
+    if (previousFace) {
+      overlappingFaces.add(entry);
+      coveredFaces.add(previousFace);
+    }
     previousFace = entry;
+  }
+  for (const entry of faces) if (entry?.dataset.id) {
+    const overlap = String(overlappingFaces.has(entry)), isCovered = String(coveredFaces.has(entry));
+    if (entry.dataset.stackOverlap !== overlap) entry.dataset.stackOverlap = overlap;
+    if (entry.dataset.stackCovered !== isCovered) entry.dataset.stackCovered = isCovered;
   }
   if (stack.placed !== null && !p.placed) {
     p.placed = element(doc, 'p', 'stack-placed-line');
@@ -3755,7 +3787,7 @@ export function arrangeStacks(list, messages, options = {}) {
   const restoreFocus = keepArrangementFocus(doc, active);
   try {
   const byId = new Map(entries(list).map(entry => [entry.dataset.id, entry]));
-  for (const entry of options.firstEntries ?? []) byId.set(entry.dataset.id, entry);
+  for (const entry of options.detachedEntries ?? []) byId.set(entry.dataset.id, entry);
   const admitted = [...byId.keys()].map(id => messages.get(id)).filter(Boolean);
   state.trashedRoots = trashedDossiers(admitted);
   state.trashed = new Set(admitted.filter(item => state.trashedRoots.has(item.stack_position?.root_id)).map(item => item.id));

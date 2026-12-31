@@ -9,16 +9,12 @@ from aim_next.search import MAX_MATCH_ROWS
 from reader_fixture import ReaderCase
 import test_pipeline_steering
 import test_search
-import test_tag_search_resources_262
+from resource_fixture import SearchResources
 
 
-class SearchUnfollowedCase(ReaderCase):
+class SearchUnfollowedCase(SearchResources, ReaderCase):
     post = test_search.SearchCase.post
-    tag = test_search.SearchCase.tag
     add_fact = test_search.SearchCase.add_fact
-    ready = test_tag_search_resources_262.TaggedResourceSearchCase.ready
-    link = test_tag_search_resources_262.TaggedResourceSearchCase.link
-    another_topic = test_tag_search_resources_262.TaggedResourceSearchCase.another_topic
 
     def follow(self, unfollowed=True, revision=0, actor='owner'):
         self.committed(self.command('outcome.unfollow_set', {'unfollowed': unfollowed},
@@ -118,30 +114,6 @@ class SearchUnfollowedCase(ReaderCase):
         self.absent('Pollen', 'dossier')
         self.absent('Tulip', 'knowledge')
 
-    def test_tagged_resources_and_dossiers_match_only_their_own_words(self):
-        self.ready('trail', 'Daybreak.png')
-        root = self.post('Sundial', attachments=[{'id': 'trail'}])
-        self.post('Moonrise', reply_to=root)
-        self.committed(self.memory('book', title='Starlight'))
-        link = self.link('https://example.test/night', 'Fireflies')
-        for target in ({'message_id': root}, {'page_id': 'book', 'topic_id': 't1'},
-                       {'media_id': 'trail', 'topic_id': 't1'}, {'workspace_id': 'w1', 'link_seq': link}):
-            test_tag_search_resources_262.TaggedResourceSearchCase.tag(self, target)
-        self.post('Midnight')
-        self.follow()
-        for kind, term in [('dossier', 'Moonrise'), ('page', 'Starlight'), ('file', 'Daybreak'), ('link', 'Fireflies')]:
-            with self.subTest(kind=kind):
-                self.hidden('tag:"Field kit"', kind)
-                self.hidden('tag:"Field kit" ' + term, kind)
-                self.absent('tag:"Field kit" Midnight', kind)
-        self.hidden('tag:"Field kit" Fireflies')
-        self.absent('tag:"Field kit" Sundial', 'file')
-        self.absent('tag:Different Moonrise')
-        self.assertNotIn('tag_suggestion', self.search('field'))
-        for args in ({'workspace_id': 'w1'}, {'topic_id': 't1'}, {'include_unfollowed': True}):
-            self.assertEqual(self.search('field', **args)['tag_suggestion']['count'], 4)
-            self.assertEqual(self.search('tag:"Field kit"', 'page', **args)['groups'][0]['total'], 1)
-
     def test_places_and_public_words_do_not_disclose_private_or_wrong_group_hits(self):
         self.post('Privettree', whisper=True, addressees=['agent-a'])
         self.follow(actor='agent-b')
@@ -171,27 +143,21 @@ class SearchUnfollowedCase(ReaderCase):
             'id': 'c-' + 'e' * 32, 'aliases': [], 'color': None,
         }) + ' -->'
         self.committed(self.memory('cards', actor='owner', title='Plants', body=body))
-        self.committed(self.command('stack.tag', {'name': 'Winter', 'applied': True},
-                                    {'topic_id': 't1', 'page_id': 'cards'}, {'tag_revision': 0}))
         held = self.post('Edelweiss')
         self.committed(self.command('message.edit_open', {'holder': 'fixture'}, {'message_id': held}))
         self.follow(actor='agent-a')
         self.absent('Edelweiss', actor='agent-a')
         self.follow()
         self.hidden('Edelweiss', 'dossier')
-        for prefix in ('', 'tag:Winter '):
-            self.absent(prefix + 'theseus-card', 'page')
-            self.hidden(prefix + 'Snowdrop', 'page')
+        self.absent('theseus-card', 'page')
+        self.hidden('Snowdrop', 'page')
 
     def test_retracted_carrier_and_archived_topic(self):
         self.ready('chart', 'Low tide.png')
         carrier = self.post('Oceanfront', attachments=[{'id': 'chart'}])
-        self.committed(self.command('stack.tag', {'name': 'Trip', 'applied': True},
-                                    {'topic_id': 't1', 'media_id': 'chart'}, {'tag_revision': 0}))
         self.committed(self.command('message.retract', target={'message_id': carrier}))
         self.follow()
-        self.hidden('tag:Trip "Low tide"', 'file')
-        self.absent('tag:Trip Oceanfront', 'file')
+        self.absent('Oceanfront', 'file')
         self.sql("UPDATE topics SET archived=1 WHERE id='t1'")
         self.hidden('tag:Archived')
         self.hidden('tag:Archived Opening')
@@ -251,8 +217,7 @@ class SearchUnfollowedCase(ReaderCase):
     def test_hidden_rows_do_not_use_the_match_allowance(self):
         self.second()
         visible = self.committed(self.command('message.post', {'body': 'Dogwood'}, {'topic_id': 't2'}))['message_id']
-        self.tag(visible, 'Forest')
-        self.tag(self.post('Dogwood'), 'Forest')
+        self.post('Dogwood')
         with sqlite3.connect(self.path) as db:
             db.executemany("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id)"
                            " VALUES (?,'t1','owner','Dogwood','[]','[]','[]',?)",
@@ -261,9 +226,8 @@ class SearchUnfollowedCase(ReaderCase):
         for _ in range(2):
             result = self.search('Dogwood', 'dossier')['groups'][0]
             self.assertEqual((result['total'], result['results'][0]['id']), (1, visible))
-            self.assertEqual(self.search('Forest')['tag_suggestion']['count'], 1)
             with patch('aim_next.search.MAX_MATCH_ROWS', 1):
-                self.assertEqual(self.search('tag:Forest', 'dossier')['groups'][0]['results'][0]['id'], visible)
+                self.assertEqual(self.search('Dogwood', 'dossier')['groups'][0]['results'][0]['id'], visible)
 
     def test_facts_and_places_filter_before_their_independent_caps(self):
         self.second()

@@ -86,12 +86,16 @@ try {
           ...(phone ? [] : ['floating-window']), 'open-tab', 'open-window',
           'pin-message',
           'Start a new dossier', 'Start a topic from this', 'File to wiki…', ...(phone ? [] : ['layout-wide', 'layout-stacked']),
-          'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold'];
+          'reader-above', 'reader-below', 'reader-close', ...(phone ? [] : ['reader-reply']), 'fold'];
         assert.deepEqual(state.keys, expected);
         assert.equal(await choice('File to wiki…').getAttribute('data-menu-keys'), '⌥K');
         assert.equal(await choice('File to wiki…').getAttribute('data-menu-label'),
           name === 'opening' ? 'File to wiki…' : 'File its dossier to wiki…');
-        assert.deepEqual(await menu.locator('.palette-keys kbd').allTextContents(), ['↑', '↓', 'esc', '⌘↵', 'x']);
+        assert.deepEqual(await menu.locator('.palette-keys kbd').allTextContents(), phone ? [] : ['↑', '↓', 'esc', '⌘↵', 'x']);
+        if (phone) {
+          assert.equal(await menu.locator('.palette-keys, .menu-keys:not([aria-hidden=true])').count(), 0);
+          assert.equal(await choice('reader-close').innerText(), 'Close Reader');
+        }
         assert.equal(await menu.locator('[data-menu-key^="layout-"]').count(), phone ? 0 : 2);
         assert.equal(await choice('floating-window').count(), phone ? 0 : 1);
         if (name === 'other' && !phone) {
@@ -116,7 +120,7 @@ try {
       await press(more);
       await dossier.waitFor();
       const dossierKeys = await dossier.locator('[data-menu-key]').evaluateAll(nodes => nodes.map(node => node.dataset.menuKey));
-      for (const action of ['mark-done', 'aside', 'trash', 'Tags…', 'pin-dossier', 'pin-cover',
+      for (const action of ['mark-done', 'aside', 'trash', 'pin-dossier', 'pin-cover',
         'Move dossier to a new topic', 'Move to topic…']) assert.ok(dossierKeys.includes(action), action);
       await page.keyboard.press('Escape');
       await dossier.waitFor({ state: 'hidden' });
@@ -163,10 +167,9 @@ try {
       const wiki = page.getByRole('dialog', { name: 'File to wiki', exact: true });
       for (const open of [true, false]) {
         if (!open) await page.locator('#reader-menu').focus();
-        for (const key of ['Meta+ArrowRight', 'Shift+Meta+ArrowRight', 'Control+Meta+ArrowRight', 'Meta+Backspace', 'Alt+KeyT'])
+        for (const key of ['Meta+ArrowRight', 'Shift+Meta+ArrowRight', 'Control+Meta+ArrowRight', 'Meta+Backspace'])
           await page.keyboard.press(key);
         assert.equal(await page.locator('#reader[open]').count(), 1);
-        assert.equal(await page.locator('#reader .dossier-tag-picker').count(), 0);
         assert.equal(await menu.count(), Number(open));
         const [filing] = await Promise.all([page.waitForRequest(request => request.url() === origin + '/api/view' &&
           request.postDataJSON().name === 'wiki_dossier_wikis'), page.keyboard.press('Alt+KeyK')]);

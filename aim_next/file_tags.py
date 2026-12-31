@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import json
 
-from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
+from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .delivery import _now_ms
-from .dossier_tags import _act_version, _tag_name
-from .resource_tags import set_resource_tag, settle_resource_tag
+from .dossier_tags import _act_version
+from .resource_tags import settle_resource_tag
 from .whispers import NOT_UNSENT, VISIBLE
 
 
@@ -51,35 +51,7 @@ FILE_CARRIER_VISIBLE = VISIBLE + " AND " + FILE_CARRIER_UNHELD
 FILE_AVAILABLE = (
     "i.state='ready' AND NOT EXISTS (SELECT 1 FROM attachment_removals r WHERE r.media_id=i.id)"
 )
-FILE_MARK_PREVIEW = 2
 TOPIC_FILE_WINDOW = 1000
-
-
-def add_image_file_marks(items, marks_by_topic, remaining):
-    """Spend optional mark bytes only after every image descriptor is in the answer."""
-    marks = [marks_by_topic[item["topic_id"]].get(item["attachment"]["id"], []) for item in items]
-
-    def cost(fields):
-        # Replacing the outside braces with a separator adds this many bytes
-        # to the existing, nonempty descriptor object.
-        return len(_json(fields).encode("utf-8")) - 1
-
-    if sum(cost({"tags": tags}) for tags in marks) <= remaining:
-        for item, tags in zip(items, marks):
-            item["tags"] = tags
-        return
-
-    for index, (item, tags) in enumerate(zip(items, marks)):
-        budget = remaining // (len(items) - index)
-        fields = {"tags": tags[:FILE_MARK_PREVIEW]}
-        if len(tags) > FILE_MARK_PREVIEW:
-            fields["tag_count"] = len(tags)
-        if cost(fields) > budget and tags:
-            fields = {"tag_count": len(tags)}
-        added = cost(fields)
-        if added <= budget:
-            item.update(fields)
-            remaining -= added
 
 
 def visible_file_carrier(db, actor, topic, media):
@@ -109,35 +81,19 @@ def file_carrier_pairs(db, actor, pairs):
     return {tuple(row) for row in rows}
 
 
-def file_marks(db, actor, topic, media_ids):
-    if not media_ids:
-        return {}
-    marks = {}
-    for target, key, name, revision in db.execute(
-        "SELECT g.target_id,g.name_key,n.name,g.revision FROM json_each(?) a "
-        "CROSS JOIN resource_tags g INDEXED BY resource_file_marks ON g.target_id=a.value "
-        "JOIN tag_names n USING(actor_id,workspace_id,name_key) "
-        "WHERE g.target_kind='file' AND g.state='applied' AND g.topic_id=? AND g.actor_id=? "
-        "ORDER BY g.name_key",
-        (json.dumps(sorted(set(media_ids))), topic, actor),
-    ):
-        marks.setdefault(target, []).append(dict(key=key, name=name, tag_revision=revision))
-    return marks
-
-
-def file_cursor(value, *, message_boundary=False):
+def file_cursor(value):
     if value is None:
         return None, None
     if (not isinstance(value, list) or len(value) != 2 or type(value[0]) is not int
             or not 0 < value[0] < 2**63):
         raise Refusal("INVALID_ARGUMENT", "Invalid Files cursor")
-    if message_boundary and value[1] is None:
+    if value[1] is None:
         return value[0], None
     return value[0], _identifier(value[1], "media_id")
 
 
-def file_item(topic_id, row, attachment, tags):
-    return {"attachment": attachment, "tags": tags,
+def file_item(topic_id, row, attachment):
+    return {"attachment": attachment,
             "download": not attachment.get("inline") and attachment.get("content_type") != "application/pdf",
             "source_ref": {"kind": "message", "id": row["id"]},
             "topic_id": topic_id, "author_id": row["author_id"], "sent_ms": row["sent_ms"]}
@@ -146,7 +102,7 @@ def file_item(topic_id, row, attachment, tags):
 class FileTags:
     def _view_topic_files(self, db, actor, args):
         topic_id = self._topic(db, actor, args.get("topic_id"))["id"]
-        before_seq, before_media = file_cursor(args.get("cursor"), message_boundary=True)
+        before_seq, before_media = file_cursor(args.get("cursor"))
         limit = min(50, _page_size(dict(args, limit=args.get("limit", 24))))
 
         # Only visible messages can affect the first-page total and the
@@ -179,7 +135,6 @@ class FileTags:
                 if before_seq is not None and len(rows) > limit:
                     break
 
-        marks = file_marks(db, actor, topic_id, [attachment["id"] for _, attachment in rows[:limit]])
         answer = dict(instance_id=self.instance_id, topic_id=topic_id)
         if before_seq is None:
             answer["total_at_least" if has_older else "total"] = len(rows)
@@ -187,70 +142,13 @@ class FileTags:
         def project(row):
             message, attachment = row
             media = attachment["id"]
-            return dict(file_item(topic_id, message, attachment, marks.get(media, [])),
+            return dict(file_item(topic_id, message, attachment),
                         cursor=[message["seq"], media])
 
         result = _bounded_page(answer, rows, limit, project, "cursor")
         if result["next_cursor"] is None and has_older:
             result["next_cursor"] = [messages[-1]["seq"], None]
         return result
-
-    def _view_topic_files_by_tag(self, db, actor, args):
-        self._tag_reader(db, actor)
-        topic = self._topic(db, actor, args.get("topic_id"))
-        _, tag = _tag_name(args.get("name"))
-        before_seq, before_media = file_cursor(args.get("cursor"))
-        limit = min(50, _page_size(dict(args, limit=args.get("limit", 24))))
-        rows = db.execute(
-            "WITH carriers AS MATERIALIZED ("
-            " SELECT g.target_id AS media_id,(SELECT m.seq FROM message_file_carriers s "
-            " CROSS JOIN messages m ON m.id=s.message_id"
-            " WHERE s.media_id=g.target_id AND s.topic_id=:topic AND m.topic_id=s.topic_id AND "
-            + FILE_CARRIER_VISIBLE + " ORDER BY m.seq DESC LIMIT 1) AS seq"
-            " FROM resource_tags g INDEXED BY resource_tags_shown"
-            " CROSS JOIN media_intents i ON i.id=g.target_id"
-            " WHERE g.actor_id=:actor AND g.workspace_id=:workspace AND g.topic_id=:topic"
-            " AND g.name_key=:tag AND g.target_kind='file' AND g.state='applied' AND " + FILE_AVAILABLE + "),"
-            " page AS MATERIALIZED (SELECT media_id,seq FROM carriers WHERE seq IS NOT NULL"
-            " AND (:before IS NULL OR (seq,media_id)<(:before,:media)) ORDER BY seq DESC,media_id DESC LIMIT :limit)"
-            " SELECT p.media_id,p.seq,m.id,m.author_id,m.sent_ms,a.value AS attachment,"
-            " (SELECT count(*) FROM carriers WHERE seq IS NOT NULL) AS total"
-            " FROM page p CROSS JOIN messages m ON m.seq=p.seq"
-            " CROSS JOIN json_each(m.attachments) a WHERE json_extract(a.value,'$.id')=p.media_id"
-            " GROUP BY p.seq,p.media_id ORDER BY p.seq DESC,p.media_id DESC",
-            dict(actor=actor, workspace=topic["workspace_id"], topic=topic["id"], tag=tag,
-                 before=before_seq, media=before_media, limit=limit + 1),
-        ).fetchall()
-        marks = file_marks(db, actor, topic["id"], [row["media_id"] for row in rows])
-
-        def project(row):
-            attachment = json.loads(row["attachment"])
-            item = file_item(topic["id"], row, attachment, marks.get(row["media_id"], []))
-            return dict(item, cursor=[row["seq"], row["media_id"]])
-
-        answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "key": tag}
-        if before_seq is None:
-            answer["total"] = rows[0]["total"] if rows else 0
-        answer = _bounded_page(answer, rows, limit, project, "cursor")
-        for item in answer["items"]:
-            del item["cursor"]
-        return answer
-
-    def _tag_file(self, db, actor, topic_id, media_id):
-        topic = self._topic(db, actor, topic_id)
-        carrier = visible_file_carrier(db, actor, topic_id, _identifier(media_id, "media_id"))
-        if carrier is None:
-            raise Refusal("FORBIDDEN", "No readable file in this topic")
-        return carrier, topic
-
-    def _command_file_tag(self, db, actor, envelope):
-        target = envelope["target"]
-        carrier, topic = self._tag_file(db, actor, target["topic_id"], target["media_id"])
-        return set_resource_tag(
-            self, db, actor, envelope, kind="file", target_id=target["media_id"], workspace=topic["workspace_id"],
-            topic=topic["id"], seq=carrier["seq"], event="file_tags",
-            limit_words="A file holds up to 20 tags in a topic. Remove one to add another.",
-        )
 
     def _settle_file_tags(self, db, predicate, params, *, removed=False):
         rows = db.execute(

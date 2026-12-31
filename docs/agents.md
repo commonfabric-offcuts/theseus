@@ -831,6 +831,13 @@ Topic-only cards report membership and any wait in this topic.
 Command-click on the card’s name opens the agent’s page in a separate tab
 through the outcome’s Conversation.
 
+When you open a sidebar dossier from the Agents tab, browser Back reopens
+the saved Setup you left on the roster or individual agent page. If several
+roster cards have Setup open, the most recently opened one returns. Closing
+Setup adds no extra Back step. If the agent or Setup access is gone, Back
+shows the roster. A save in progress keeps you in Setup until it finishes.
+Browser history stores the choice of agent and view without any editor text.
+
 The agent page reuses the Team status, queue, recent outputs and calendar.
 On wide desktops it keeps the same rails as the feed. A docked Notebook
 takes the right rail's place. The day stacks its activity below the main

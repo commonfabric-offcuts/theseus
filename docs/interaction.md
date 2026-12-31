@@ -345,18 +345,6 @@ the usual marks and waits. Follow restores the global counts immediately.
   An empty note and another reader's note show no corner. (item 649,
   docs/topic-reading.md; the `reading item 649` native cases in both engines.)
 
-- **Tags…** in a dossier's ⋯ opens your private tags. The picker sits under
-  the ⋯, above it when space is short, or in a bottom sheet on a phone. Type
-  to find tags. Down from the field enters the chips at the first match, and
-  the arrows then follow the chips on screen. Space or Return toggles a chip,
-  Return adds a new name, and Command-Z reverses the last tag change. Applied
-  chips have a check mark. Tab and Shift-Tab cycle through the field, chips,
-  Add when shown, and Done. Done, Command-Return, or Escape closes the picker
-  and focuses its opener. Chips stay in order while the picker is open.
-  Option-T opens it for the selected dossier. When the ⋯ is hidden, the
-  picker aligns with the dossier's head line, or its fold line when folded.
-  The dossier line shows up to two tag names and how many more it has.
-
 ## Writing
 
 - ⇧⌘-click a topic or Conversation balloon to write to it in the pencil sheet.
@@ -911,9 +899,9 @@ and pressing every arrow from each, natively, to show the arrows reach them
 all and none loses the focus to the page: past the outline's edges, "rail
 arrows ↑ above the outline's first row goes on up the side rail …" (↓ below
 the last row reaches the Settings monogram); the right
-rail, "rail arrows ↑ above the right rail's first section reaches …" (its
-old name-row and scope-chip expectation is retired by 788; native repointing
-is tracked separately, and that case is not current proof of the new rail);
+rail, "rail arrows ↑ above the right rail opening returns to Dossiers …"
+(the ordinary topic shows its Dock alone, then the full rail component
+exercises Notebook navigation with pages from the current topic);
 below the messages, "rail arrows ↓ past the last message goes on down the page
 …" (at 1280, 390, 375 and 320); the bar, "rail arrows on a message's bar ← and
 → move along its buttons, …"; a dossier's title bar, "reading stacks ← and →

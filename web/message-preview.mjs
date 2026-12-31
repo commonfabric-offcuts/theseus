@@ -1,3 +1,5 @@
+import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
+
 // A message shown by one line in the feed (item 447; docs/reply-stacks.md,
 // "Folded messages" and "The head"): a folded message's row, and a dossier's
 // short name until someone types one. The line is the author's own words, read
@@ -130,6 +132,14 @@ export function messagePreview(item) {
   return previewText(item, previewLine(item));
 }
 
+// A two-line Jump bubble has room for the rest of a short paragraph.
+// Keep the folded preview's block selection, quote marks and length bound.
+export function messageParagraphPreview(item) {
+  const line = previewLine(item);
+  if (line.paragraph) line.text = plainLine(line.paragraph);
+  return previewText(item, line);
+}
+
 function visibleAttachments(item) {
   if (item?.withheld || item?.removal) return [];
   return (item?.attachments ?? []).filter(file => file && !file.removal && !item.unavailable_file_ids?.includes(file.id));
@@ -146,7 +156,10 @@ export function attachmentTitle(item) {
 
 // A projected label is sent only for a wordless opening. A typed name and
 // the opening's own words keep their precedence on full-message surfaces.
-export function dossierPreview(item, { card = false, onNamed } = {}) {
+export function dossierPreview(item, { card = false, onNamed, viewer } = {}) {
+  // Compact openings carry the viewer's fact. Full messages keep the original
+  // words for direct reading, even when those words cannot title the dossier.
+  if (item?.own_withdrawn || ownWithdrawnQuestion(item, viewer)) return 'Dossier';
   const line = previewLine(item);
   if (card && !line.code && line.text && (line.raw.includes('://') || line.raw.includes('t-'))) {
     const source = line.paragraph ?? line.raw;

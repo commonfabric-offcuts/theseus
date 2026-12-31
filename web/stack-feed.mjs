@@ -43,7 +43,6 @@ import { firstCoverMenuItem } from './cover-refresh.mjs';
 import { foldInMotion, stopFoldTranslation, closeUp, quietDossierMotion, fadeQuietReturn } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
-import { confirmTagPage } from './dossier-tag-panel.mjs';
 import { feedDossierSwipe } from './feed-dossier-swipe.mjs';
 import { oneDossierSwipe } from './one-dossier-swipe.mjs';
 import { afterPaint, holdAfterPaint } from './after-paint.mjs';
@@ -57,7 +56,7 @@ const NOTE_FOLD = 'Fold saved; your private note keeps this message whole';
 function canRetainFold(feed, id, closingEmptyReply = false) {
   return !feed.floatingEntry?.(id)?.isConnected && foldableClosedReply(feed.list, id, { closingEmptyReply });
 }
-const FIELD = { 'stack.level': 'level', 'stack.aside': 'aside', 'stack.trash': 'trash', 'stack.tag': 'tag', 'message.star': 'star', 'message.deal': 'deal', 'message.fold': 'fold', 'message.fold_through': 'fold', 'stack.place': 'place', 'stack.name': 'name', 'stack.join': 'join' };
+const FIELD = { 'stack.level': 'level', 'stack.aside': 'aside', 'stack.trash': 'trash', 'message.star': 'star', 'message.deal': 'deal', 'message.fold': 'fold', 'message.fold_through': 'fold', 'stack.place': 'place', 'stack.name': 'name', 'stack.join': 'join' };
 // Feed and rail commands share the same revision fence and envelope.
 export function stackActEnvelope({ instanceId, authority, kind, item, args, placeRevision, operationId = crypto.randomUUID() }) {
   const field = FIELD[kind];
@@ -160,7 +159,6 @@ const DOING = {
   'stack.level': args => args.view ? 'switching the view of' : args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
   'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'docking' : args.done ? 'marking done' : 'archiving',
   'stack.trash': args => args.trashed ? 'moving to Trash' : 'moving out of Trash',
-  'stack.tag': args => args.applied ? `adding “${args.name}” to` : `removing “${args.name}” from`,
   'message.star': args => args.starred ? 'starring' : 'unstarring',
   'message.deal': () => 'marking as dealt with',
   'message.fold': args => args.folded ? 'folding' : 'unfolding',
@@ -173,10 +171,10 @@ const DOING = {
   'message.answer': args => args.answer === 'yes' ? 'answering Go ahead to' : 'answering Don’t to',
   'message.mark': args => args.marked ? 'marking unread' : 'marking read',
 };
-function doing(kind, item, args, name = null) {
+function doing(kind, item, args, name = null, viewer = null) {
   // Splitting removes this message from its containing dossier; that
   // dossier's name still belongs to the messages which stay there.
-  const line = kind === 'stack.join' && args.into === null ? dossierPreview(item) : name ?? dossierPreview(item);
+  const line = (kind === 'stack.join' && args.into === null ? null : name) ?? dossierPreview(item, { viewer });
   const short = line.length > CARD_WORDS ? `${line.slice(0, CARD_WORDS - 1).trimEnd()}…` : line;
   return `${DOING[kind](args)} ${!short ? 'a message' : short.startsWith('“') ? short : `“${short}”`}`;
 }
@@ -254,10 +252,10 @@ export class StackFeed {
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, beginTiming, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, previewStar = null, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, replyToDossier = null, canReplyToDossier = () => true, menu = () => {},
-    earlierReplies = null, chatCount = () => 7, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
+    earlierReplies = null, chatCount = () => 7, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {},
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
-    focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, editPreview = null, showPendingCard = null,
+    focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, editPreview = null, showPendingCard = null,
     openCover = null, coverSlot = null, floatingEntry = null, readerStar = null, dossierCount = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, previewStar, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, chatCount, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
@@ -296,8 +294,6 @@ export class StackFeed {
     this.thumbPending = thumbPending;
     this.readNamed = readNamed; this.readCoverRevisions = readCoverRevisions; this.readCoverRevision = readCoverRevision;
     this.archiveTopic = archiveTopic; this.landArchive = landArchive;
-    this.tagArchived = tagArchived;
-    this.tagSwitches = tagSwitches;
     this.archiveAvailable = true; this.headerStars = new Set();
     this.coordinationChoice = new CoordinationChoice({ instanceId, viewer, view: doc.defaultView ?? globalThis.window });
     this.state.showCoordination = this.coordinationChoice.on;
@@ -446,13 +442,14 @@ export class StackFeed {
       return { message_id: id, placed: acts.placed ?? null, place_revision: acts.place_revision ?? 0, at_ms: latest + making.length - index };
     }), ...listed];
   }
-  arrange(reading, quietMotion, firstEntries, { keepAnchor = true } = {}) {
-    const arrivals = this.arrivalIds;
-    this.arrivalIds = null;
+  arrange(reading, quietMotion, { keepAnchor = true } = {}) {
+    // Consume the batch once, before a nested paint can reuse the detached cards.
+    const { arrivals, detachedEntries } = this.arrivalBatch ?? {};
+    this.arrivalBatch = null;
     const before = this.arrangeMessages;
     this.arrangeMessages = this.messages();
     try {
-      const paint = () => this.paintArrangement(reading, firstEntries, arrivals, keepAnchor);
+      const paint = () => this.paintArrangement(reading, detachedEntries, arrivals, keepAnchor);
       const detected = keepAnchor ? this.quietDossierChanges() : null;
       const motion = quietMotion ?? detected;
       return motion ? quietDossierMotion(this.list, paint, motion) : paint();
@@ -496,7 +493,7 @@ export class StackFeed {
 
   // Only the synchronous pass shares this map. Nested passes take their own,
   // and deferred gestures use the ordinary current provider after it returns.
-  paintArrangement(reading, firstEntries, arrivals, keepAnchor = true) {
+  paintArrangement(reading, detachedEntries, arrivals, keepAnchor = true) {
     const messages = this.arrangeMessages ?? this.messages();
     const arrangement = this.arrangement = {};
     this.centerFramePending = null;
@@ -511,7 +508,7 @@ export class StackFeed {
     const preview = outgoing ? this.singleDossierRoot : workflow?.pendingPreview;
     // Only the initial selection skips the anchor. A slow clear can still
     // own pendingPreview when the full arrangement runs at landing.
-    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries &&
+    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !detachedEntries &&
         (!this.pending.size || outgoing && this.pending.size === 1 && this.pending.has(outgoing)) &&
         this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
@@ -537,7 +534,7 @@ export class StackFeed {
     const preparedRoot = this.preparedDossier?.dataset.dossier;
     this.prepareDossierLayout(null);
     const paint = () => arrangeStacks(this.list, this.shownMessages(), { singleDossierRoot: this.singleDossierRoot,
-      noticePage: this.noticePage, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
+      noticePage: this.noticePage, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, detachedEntries, arrivals, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
       coordinationCount: (count, news) => this.paintCoordination(count, news),
@@ -942,19 +939,6 @@ export class StackFeed {
     });
     return sent;
   }
-  tagDossier(item, tag, applied, { committed, refused, pending }) {
-    const kind = 'stack.tag', args = { name: tag.name, applied };
-    const envelope = stackActEnvelope({ instanceId: this.instanceId, authority: this.authority(), kind,
-      item: { id: item.id, acts: { tag_revision: tag.tag_revision } }, args });
-    const sent = this.chain.then(() => this.send(kind, item, args, envelope));
-    this.chain = sent.catch(() => {});
-    sent.then(committed, error => {
-      if (error instanceof ActFailure) {
-        if (waiting(error)) pending();
-        this.failed({ kind, item, args, committed, refused }, error, true);
-      } else refused(error);
-    });
-  }
   // An act that did not commit (docs/reply-stacks.md, "When an answer is lost").
   // One not settled is kept and said as such, by its act and its card, until
   // Core answers it. The acts are read again the first time, so the card shows
@@ -970,7 +954,7 @@ export class StackFeed {
       if (!inRail) this.status(error);
       this.reread(); return;
     }
-    const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null), why = waiting(error);
+    const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null, this.viewer), why = waiting(error);
     this.notices.delete(op);
     if (why) {
       this.doubts.set(op, { ...act, envelope: error.envelope, after: contact.answered, out: false }); this.listen();
@@ -983,8 +967,7 @@ export class StackFeed {
       const inRail = act.kind === 'message.star' && act.refused?.(error);
       if (inRail) this.paintNotice();
       else if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
-        this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts',
-          act.kind === 'stack.tag');
+        this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts');
       if (act.kind !== 'message.star') act.refused?.(error);
     }
     if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();
@@ -1015,14 +998,14 @@ export class StackFeed {
   // line instead (lines.mjs), which its maker says. shows: what shows the card
   // (reading).
   notTaken(kind, item, args, failure, shows) {
-    this.answered(`${kind}:${item.id}`, notSaved(doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null), notTaken(failure), AGAIN[kind]), shows);
+    this.answered(`${kind}:${item.id}`, notSaved(doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null, this.viewer), notTaken(failure), AGAIN[kind]), shows);
   }
   // An answer that settles an act, said until a read of what shows its card
   // (shows: 'acts', 'reaction:<message id>' or 'marks'), begun after it was
   // said, has landed: the card then shows what Theseus holds, and the words go
   // (item 547). A read that fails, or one begun before, ends nothing.
-  answered(key, words, shows, tagRefusal = false) {
-    this.notices.set(key, { words, shows, at: ++this.reads, tagRefusal });
+  answered(key, words, shows) {
+    this.notices.set(key, { words, shows, at: ++this.reads });
     this.paintNotice();
   }
   // A read of what shows the cards (what) begins: the function it returns is
@@ -1039,13 +1022,7 @@ export class StackFeed {
   // over; with none, a line still showing what it last said goes quiet, and one
   // something else has written since is left as it is.
   paintNotice({ settling = false } = {}) {
-    // Show identical tag refusals once, even for equal dossier titles. Keep each
-    // operation in notices so a read started between attempts clears only the first.
-    const lines = new Map();
-    for (const notice of this.notices.values()) {
-      lines.set(notice.tagRefusal ? notice.words : notice, notice.words);
-    }
-    const words = [...lines.values()].join(' ');
+    const words = [...this.notices.values()].map(notice => notice.words).join(' ');
     // showLine replaces the text node, then appends the page's close button.
     // A new writer owns a new node, even if it used exactly the same words.
     const line = this.line(), text = line?.firstChild ?? line;
@@ -1143,7 +1120,7 @@ export class StackFeed {
     let receipt, failure;
     try {
       receipt = await this.commandOf(envelope, timing, {
-        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null),
+        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null, this.viewer),
         checkAgain: () => this.askAgain(envelope.operation_id),
       });
     } catch (error) { failure = new ActFailure(envelope, { error }); }
@@ -1159,7 +1136,6 @@ export class StackFeed {
       star.authority = envelope.expected.authority;
       star.result = receipt.result;
     }
-    if (kind === 'stack.tag') return receipt.result;
     if (clearing) {
       if (!archiveReadConfirmed(receipt, envelope, item.topic_id))
         throw new ActFailure(envelope, { receipt });
@@ -1517,14 +1493,8 @@ export class StackFeed {
   // Such a reply also stays in view beside what answers it (it is never
   // unread, so nothing else keeps it), from the first draw it is in, until a
   // change of the stack's state or coming back lets go of it.
-  arrived(items, reading, firstEntries, arrivals) {
+  arrived(items, reading, detachedEntries, arrivals) {
     const newest = items.reduce((most, item) => Math.max(most, item.seq), 0);
-    this.arrivalIds = arrivals;
-    if (firstEntries) {
-      this.arrange(reading, null, firstEntries);
-      this.newestSeen = newest;
-      return;
-    }
     // An addressed archive can contain the viewer’s earlier answer, newer
     // than any loaded neighbor. Reading it is not a new reply to deal with.
     const view = this.singleDossierWorkflow?.view;
@@ -1533,6 +1503,7 @@ export class StackFeed {
         (arrivals?.has(item.id) || item.seq > this.newestSeen &&
           !(view?.pendingJump && view.placement(item.stack_position?.root_id) === 'closed')) &&
         (item.reply_to || this.actsOf(item.id).joined));
+    this.arrivalBatch = { arrivals, detachedEntries };
     for (const item of mine) this.state.kept.add(item.id);
     this.arrange(reading);
     this.newestSeen = Math.max(this.newestSeen ?? newest, newest);
@@ -1929,7 +1900,7 @@ export class StackFeed {
       return !this.gone && Boolean(now) && dossierOf(now.stack) === rootId;
     };
     return openSplitSources({ instanceId: this.instanceId, topicId: item.topic_id, rootId, read: this.readNamed,
-      current, show, labelOf: source => source.acts?.name?.text ?? dossierPreview(source), say: words => this.status(words),
+      current, show, labelOf: source => source.acts?.name?.text ?? dossierPreview(source, { viewer: this.viewer }), say: words => this.status(words),
       split: source => {
         if (!current()) return;
         const known = this.messages().get(source.id), acts = known && this.actsOf(source.id, known);
@@ -2482,7 +2453,7 @@ export class StackFeed {
       this.standIns.set(item.id, { id: item.id, acts: {} });
     }
     let saved, dismiss;
-    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item) || 'Dossier');
+    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item, { viewer: this.viewer }) || 'Dossier');
     const undo = undoable ? this.remember((_at, report) => {
       dismiss?.();
       this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: result => {
@@ -2555,15 +2526,7 @@ export class StackFeed {
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
     this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, focusOpenHeading: this.focusOpenHeading,
       unread: this.unread, nameOf: this.nameOf, afterRead: () => this.press.over(),
-      readTags: this.archiveTopic && this.readNamed && this.tagSwitches ? async cursor => {
-        const topicId = this.archiveTopic;
-        const page = checkedView(await this.readNamed('dossier_topic_tags', {
-          topic_id: topicId, ...(cursor === null ? {} : { cursor }),
-        }), this.instanceId);
-        if (page.topic_id !== topicId) throw Error('Could not confirm the topic’s tags.');
-        return confirmTagPage(page, { previous: cursor });
-      } : null,
-      tagFailed: this.status, tagArchived: this.tagArchived, tagSwitches: this.tagSwitches, filingItem: this.archiveFiling,
+      filingItem: this.archiveFiling,
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
         const topicId = this.archiveTopic, limit = TRASH_PAGE_SIZE;
         const page = checkedView(await this.readNamed('dossier_trash', {
@@ -2589,22 +2552,17 @@ export class StackFeed {
           throw Error('Could not confirm unread counts for the trashed dossiers.');
         return answer.items;
       } : null,
-      read: this.archiveTopic && this.readNamed ? async (cursor, tag, fold) => {
+      read: this.archiveTopic && this.readNamed ? async (cursor, fold) => {
         const topicId = this.archiveTopic;
-        const page = checkedView(await this.readNamed(tag ? 'dossier_archive_by_tag' : 'dossier_archive', {
-          topic_id: topicId, limit: 24, ...(fold && { fold }), ...(tag ? { name: tag.name } : {}), ...(cursor ? { cursor } : {}),
+        const page = checkedView(await this.readNamed('dossier_archive', {
+          topic_id: topicId, limit: 24, ...(fold && { fold }), ...(cursor ? { cursor } : {}),
         }), this.instanceId);
-        if (page.topic_id !== topicId || tag && page.key !== tag.key ||
+        if (page.topic_id !== topicId ||
             !Array.isArray(page.items) || page.items.length > 24 ||
             fold && page.items.some(item => Boolean(item.aside_done) !== (fold === 'done')) ||
             page.next_cursor !== null && !Array.isArray(page.next_cursor) ||
             page.remaining !== null && (!Number.isSafeInteger(page.remaining) || page.remaining < 0))
           throw Error('Could not confirm the archived dossiers.');
-        if (page.tag_folds !== undefined) confirmTagPage(page.tag_folds, { limit: 6 });
-        const count = page.tag_folds?.selected_count;
-        if (tag && !cursor && (count?.key !== tag.key || !Number.isSafeInteger(count?.count) ||
-            count.count < 0 || count.count > 100 || typeof count.count_more !== 'boolean'))
-          throw Error('Could not confirm the selected tag count.');
         return page;
       } : null,
       moveToTrash: (stack, title) => this.trashStack(stack, title),
@@ -2692,7 +2650,7 @@ export class StackFeed {
       center?.commit(archived).catch(this.status);
     };
     commit.root = root;
-    commit.title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head) || 'Dossier';
+    commit.title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head, { viewer: this.viewer }) || 'Dossier';
     commit.remember = action => this.remember(action);
     commit.restored = (restoredRoot, key, result, focus) => {
       if (this.gone || !current() || root !== restoredRoot || !this.rootOf(stack)) return;
@@ -2795,7 +2753,7 @@ export class StackFeed {
     if (!below) this.shelf?.broughtBack(stack.id);
     else if (!(position.below && (done || undoRevision !== undefined))) this.shelf?.putAway(stack.id);
     let asideRevision, doneMark, dismiss;
-    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
+    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item, { viewer: this.viewer }) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
       if (!done && (reopen || !report && !landInRail)) return this.setAside(stack, position.through !== null, {

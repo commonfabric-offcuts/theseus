@@ -15,6 +15,7 @@ import time
 import unittest
 from unittest import mock
 
+from aim_next import sqlite_runtime
 from aim_next.profile import write_profile
 from aim_next.owner_signal_transport import sender_settings
 from aim_next.store import initialize
@@ -79,6 +80,57 @@ class InstanceLoginCase(unittest.TestCase):
     def install(self, seats=()):
         return setup_instance.install(self.deploy_config, self.agents, self.signal_private,
                                       "https://board.example.ts.net", seats, self.wrappers)
+
+    def test_standalone_update_checks_the_commit_and_runner_before_bound_migration(self):
+        source = {"root": str(self.instance / "runner-sources" / ("a" * 40))}
+        revision = "b" * 40
+        for policy in ({"kind": "keep", "source": source}, {"kind": "restart", "source": None}):
+            steps = []
+            def check(config, head, plan):
+                self.assertEqual(config.live, Path(self.config["live"]))
+                self.assertEqual(head, revision)
+                self.assertEqual(plan.get("prepared_source") or plan["source"], source)
+                steps.append("verified")
+
+            def launch(python, argv):
+                self.assertEqual(python, self.config["python"])
+                self.assertEqual(argv, [python, "-IB", str(Path(self.config["live"]) / "bin/aim-next-admin"),
+                                        "migrate", "--db", str(self.instance / "data.sqlite3"),
+                                        "--instance", "login-fixture", "--binding", str(self.owner)])
+                steps.append("migration")
+
+            with mock.patch.object(sqlite_runtime, "BINARY", self.root / "binding"), \
+                    mock.patch.object(setup_instance, "load_profile", side_effect=AssertionError("early open")), \
+                    mock.patch.object(setup_instance.runner_runtime, "git", side_effect=[b"", revision.encode()]), \
+                    mock.patch.object(setup_instance.runner_runtime, "policy", return_value=policy), \
+                    mock.patch.object(setup_instance.runner_runtime, "prepare", return_value=source) as prepare, \
+                    mock.patch.object(deploy, "check_sqlite_runtime", side_effect=check), \
+                    mock.patch.object(os, "execv", side_effect=launch):
+                setup_instance.main(["--config", str(self.deploy_config), "update"])
+            self.assertEqual(steps, ["verified", "migration"])
+            self.assertEqual(prepare.call_count, int(policy["source"] is None))
+
+    def test_standalone_update_preserves_an_incompatible_runner(self):
+        policy = {"kind": "restart", "source": {"root": "older-runner"}}
+        with mock.patch.object(sqlite_runtime, "BINARY", self.root / "binding"), \
+                mock.patch.object(setup_instance.runner_runtime, "git", side_effect=[b"", b"a" * 40]), \
+                mock.patch.object(setup_instance.runner_runtime, "policy", return_value=policy), \
+                mock.patch.object(setup_instance.runner_runtime, "prepare") as prepare, \
+                mock.patch.object(os, "execv") as launch, self.assertRaisesRegex(deploy.Refused, "retained runner"):
+            setup_instance.update(self.deploy_config)
+        prepare.assert_not_called()
+        launch.assert_not_called()
+
+    def test_standalone_update_does_not_migrate_on_missing_or_mixed_runtime(self):
+        with mock.patch.object(os, "execv") as launch:
+            with mock.patch.object(sqlite_runtime, "BINARY", None), self.assertRaisesRegex(deploy.Refused, "managed SQLite"):
+                setup_instance.update(self.deploy_config)
+            with mock.patch.object(sqlite_runtime, "BINARY", self.root / "binding"), \
+                    mock.patch.object(setup_instance.runner_runtime, "git", side_effect=[b"", b"a" * 40]), \
+                    mock.patch.object(deploy, "check_sqlite_runtime", side_effect=deploy.Refused("mixed")), \
+                    self.assertRaisesRegex(deploy.Refused, "mixed"):
+                setup_instance.update(self.deploy_config)
+            launch.assert_not_called()
 
     def test_installs_two_one_shot_jobs_and_the_selected_seat_wrapper_idempotently(self):
         files = self.install((self.runner,))

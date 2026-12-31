@@ -8,6 +8,7 @@ import { menuDoor } from './menu-door.mjs';
 import { dismissMenuIn, messageMenuContains } from './message-menu.mjs';
 
 const GAP = 6;
+const readingType = root => root?.getAttribute?.('data-ui-type') ?? root?.getAttribute?.('data-type') ?? '';
 const count = (waiting, id) => waiting[id]?.count ?? 0;
 
 function sameChildren(host, nodes) {
@@ -269,7 +270,7 @@ export class TopicHeaderBar {
       this.layoutSoon();
     };
     this.typeObserver = new this.win.MutationObserver(this.invalidateTypeFit);
-    this.typeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-type'] });
+    this.typeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-type', 'data-ui-type'] });
     this.doc.fonts?.addEventListener('loadingdone', this.invalidateTypeFit);
   }
 
@@ -467,9 +468,8 @@ export class TopicHeaderBar {
     this.knowledgeBadge.hidden = value == null;
   }
 
-  setAnswerCount(value, hasHeaderItems = false) {
+  setAnswerCount(value) {
     this.answerCount = value;
-    this.hasHeaderItems = hasHeaderItems;
   }
 
   setKnowledgeUnread(value) {
@@ -480,6 +480,7 @@ export class TopicHeaderBar {
   }
 
   async openWait() {
+    if (this.wait.hidden) return;
     const topicId = this.topic?.id;
     if (this.forYou && (await this.forYou(this.wait)) !== false) return;
     if (!this.wait.isConnected || this.wait.hidden || this.topic?.id !== topicId) return;
@@ -493,37 +494,35 @@ export class TopicHeaderBar {
 
   paintTopic(topic, canDone, attention, waiting = waitTotal(topic.wait_counts)) {
     this.topic = topic;
+    // The phone chip shares this target even when the bar is inactive.
+    // A null target from Core is authoritative, including for a cover-only wait.
+    if (!waiting || !topic.wait_counts?.questions) {
+      this.askTarget = null;
+    } else if (topic.first_ask_id !== undefined) {
+      this.askTarget = topic.first_ask_id;
+    } else {
+      const ownAsks = topic.asks?.filter(ask => activeAskFor(ask, this.reader) && !ask.until_ms);
+      this.askTarget = ownAsks?.sort((a, b) => a.since_ms - b.since_ms)[0]?.message_id;
+    }
     if (!this.active) return;
     if (this.compact.textContent !== topic.title) {
       this.compact.textContent = topic.title;
       this.compact.setAttribute('aria-label', `Back to top: ${topic.title}`);
     }
-    if (attention?.first_ask_id !== undefined) {
-      this.askTarget = attention.first_ask_id;
-    } else if (topic.asks?.length) {
-      const ownAsks = topic.asks.filter(ask => activeAskFor(ask, this.reader));
-      this.askTarget = ownAsks.sort((a, b) => a.since_ms - b.since_ms)[0]?.message_id;
-    } else {
-      this.askTarget = undefined;
-    }
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
-    const answers = this.answerCount ?? 0;
-    const liveOnly = !waiting && !answers && this.hasHeaderItems;
-    const answerWords = liveOnly ? 'For you' : answerCountWords(answers, waiting);
-    const waitHidden = !waiting && !answers && !this.hasHeaderItems;
+    const waitHidden = !this.askTarget;
+    const answerWords = answerCountWords(this.answerCount, waiting);
     const waitingText = String(waiting);
-    const waitWordsText = waiting ? `${waitingText} for you${answerWords}` : answerWords;
+    const waitWordsText = `${waitingText} for you${answerWords}`;
     const reviewHidden = topic.state !== 'review' || !canDone;
     const actionsHidden = waitHidden && reviewHidden;
     const actionsChanged = this.wait.hidden !== waitHidden ||
-      (!waitHidden && (this.waitCount.textContent !== (waiting ? waitingText : '') || this.waitAnswers.textContent !== answerWords)) ||
+      (!waitHidden && (this.waitCount.textContent !== waitingText || this.waitAnswers.textContent !== answerWords)) ||
       this.review.hidden !== reviewHidden;
     if (this.wait.hidden !== waitHidden) this.wait.hidden = waitHidden;
     if (!waitHidden) {
-      this.waitMark.hidden = this.waitDetail.hidden = !waiting;
-      this.wait.toggleAttribute('data-answer-only', !waiting);
-      if (this.waitCount.textContent !== (waiting ? waitingText : '')) this.waitCount.textContent = waiting ? waitingText : '';
+      if (this.waitCount.textContent !== waitingText) this.waitCount.textContent = waitingText;
       if (this.waitAnswers.textContent !== answerWords) this.waitAnswers.textContent = answerWords;
       if (this.wait.getAttribute('aria-label') !== waitWordsText) this.wait.setAttribute('aria-label', waitWordsText);
     }
@@ -554,7 +553,7 @@ export class TopicHeaderBar {
   layoutSignature(order) {
     const waiting = this.attention?.waiting_by_author ?? {};
     const unread = this.attention?.unread_by_author ?? {};
-    const parts = [`${this.win.devicePixelRatio}:${this.doc.documentElement?.getAttribute?.('data-type') ?? ''}`];
+    const parts = [`${this.win.devicePixelRatio}:${readingType(this.doc.documentElement)}`];
     for (let index = 0; index < order.length; index++) {
       const id = order[index];
       const pill = this.pills.get(id);
@@ -763,7 +762,7 @@ export class TopicHeaderBar {
 
       fit = pills.length;
       if (totalWidth > available || (nativeFit && probePills.length)) {
-        const fontKey = `${this.win.devicePixelRatio}:${this.doc.documentElement?.getAttribute?.('data-type') ?? ''}:${this.win.getComputedStyle?.(this.more).font ?? ''}`;
+        const fontKey = `${this.win.devicePixelRatio}:${readingType(this.doc.documentElement)}:${this.win.getComputedStyle?.(this.more).font ?? ''}`;
         if (this.measuredFont !== fontKey) {
           this.measuredFont = fontKey;
           this.moreWidths.clear();

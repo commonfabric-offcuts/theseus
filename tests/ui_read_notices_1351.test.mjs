@@ -57,13 +57,12 @@ test('1351 read errors name the surface even when copied inline, and never expos
   assert.equal(notices.rows.size, 0, 'only display readers offer a button');
 });
 
-for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_by_tag', 'the links'], ['topic_pages_by_tag', 'the Notebook']]) {
+for (const [query, subject] of [['workspace_links', 'the links']]) {
   test('1351 the rail retries only the failed second page of ' + query, async t => {
     const retryTwice = outage(t);
-    const tagged = query !== 'workspace_links', tag = { name: 'Survey', key: 'survey' };
     let failures = 0, painted;
     const { api, calls, row, notices, host } = fixture(({ name, args }) => {
-      const answer = { instance_id: 'i1', workspace_id: 'w', topic_id: 't', key: tag.key,
+      const answer = { instance_id: 'i1', workspace_id: 'w', topic_id: 't',
         items: [], linked: [], next_cursor: null };
       if (name === query) {
         if (!args.cursor) {
@@ -77,9 +76,9 @@ for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_
     });
     t.after(() => notices.dispose());
     const rail = Object.assign(Object.create(ThingsRail.prototype), {
-      handles: { api, bootstrap, workspaceId: 'w', topic: { id: 't' }, pickedTag: () => tagged ? tag : null,
+      handles: { api, bootstrap, workspaceId: 'w', topic: { id: 't' },
         view: (name, args) => api.view(name, args) },
-      serial: 0, host, holder: host, filesWant: 24, notebookWant: 20, knowledgeResources: !tagged,
+      serial: 0, host, holder: host, filesWant: 24, notebookWant: 20, knowledgeResources: true,
       readingVisible: () => false, paint: data => { painted = data; }, paintReadStatus() {},
       readKnowledgeFileShelf: async () => ({ images: [], messages: [] }),
     });
@@ -95,7 +94,7 @@ for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_
     await row().button.onclick();
     assert.equal(await loading, true);
     assert.deepEqual(calls.slice(count), [page]);
-    assert.equal((query === 'topic_pages_by_tag' ? painted.notebook : painted.links.items)[0].title, 'Guide');
+    assert.equal(painted.links.items[0].title, 'Guide');
     assert.equal(notices.rows.size, 0);
     failures = 0;
     const stale = rail.load();
