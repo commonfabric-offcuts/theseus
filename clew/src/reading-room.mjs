@@ -225,6 +225,10 @@ export async function showReader(dialog, room, host, first, signal, track) {
     leaving = true;
     try {
       if (writer && !await writer()) return;
+      if (keepEdit) {
+        const current = edit, version = writer?.editor.localVersion;
+        if (!await keepEdit() || current !== edit || version !== writer?.editor.localVersion) return;
+      }
       if (!same()) return;
       if (next && !card(next.id)) return notice('This message changed. Return to the thread.');
       retirePage();
@@ -254,7 +258,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
     const all = cards(), index = all.findIndex(m => m.id === item.id);
     if (index >= 0 && all[index + delta]) await go(all[index + delta]);
   }
-  let edit;
+  let edit, keepEdit;
   room.keepingEdit = live => live?.id === item.id && live.topic_id === item.topic_id &&
     !live.removal && !live.withdrawal && !live.withheld && live.author_id === room.bootstrap.actor &&
     (Boolean(edit) || live.revision === item.revision && live.body === item.body);
@@ -268,7 +272,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
   function stopEdit() {
     if (!edit) return;
     edit.abort();
-    edit = undefined;
+    edit = keepEdit = undefined;
     editing.hidden = true;
     editing.replaceChildren();
     body.hidden = false;
@@ -315,8 +319,11 @@ export async function showReader(dialog, room, host, first, signal, track) {
     try {
       const { editWords } = await import('./room-edit.mjs');
       if (current.signal.aborted) return;
-      await editWords(room, item, editing, body, current.signal, finishEdit);
-      if (!current.signal.aborted) notice('');
+      const keep = await editWords(room, item, editing, body, current.signal, finishEdit);
+      if (!current.signal.aborted) {
+        keepEdit = keep;
+        notice('');
+      }
     } catch (error) {
       if (!current.signal.aborted) {
         finishEdit();
@@ -324,13 +331,20 @@ export async function showReader(dialog, room, host, first, signal, track) {
       }
     }
   }
-  dialog.oncancel = event => {
+  async function leave(event) {
     event.preventDefault();
-    if (edit) finishEdit();
-    else void go(null);
-  };
+    const current = edit;
+    if (!current) return go(null);
+    if (keepEdit && !await keepEdit()) return;
+    if (current === edit) finishEdit();
+  }
+  dialog.oncancel = leave;
   dialog.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.target.closest('[role=menu], .room-edit')) return;
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.target.closest('[role=menu]')) return;
+    // Repeated Escape can produce a non-cancelable dialog cancel.
+    // Handle the key while Edit owns Escape, before native dismissal.
+    if (edit && event.key === 'Escape') return void leave(event);
+    if (event.target.closest('.room-edit')) return;
     const key = event.key, writing = event.target.matches('textarea,input,[contenteditable]');
     if (event.metaKey && ['ArrowUp', 'ArrowDown'].includes(key) && !writing) {
       event.preventDefault();

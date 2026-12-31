@@ -17624,11 +17624,11 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       confirmAnswer = done;
       input.focus();
     },
-    async keep() {
+    async keep(canLeave) {
       // A late receipt cannot supersede an explicit navigation while
       // the final local write is in progress.
       leaving = true;
-      if (keep && !await keep()) {
+      if (keep && !await keep() || canLeave?.() === false) {
         leaving = false;
         return false;
       }
@@ -18298,6 +18298,10 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
+  // Same-document Back skips beforeunload. Even a visit whose reply
+  // target was withdrawn can still open Edit on another message.
+  const canLeave = () => room.canLeaveEdit?.() !== false;
+  keepReply = async () => (!room.keep || await room.keep()) && (writer ? writer.keep(canLeave) : canLeave());
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
@@ -18401,7 +18405,6 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
         void navigate(destination.href, { previous: target || priorThread });
       },
     });
-    keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
     session.windowView?.bind(room);
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();
@@ -18667,4 +18670,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { opaquePersonId as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
+export { opaquePersonId as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, currentImages as aA, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };

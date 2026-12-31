@@ -295,11 +295,11 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       confirmAnswer = done;
       input.focus();
     },
-    async keep() {
+    async keep(canLeave) {
       // A late receipt cannot supersede an explicit navigation while
       // the final local write is in progress.
       leaving = true;
-      if (keep && !await keep()) {
+      if (keep && !await keep() || canLeave?.() === false) {
         leaving = false;
         return false;
       }
