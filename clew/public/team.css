@@ -1,0 +1,97 @@
+.show-team { overflow: hidden; }
+.show-team #topic-connector { z-index: 3; }
+/* Inert controls still paint, including the Feed title's raised menu.
+   Hide the covered column without changing its layout or scroll position. */
+.show-team #clew > [inert]:not(#team-list),
+.show-team :is(#topic-title, #topic-path, #thread-line) { visibility: hidden; }
+.show-team #clew > .held-header { background: transparent; pointer-events: none; }
+.show-team :is(#thread-panel, #topic-panel) { pointer-events: auto; }
+#team-list {
+  position: fixed;
+  inset: 0 auto 0 var(--edge);
+  z-index: 2;
+  box-sizing: border-box;
+  width: inherit;
+  padding: 20px var(--end) max(90px, env(safe-area-inset-bottom)) var(--start);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--room);
+  color: var(--read);
+}
+#team-list h1 { margin: 0 0 4px; color: var(--ink); font-size: 38px; line-height: 1.12; font-weight: 600; letter-spacing: -.04em; }
+#team-list button, #team-list a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  max-width: 100%;
+  border: none;
+  background: none;
+  padding: 0;
+  text-decoration: none;
+  color: inherit;
+  text-align: left;
+}
+#team-list :is(button:enabled, a):hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+#team-list button:disabled { opacity: .6; }
+#team-list strong { font-weight: 650; color: var(--ink); }
+.team-phone { display: none; }
+.team-path { font-size: 13.5px; min-height: 1.5em; }
+.team-actions, .team-bar, .team-meta { display: flex; align-items: center; flex-wrap: wrap; }
+.team-bar { justify-content: space-between; gap: 0 12px; margin: 32px 0 10px; }
+.team-bar h2 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 650; letter-spacing: -.02em; color: var(--ink); }
+.team-actions { gap: 0 16px; font-size: 14px; }
+.team-row { position: relative; padding: 12px 0 14px; }
+.team-meta { gap: 0 12px; font-size: 13.5px; min-height: 28px; }
+.team-meta time { position: absolute; right: calc(100% + 10px); width: 66px; text-align: right; font-size: 13px; line-height: 28px; }
+#team-list .message-face { line-height: 22px; }
+.team-meta .message-face[data-tone=you] { color: var(--ground); background: var(--ink); }
+#team-list .team-name { font-size: 17px; letter-spacing: -.01em; }
+#team-list .team-ask { background: var(--plate); color: var(--plateInk); padding: 1px 7px; font-size: 12px; font-weight: 700; border-radius: 3px; }
+.team-meta .team-actions { margin-left: auto; }
+.team-meta .team-actions:empty, .team-status:empty { display: none; }
+#team-list .team-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 16px;
+  line-height: 1.45;
+  max-width: 600px;
+  min-height: 0;
+}
+#team-list .team-line:hover { text-decoration: none; color: var(--ink); }
+.team-status, .team-picker { margin-block: 12px; font-size: 14px; }
+.team-picker input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--way);
+  border-radius: 5px;
+  background: var(--ground);
+  color: var(--ink);
+  font-size: 16px;
+  box-sizing: border-box;
+}
+.team-picker input:focus { outline: none; border-color: var(--ink); }
+.team-matches { margin: 10px 0; max-height: 35dvh; overflow: auto; }
+.team-matches h3 { margin: 8px 0 0; font-size: 15px; color: var(--ink); font-weight: 650; }
+#team-list .team-matches button { display: flex; width: 100%; gap: 12px; min-height: 36px; }
+@media (max-width: 760px) { #team-list .team-matches button { min-height: 44px; } }
+@media (max-width: 1199px) {
+  #team-list { z-index: 4; inset-inline: 0; margin-inline: auto; }
+  .team-path { display: none; }
+  .team-phone { display: flex; justify-content: space-between; margin-bottom: 2px; color: var(--ink); font-size: 15px; font-weight: 650; }
+  #team-list .team-phone button { min-height: 44px; }
+  /* A draft can still have data-writing while covered by Team. */
+  .show-team #clew #reply[data-writing] ~ #for-you { display: flex; }
+}
+@media (max-width: 760px) {
+  #team-list { padding-top: max(4px, env(safe-area-inset-top)); }
+  #team-list h1 { font-size: 27px; letter-spacing: -.035em; }
+  #team-list button, #team-list a { min-height: 44px; }
+  #team-list .team-line { min-height: 44px; }
+  .team-meta time { position: static; width: auto; text-align: left; line-height: 22px; }
+  .team-meta .team-actions { width: 100%; margin-left: 0; }
+}

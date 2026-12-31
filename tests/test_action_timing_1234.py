@@ -231,6 +231,19 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertEqual(rejected["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(self.performance()["retained"], value["retained"])
 
+    def test_only_fixed_clew_page_marker_survives_alongside_unmarked_openings(self):
+        self.create_topic()
+        self.record([opening(1), opening(2, page="clew", visible_at_start=True, hidden_ms=0, cards_shown_ms=14)])
+        rows = self.store.view("owner", "topic_open_timings", {})["items"]
+        self.assertEqual([row.get("page") for row in rows], ["clew", None])
+        self.assertNotIn("page", rows[1])
+        shown = topic_open_timing.display_rows({"items": rows})["items"]
+        self.assertEqual(shown[0]["page"], "clew")
+        self.assertNotIn("page", shown[1])
+        for invalid in ("", "today", "private words", None, 1, ["clew"]):
+            receipt = self.command("performance.record", {"records": [opening(3, page=invalid)]})
+            self.assertEqual(receipt["error"]["code"], "INVALID_ARGUMENT")
+
     def test_document_phases_round_trip_alongside_older_openings(self):
         self.create_topic()
         phases = dict(document_dns_ms=0, document_connect_ms=1.25, document_tls_ms=None,
