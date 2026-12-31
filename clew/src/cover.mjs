@@ -132,6 +132,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
+  const titleRow = doc.getElementById('thread-head');
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
   const phone = doc.defaultView.matchMedia('(max-width: 760px)');
   const titleWords = [title.firstElementChild, name.firstElementChild];
@@ -168,7 +169,8 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
         entry.isIntersecting || entry.boundingClientRect.bottom > 0;
       if (held.hidden) position.atTitle();
     }, { threshold: early ? 1 : 0, rootMargin: '-' + top + 'px 0px 100000px' });
-    if (active) observer.observe(title);
+    // The row stays in flow when inline rename clips the title itself.
+    if (active) observer.observe(titleRow);
   }
   const resize = new ResizeObserver(observe);
   resize.observe(header);
