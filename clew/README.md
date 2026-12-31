@@ -63,6 +63,15 @@ on that message are eligible for inline reads. Each row owns its verified
 object URLs until revision, removal, eviction or departure. Read more asks
 for one complete source at the displayed revision.
 
+Click or tap a picture, or focus it and press Return, to open the viewer
+in the thread or Reader. Left and right arrows or a swipe move through
+pictures in the loaded messages. Click to zoom at the pointer and click
+again to fit. On touch screens, pinch or double-tap to zoom. The + and
+− keys adjust zoom, 0 fits the image and 1 uses its screen size. Escape,
+Close or a click on the dark surround returns focus to the original picture.
+The desktop pop-out opens the existing image page with the message and
+attachment IDs. That page verifies access again.
+
 ## Visible messages
 
 After paint, observe only the mounted cards in this visit. A focused, visible
@@ -310,6 +319,16 @@ on a separate synthetic opening to measure peer and own bubbles, gaps,
 date changes, attribution and unavailable messages. `check-words.mjs`
 tests a verified local picture, an unavailable picture, an external URL,
 a mismatched revision, a successful retry and disposal on topic change.
+
+Run `node clew/check-pictures.mjs FIXTURE SCRATCH [CHECKOUT]` to check the
+thread and Reader viewer with synthetic PNGs at 1440, 1280 and 390 pixels.
+It checks native taps in both engines, touch swipes and pinch in Chromium,
+and pointer dragging and a simulated pinch in WebKit. It also checks the
+pop-out, draft, scroll and keyboard focus after dismissal. A native drag
+selects a caption before a delayed image arrives. The check compares the
+selection text and both screen coordinates in threads and Reader, including
+short messages and a right-aligned caption. Set `CLEW_PICTURES` to save
+the previews.
 
 On Clew the check also switches among the three topics, follows ten posts
 elsewhere without another opening, verifies a reply in the open topic via
