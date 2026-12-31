@@ -326,11 +326,56 @@ class ActionTimingCase(fixtures.StoreCase):
         row["id"] += "x" * (limit - len(_json(row).encode("utf-8")))
         self.assertEqual(len(_json(row).encode("utf-8")), limit)
         self.assertIs(topic_open_timing.validate(row), row)
+        with self.assertRaises(Refusal):
+            topic_open_timing.validate(dict(row, visible_at_start=True, hidden_ms=0, cards_shown_ms=0))
         row["id"] += "x"
         with self.assertRaises(Refusal):
             topic_open_timing.validate(row)
         del row["startup"]
         self.assertIs(topic_open_timing.validate(row), row)
+
+    def test_opening_visibility_keeps_raw_times_and_unknowns_across_storage_and_display(self):
+        self.create_topic()
+        samples = [
+            ("unknown", {}),
+            ("unknown", dict(visible_at_start=None, hidden_ms=None, cards_shown_ms=None)),
+            ("unknown", dict(visible_at_start=True, hidden_ms=None, cards_shown_ms=8)),
+            ("unknown", dict(hidden_ms=0)),
+            ("visible", dict(visible_at_start=True, hidden_ms=0, cards_shown_ms=0)),
+            ("interrupted", dict(visible_at_start=False, hidden_ms=0, cards_shown_ms=16)),
+            ("interrupted", dict(visible_at_start=True, hidden_ms=16, cards_shown_ms=12.5)),
+            ("interrupted", dict(hidden_ms=0.25)),
+        ]
+        rows = [opening(i, **values) for i, (_, values) in enumerate(samples, 1)]
+        self.record(rows)
+        answer = self.store.view("owner", "topic_open_timings", {})
+        self.assertEqual(len(answer["items"]), len(rows))
+        for stored, row in zip(answer["items"], reversed(rows)):
+            self.assertEqual({key: stored[key] for key in row}, row)
+            for key in ("visible_at_start", "hidden_ms", "cards_shown_ms"):
+                self.assertEqual(key in stored, key in row)
+        shown = topic_open_timing.display_rows(answer)["items"]
+        self.assertEqual(len(shown), len(samples))
+        for row, (group, values) in zip(reversed(shown), samples):
+            self.assertEqual(row["visibility"], group)
+            for field in ("visible_at_start", "hidden_ms", "cards_shown_ms"):
+                self.assertEqual(row[field], values.get(field))
+            self.assertEqual((row["card_after_reads_ms"], row["ready_after_card_ms"]), (2, 4))
+            self.assertEqual((row["first_card_ms"], row["ready_ms"]), (16, 20))
+
+    def test_opening_visibility_rejects_invalid_states_durations_and_identifiers(self):
+        from aim_next.contract import Refusal
+        for state in (0, 1, "visible", [], {}):
+            with self.subTest(state=state), self.assertRaises(Refusal):
+                topic_open_timing.validate(opening(1, visible_at_start=state))
+        for key in ("hidden_ms", "cards_shown_ms"):
+            for value in (-0.1, 16.01, True, False, "0", float("inf"), float("nan"), {}):
+                with self.subTest(key=key, value=value), self.assertRaises(Refusal):
+                    topic_open_timing.validate(opening(1, **{key: value}))
+            with self.assertRaises(Refusal):
+                topic_open_timing.validate(opening(1, first_card_ms=None, **{key: 0}))
+        with self.assertRaises(Refusal):
+            topic_open_timing.validate(opening(1, visibility_history=[{"tab": "private"}]))
 
     def test_topic_open_is_private_capped_and_readable_by_the_workspace_owner_designee(self):
         self.create_topic()
@@ -415,6 +460,7 @@ class ActionTimingCase(fixtures.StoreCase):
         self.record([opening(2, elapsed_ms=1800, first_card_ms=320, ready_ms=1500, reads=stars,
                              star_reads=27, waits_ms={"journal_lock": 1100, "journal_database": 3}),
                      opening(3, opening="switch", document_ms=None, elapsed_ms=1800, first_card_ms=360,
+                             visible_at_start=True, hidden_ms=300, cards_shown_ms=30,
                              ready_ms=1500, reads=stars, star_reads=27, dropped_reads=5,
                              waits_ms={"journal_lock": 1200, "initial_editor": 5}),
                      opening(4, elapsed_ms=4000, first_card_ms=1900, ready_ms=4000, reads=stars,
@@ -519,12 +565,17 @@ class ActionTimingCase(fixtures.StoreCase):
         terminal = dict(outcome="refused", topic_id=None, messages=0, reads=[read],
                         first_card_ms=None, burst_ms=None, ready_ms=None)
         self.record([opening(index, **terminal) for index in range(2, 18)])
-        self.record([opening(index, **terminal) for index in range(18, 24)])
+        self.record([opening(index, **terminal, visible_at_start=False, hidden_ms=None, cards_shown_ms=None)
+                     for index in range(18, 24)])
         own = self.store.view("owner", "topic_open_timings", {})
         projected = topic_open_timing.display_rows(own)
         self.assertEqual([row["started_ms"] for row in projected["items"]], [1])
         self.assertEqual([row["started_ms"] for row in projected["attempts"]], list(range(23, 3, -1)))
         self.assertEqual(projected["attempts"][0]["transport"]["refused"], 1)
+        self.assertEqual(projected["attempts"][0]["visibility"], "interrupted")
+        self.assertEqual(projected["attempts"][-1]["visibility"], "unknown")
+        self.assertIsNone(projected["attempts"][0]["cards_shown_ms"])
+        self.assertIsNone(projected["attempts"][0]["hidden_ms"])
         self.assertNotIn("topic_id", projected["attempts"][0])
         self.assertEqual(self.store.view("owner", "health", {})["speed"], speed)
         self.assertNotIn("attempts", self.store.view("owner", "topic_open_timings", {"workspace_id": "w1"}))
@@ -541,7 +592,8 @@ class ActionTimingCase(fixtures.StoreCase):
 
     def test_opens_cli_projects_only_timings_and_health_reuses_the_speed_line(self):
         self.create_topic()
-        self.record([opening(1, reads=[dict(view="topic_opening", start_ms=1, end_ms=30.25),
+        self.record([opening(1, visible_at_start=True, hidden_ms=9, cards_shown_ms=12,
+                             reads=[dict(view="topic_opening", start_ms=1, end_ms=30.25),
                                       dict(view="topic_messages", start_ms=2, end_ms=None),
                                       dict(view="bootstrap", start_ms=3, end_ms=11)]),
                      opening(2, first_card_ms=None, dropped_reads=4, waits_ms={"journal_database": 0},
@@ -565,12 +617,17 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertEqual(text.splitlines()[3].split()[-7:], ["3", "0", "14", "16", "20", "30.25", "1"])
         answer = json.loads(run("owner", "--json", "opens", "--reader", "owner")[0])
         self.assertEqual(answer["items"][0], dict(started_ms=2, browser="webkit", opening="cold", messages=30,
+                                                 visibility="unknown", visible_at_start=None, hidden_ms=None, cards_shown_ms=None,
                                                  burst_ms=14, first_card_ms=None, ready_ms=20,
                                                  last_read_end_ms=None, missing_read_ends=1,
                                                  card_after_reads_ms=None, ready_after_card_ms=None,
                                                  waits_ms=dict(journal_lock=None, journal_database=0,
                                                                initial_editor=None, recovery_discovery=None),
                                                  reads=1, dropped_reads=4))
+        self.assertEqual(answer["items"][1]["visibility"], "interrupted")
+        self.assertIs(answer["items"][1]["visible_at_start"], True)
+        self.assertEqual(answer["items"][1]["hidden_ms"], 9)
+        self.assertEqual(answer["items"][1]["cards_shown_ms"], 12)
         self.assertEqual(answer["items"][1]["card_after_reads_ms"], 2)
         self.assertEqual(answer["items"][1]["ready_after_card_ms"], 4)
         self.assertEqual(answer["items"][1]["last_read_end_ms"], 30.25)

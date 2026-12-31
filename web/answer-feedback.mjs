@@ -1,6 +1,7 @@
 // Local presentation for one revision of an Ask. Core still owns the answer.
 // All copies in this document read the same selection and redraw in place.
 import { pendingPayload, validWaitCounts } from './dossier-waits.mjs';
+import { activeAskFor } from './topic-state.mjs';
 import { glyph } from './glyphs.mjs';
 
 // Retries share the exact request, even on another copy of an Ask. Keep
@@ -177,9 +178,17 @@ export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => unde
     ask_id: ask.message_id, actor_id: reader, revision: revisionOfAsk(ask.message_id),
   }));
   if (dossierForAsk && hasLocalWaitCountFeedback(doc) && validWaitCounts(topic.wait_counts) &&
-      Number.isSafeInteger(topic.wait_counts_at) && Array.isArray(topic.waiting_roots) &&
-      topic.waiting_roots.every(row => Object.hasOwn(row, 'answers'))) {
-    return projectCountedWaits(doc, reader, { ...topic, asks: pending }, revisionOfAsk);
+      Number.isSafeInteger(topic.wait_counts_at)) {
+    const complete = Array.isArray(topic.waiting_roots) && topic.waiting_roots.every(row => Object.hasOwn(row, 'answers'));
+    if (complete || topic.first_ask_id) {
+      const projected = { ...topic, asks: pending };
+      const answered = countedAnswer(doc, reader, topic.wait_counts_at, revisionOfAsk);
+      if (complete) projectCountedWaits(projected, answered);
+      else if (pending.length !== asks.length) projectDossierCounts(doc, reader, projected, asks, dossierForAsk);
+      if (topic.first_ask_id && answered([topic.first_ask_id]))
+        projected.first_ask_id = nextCountedAsk(projected, reader, answered, dossierForAsk, complete);
+      return projected;
+    }
   }
   if (pending.length === asks.length) return topic;
   const projected = { ...topic, asks: pending };
@@ -188,21 +197,23 @@ export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => unde
   return projected;
 }
 
-function projectCountedWaits(doc, reader, topic, revisionOfAsk) {
-  const { wait_counts_at: at, waiting_roots: roots } = topic;
+function countedAnswer(doc, reader, at, revisionOfAsk) {
   const receipts = countReceipts.get(doc), active = documents.get(doc);
   for (const [key, receipt] of receipts ?? []) {
     if (receipt.commit <= at) receipts.delete(key);
   }
-  const answered = ([id, revision]) => {
+  return ([id, revision]) => {
     const key = keyOf(id, reader), knownRevision = revision ?? revisionOfAsk(id);
     const feedback = active?.get(key), receipt = receipts?.get(key);
     const sameRevision = record => record && (knownRevision == null || record.revision === knownRevision);
     if (sameRevision(receipt)) return true;
     return sameRevision(feedback) && countsAsAnswered(feedback) && (feedback.countCommit ?? Infinity) > at;
   };
+}
+
+function projectCountedWaits(topic, answered) {
   const counts = { ...topic.wait_counts };
-  topic.waiting_roots = roots.filter(root => {
+  topic.waiting_roots = topic.waiting_roots.filter(root => {
     const answers = root.answers;
     if (!answers?.asks?.length || !answers.asks.every(answered)) return true;
     counts.questions--;
@@ -210,7 +221,20 @@ function projectCountedWaits(doc, reader, topic, revisionOfAsk) {
     return answers.acceptance;
   });
   topic.wait_counts = counts;
-  return topic;
+}
+
+// After a local answer, a manual wait can outlive the first Ask. Large
+// openings may omit roots, and a mixed cover can omit its answer list.
+function nextCountedAsk(topic, reader, answered, dossierForAsk, complete) {
+  const remaining = new Set(), mixed = new Set();
+  for (const root of topic.waiting_roots ?? []) {
+    if (!root.answers) mixed.add(root.root_id);
+    for (const ask of root.answers?.asks ?? []) if (!answered(ask)) remaining.add(ask[0]);
+  }
+  const next = topic.asks.filter(ask => activeAskFor(ask, reader) && !ask.until_ms &&
+    !answered([ask.message_id]) && (!complete || remaining.has(ask.message_id) ||
+      (mixed.size && mixed.has(dossierForAsk(ask.message_id, false)?.root))));
+  return next.sort((a, b) => a.since_ms - b.since_ms)[0]?.message_id ?? remaining.values().next().value ?? null;
 }
 
 function projectDossierCounts(doc, reader, topic, asks, dossierForAsk) {

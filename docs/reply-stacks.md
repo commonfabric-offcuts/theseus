@@ -881,7 +881,12 @@ the opening message read. Opening the reply composer brings the original
 dossier into view. Applying the Example tag works from the pin even when
 that dossier is outside the loaded messages. A whole dossier still previews its cover above the
 messages. A message pin
-requests only the pinned ID. The tile’s accessible name ends with **Message**
+requests only the pinned ID. An open message or dossier panel reads `source`
+only for messages marked as previews and shows the entire matching revision
+in the card. Short messages and cover panels need no extra read. The panel
+discards late results after a fold or edit. Only visible message cards count
+as read, never loading or unavailable placeholders.
+The tile’s accessible name ends with **Message**
 when the reply count is zero or absent, **Message + 1 reply** for one, or
 **Message + 2 replies** and so on. The open card’s **Open in topic** link
 shows only positive reply counts, updates as replies arrive and takes the
