@@ -79,7 +79,7 @@ async function delayedChild(browser, origin) {
 async function refusedReturn(browser, origin, native) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   context.setDefaultTimeout(7000);
-  const page = await context.newPage(), release = Promise.withResolvers();
+  const page = await context.newPage();
   const ready = p => p.locator('#reply[data-journal=ready] textarea');
   const writer = (p, id) => p.evaluate(root => {
     const key = Object.keys(sessionStorage).find(k => k.startsWith('aim-next-return-writing:') &&
@@ -93,10 +93,9 @@ async function refusedReturn(browser, origin, native) {
   try {
     await context.route(origin + '/api/command', async route => {
       const command = route.request().postDataJSON();
-      if (command.kind === 'message.send') sent.push(command);
-      if (command.kind !== 'draft.save') return route.continue();
-      await release.promise;
-      await route.abort().catch(() => {});
+      if (['submission.prepare', 'message.post', 'message.send'].includes(command.kind)) sent.push(command.kind);
+      if (command.kind === 'draft.save' || sent.length) return route.abort('failed');
+      return route.continue();
     });
     await page.goto(origin + '/clew/?topic=orchard');
     await ready(page).waitFor();
@@ -112,7 +111,7 @@ async function refusedReturn(browser, origin, native) {
     assert(first && !await writer(page, id));
     await row.press('Shift+F10');
     const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
-    const saved = child.waitForRequest(req => {
+    const saved = child.waitForEvent('requestfailed', req => {
       if (req.url() !== origin + '/api/command') return false;
       const command = req.postDataJSON();
       return command.kind === 'draft.save' && command.args.body === body && command.args.attachments?.length;
@@ -122,8 +121,7 @@ async function refusedReturn(browser, origin, native) {
     const second = await writer(child, id);
     assert(target && second && first !== second);
     await upload(child, 'window.txt');
-    const file = p => p.getByText('window.txt · Ready', { exact: true });
-    await file(child).waitFor();
+    await child.getByText('window.txt · Ready', { exact: true }).waitFor();
     await saved;
     await page.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
@@ -166,7 +164,7 @@ async function refusedReturn(browser, origin, native) {
     }
     assert.deepEqual(sent, []);
     console.log(JSON.stringify({ engine: browser.browserType().name(), native, drafts, sends: sent.length }));
-  } finally { release.resolve(); await context.close(); }
+  } finally { await context.close(); }
 }
 
 // A sibling's local text and file must survive whether it was first drafted
