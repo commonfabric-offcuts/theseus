@@ -2407,36 +2407,82 @@ function describe(link, item) {
   link.title = item.title;
 }
 
-// The connector follows the actual type and scrolling rows. It has no
-// hit area, and its one scheduled read never walks the message column.
+// Measure the first painted line, even when the title wraps.
+function firstLine$1(node) {
+  if (!node?.firstChild) return;
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  // WebKit can give each word its own fragment on the same line.
+  let line;
+  for (const rect of range.getClientRects()) {
+    if (!rect.width) continue;
+    if (!line) line = { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+    if (rect.top > line.y) break;
+    line.left = Math.min(line.left, rect.left);
+    line.right = Math.max(line.right, rect.right);
+  }
+  return line;
+}
+
+function route(from, y, turn, top, to) {
+  const start = 'M' + from + ' ' + y;
+  if (Math.abs(y - top) < 24) {
+    return start + ' C' + turn + ' ' + y + ' ' + turn + ' ' + top + ' ' + to + ' ' + top;
+  }
+  const radius = Math.max(0, Math.min(9, turn - from, to - turn));
+  const bend = Math.sign(top - y) * radius;
+  return start + ' H' + (turn - radius) +
+    ' Q' + turn + ' ' + y + ' ' + turn + ' ' + (y + bend) + ' V' + (top - bend) +
+    ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
+}
+
+// A single animation frame measures both paths without touching message rows.
 function connector(rail, signal) {
   const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcome-mark');
+  const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
+  const panel = get$1('thread-panel');
   let current, frame;
-  function draw() {
-    frame = null;
+  function topicPath() {
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
     const head = title.getBoundingClientRect(), start = outcome.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
-    if (!row?.width || !start.width || y < box.top || y > box.bottom || head.bottom < 0) {
-      line.removeAttribute('d');
-      return;
+    if (!row?.width || !start.width || y < box.top || y > box.bottom || head.bottom < 0) return;
+    const end = current.firstChild.getBoundingClientRect().right + 9;
+    const top = head.top + parseFloat(getComputedStyle(title).lineHeight) / 2;
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + 23) +
+      ' ' + route(end, y, box.right - 11, top, head.left - 10);
+  }
+  function threadPath() {
+    const box = panel.getBoundingClientRect();
+    if (!box.width || name.hidden) return;
+    const from = firstLine$1(name), to = firstLine$1(active.firstElementChild);
+    if (!from || !to || from.y < 0 || from.y > innerHeight ||
+        to.y < Math.max(0, box.top) || to.y > Math.min(innerHeight, box.bottom)) return;
+    return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
+  }
+  function draw() {
+    frame = null;
+    const desktop = get$1('topic-connector').getBoundingClientRect().width > 0;
+    const paths = [desktop && topicPath(), desktop && threadPath()];
+    for (const [i, node] of [line, thread].entries()) {
+      if (!paths[i]) node.removeAttribute('d');
+      else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
     }
-    const left = row.left, end = current.firstChild.getBoundingClientRect().right + 9;
-    const x = box.right - 11, top = head.top + parseFloat(getComputedStyle(title).lineHeight) / 2;
-    const center = start.top + start.height / 2;
-    const bend = Math.sign(top - y) * Math.min(9, Math.abs(y - top) / 2);
-    line.setAttribute('d', 'M' + start.right + ' ' + center +
-      ' C' + left + ' ' + center + ' ' + (left - 6) + ' ' + y + ' ' + (left + 12) + ' ' + y +
-      ' H' + (left + 23) + ' M' + end + ' ' + y + ' H' + (x - 9) +
-      ' Q' + x + ' ' + y + ' ' + x + ' ' + (y + bend) + ' V' + (top - bend) +
-      ' Q' + x + ' ' + top + ' ' + (x + 9) + ' ' + top + ' H' + (head.left - 10));
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const size = new ResizeObserver(schedule);
-  for (const node of [rail, title, outcome]) size.observe(node);
-  for (const node of [window, rail]) node.addEventListener('scroll', schedule, { signal, passive: true });
+  for (const node of [rail, title, outcome, panel, name, active, title.parentElement]) size.observe(node);
+  // A rename can change the first line end without resizing the heading.
+  const words = new MutationObserver(schedule);
+  for (const node of [name, active]) words.observe(node, { childList: true, characterData: true, subtree: true });
+  for (const node of [window, rail, panel]) node.addEventListener('scroll', schedule, { signal, passive: true });
   window.addEventListener('resize', schedule, { signal });
-  signal.addEventListener('abort', () => { size.disconnect(); cancelAnimationFrame(frame); }, { once: true });
+  document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });
+  signal.addEventListener('abort', () => {
+    words.disconnect();
+    size.disconnect();
+    cancelAnimationFrame(frame);
+  }, { once: true });
   return link => {
     if (current !== link) {
       if (current) size.unobserve(current.firstChild);

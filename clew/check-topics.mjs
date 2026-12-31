@@ -29,6 +29,8 @@ async function exercise(browser, origin, width, post) {
   const picture = async name => {
     if (!process.env.CLEW_PICTURES) return;
     await page.evaluate(() => document.fonts.ready);
+    // Let the system tap highlight fade before taking phone captures.
+    if (phone) await page.waitForTimeout(350);
     await frame();
     await page.screenshot({ path: join(process.env.CLEW_PICTURES, [browser.browserType().name(),width,name].join('-') + '.png') });
   };
@@ -79,6 +81,7 @@ async function exercise(browser, origin, width, post) {
     const first = await page.locator('.message-card').first().getAttribute('data-id');
     const trailTitle = await link('trail').evaluate(node => node.title || node.textContent);
     const box = page.locator('#inline-writing-body');
+    let geometry;
     if (phone) {
       await topics.tap();
       await page.locator('#topic-panel').waitFor();
@@ -89,11 +92,38 @@ async function exercise(browser, origin, width, post) {
       await page.locator('#topic-panel .panel-back').tap();
       await page.locator('[aria-controls=thread-panel]').tap();
       await page.locator('#thread-panel').waitFor();
+      geometry = await page.locator('#current-thread, #threads a').evaluateAll(rows =>
+        rows.map(row => row.getBoundingClientRect().height));
+      assert(geometry.length >= 2 && geometry.every(height => height === 44), JSON.stringify(geometry));
       await picture('threads');
       await page.locator('#thread-panel .panel-back').tap();
       assert.equal(await page.locator('#messages').evaluate(n => n.inert), false);
     }
     await picture('orchard');
+    if (!phone) {
+      await page.evaluate(() => document.fonts.ready);
+      await frame();
+      await page.locator('#thread-line[d]').waitFor({ state: 'attached' });
+      geometry = await page.evaluate(() => {
+        const head = document.querySelector('#thread-title');
+        const thread = document.querySelector('#thread-line');
+        const row = document.querySelector('#current-thread span').getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(head);
+        const parts = [...range.getClientRects()];
+        const first = parts.filter(rect => rect.top < parts[0].bottom);
+        const start = thread.getPointAtLength(0), end = thread.getPointAtLength(thread.getTotalLength());
+        const turn = document.querySelector('#thread-panel').getBoundingClientRect().left + 15;
+        return { lines: head.offsetHeight / 25, gap: start.x - Math.max(...first.map(rect => rect.right)),
+          endGap: row.left - end.x, dy: end.y - row.top, turn,
+          path: thread.getAttribute('d'), topics: document.querySelector('#topic-line').getAttribute('d') };
+      });
+      assert.equal(geometry.lines, width === 1280 ? 2 : 1);
+      assert(Math.abs(geometry.gap - 10) < 0.1 && Math.abs(geometry.endGap - 8) < 0.1);
+      assert(geometry.dy > 5 && geometry.dy < 16);
+      assert(geometry.topics.includes(' Q62 ') && geometry.topics.includes(' V'));
+      assert(geometry.path.includes(' Q' + geometry.turn + ' '));
+    }
     const draft = 'Hold this draft at ' + width;
     await box.fill(draft);
     await frame();
@@ -103,6 +133,7 @@ async function exercise(browser, origin, width, post) {
       const line = words.find(word => word.getBoundingClientRect().bottom > 0 && word.getBoundingClientRect().height > 0);
       return { id: line.closest('.message-card').dataset.id, top: line.getBoundingClientRect().top };
     });
+    if (!phone) await page.locator('#thread-line[d]').waitFor({ state: 'detached' });
     const place = await visible();
     const top = await page.evaluate(() => scrollY);
     assert(top > 0);
@@ -125,6 +156,12 @@ async function exercise(browser, origin, width, post) {
     assert.equal(await page.evaluate(() => scrollY), 0);
     if (!phone) await page.locator('#topic-line[d]').waitFor({ state: 'attached' });
     await picture('trail');
+    if (phone) {
+      await page.locator('[aria-controls=thread-panel]').tap();
+      assert.equal(await page.locator('#current-thread').evaluate(row => row.getBoundingClientRect().height), 44);
+      await picture('short-thread');
+      await page.locator('#thread-panel .panel-back').tap();
+    }
     await confirm('orchard', () => page.goBack());
     assert.equal(await box.inputValue(), draft);
     assert.deepEqual(await visible(), place, 'Back moved the reading line');
@@ -206,7 +243,7 @@ async function exercise(browser, origin, width, post) {
     assert.equal(page.url(), prior);
     assert.equal(receipts.length, 6);
     assert.deepEqual(errors, []);
-    return { width, tap:phone, switchReads, orderReads: lists() - switchReads, openings, receipts: receipts.length, top, badge: [before, updated.unread, marked.unread] };
+    return { width, tap:phone, switchReads, orderReads: lists() - switchReads, openings, receipts: receipts.length, top, geometry, badge: [before, updated.unread, marked.unread] };
   } finally {
     release.resolve();
     await page.close();

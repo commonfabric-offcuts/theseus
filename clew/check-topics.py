@@ -18,7 +18,10 @@ def main():
     from clew_fixture import placeholders, running
 
     os.umask(0o077)
-    with running(checkout, scratch, placeholders()) as (server, board):
+    topics = list(placeholders())
+    orchard = dict(topics)["orchard"]
+    orchard[18] = orchard[18].replace("Field report 19", "Which boats can reach the east pier before the afternoon tide turns?")
+    with running(checkout, scratch, topics) as (server, board):
         board.topic("moorings")
         board.command("message.post", {"body": "Which pier is ready?", "intent": "ask",
                                        "addressees": ["reader"]}, {"topic_id": "moorings"})

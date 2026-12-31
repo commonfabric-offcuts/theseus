@@ -149,6 +149,13 @@
   #outline a, #threads a { min-height: 44px; }
   #outline [aria-current] { min-height: 44px; padding-left: 10px; background: var(--peer); }
   #thread-heading { margin-inline: 14px; }
-  #current-thread, #threads a { margin-inline: 4px; }
+  #current-thread, #threads a {
+    margin-inline: 4px;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-block: 2px;
+    line-height: 20px;
+    align-items: center;
+  }
   .outcome { gap: 10px; margin-bottom: 12px; }
 }
