@@ -472,9 +472,13 @@ html { overflow-anchor: none; }
   opacity: 0;
 }
 @media (min-width: 761px) {
-  /* Borrow the inline list's existing gap. A short name stays legible,
-     and the following name starts in the same place. */
-  #threads > a[data-thread-id], #threads > #current-thread { padding-right: 18px; }
+  /* Align times with New and Pinned. Trade 8px of the gap for the
+     menu on hover or focus so the title keeps exactly the same width. */
+  #threads > a[data-thread-id], #threads > #current-thread { column-gap: 18px; }
+  #threads > a[data-thread-id]:is(:hover, :focus-visible, [data-away]) {
+    column-gap: 10px;
+    padding-right: 18px;
+  }
   #outline > a[data-topic-id]:not([data-conversation]) {
     padding-right: 22px;
     margin-right: 0;
