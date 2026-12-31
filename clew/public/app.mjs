@@ -14705,16 +14705,26 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   }
   const resize = new ResizeObserver(observe);
   resize.observe(header);
-  const sizes = new ResizeObserver(entries => {
-    for (const { target } of entries) caretAfterWords(target);
-  });
-  const letters = new MutationObserver(records => {
-    for (const { target } of records) caretAfterWords(target);
-  });
-  for (const words of titleWords) {
-    sizes.observe(words);
-    letters.observe(words, { childList: true });
+  let sizes, letters;
+  function watchTitleWords() {
+    if (!desktop.matches) {
+      sizes?.disconnect();
+      letters?.disconnect();
+      return;
+    }
+    sizes ??= new ResizeObserver(entries => {
+      for (const { target } of entries) caretAfterWords(target);
+    });
+    letters ??= new MutationObserver(records => {
+      for (const { target } of records) caretAfterWords(target);
+    });
+    for (const words of titleWords) {
+      sizes.observe(words);
+      letters.observe(words, { childList: true });
+    }
   }
+  watchTitleWords();
+  desktop.addEventListener('change', watchTitleWords, { signal });
   doc.documentElement.addEventListener('readingchoice', event => {
     if (event.detail === 'shrink') observe();
   }, { signal });
@@ -14738,8 +14748,8 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   signal.addEventListener('abort', () => {
     clear();
     resize.disconnect();
-    sizes.disconnect();
-    letters.disconnect();
+    sizes?.disconnect();
+    letters?.disconnect();
     header.classList.remove('held-header');
     header.parentElement.style.removeProperty('--held-top');
     topics.onclick = null;
