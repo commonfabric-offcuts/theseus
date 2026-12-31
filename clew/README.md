@@ -67,9 +67,13 @@ Close or Escape keeps the draft. Check send looks up an interrupted submission.
 `#reply[data-reply-target]` identifies the message that must stay readable.
 A refresh retains this message separately from the initial scroll target.
 The host stays in the document flow, including when the keyboard shrinks
-the visual viewport. No input or scroll event redraws the feed. Ordinary
-topic, thread and timestamp clicks and history navigation first keep the last edit
-locally. A retired visit releases its writer without waiting for the network.
+the visual viewport. A short thread can borrow space below the field
+so a live arrival leaves the focused reply at the same screen position.
+The short reply check types 30 keys across an arrival at 390 × 844 and
+390 × 240 with both folded and expanded history. No input or scroll event
+redraws the feed. Ordinary topic, thread and timestamp clicks and history
+navigation first keep the last edit locally. A retired visit releases its
+writer without waiting for the network.
 
 `src/writer.mjs` uses the shared Editor, EditorSession, Uploads and recovery
 journal. The browser keeps the selected message ID per board, user and topic.
@@ -109,6 +113,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-short-reply.mjs "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 

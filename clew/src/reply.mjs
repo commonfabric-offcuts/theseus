@@ -3,6 +3,7 @@ import { keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
 import { imageTypes } from '../../web/upload-state.mjs';
+import { reserveScroll } from './reading-place.mjs';
 import { checkReply, openWriter, pendingReply } from './writer.mjs';
 
 // A selection keeps its picture while the upload status and buttons change.
@@ -52,6 +53,7 @@ export function holdReply(host) {
   if (bottom <= offset || top >= offset + (viewport?.height ?? innerHeight)) return;
   return () => {
     const moved = box.getBoundingClientRect().top - top;
+    if (moved > 0) reserveScroll(document.getElementById('reading-space'), moved);
     if (moved) window.scrollBy(0, moved);
   };
 }

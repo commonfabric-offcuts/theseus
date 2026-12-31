@@ -1,3 +1,11 @@
+// The page minimum can hide unused space below a short thread. Measure
+// from the spacer itself, keeping any room already reserved for this visit.
+export function reserveScroll(bottom, delta) {
+  const { top, height } = bottom.getBoundingClientRect();
+  const needed = bottom.ownerDocument.defaultView.innerHeight + delta - top;
+  if (needed > height) bottom.style.height = (needed + 1) + 'px';
+}
+
 // Store an identity and a viewport coordinate, never a message body, draft
 // or an unverified response. Browser history owns one position per visit.
 export function readingPlace(host, bootstrap, topic, signal) {
@@ -47,10 +55,7 @@ export function readingPlace(host, bootstrap, topic, signal) {
     const scroll = Math.max(0, Math.ceil(desired));
     const fraction = scroll - desired;
     if (fraction > 0) adjust.style.height = fraction + 'px';
-    // min-height: 100dvh can hide unused space in a short thread.
-    // Measure from the spacer itself instead of the document minimum.
-    const extra = scroll + win.innerHeight - (win.scrollY + bottom.getBoundingClientRect().top);
-    if (extra > 0) bottom.style.height = (extra + 1) + 'px';
+    reserveScroll(bottom, scroll - win.scrollY);
     win.scrollTo({ top: scroll, behavior: 'instant' });
     restoredY = win.scrollY;
     anchor = place;
