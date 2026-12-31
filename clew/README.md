@@ -352,7 +352,10 @@ It holds back the total while opening and closing the same button, then
 checks the day, count, reading position, keyboard, taps, Reader and writer.
 `check-history.mjs` also traverses gaps inside the expanded history.
 The tab stores up to 300 manual fold choices per reader and topic by
-message ID. The message text stays in the existing reader.
+message ID. A second edge and a disclosure show what is hidden. The
+first tap or click opens a fold. A reader who opened a fold can fold it
+again with the Fold button. Other open messages have no such button.
+The visible counts stay outside copied passages and quotes.
 
 
 Run `check-unread.mjs` with the same fixture and scratch arguments as
@@ -459,7 +462,7 @@ the same tab, including a sibling draft while the first window is away.
 
 Point at a message or press Tab from a focused card to reach its shared
 action bar. On a phone, tap the message once to show the bar at the bottom
-of the screen and again to fold. Reply starts the writer for that message.
+of the screen. Fold it with More or X. Reply starts the writer for that message.
 Thumbs up and React use the reader's reaction revisions. The pin here
 belongs to the message. The thread menu pins the entire thread.
 On your own messages, Reply, Pin and More keep their phone positions.

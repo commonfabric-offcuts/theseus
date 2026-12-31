@@ -1,15 +1,18 @@
 // All IDs, words, dates and counts below belong to this isolated browser.
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
+import { dotBytes, dotPicture } from './check-words.mjs';
 import { join } from 'node:path';
 
 const samples = new Map([
   [6, { body: 'First note\n\nSecond note\n\nThird note', lines: 2 }],
-  [8, { body: 'Local pinned note\n\nLocal source', lines: 2 }],
+  [8, { body: 'Local pinned note\n\nLocal source', lines: 1 }],
   [9, { body: '## Heading\n\nNext line', lines: 1 }],
   [10, { body: '## Heading\n\nNext line\nLast line', lines: 2 }],
-  [11, { body: '- First item\n- Second item', lines: 2 }],
+  [11, { body: '- First item\n- Second item', lines: 1 }],
   [12, { body: '**Bold lead**\n\nSecond note\n\nThird note', lines: 2 }],
+  [3, { body: '- A\n- B\n- C\n- D', lines: 2, more: 2 }],
+  [1, { body: '- A\n- B\n- C\n- D\n- E\n- F\n- G\n- H', lines: 2, more: 6 }],
   [13, { body: '- First item\n- Second item\n- Third item', lines: 2 }],
   [5, { body: '100. Midweek fruit and vegetable checklist for the new arrivals.\n101. Finished.\n102. Done.', lines: 2, ordered: true }],
   [2, { body: '- First\n100. More\n\nMore words to follow', lines: 2, preview: true }],
@@ -58,6 +61,7 @@ export async function checkFolds(browser, origin) {
   const results = [];
   for (const width of [1440, 1280, 390]) {
     const phone = width === 390;
+    await checkDisclosure(browser, origin, width);
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 980 },
       hasTouch: phone, reducedMotion: width === 1440 ? 'no-preference' : 'reduce' });
     page.setDefaultTimeout(5000);
@@ -236,23 +240,61 @@ export async function checkFolds(browser, origin) {
       await row.click();
       await row.click();
       await card(3).waitFor({ state: 'hidden' });
-      if (phone) {
-        await words(18).tap();
-        assert(await card(18).evaluate(el => el.classList.contains('lit')));
-        assert.equal(await card(18).locator('.message-bar button:visible').count(), 5);
-        assert.equal(await card(18).getAttribute('data-fold-lines'), null);
-        await words(18).tap();
-      } else {
-        // Check at the end of this dispatch, before a timer could fold it.
-        assert.equal(await words(18).evaluate(node => {
-          node.click();
-          return node.closest('.message-card').dataset.foldLines;
-        }), '2');
-      }
-      await page.locator('.message-card.unread[data-fold-lines="2"]').waitFor();
-      assert.equal((await words(18).boundingBox()).height, 69);
+      const press = node => phone ? node.tap() : node.click();
+      const fold = n => card(n).locator('.message-fold');
+      const centered = async n => {
+        await words(n).evaluate(el => el.scrollIntoView({ block: 'center' }));
+        await frames();
+        return (await words(n).boundingBox()).y;
+      };
+      const fixed = async (n, y) => {
+        await frames();
+        assert(Math.abs((await words(n).boundingBox()).y - y) <= 1, 'fold shifted message ' + n);
+      };
+      const introY = await centered(15);
+      assert.equal(await fold(15).getAttribute('aria-expanded'), 'false');
+      assert.equal(await fold(15).getAttribute('aria-label'), 'Open folded message, 2 more lines');
+      assert(await card(15).evaluate(el => {
+        const bubble = el.querySelector('.message-bubble'), row = bubble.querySelector('.message-fold');
+        const range = document.createRange();
+        range.selectNodeContents(bubble);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const text = selection.toString();
+        selection.removeAllRanges();
+        return getComputedStyle(bubble, '::after').height === '6px' &&
+          getComputedStyle(row, '::after').content.includes('2 more lines') &&
+          text.includes('Keep the maple') && !text.includes('more lines') && !text.includes('…') && !row.textContent;
+      }));
+      await press(words(15));
+      assert.equal(await card(15).getAttribute('data-fold-lines'), null);
+      await fixed(15, introY);
+      assert.equal(await fold(15).getAttribute('aria-label'), 'Fold');
+      assert(await words(15).locator('.md-quote').isVisible());
+      await press(fold(15));
+      await fixed(15, introY);
+      assert.equal(await card(15).getAttribute('data-fold-lines'), 'intro');
+      assert.equal(await fold(15).getAttribute('aria-expanded'), 'false');
+      await centered(18);
+      await press(words(18));
+      assert(await card(18).evaluate(el => el.classList.contains('lit')));
+      assert.equal(await card(18).locator('.message-bar button:visible').count(), 5);
+      await press(words(18));
+      assert.equal(await card(18).getAttribute('data-fold-lines'), null);
+      assert.equal(await fold(18).count(), 0, 'ordinary open text gained a Fold control');
       await light(18);
-      await card(18).locator('.message-actions').focus();
+      await page.keyboard.press('x');
+      assert.equal(await card(18).getAttribute('data-fold-lines'), '2');
+      assert.equal((await words(18).boundingBox()).height, 69);
+      assert.equal(await fold(18).getAttribute('data-label'), '1 more line');
+      await press(fold(18));
+      assert.equal(await card(18).getAttribute('data-fold-lines'), null);
+      await press(words(18));
+      assert.equal(await fold(18).getAttribute('aria-expanded'), 'true');
+      await light(18);
+      await page.keyboard.press('x');
+      assert.equal(await card(18).getAttribute('data-fold-lines'), '2');
       await page.keyboard.press('x');
       assert.equal(await card(18).getAttribute('data-fold-lines'), null);
       const menu = async n => {
@@ -290,7 +332,12 @@ export async function checkFolds(browser, origin) {
       await page.evaluate(() => document.activeElement.blur());
       await row.evaluate(el => el.scrollIntoView({ block: 'start' }));
       await frames();
-      if (phone) await words(17).tap();
+      await centered(16);
+      await capture('folded-messages');
+      if (phone) {
+        await words(17).tap();
+        assert.equal(await card(17).getAttribute('data-fold-lines'), null);
+      }
       else await words(17).hover();
       const action = card(17).locator('.message-actions');
       const control = await action.boundingBox(), bubble = await words(17).boundingBox();
@@ -352,7 +399,8 @@ export async function checkFolds(browser, origin) {
         const text = await words(n).textContent();
         for (const path of ['Core', 'manual']) {
           if (path === 'manual') await page.keyboard.press('x');
-          assert.equal(await card(n).getAttribute('data-fold-lines'), String(sample.lines));
+          assert.equal(await card(n).getAttribute('data-fold-lines'), String(sample.lines), path + ' ' + sample.body);
+          if (sample.more) assert.equal(await fold(n).getAttribute('data-label'), sample.more + ' more lines');
           if (sample.preview) {
             const markers = await words(n).evaluate(previewMarkers);
             const quoted = sample.body.startsWith('>');
@@ -395,6 +443,7 @@ export async function checkFolds(browser, origin) {
       await page.mouse.move(1, 1);
       await frames();
       await capture('days');
+
       assert.deepEqual(visits.failures(), []);
       results.push({ width, height: rect.height, pointerShift: 0, countShift: 0, phone, reader: !phone });
     } catch (error) {
@@ -406,4 +455,108 @@ export async function checkFolds(browser, origin) {
     }
   }
   return results;
+}
+
+// Keep these examples on a fresh page, separate from history restoration.
+async function checkDisclosure(browser, origin, width) {
+  const phone = width === 390;
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 980 }, hasTouch: phone });
+  page.setDefaultTimeout(6000);
+  const visits = watchPage(page);
+  const card = n => page.locator('#messages > .message-card').nth(n);
+  const words = n => card(n).locator('.message-words');
+  const fold = n => card(n).locator('.message-fold');
+  const press = el => phone ? el.tap() : el.click();
+  const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const capture = async name => {
+    if (process.env.CLEW_PICTURES) await page.screenshot({ path: join(process.env.CLEW_PICTURES,
+      browser.browserType().name() + '-' + name + '-' + width + '.png') });
+  };
+  let instance;
+  try {
+    await page.route(origin + '/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
+      const response = await route.fetch(), json = await response.json();
+      instance = json.instance_id;
+      const feed = json.feed, [peer, own, last, short] = [...feed.items].sort((a, b) => a.seq - b.seq);
+      const notes = ['The first six are secure.', 'Two shackles were worn.', 'I replaced both.',
+        'I wrote down the sizes.', 'Three moorings still need chain.', 'Twelve metres each.',
+        'The supplier has it in stock.', 'The truck leaves at nine.', 'Fitting will take one day.',
+        'The crew can stay late.', 'I’ll check again at dusk.'];
+      Object.assign(peer, { author_id: 'maple', body: 'Six of nine moorings are done, and the last three wait on chain.\n\n' + notes.join('\n') });
+      Object.assign(own, { author_id: 'reader', author_kind: 'human', attachments: [dotPicture],
+        body: 'Can the east pier open Friday?\nShould we tell the ferry crew\nto wait until Saturday?\nThey need a day’s notice.\nI can call them today.\nHere’s the pier.' });
+      Object.assign(last, { author_id: 'maple', body: 'Tap either image below.\n\n' + notes.slice(0, 9).join('\n'),
+        attachments: [{ ...dotPicture, id: 'east' }, { ...dotPicture, id: 'west' }] });
+      Object.assign(short, { author_id: 'reader', author_kind: 'human',
+        body: 'I’ll meet the crew after the morning crossing.' });
+      feed.items = [peer, own, last, short];
+      for (const item of feed.items) {
+        item.stack_position = { ...item.stack_position, root_id: peer.id, name: null };
+        item.reply_to = item === peer ? null : peer.id;
+        item.unread = item.preview = false;
+        item.acts = { folded: item === own || item === short };
+      }
+      feed.newest_seq = short.seq;
+      feed.dossiers = [{ root_id: peer.id, reply_total: 3, message_cursor: null }];
+      await route.fulfill({ response, json });
+    });
+    let reads = 0;
+    await page.route(origin + '/api/media/read', route => {
+      reads++;
+      return route.fulfill({ body: dotBytes, contentType: 'image/png', headers: {
+        'X-AIM-Media': JSON.stringify({ ...dotPicture, instance_id: instance, media_id: dotPicture.id }),
+      } });
+    });
+    await visits.goto(origin + '/clew/?topic=orchard');
+    await fold(0).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await frames();
+    assert.equal(await fold(0).getAttribute('data-label'), '11 more lines');
+    assert.equal(await fold(1).getAttribute('data-label'), '4 more lines, 1 picture');
+    assert(await words(1).locator('.message-picture').isHidden());
+    assert.equal(await fold(2).getAttribute('data-label'), '9 more lines, 2 pictures');
+    assert.equal(reads, 0);
+    await capture('disclosure');
+    await words(1).evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await frames();
+    const y = (await words(1).boundingBox()).y;
+    await press(fold(1));
+    await words(1).locator('img').waitFor();
+    await frames();
+    assert(Math.abs((await words(1).boundingBox()).y - y) <= 1);
+    assert.equal(reads, 1);
+    assert.equal(await fold(1).getAttribute('aria-label'), 'Fold');
+    await capture('disclosure-open');
+    await press(fold(1));
+    assert.equal(await fold(1).getAttribute('data-label'), '4 more lines, 1 picture');
+    if (width === 1280) {
+      await page.setViewportSize({ width: 240, height: 844 });
+      await frames();
+      assert.match(await fold(1).getAttribute('data-label'), /^[5-9] more lines, 1 picture$/);
+      await page.setViewportSize({ width, height: 980 });
+      await frames();
+      assert.equal(await fold(1).getAttribute('data-label'), '4 more lines, 1 picture');
+    }
+    if (phone) {
+      await fold(3).tap();
+      assert.equal(await fold(3).getAttribute('aria-expanded'), 'true');
+      await page.setViewportSize({ width: 1440, height: 980 });
+      await fold(3).waitFor({ state: 'detached' });
+      await page.setViewportSize({ width, height: 844 });
+      await fold(3).waitFor();
+      assert.equal(await fold(3).getAttribute('aria-expanded'), 'true');
+    }
+    for (const key of ['Enter', 'Space']) {
+      await fold(0).press(key);
+      assert(await card(0).evaluate(el => document.activeElement === el));
+      assert.equal(await fold(0).getAttribute('aria-expanded'), 'true');
+      await page.keyboard.press('x');
+      assert.equal(await fold(0).getAttribute('data-label'), '11 more lines');
+    }
+    assert.deepEqual(visits.failures(), []);
+  } finally {
+    await page.close();
+  }
 }
