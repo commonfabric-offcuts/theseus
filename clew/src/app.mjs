@@ -137,7 +137,7 @@ async function open(timing) {
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
-    window[inspection] = () => workingSet(views, messages.childElementCount);
+    window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';

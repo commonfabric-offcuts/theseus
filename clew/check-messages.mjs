@@ -46,6 +46,7 @@ async function sample(route, story) {
       removal: index === (story ? 8 : 6) ? { kind: 'retracted' } : null, whisper: false });
   });
   json.feed.items = items.slice(0, entries.length);
+  json.feed.dossiers = [{ root_id: items[0].id, message_cursor: null, reply_total: entries.length - 1 }];
   json.feed.newest_seq = json.feed.items.at(-1).seq;
   await route.fulfill({ response, json });
 }
@@ -123,6 +124,9 @@ export async function checkMessages(browser, origin) {
       if (process.env.CLEW_PICTURES) await page.screenshot({
         path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-rows-' + width + '.png') });
     }
+    // Finish the first editor read before replacing the fixture. WebKit
+    // reports a cancelled view as a page error if it races navigation.
+    await page.locator('#reply[data-journal]').waitFor({ state: 'attached' });
     story = true;
     await page.reload();
     await rows.nth(8).waitFor();

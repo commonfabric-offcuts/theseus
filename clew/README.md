@@ -167,3 +167,10 @@ a 379-message thread. It follows the dossier's own older cursor and tests
 the 300-record ceiling, arrival while reading, a late header, Back and
 reload. History stores a scoped message ID and its viewport coordinate,
 plus the reply ID for an unaddressed visit. The draft store owns the words.
+
+Every gap between loaded replies has a “Load more messages” control.
+Clew tracks adjacency from the dossier's contiguous replies, since global
+sequence numbers also include other topics. Numeric page boundaries allow
+the backwards-only dossier cursor to refill an evicted page on the way
+down. The browser test walks every message back to the end. Set
+`CLEW_LONG_HISTORY=1` to include a 1,250-message thread as well.

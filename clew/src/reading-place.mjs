@@ -16,7 +16,7 @@ export function readingPlace(host, bootstrap, topic, signal) {
   }
   const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
-  let anchor, timer, queued, restoring = false;
+  let anchor, timer, queued, restoredY, restoring = false;
   const row = id => id && host.querySelector('[data-id="' + win.CSS.escape(id) + '"] .message-words');
   const visible = () => {
     for (const card of host.children) {
@@ -52,13 +52,19 @@ export function readingPlace(host, bootstrap, topic, signal) {
     const extra = scroll + win.innerHeight - (win.scrollY + bottom.getBoundingClientRect().top);
     if (extra > 0) bottom.style.height = (extra + 1) + 'px';
     win.scrollTo({ top: scroll, behavior: 'instant' });
+    restoredY = win.scrollY;
     anchor = place;
     return true;
   }
   function moved() {
-    if (queued || restoring) return;
+    // scrollTo dispatches its scroll event later. A header or font can
+    // change size in that same frame. Keep the original reading line
+    // until the reader actually scrolls away from the restored offset.
+    if (queued || restoring || win.scrollY === restoredY) return;
     queued = win.requestAnimationFrame(() => {
       queued = null;
+      if (win.scrollY === restoredY) return;
+      restoredY = undefined;
       anchor = visible();
       win.clearTimeout(timer);
       timer = win.setTimeout(remember, 400);
@@ -70,6 +76,9 @@ export function readingPlace(host, bootstrap, topic, signal) {
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
   });
   function settled() {
+    win.cancelAnimationFrame(queued);
+    queued = null;
+    restoredY = win.scrollY;
     resize.disconnect();
     for (const node of [doc.querySelector('#clew > header'), doc.getElementById('thread-title'),
       doc.getElementById('thread-people'), ...host.children]) resize.observe(node);

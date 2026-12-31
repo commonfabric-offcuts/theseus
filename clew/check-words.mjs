@@ -60,6 +60,8 @@ export async function checkWords(browser, origin) {
       second = Object.assign(sorted[2], { body: preview, preview: true,
         reply_to: first.id, stack_position: first.stack_position });
       json.feed.items = [other, first, second];
+      json.feed.dossiers = [{ root_id: other.id, message_cursor: null, reply_total: 0 },
+        { root_id: first.id, message_cursor: null, reply_total: 1 }];
       json.feed.newest_seq = second.seq;
       source = first.id;
       Object.assign(first, { body: text, attachments: [picture, { ...picture, id: 'removed', removal: {} }] });

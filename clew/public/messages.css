@@ -287,7 +287,8 @@
 
 /* The visit holds the actual reading line across layout and history changes. */
 html { overflow-anchor: none; }
-#earlier {
+.history-gap {
+  margin-top: 12px;
   display: block;
   width: 100%;
   min-height: 44.5px;
@@ -300,8 +301,8 @@ html { overflow-anchor: none; }
   font-weight: 650;
   line-height: 22.5px;
 }
-#earlier:enabled:hover { background: var(--hover); }
-#earlier:disabled { color: var(--read); }
+.history-gap:enabled:hover { background: var(--hover); }
+.history-gap:disabled { color: var(--read); }
 
 /* Reserve the one-line rail until its independent read completes. */
 #outline { min-height: 27px; }

@@ -85,6 +85,17 @@ function row(doc, id, topic) {
   return { card, divider, day, wait, meta, link, time, face, name, words };
 }
 
+// A continuation loses its attribution when folding hides the previous
+// row. Restore its author and minute without redrawing the words.
+const runs = new WeakMap();
+export function restoreByline(card, afterHidden, previous) {
+  const run = runs.get(card);
+  const key = afterHidden ? previous?.id ?? null : false;
+  if (!run || run.key === key) return;
+  run.key = key;
+  run.paint(afterHidden, previous);
+}
+
 function paintRow(entry, item, reader, nameOf, gap, session) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
@@ -181,7 +192,7 @@ export function mountCards(host, signal, session) {
       cards.delete(id);
     }
     const now = Date.now();
-    let before = host.firstElementChild, previous;
+    let before = host.querySelector('.message-card'), previous;
     for (const item of items) {
       let entry = cards.get(item.id);
       if (!entry) {
@@ -202,9 +213,14 @@ export function mountCards(host, signal, session) {
         entry.line.remove();
         entry.line = null;
       }
-      paintRow(entry, item, views.reader, nameOf, gap, session);
+      const paint = (separate, prior) => paintRow(entry, item, views.reader, nameOf,
+        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session);
+      runs.set(entry.card, { paint, key: false });
+      paint(false);
+
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
+      while (before && !before.matches('.message-card')) before = before.nextElementSibling;
       previous = item;
     }
     return thread;

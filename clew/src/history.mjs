@@ -1,3 +1,5 @@
+import { restoreByline } from './cards.mjs';
+import { historyGaps } from './history-gaps.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
 
@@ -19,9 +21,10 @@ export function admitHistory(views, page, root, cursor) {
 }
 
 export function threadHistory({ api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
-  const doc = host.ownerDocument, button = doc.getElementById('earlier');
+  const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
-  let current, root, cursor, expanded = false, loading = false, epoch = 0;
+  const buttons = new Map();
+  let current, root, loading, epoch = 0;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
       { signal, readClass }), bootstrap.instance_id);
@@ -33,7 +36,7 @@ export function threadHistory({ api, bootstrap, signal, topicId, messageId, plac
     const selected = doc.getSelection()?.anchorNode?.parentElement?.closest('.message-card')?.dataset.id;
     const anchor = place.visible()?.id;
     return { maxRuns: TOPIC_RECORD_BUDGET, anchor, pins: [anchor, selected, focused,
-      reply.dataset.replyTarget, root, messageId].filter(Boolean) };
+      reply.dataset.replyTarget, root, messageId, loading?.left, loading?.right].filter(Boolean) };
   };
   async function addNamed(views, ids, readClass) {
     const missing = [...new Set(ids.filter(id => id && !views.messages.has(id)))];
@@ -82,56 +85,69 @@ export function threadHistory({ api, bootstrap, signal, topicId, messageId, plac
     const opener = requested?.stack_position?.root_id;
     if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
   }
+  function layout(thread) {
+    const rows = thread ? gaps.breaks(thread.messages) : [];
+    const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
+    const keep = new Set();
+    for (const [index, gap] of rows.entries()) {
+      let button = buttons.get(gap.left);
+      if (!button) {
+        button = doc.createElement('button');
+        button.type = 'button';
+        button.className = 'history-gap';
+        buttons.set(gap.left, button);
+      }
+      button.id = index ? '' : 'earlier';
+      button.dataset.after = gap.left;
+      button.disabled = !!loading;
+      button.textContent = 'Load more messages';
+      button.onclick = () => earlier(gap);
+      const left = cards.get(gap.left);
+      if (left.nextElementSibling !== button) left.after(button);
+      if (gap.right) restoreByline(cards.get(gap.right), true, current.messages.get(gap.left));
+      keep.add(gap.left);
+    }
+    for (const [id, button] of buttons) if (!keep.has(id)) {
+      button.remove();
+      buttons.delete(id);
+    }
+  }
   function update(views, opening, initial) {
     const target = initial ? place.resume?.id || messageId || place.replyId : null;
     return place.paint(() => {
       const thread = paint(views, target);
       const row = opening.feed.dossiers.find(d => d.root_id === thread?.id);
-      if (initial || root !== thread?.id || !expanded) {
-        expanded = false;
-        cursor = row ? row.message_cursor : thread ? thread.newest + 1 : null;
-      }
       current = views;
       root = thread?.id;
       ++epoch;
-      button.hidden = !cursor && !expanded;
-      button.disabled = !cursor || loading;
-      button.textContent = !cursor ? 'Start of thread' : 'Load earlier messages';
+      if (thread) gaps.opening(thread, row, views.membershipRevision);
+      layout(thread);
       return thread;
     }, initial, target);
   }
-  async function earlier() {
-    if (loading || !cursor || signal.aborted) return;
-    loading = button.disabled = true;
-    button.textContent = 'Loading earlier messages…';
+  async function earlier(gap) {
+    if (loading || signal.aborted) return;
+    const before = epoch, button = buttons.get(gap.left);
+    loading = gap;
+    for (const node of buttons.values()) node.disabled = true;
+    button.textContent = 'Loading messages…';
     try {
-      for (;;) {
-        const before = epoch;
-        if (!cursor) return;
-        const page = await read({ dossier_id: root, cursor,
-          limit: Math.min(40, bootstrap.limits.page_max) });
-        // The opening won this race. Continue only from its current frontier.
-        if (before !== epoch) continue;
-        const next = admitHistory(current, page, root, cursor);
-        expanded = true;
-        cursor = next;
-        place.paint(() => {
-          button.textContent = cursor ? 'Load earlier messages' : 'Start of thread';
-          paint(current);
-        });
-        return;
-      }
+      const page = await read({ dossier_id: root, cursor: gap.cursor,
+        limit: Math.min(40, bootstrap.limits.page_max) });
+      // A new opening supplies fresh gap locations and its own controls.
+      if (before !== epoch) return;
+      const next = admitHistory(current, page, root, gap.cursor);
+      gaps.loaded(gap.cursor, page.items, next != null);
+      place.paint(() => layout(paint(current)));
     } catch (error) {
-      if (!signal.aborted) {
-        button.textContent = 'Retry earlier messages';
+      if (!signal.aborted && before === epoch) {
+        button.textContent = 'Retry loading messages';
         failed(error);
       }
     } finally {
-      loading = false;
-      if (!signal.aborted) button.disabled = !cursor;
+      loading = null;
+      if (!signal.aborted) for (const node of buttons.values()) node.disabled = false;
     }
   }
-  button.addEventListener('click', earlier, { signal });
-  signal.addEventListener('abort', () => { button.hidden = true; }, { once: true });
-  return { prepare, update, earlier };
+  return { prepare, update };
 }

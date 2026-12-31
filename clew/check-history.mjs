@@ -37,13 +37,13 @@ async function checkBoardPage(browser, origin) {
 // text. Only this isolated page sees the synthetic history responses.
 export async function checkHistory(browser, origin, arrive) {
   const results = [await checkBoardPage(browser, origin)];
-  for (const size of [5, 379]) {
+  for (const size of [5, 379, ...(process.env.CLEW_LONG_HISTORY ? [1250] : [])]) {
     const page = await browser.newPage({ viewport: { width: size === 5 ? 1280 : 390, height: 844 } });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const cards = page.locator('#messages > .message-card');
-    const earlier = page.locator('#earlier');
+    const earlier = page.locator('#messages > .message-card:first-of-type + .history-gap');
     const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     let destination;
     const id = n => n === size && destination ? destination : 'm-' + n.toString(16).padStart(32, '0');
@@ -64,7 +64,8 @@ export async function checkHistory(browser, origin, arrive) {
           const sent = new Date().setHours(12, 0, 0, 0);
           items = Array.from({ length: size + extra }, (_, index) => ({
             ...first, id: id(index + 1), seq: index + 1, body: index ? 'Field note ' + (index + 1) + '.' : 'https://example.org/' + 'a'.repeat(220),
-            reply_to: index ? id(1) : null, sent_ms: sent + index * 1000, unread: false,
+            reply_to: index ? id(1) : null, sent_ms: sent + index * 1000 - (size === 1250 && index < 300 ? 86400000 : 0),
+            unread: false,
             stack_position: { ...first.stack_position, root_id: id(1) },
           }));
           feed.items = [items[0], ...items.slice(-2)];
@@ -94,16 +95,17 @@ export async function checkHistory(browser, origin, arrive) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
       if (process.env.CLEW_PICTURES) await page.screenshot({ path: join(process.env.CLEW_PICTURES,
         browser.browserType().name() + '-history-' + size + '.png') });
+      assert.equal(await earlier.innerText(), 'Load more messages');
       const original = await y(1);
       await earlier.click();
       await words(size - 2).waitFor();
       await frame();
       assert.equal(await y(1), original, 'Opening history displaced the first row');
       let peak = 0;
-      while (await earlier.isEnabled()) {
+      while (await earlier.count()) {
         const count = pageReads;
         await earlier.click();
-        await page.locator('#earlier:not([disabled]), #earlier:text-is("Start of thread")').waitFor();
+        await page.locator('.history-gap:disabled').first().waitFor({ state: 'detached' });
         assert.equal(pageReads, count + 1);
         const state = await workingSet();
         assert(state.fullRecords <= 300 && state.fullRecords === await cards.count());
@@ -114,10 +116,53 @@ export async function checkHistory(browser, origin, arrive) {
       assert.equal(await words(2).innerText(), 'Field note 2.');
       if (size === 5) {
         assert.equal(await cards.count(), 5);
+        assert.equal(await page.locator('.history-gap').count(), 0);
         results.push({ size, pageReads, openingShift: await y(1) - original });
         continue;
       }
       assert.equal(peak, 300);
+      const readsToStart = pageReads;
+      // Walk down from the opener. At every discontinuity require a
+      // button between the two actual cards and take the next page.
+      const seen = [1];
+      while (seen.at(-1) < size) {
+        const sequence = await cards.evaluateAll(nodes => nodes.slice(1).map(node =>
+          Number(node.querySelector('.message-words').textContent.match(/Field note (\d+)/)[1])));
+        const from = seen.at(-1);
+        for (const n of sequence) {
+          if (n <= from) continue;
+          if (n !== seen.at(-1) + 1) break;
+          seen.push(n);
+        }
+        if (seen.at(-1) === size) break;
+        assert(seen.at(-1) > from, 'Gap did not make forward progress at ' + from);
+        const left = seen.at(-1);
+        const gap = page.locator('[data-id="' + id(left) + '"] + .history-gap');
+        await gap.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        await frame();
+        const line = await y(left);
+        assert.equal(await gap.evaluate(el => el.getBoundingClientRect().top -
+          el.previousElementSibling.querySelector('.message-words').getBoundingClientRect().bottom), 12);
+        const next = page.locator('[data-id="' + id(left) + '"] + .history-gap + .message-card');
+        assert.equal(await next.locator('.message-name').innerText(), 'owner');
+        assert(await next.locator('.message-link').isVisible());
+        if (size === 1250 && pageReads === readsToStart) assert.equal(await next.locator('.message-day').innerText(), 'Today');
+        if (process.env.CLEW_PICTURES && pageReads === readsToStart) await page.screenshot({
+          path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-gap-' + size + '.png') });
+        await gap.click();
+        await words(left + 1).waitFor();
+        await frame();
+        assert.equal(await y(left), line, 'Loading a gap shifted the adjacent message');
+        assert.equal((await workingSet()).fullRecords, 300);
+      }
+      assert.deepEqual(seen, Array.from({ length: size }, (_, i) => i + 1));
+      const readsToEnd = pageReads - readsToStart;
+      while (!await words(16).count()) {
+        // On a long thread the first page may end before message 16.
+        await page.locator('.history-gap').first().click();
+        await page.locator('.history-gap:disabled').first().waitFor({ state: 'detached' });
+        assert(pageReads < size);
+      }
       await words(16).evaluate(el => el.scrollIntoView({ block: 'start' }));
       await frame();
       const before = await y(16);
@@ -135,20 +180,40 @@ export async function checkHistory(browser, origin, arrive) {
         assert.equal((await workingSet()).fullRecords, 300);
       }
       await page.locator('#outline a[data-topic-id=trail]').evaluate(link => link.click());
-      await page.locator('#clew[data-topic=trail]').waitFor();
+      await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+      await page.locator('#outline a[data-topic-id=trail][aria-current=page]').waitFor();
+      // Complete the independent writer and opening receipt before starting
+      // another navigation. WebKit reports a cancelled view as a page error.
+      const confirmed = page.waitForResponse(response => {
+        if (response.url() !== origin + '/api/command') return false;
+        const body = response.request().postDataJSON();
+        return body.kind === 'performance.record' && body.args.records.some(record =>
+          record.kind === 'topic_open' && record.opening === 'switch' && record.topic_id === 'orchard');
+      });
       await page.goBack();
       await words(16).waitFor();
       await frame();
       assert.equal(await y(16), before, 'Back changed the reading line');
       assert.equal(await page.evaluate(() => history.state.clewReply.id), id(size));
+      await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+      await page.locator('#outline a[data-topic-id=orchard][aria-current=page]').waitFor();
+      assert.equal((await confirmed).status(), 200);
+      assert.equal(await page.evaluate(() => history.state.clew.top), before);
       await page.reload();
       await words(16).waitFor();
       await frame();
       assert.equal(await y(16), before, 'Reload changed the reading line');
+      await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+      await frame();
+      assert.equal(await y(16), before, 'Late writer changed the reading line');
       assert.deepEqual(errors, []);
-      results.push({ size, pageReads, peak, arrival: !!arrive, back: true, reload: true, lateHeader: true });
+      results.push({ size, pageReads, readsToStart, readsToEnd, inOrder: seen.length, peak, arrival: !!arrive, back: true, reload: true, lateHeader: true });
     } catch (error) {
-      console.error('History', errors, await page.locator('body').innerText().then(s => s.slice(0, 230)));
+      console.error('History', size, errors, await page.evaluate(() => ({
+        saved: history.state?.clew?.top, offset: scrollY, height: document.documentElement.scrollHeight,
+        space: document.getElementById('reading-space')?.offsetHeight, fonts: document.fonts.status,
+        journal: document.getElementById('reply')?.dataset.journal,
+      })), await page.locator('body').innerText().then(s => s.slice(0, 230)));
       throw error;
     } finally {
       await page.close();

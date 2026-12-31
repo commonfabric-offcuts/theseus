@@ -33,6 +33,7 @@ export async function checkThreads(browser, origin) {
         });
       });
       json.feed.items = items;
+      json.feed.dossiers = [{ root_id: first.id, message_cursor: null, reply_total: items.length - 1 }];
       json.feed.newest_seq = items.at(-1).seq;
       await route.fulfill({ response, json });
     });

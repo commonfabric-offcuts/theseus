@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { historyGaps } from './src/history-gaps.mjs';
 import { admitHistory } from './src/history.mjs';
 
 const message = seq => ({ id: 'm' + seq, seq, stack_position: { root_id: 'm1' } });
@@ -29,4 +30,32 @@ test('a page must move back within this thread before changing the window', () =
   }
   views.messagesPage = () => false;
   assert.throws(() => admitHistory(views, { items: [message(3)], next_cursor: null }, 'm1', 9), /out of date/);
+});
+
+test('dossier gaps follow known neighbors across interleaved topics and a sparse attention preview', () => {
+  const gaps = historyGaps();
+  const rows = (...ids) => ids.map(message);
+  const thread = { id: 'm1', messages: rows(1, 8, 50, 90), newest: 90 };
+  gaps.opening(thread, { message_cursor: 50 }, 1);
+  const initial = [
+    { left: 'm1', right: 'm8', cursor: 8 },
+    { left: 'm8', right: 'm50', cursor: 50 },
+  ];
+  assert.deepEqual(gaps.breaks(thread.messages), initial);
+  gaps.loaded(50, rows(8, 22, 31), true);
+  gaps.loaded(8, rows(4), false);
+  assert.deepEqual(gaps.breaks(rows(1, 4, 8, 22, 31, 50, 90)), []);
+  assert.deepEqual(gaps.breaks(rows(1, 4, 8, 50, 90)), [initial[1]]);
+  // If an older page also falls away, restore its edge before advancing.
+  assert.deepEqual(gaps.breaks(rows(1, 4, 50, 90)), [{ left: 'm4', right: 'm50', cursor: 50 }]);
+  gaps.opening(thread, { message_cursor: 50 }, 2);
+  assert.deepEqual(gaps.breaks(thread.messages), initial);
+});
+
+test('a completely clipped preview has one trailing gap and no phantom end marker', () => {
+  const gaps = historyGaps(), root = message(1);
+  gaps.opening({ id: root.id, messages: [root], newest: 1 }, { message_cursor: 94 }, 3);
+  assert.deepEqual(gaps.breaks([root]), [{ left: root.id, right: undefined, cursor: 94 }]);
+  gaps.loaded(94, [message(93)], false);
+  assert.deepEqual(gaps.breaks([root, message(93)]), []);
 });
