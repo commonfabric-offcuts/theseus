@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">
+  <title>Clew</title>
+  <script src="/boot.js"></script>
+  <link rel="stylesheet" href="/clew.css">
+  <link rel="stylesheet" href="/messages.css">
+  <link rel="stylesheet" href="/reply.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <main id="clew">
+    <header>
+      <nav id="outline" aria-label="Topics"></nav>
+      <nav id="threads" aria-label="Other threads"></nav>
+      <button id="retry-topics" type="button" hidden>Topic list unavailable. Retry</button>
+      <h1 id="topic-title">Clew</h1>
+    </header>
+    <p id="reader-status" role="status"></p>
+    <button id="retry" type="button" hidden>Retry</button>
+    <h2 id="thread-title" hidden></h2>
+    <div id="thread-people" hidden></div>
+    <div id="reading-adjust" aria-hidden="true"></div>
+    <section id="messages" aria-labelledby="thread-title"></section>
+    <div class="new-line" id="thread-end" hidden></div>
+    <div id="reply"></div>
+    <div id="reading-space" aria-hidden="true"></div>
+  </main>
+  <template id="reply-controls">
+    <div class="reply-to">To <strong></strong></div>
+    <div class="reply-box">
+      <textarea id="inline-writing-body" rows="2" aria-label="Write a reply" placeholder="Write a reply…"></textarea>
+      <div class="reply-files"></div>
+      <div class="reply-actions">
+        <input type="file" hidden>
+        <button type="button" data-add>Add file</button>
+        <button type="button" data-close>Close</button>
+        <button type="button" data-send disabled aria-keyshortcuts="Meta+Enter">Send<span> ⌘↵</span></button>
+      </div>
+    </div>
+    <div class="reply-feedback">
+      <span role="status"></span>
+      <button type="button" data-check hidden>Check send</button>
+    </div>
+  </template>
+  <p id="load-error" role="alert" hidden>Clew couldn’t load. <a href="">Reload the page</a></p>
+</body>
+</html>

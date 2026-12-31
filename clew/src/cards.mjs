@@ -1,0 +1,228 @@
+import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
+import { delegationLabel, messageWriter } from '../../web/message-attribution.mjs';
+import { outsideOwner } from '../../web/outside-agent.mjs';
+import { drawLine, mountThreads } from './threads.mjs';
+import { drawWords } from './words.mjs';
+import { dayStart, nextDayStart, watchDays } from '../../web/times.mjs';
+
+const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
+
+export function initials(name) {
+  const parts = name.trim().split(/\s+/);
+  const first = word => graphemes.segment(word).containing(0)?.segment ?? '';
+  const start = first(parts[0]);
+  const pair = start + first(parts.length > 1 ? parts.at(-1) : parts[0].slice(start.length));
+  return pair.toUpperCase() || '?';
+}
+
+// Keep the same face on a rename and when the participant list changes.
+export function faceTone(id) {
+  let value = 2166136261;
+  for (const char of id) value = Math.imul(value ^ char.codePointAt(0), 16777619);
+  return tones[(value >>> 0) % tones.length];
+}
+
+function calendarDay(sent, now) {
+  const today = dayStart(now);
+  if (dayStart(sent) === today) return 'Today';
+  if (nextDayStart(sent) === today) return 'Yesterday';
+  const year = new Date(sent).getFullYear();
+  return dayFormat.format(sent).replace(',', '') + (year === new Date(now).getFullYear() ? '' : ' ' + year);
+}
+
+export function bylineDetail(item, nameOf) {
+  const details = [];
+  if (item.outside) {
+    details.push('outside');
+    if (item.outside_owner) details.push(outsideOwner(item));
+  }
+  const principal = delegationLabel(item, nameOf);
+  if (principal) details.push('for ' + principal);
+  if (item.whisper) details.push('whisper');
+  return details.join(', ');
+}
+
+export function separation(item, previous, now) {
+  const sent = item.sent_ms;
+  const day = !previous || dayStart(sent) !== dayStart(previous.sent_ms) ? calendarDay(sent, now) : '';
+  const minutes = previous ? Math.max(0, Math.floor((sent - previous.sent_ms) / 60000)) : 0;
+  const wait = minutes < 60 ? '' : Math.floor(minutes / 60) + ' hr' +
+    (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' later';
+  // Separate changes in attribution or privacy even for the same writer.
+  const run = !day && !wait && !item.removal && !previous.removal &&
+    item.author_id === previous.author_id && messageWriter(item) === messageWriter(previous) &&
+    Boolean(item.whisper) === Boolean(previous.whisper) && item.outside === previous.outside &&
+    item.outside_owner === previous.outside_owner;
+  const sameMinute = run && Math.floor(sent / 60000) === Math.floor(previous.sent_ms / 60000);
+  const space = !previous ? 6 : day || wait ? 58 : minutes < 2 ? (run ? 5 : 12)
+    : minutes < 10 ? 22 : minutes < 30 ? 34 : 48;
+  return { day, wait, run, sameMinute, space };
+}
+
+function row(doc, id, topic) {
+  const make = (tag, name) => {
+    const node = doc.createElement(tag);
+    node.className = name;
+    return node;
+  };
+  const card = make('article', 'message-card');
+  card.dataset.id = id;
+  const divider = make('div', 'message-divider'), day = make('span', 'message-day');
+  const wait = make('span', 'message-wait'), meta = make('header', 'message-meta');
+  divider.append(day, wait);
+  const link = make('a', 'message-link'), time = doc.createElement('time');
+  link.href = '/clew/?' + new URLSearchParams({ topic, message: id });
+  link.append(time);
+  const face = make('span', 'message-face'), name = make('span', 'message-name');
+  face.setAttribute('aria-hidden', 'true');
+  const words = make('div', 'message-words');
+  meta.append(link, face, name);
+  card.append(divider, meta, words);
+  return { card, divider, day, wait, meta, link, time, face, name, words };
+}
+
+// A continuation loses its attribution when folding hides the previous
+// row. Restore its author and minute without redrawing the words.
+const runs = new WeakMap();
+export function restoreByline(card, afterHidden, previous) {
+  const run = runs.get(card);
+  const key = afterHidden ? previous?.id ?? null : false;
+  if (!run || run.key === key) return;
+  run.key = key;
+  run.paint(afterHidden, previous);
+}
+
+function paintRow(entry, item, reader, nameOf, gap, session) {
+  const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
+  const own = item.author_id === reader;
+  const unread = !own && item.unread === true;
+  card.classList.toggle('own', own);
+  card.classList.toggle('unread', unread);
+  card.classList.toggle('continued', gap.run);
+  card.classList.toggle('taken', Boolean(item.removal));
+  if (entry.space !== gap.space) {
+    entry.space = gap.space;
+    card.dataset.space = String(gap.space);
+  }
+  const hideDivider = !gap.day && !gap.wait;
+  const hideMeta = gap.sameMinute;
+  if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
+  if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
+  if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
+  if (day.textContent !== gap.day) day.textContent = gap.day;
+  if (entry.sent !== item.sent_ms) {
+    entry.sent = item.sent_ms;
+    time.dateTime = new Date(entry.sent).toISOString();
+    time.textContent = hours.format(entry.sent);
+    link.title = date.format(entry.sent) + ' · ' + time.textContent;
+  }
+  const writer = messageWriter(item);
+  const credit = JSON.stringify([own, gap.run, Boolean(item.removal), item.author_id, writer, nameOf(writer), nameOf(item.author_id), item.writer_id,
+    item.outside, item.outside_owner, item.whisper]);
+  if (entry.credit !== credit) {
+    entry.credit = credit;
+    face.hidden = own || gap.run || Boolean(item.removal);
+    name.hidden = gap.run || Boolean(item.removal) || (own && !item.writer_id && !item.whisper && !item.outside);
+    card.classList.toggle('credited', own && !name.hidden);
+    if (!face.hidden) {
+      face.textContent = initials(nameOf(writer));
+      face.dataset.tone = faceTone(writer);
+    }
+    const detail = bylineDetail(item, nameOf);
+    const who = own && !item.writer_id ? 'You' : nameOf(writer);
+    if (!name.hidden) {
+      name.textContent = who;
+      if (detail) {
+        const tail = card.ownerDocument.createElement('span');
+        tail.className = 'message-detail';
+        tail.textContent = ' ' + detail;
+        name.append(tail);
+      }
+    } else name.replaceChildren();
+    card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
+  }
+  const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
+    item.removal && nameOf(writer), item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
+  if (entry.style === style && entry.body === item.body) return;
+  entry.style = style;
+  entry.body = item.body;
+  if (entry.retire) {
+    entry.retire();
+    entry.retire = null;
+    // A pending Copy release must never repaint an old revision or a removed message.
+    entry.words = words.cloneNode(false);
+    words.replaceWith(entry.words);
+  }
+  if (item.removal || item.withheld) {
+    entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
+      ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
+  } else {
+    entry.retire = drawWords(entry.words, item, session);
+  }
+}
+
+// One direct child per message. A live read can change the day boundary or
+// the byline without replacing selected text, a focused link or a code block.
+export function mountCards(host, signal, session) {
+  const cards = new Map(), choose = mountThreads(host, signal);
+  const doc = host.ownerDocument;
+  signal.addEventListener('abort', () => {
+    for (const entry of cards.values()) entry.retire?.();
+    cards.clear();
+  }, { once: true });
+  signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
+    const now = Date.now();
+    for (const { day, sent } of cards.values()) {
+      if (day.textContent) day.textContent = calendarDay(sent, now);
+    }
+  } }), { once: true });
+  return (views, target) => {
+    const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
+    const nameOf = id => names.get(id) || nameForId(id);
+    const thread = choose(views, target, nameOf);
+    const items = thread?.messages ?? [];
+    const visible = new Set(items.map(item => item.id));
+    for (const [id, entry] of cards) if (!visible.has(id)) {
+      entry.retire?.();
+      entry.card.remove();
+      cards.delete(id);
+    }
+    const now = Date.now();
+    let before = host.querySelector('.message-card'), previous;
+    for (const item of items) {
+      let entry = cards.get(item.id);
+      if (!entry) {
+        entry = row(doc, item.id, views.topic.id);
+        cards.set(item.id, entry);
+      }
+      const gap = separation(item, previous, now);
+      if (thread.newAt === item.id) {
+        if (!entry.line) {
+          entry.line = doc.createElement('div');
+          entry.line.className = 'new-line';
+          entry.meta.before(entry.line);
+        }
+        drawLine(entry.line, thread.count, thread.readTo, gap.wait);
+        if (!gap.day) gap.space = 34;
+        gap.wait = '';
+      } else if (entry.line) {
+        entry.line.remove();
+        entry.line = null;
+      }
+      const paint = (separate, prior) => paintRow(entry, item, views.reader, nameOf,
+        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session);
+      runs.set(entry.card, { paint, key: false });
+      paint(false);
+
+      if (entry.card !== before) host.insertBefore(entry.card, before);
+      before = entry.card.nextElementSibling;
+      while (before && !before.matches('.message-card')) before = before.nextElementSibling;
+      previous = item;
+    }
+    return thread;
+  };
+}
