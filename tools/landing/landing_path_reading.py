@@ -91,10 +91,12 @@ def reading(report, base, candidate, observation):
         refusal = refusal or "The installed guard returned no complete admission reading"
     else:
         path = classification
+    passed = {(row["piece_id"], number) for row in report.get("passed_waiters", []) for number in row["items"]}
     return {"path": path, "refusal": refusal, "base_commit": base, "candidate_commit": candidate,
             "guarded_paths": report.get("guarded_paths", []), "evidence_required": EVIDENCE.get(classification, []),
             "blocking_waiters": sorted({number for waiter in report.get("observed_waiters", [])
-                                        for number in waiter["items"]}), "observation": observation}
+                                        for number in waiter["items"] if (waiter.get("piece_id"), number) not in passed}),
+            "observation": observation}
 
 
 def _read_binding(cli):

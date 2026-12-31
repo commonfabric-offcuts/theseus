@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Item 650's cases live in native-compose. State seeding uses the real adapters'
 // state branches; all width changes use native pointer/keyboard input. WebKit's
 // public touchscreen API has taps only, so narrow-width drags use its native
@@ -82,10 +83,10 @@ export async function composerWidthCases(h) {
         const el = document.querySelector(selector); return [el.textContent, el.hidden, el.disabled];
       }) };
   }, a);
-  const instrument = p => p.route(/\/(reader|inline-composer)\.mjs(?:\?.*)?$/, async route => {
+  const instrument = p => p.route(url => ['reader.mjs', 'inline-composer.mjs'].some(name => modulePattern(name).test(url.pathname)), async route => {
     const response = await route.fetch();
     const source = await response.text();
-    const name = route.request().url().includes('/inline-composer.mjs') ? 'item650Inline' : 'item650Reader';
+    const name = modulePattern('inline-composer.mjs').test(new URL(route.request().url()).pathname) ? 'item650Inline' : 'item650Reader';
     const needle = 'this.callbacks = callbacks;';
     assert.equal(source.split(needle).length, 2, 'one adapter constructor observation point');
     await route.fulfill({ response, body: source.replace(needle, `${needle} window.${name} = this;`) });
@@ -101,7 +102,7 @@ export async function composerWidthCases(h) {
       await instrument(p);
       // Observe the actual registry change path: Reader's Review button is
       // painted by app.changed, separately from Reader.paintStatus.
-      await p.route(/\/app\.mjs(?:\?.*)?$/, async route => {
+      await p.route(url => modulePattern('app.mjs').test(url.pathname), async route => {
         const response = await route.fetch(), source = await response.text();
         await route.fulfill({ response, body: `${source}\nwindow.item650Changed = changed;\nwindow.item650Flush = editor => registry.flush(editor);\n` });
       });
@@ -116,7 +117,7 @@ export async function composerWidthCases(h) {
           return route.continue();
         });
       }
-      if (!baseline) await p.route(/\/composer-width\.mjs(?:\?.*)?$/, async route => {
+      if (!baseline) await p.route(url => modulePattern('composer-width.mjs').test(url.pathname), async route => {
         const response = await route.fetch(), original = await response.text();
         servedHash = createHash('sha256').update(original).digest('hex');
         assert.equal(servedHash, hashes['web/composer-width.mjs'], 'actual served original source matches the declared snapshot');

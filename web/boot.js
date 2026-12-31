@@ -4,7 +4,7 @@
 // request of its own, so it is there however the server is.
 //
 // Every module of a document comes from the build its index.html named
-// (/b/<build>/). A deploy between the index.html and its modules, or a phone
+// in its build marker and import map. A deploy between the index.html and its modules, or a phone
 // loading them slowly while the server restarts, leaves the server refusing
 // that build's addresses, or not answering. The module graph then fails as a
 // whole: none of it runs, so the page assembles nothing from two builds, and
@@ -20,8 +20,10 @@ let bootNoticeClosed = false;
 let bootChecking = false;
 addEventListener('error', async event => {
   const script = event.target;
-  const own = script instanceof HTMLScriptElement && script.type === 'module' && script.src
-    ? /^\/b\/([^/]+)\//.exec(new URL(script.src).pathname)?.[1] : null;
+  if (!(script instanceof HTMLScriptElement) || script.type !== 'module' || !script.src) return;
+  const path = new URL(script.src).pathname;
+  const own = /^\/c\/.+\.[0-9a-f]{12}\.m?js$/.test(path)
+    ? document.querySelector('meta[name="aim-next-build"]')?.content : /^\/b\/([^/]+)\//.exec(path)?.[1];
   if (!own || bootChecking) return;
   bootChecking = true;
   const say = () => {

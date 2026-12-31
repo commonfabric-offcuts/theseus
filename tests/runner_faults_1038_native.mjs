@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import {spawn, execFileSync} from 'node:child_process';
 import {mkdir, mkdtemp, writeFile, rm, access} from 'node:fs/promises';
@@ -39,8 +40,9 @@ try {
     for(const row of loads){assert.equal(row.error,undefined);assert.equal(row.status,200);assert.equal(row.sha256,hash,phase+' executed '+name);}
    }
   };
+  const assetName = await servedNames(origin);
   page.on('response',response=>{
-   const file=new URL(response.url()).pathname.split('/').pop(), name='web/'+file;
+   const file=assetName(new URL(response.url()).pathname), name='web/'+file;
    if(!(name in hashes))return;
    const index=executedLoads.length,phase=modulePhase;
    executedLoads.push((async()=>{

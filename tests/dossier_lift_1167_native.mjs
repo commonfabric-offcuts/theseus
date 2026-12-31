@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -32,7 +33,7 @@ try {
     });
     const lazyModule = [];
     page.on('request', req => {
-      if (new URL(req.url()).pathname.endsWith('/dossier-lift.mjs')) lazyModule.push(req.url());
+      if (modulePattern('dossier-lift.mjs').test(new URL(req.url()).pathname)) lazyModule.push(req.url());
     });
     page.setDefaultTimeout(6000);
     const commit = async (method, data) => {

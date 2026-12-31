@@ -57,8 +57,8 @@ try {
     }, { actor: facts.actor, instance: facts.instance_id });
     page = await context.newPage();
     if (group) {
-      const railFold = Object.keys(build).find(path => path.endsWith('/rail-topic-fold.mjs'));
-      await page.route(/\/b\/[^/]+\/app\.mjs$/, async route => {
+      const railFold = build.assets['rail-topic-fold.mjs'][0];
+      await page.route(url => url.pathname === build.assets['app.mjs'][0], async route => {
         // Let the active list finish before the first rail measurement. The
         // real measurement will then reveal an unstarted group on this page.
         await page.evaluate(async path => {

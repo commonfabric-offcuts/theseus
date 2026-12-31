@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -48,6 +49,7 @@ try {
     if (path.includes('wiki-timeline-view') || path.includes('wiki-section-view')) report.modules.push(path);
   });
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  const assetName = await servedNames(origin);
   await page.goto(origin + '/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();
   assert.deepEqual(report.modules, []);
@@ -91,7 +93,7 @@ try {
   assert.equal(await prepare.evaluate(node => getComputedStyle(node).fontSize), '16.5px');
   assert.equal(await rows.first().evaluate(row => getComputedStyle(row).borderBottomWidth), '0px');
   assert.equal(await rows.first().evaluate(row => getComputedStyle(row, '::before').width), '1px');
-  assert.deepEqual(report.modules.map(path => path.split('/').at(-1)).sort(),
+  assert.deepEqual(report.modules.map(path => assetName(path)).sort(),
     ['wiki-section-view.mjs', 'wiki-timeline-view.mjs']);
   const bounds = await question.locator('.wiki-timeline-when').boundingBox();
   assert.equal(bounds.width, 112);

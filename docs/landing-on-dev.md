@@ -184,6 +184,22 @@ activation findings from the released source. A later retry of an older
 publication uses the original deployment health receipt and identifies it as
 historical evidence.
 
+For one item carried onto Live, verification checks the carry’s parents in
+order (approved head, Live predecessor) and the publication’s parents in
+order (Live predecessor, carry). The published tree must equal the carry
+tree. A clean merge must reproduce that tree. If Git reports a conflict,
+the deployment’s train must identify a public Audit ship verdict for that
+exact carry in the item’s topic. For a judged train, use `judgment.audit`.
+For an ordinary train, include the full resolution message ID in `review`
+alongside the original review ID if needed. The verifier checks the release
+freeze and the approved review round. The reviewer must still hold Audit
+and be independent of the builders and landing operator. For both train
+kinds, the cited Ship must be the last independent Audit decision for
+that item and round on either the frozen head or the carry, up to and
+including deployment. The verifier refuses later edits to the cited verdict
+and records the message ID, revision and carry under `resolution` before
+cleanup. Startup archive receipts retain their separate verification path.
+
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
 their checkout evidence in `cleanup.worktrees`. While setting up the landing,
@@ -413,6 +429,22 @@ deploy guard. The guard applies its producer and protected Verdict requirements.
 Run `land.py FOLDER --preflight` to check admission before merging. A successful
 check writes `JUDGED-PREFLIGHT.json` in the landing folder. The deploy's `--train` and judgment fields are described in
 [the deploy reference](tools.md#deploy-toolsdeploypy).
+
+For a direct judged PR, the launcher authenticates the open PR, producer run
+and protected Verdict again before each merge attempt, even with no approved
+work waiting. It saves their responses in `PREMERGE-<sha256>.json` beside
+`TRAIN.json`. It adds a `Theseus-Premerge` trailer to a generated copy of the
+merge body and keeps every attempt's file. The actual merge commit identifies
+the winning file. Leave the original `MERGE-BODY.txt` unchanged.
+
+To resume deployment from a new folder, copy `TRAIN.json` and the matching
+`PREMERGE-<sha256>.json` together. Each admission rereads the file and GitHub.
+Only when both live PR association lists are explicitly empty after merge can
+the saved associations supply that link. A missing record, changed attempt or
+disagreement with the merged PR stops deployment. The release records the
+file and individual response digests in `measurements.train.admission.premerge`.
+Dev failures remain recorded as failures. Ordinary and protected lookahead
+landings keep their existing evidence paths.
 
 ## Check admission before full CI
 

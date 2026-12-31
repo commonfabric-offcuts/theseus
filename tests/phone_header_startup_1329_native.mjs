@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Inspect real frames on both sides of shell.begin(), including a new run in the same document.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -119,7 +120,7 @@ async function check(width, look) {
   };
 
   await fresh();
-  const entry = await hold(page, '**/app.mjs');
+  const entry = await hold(page, modulePattern('app.mjs'));
   const bootstrap = await hold(page, '**/api/bootstrap');
   try {
     await page.goto(origin + '/?conversation=w1', { waitUntil: 'commit' });

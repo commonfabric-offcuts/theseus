@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import { createHash } from 'node:crypto';
 // Branch inventory for the reshaped sheet. These are explicit presentation
 // fixtures, except publication/access/save cases which hold the real boundary.
@@ -49,7 +50,7 @@ export function installPencilObservation(win, doc, Watch, getInline, getRegistry
 export const PENCIL_OBSERVE = `\n(${installPencilObservation.toString()})(window, document, MutationObserver, () => inline, () => registry);\n`;
 
 export async function observePencil(p) {
-  await p.route('**/app.mjs', async route => {
+  await p.route(modulePattern('app.mjs'), async route => {
     const response = await route.fetch();
     const original=await response.text(),body=original+PENCIL_OBSERVE,hash=value=>createHash('sha256').update(value).digest('hex');
     p.pencilObservationProof={originalAppSha256:hash(original),observerSha256:hash(PENCIL_OBSERVE),servedAppSha256:hash(body)};

@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Native card-start Tab gestures against scratch Core/HTTP; owned browser/fixture cleanup.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -36,7 +37,7 @@ try{
    assert.equal((await control({method:surface==='dock'?'agent_page':'outcome_reference',topic_id:'t1',operation_id:item,item_id:item,title:'Card Tab '+serial,body})).status,'committed');
    await page.goto(`${origin}/?${surface==='full'?`cards=${item}&view=cards`:`topic=t1&page=${item}`}`);
    await page.waitForFunction(()=>document.body.dataset.ready==='true');
-   const moduleURL=await page.evaluate(()=>new URL('./deck-page.mjs',[...document.scripts].find(s=>s.src.includes('/app.mjs')).src).href);
+   const moduleURL=(await pageAssets(page))('deck-page.mjs');
    assert.deepEqual(await (await page.request.get(moduleURL)).body(),source,'served source is the exact owned checkout');
    assert.equal(await page.evaluate(()=>document.documentElement.dataset.look??''),look);
    assert.equal(await page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches),colorScheme==='dark');

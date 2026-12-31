@@ -1,3 +1,4 @@
+import { selectedBuild } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 export const TOLERANCE783 = Object.freeze({ order: 1, overflow: 1, visible: 0.5, line: 2 });
 export const WORDS783 = Object.freeze({ stands: 'Discussed: <literal>\nDecisions: none\nNext: & "unchanged"', payload: 'Answer: keep #words, not a parsed title.', wait: 'Wait for a real answer?', default: 'keep the exact default' });
@@ -68,5 +69,5 @@ export const page783 = {
   readerOpen: () => 'document.querySelector("#reader-cover").open',
   readerOrder: () => `(()=>{const c=document.querySelector('#reader-cover'),m=document.querySelector('#source-body');return c.getBoundingClientRect().bottom<=m.getBoundingClientRect().top+${TOLERANCE783.order}})()`,
   lone: id => `(()=>{const c=document.querySelector('#messages .message-card[data-id="${id}"]'),r=c.querySelector(':scope > .row-pills');return {after:r?.previousElementSibling?.className,words:r?.textContent,sheet:!!c.querySelector('.dossier-cover')}})()`,
-  build: stamp => `document.querySelector('script[type="module"][src]').src.includes('/b/${stamp}/')`,
+  build: stamp => selectedBuild(stamp),
 };

@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Run from either checkout, passing chromium|webkit, an evidence folder and optional "base".
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -173,8 +174,7 @@ try {
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     // Exercise the installed page and navigation writers, not a separate mock tray.
     await page.evaluate(async () => {
-      const app = document.querySelector('script[type=module][src$="/app.mjs"]');
-      const { showLine } = await import(new URL('lines.mjs', app.src));
+      const { showLine } = await import('/lines.mjs');
       showLine(document.getElementById('app-status'), 'This message was edited. Open it again for the new words.', { tone: 'note' });
       showLine(document.getElementById('topic-navigation-status'), Error('This dossier is no longer available in the feed.'));
     });
@@ -211,7 +211,7 @@ try {
   // A failed startup must still offer its own Reload even without the tray.
   page = await browser.newPage();
   page.setDefaultTimeout(8000);
-  await page.route('**/app.mjs', route => route.abort('failed'));
+  await page.route(modulePattern('app.mjs'), route => route.abort('failed'));
   await page.goto(origin);
   await page.locator('#app-status').getByRole('button', { name: 'Reload Theseus', exact: true }).waitFor();
   await frame('startup');
@@ -254,8 +254,7 @@ async function checkDirectComposer() {
       await pill.waitFor();
       // Reuse a tray that was created before the page became a DM.
       if (phone && look === 'black') await page.evaluate(async () => {
-        const app = document.querySelector('script[type=module][src$="/app.mjs"]');
-        const { mountToast } = await import(new URL('toast-tray.mjs', app.src));
+        const { mountToast } = await import('/toast-tray.mjs');
         const messages = document.getElementById('messages');
         const earlier = document.createElement('div');
         earlier.hidden = true;

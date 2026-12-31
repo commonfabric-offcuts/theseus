@@ -11,7 +11,7 @@ SETTINGS = config.load()
 LIVE = SETTINGS['live']
 sys.path.insert(0, LIVE)
 from aim_next.profile import load_profile  # noqa: E402
-from aim_next.backup import backup, inspect  # noqa: E402
+from aim_next import backup  # noqa: E402
 import sqlite3  # Live selects its native binding first.
 deploy_config = json.loads((Path(SETTINGS['coordinator']) / 'deploy-trains.json').read_text())
 instance = Path(deploy_config['instance'])
@@ -50,9 +50,13 @@ except (OSError, ValueError) as error:
     sys.exit(str(error))
 destination = str(backups / ('pre-merge-' + ITEM + '-' + datetime.datetime.now().strftime('%Y%m%dT%H%M%S')))
 before = free()
-result = backup(profile.db_path, profile.instance_id, expected_binding=profile.binding, bundle_path=destination)
+# The installed kit can run against an older Live checkout.
+options = {'release_copy': True} if hasattr(backup, 'inspect_release') else {}
+result = backup.backup(profile.db_path, profile.instance_id, expected_binding=profile.binding,
+                       bundle_path=destination, **options)
 after = free()
 (OUT / 'PRE-MERGE-BACKUP.json').write_text(json.dumps(result, indent=2) + '\n')
+inspect = backup.inspect_release if result.get('streamed') else backup.inspect
 manifest = inspect(result['bundle_path'], expected_digest=result['bundle_digest'])
 database = os.stat(Path(result['bundle_path']) / 'data.sqlite3')
 (OUT / 'BACKUP-SPACE.json').write_text(json.dumps({'bundle_path': result['bundle_path'], 'written_by_head': BASE,

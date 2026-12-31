@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -45,7 +46,7 @@ try {
       const command = request.postDataJSON();
       if (command?.kind === 'wiki.create') wikiCreates.push(command.args);
     }
-    if (path.endsWith('/wiki-new-wiki.mjs')) modules.push(path);
+    if (modulePattern('wiki-new-wiki.mjs').test(path)) modules.push(path);
   });
   const leave = async action => {
     leaving = true;

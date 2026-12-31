@@ -12794,7 +12794,7 @@ async function initialize() {
   if (!actionTimings) {
     try {
       actionTimings = new ActionTimings({ instanceId: bootstrap.instance_id,
-        build: document.querySelector('script[type="module"][src]')?.src?.match(/\/b\/([^/]+)\//)?.[1] ?? 'unversioned',
+        build: shell.build ?? 'unversioned',
         burden: () => ({ loaded_messages: views?.messages?.size ?? 0, retained_messages: views ? (feedMessages()?.size ?? 0) : 0,
           rendered_cards: [...messageEntries.values()].filter(entry => entry.isConnected).length, window_limit: 300 }),
         report: actionReporter({ instanceId: bootstrap.instance_id, send: envelope => api.command(envelope),

@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Run this driver from the candidate and the untouched control (--before).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -30,7 +31,7 @@ async function checkStartup(origin) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     page.setDefaultTimeout(6000);
-    await page.route('**/app.mjs', route => route.fulfill({ contentType: 'text/javascript', body: `
+    await page.route(modulePattern('app.mjs'), route => route.fulfill({ contentType: 'text/javascript', body: `
       import { railPrefs } from './rail-prefs.mjs';
       sessionStorage.setItem('theseus-settings-section', 'Health');
       window.settings = railPrefs(document);

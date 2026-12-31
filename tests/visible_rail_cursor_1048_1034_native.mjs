@@ -1,3 +1,4 @@
+import { loadedAsset, servedNames } from './served_modules.mjs';
 // Real Core/HTTP rail records, actual browser keys and exposed selection geometry.
 // Initial focus and the separately labelled boundary probes use focus setup.
 import assert from 'node:assert/strict';
@@ -144,8 +145,9 @@ try {
     }, look);
     const page = await context.newPage(); page.setDefaultTimeout(6500); page.on('pageerror', e => row.errors.push(e.stack));
     const captured = [];
+    const assetName = await servedNames(origin);
     page.on('response', response => {
-      const path = files.find(f => f.startsWith('web/') && f !== 'web/index.html' && new URL(response.url()).pathname.endsWith('/' + f.split('/').at(-1)));
+      const path = files.find(f => f.startsWith('web/') && f !== 'web/index.html' && assetName(new URL(response.url()).pathname) === f.slice(4));
       if (!path) return;
       const task = (async () => {
         const bytes = await response.body(); assert.equal(sha(bytes), hashes[path], 'original executed response ' + path);
@@ -198,7 +200,7 @@ try {
         [...document.querySelectorAll('#things img.image-thumb')].every(el => !el.hidden));
       if (width === 1280) await page.locator('#archive-shelf:not([hidden]) .shelf-dossier').last().waitFor({ state: 'attached' });
       for (const path of files.filter(f => f.startsWith('web/') && f !== 'web/index.html')) {
-        const url = await page.evaluate(name => performance.getEntriesByType('resource').find(r => new URL(r.name).pathname.endsWith('/' + name))?.name, path.split('/').at(-1));
+        const url = await loadedAsset(page, path.split('/').at(-1));
         assert.ok(url, 'actual loaded owner ' + path); const bytes = await (await page.request.get(url)).body();
         assert.equal(sha(bytes), hashes[path]); row.served[path] = sha(bytes);
         await mkdir(out + '/served-bodies', { recursive: true }); await writeFile(out + '/served-bodies/' + sha(bytes), bytes);

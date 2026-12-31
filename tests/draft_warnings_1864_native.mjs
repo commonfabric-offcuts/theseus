@@ -64,8 +64,7 @@ try {
     };
     const shot = phase => page.screenshot({ path: join(out, mode + '-' + phase + '.png'), animations: 'disabled' });
     const contact = () => page.evaluate(async () => {
-      const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
-      const { shell } = await import(new URL('in-place-navigation.mjs', entry).href);
+      const { shell } = await import('/in-place-navigation.mjs');
       await shell.handles.view('health_light', {}, 'background');
     });
     const snapshot = () => page.evaluate(() => ({

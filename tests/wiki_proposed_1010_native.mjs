@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -29,7 +30,7 @@ try {
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') reads.push(request.postDataJSON().name);
-    if (path.endsWith('/wiki-proposed.mjs')) modules.push(path);
+    if (modulePattern('wiki-proposed.mjs').test(path)) modules.push(path);
   });
   page.on('response', async response => {
     if (!response.url().endsWith('/api/command')) return;

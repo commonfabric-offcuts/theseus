@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -69,7 +70,7 @@ try {
   assert.equal(await discussion.evaluate(node => node.parentElement.previousElementSibling?.matches('.wiki-prose-fact')), true);
   await reply.press('Escape');
   await discussion.waitFor({ state: 'detached' });
-  assert.ok(!modules.some(path => path.endsWith('/wiki-new-page.mjs')));
+  assert.ok(!modules.some(path => modulePattern('wiki-new-page.mjs').test(path)));
   assert.equal(await button(known, 'Answer').count(), 0, 'the occupied one-value field has no inline Answer');
   await button(known, 'Answered by…').waitFor();
   await press(button(open, 'Question actions'));

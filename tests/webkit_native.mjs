@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import { inputs704 } from './whisper_outline_native.mjs';
 // Checks written for Chrome for Testing, run again in Safari's engine
 // (Playwright's WebKit), against the same isolated fixture. The page object is
@@ -186,7 +187,7 @@ const untilChecks = async ({ check, page }) => {
     // two thirds of the way into the wait's bound, so the wait for the page it went to has only what is left of it.
     let release;
     const released = new Promise(resolve => { release = resolve; });
-    await p.pw.route(/\/app\.mjs$/, async route => { await released; await route.continue().catch(() => {}); });
+    await p.pw.route(modulePattern('app.mjs'), async route => { await released; await route.continue().catch(() => {}); });
     try {
       const reads = await timesOut(3000, 'a document that never loads',
         () => p.evaluate("new Promise(resolve => setTimeout(resolve, 2000)).then(() => (location.assign('/?topic=t1'), new Promise(() => {})))"),
@@ -199,7 +200,7 @@ const untilChecks = async ({ check, page }) => {
     // The page goes to a document whose module script is held, so it has no DOMContentLoaded before it closes.
     let release, closing = null;
     const released = new Promise(resolve => { release = resolve; });
-    await p.pw.route(/\/app\.mjs$/, async route => { await released; await route.continue().catch(() => {}); });
+    await p.pw.route(modulePattern('app.mjs'), async route => { await released; await route.continue().catch(() => {}); });
     let reads = 0;
     try {
       await assert.rejects(ended(until(() => {

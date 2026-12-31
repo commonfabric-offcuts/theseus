@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Real app/Core/HTTP and native input. Controlled holds/refusals are labelled;
 // observed transport timings are never presented as production latency.
 import assert from 'node:assert/strict';
@@ -73,7 +74,7 @@ try{
    await show();await act(page.locator(routeOf(B)+' .ol-disclosure'));await waiting(reached.promise,'B topic read reaches controlled hold');
    const held=await snapshot();state.phases.push({name:'B-read-held',at:performance.now(),snapshot:held});
    await act(page.locator(routeOf(C)+' .ol-name'));await page.waitForURL('**/?workspace='+C);
-   const module=await page.evaluate(()=>new URL('./in-place-navigation.mjs',document.querySelector('script[type=module][src]').src).href);
+   const module=(await pageAssets(page))('in-place-navigation.mjs');
    await page.waitForFunction(async({module,C})=>(await import(module)).shell.handles?.route?.id===C,{module,C});
    state.phases.push({name:'moved-with-B-read-held',at:performance.now(),snapshot:await snapshot()});release.resolve();pending.delete(release);await settled();
    await show();const after=await snapshot();state.phases.push({name:'released',at:performance.now(),snapshot:after});

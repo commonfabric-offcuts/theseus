@@ -1182,6 +1182,27 @@ writes the Release pipeline page from `tools/pipeline/items.json`, the edits eac
 
 The [installed guard](../tools/gauntlet_admission.py) reads the protected GitHub Verdict when producer context is supplied for a multi-item judged bundle, an approved blocking waiter, or explicit Dev lookahead. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter or lookahead, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
 
+A single judged item can pass ordinary work approved strictly after its
+own frozen source. The guard checks that the candidate lands that source
+and that the frozen files match its diff. Ties, earlier approvals, missing
+approval times, unclassified work and open ordinary releases still block.
+After Combine, the release must name the same source and carry its exact
+freeze. The source version can advance when the piece leaves Wait.
+Bundles and protected lookahead keep their existing rules. Neither freezing
+nor verifying a protected lookahead can pass waiters by approval order.
+Plain preflight records the passed waiters alongside all observed waiters,
+including when another waiter blocks the candidate. The landing path lists
+only the remaining blockers. If the pipeline revision changes between the
+two reads, preflight refuses and keeps all newly observed blockers.
+
+With producer evidence and at least one blocker, the guard can waive
+the success requirement only on Dev. Every blocker must qualify by
+approval order and the protected Verdict must explicitly conclude
+`failure`. The guard still authenticates the producer attempt, Verdict,
+PR associations and candidate tree. Before discarding the failed producer
+context, it verifies that the frozen source was approved at or before the
+producer's start. The result lists the work passed in `passed_waiters`.
+
 Dev lookahead adds `--lookahead-artifact FILE` alongside `--producer-run`,
 `--verdict-check` and `--pr`. The JSON file names the refreshed protected
 artifact ID and its local ZIP path and digest. The judged train accepts the same

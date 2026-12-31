@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import {spawn, execFileSync} from 'node:child_process';
 import {mkdir, appendFile, writeFile, copyFile, readFile} from 'node:fs/promises';
@@ -46,13 +47,14 @@ async function until(check, words, timeout = 15000) {
   }
 }
 
-async function observe(page, context) {
+async function observe(page, context, origin) {
+  const assetName = await servedNames(origin);
   const cdp = await context.newCDPSession(page);
   const requests = new Map(), pending = new Set(), captures = new Set();
   const wall = () => performance.timeOrigin + performance.now();
   const stackIncludes = (stack, find) => {
     for (let next = stack; next; next = next.parent) {
-      if (next.callFrames.some(frame => find(frame.url.split('/').at(-1)))) return true;
+      if (next.callFrames.some(frame => find(assetName(new URL(frame.url, origin).pathname)))) return true;
     }
     return false;
   };
@@ -106,7 +108,7 @@ async function livePage(browser, origin) {
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(8500);
-    const traffic = await observe(page, context);
+    const traffic = await observe(page, context, origin);
     let frame;
     const ready = new Promise(resolve => { frame = resolve; });
     page.on('websocket', ws => ws.on('framereceived', frame));

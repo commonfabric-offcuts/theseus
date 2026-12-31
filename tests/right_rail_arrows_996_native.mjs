@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Actual right-rail keyboard, pointer and emulated phone taps; no physical-device claim.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -33,7 +34,7 @@ try{
   const record=async phase=>observations.push({phase,...await snap()});
   try{
    await page.goto(origin+'/?topic=t1');await page.waitForFunction(()=>document.body.dataset.ready==='true');
-   const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);assert.deepEqual(await(await page.request.get(new URL('./things-rail.mjs',app).href)).body(),source,'exact served rail owner');assert.deepEqual(await(await page.request.get(new URL('./rails.css',app).href)).body(),style,'exact served rail CSS');
+   const asset=await pageAssets(page);assert.deepEqual(await(await page.request.get(asset('things-rail.mjs'))).body(),source,'exact served rail owner');assert.deepEqual(await(await page.request.get(asset('rails.css'))).body(),style,'exact served rail CSS');
    const notebook=page.locator('#things .things-sec[data-key=notebook]'),summary=notebook.locator(':scope>summary'),link=notebook.locator(`a[href*="${first}"]`);
    if(phone){
     await page.locator('#things-open').tap();await notebook.waitFor();await page.waitForFunction(()=>getComputedStyle(document.getElementById('things')).transform==='none');

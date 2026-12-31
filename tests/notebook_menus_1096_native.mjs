@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 //1096: real Notebook palettes, native pointer/keys/touch and scratch HTTP/Core.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -37,7 +38,8 @@ try{
  // Capture each owner's first loaded body. Later navigations use the same
  // immutable fixture files; repeated/cache responses need no second body read.
  // A first capture error still fails the run and remains in the raw report.
- page.on('response',r=>{const path=new URL(r.url()).pathname;if(!/\/(?:notebook-(?:menu|start|page|sheet|rail-menu)|deck-page|quick-create|outline-menus|app|glyphs)\.(?:mjs|css)$/.test(path)||capturedOwners.has(path))return;capturedOwners.add(path);capture(r.body().then(async b=>{const name=path.split('/').at(-1);report.served[name]={bytes:b.length,sha256:hash(b)};await writeFile(evidence+'/served-'+name,b);}));});
+ const assetName = await servedNames(origin);
+ page.on('response',r=>{const path=new URL(r.url()).pathname;if(!/\/(?:notebook-(?:menu|start|page|sheet|rail-menu)|deck-page|quick-create|outline-menus|app|glyphs)\.(?:mjs|css)$/.test('/' + assetName(path))||capturedOwners.has(path))return;capturedOwners.add(path);capture(r.body().then(async b=>{const name=assetName(path);report.served[name]={bytes:b.length,sha256:hash(b)};await writeFile(evidence+'/served-'+name,b);}));});
  const id='notebook1096-'+engine+'-'+width+'-'+theme,title='Notebook1096 '+width+' '+theme,body='## First\n\nFirst exact writing.\n\n## Second\n\nSecond exact writing.\n';
  assert.equal((await control({method:'agent_page',operation_id:id+'-create',item_id:id,topic_id:'t1',title,body})).status,'committed');
  const source=()=>control({method:'agent_view',actor:facts.actor,name:'memory_current',args:{item_id:id}});

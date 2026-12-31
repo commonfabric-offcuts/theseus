@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Actual scratch Core asks, shared message-card dots and native Silence (1043).
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -51,8 +52,9 @@ try{
   page.on('pageerror',e=>{const row={message:e.message,stack:e.stack,phase:leaving?'leaving':'active'};
    if(engine==='webkit'&&leaving&&/^Fetch API cannot load \S+ due to access control checks\.$/.test(e.stack?.split('\n')[0]??''))leavingReadCancellations.push(row);else pageErrors.push(row);
   });
+  const assetName = await servedNames(origin);
   page.on('response',response=>{
-   const name='web/'+new URL(response.url()).pathname.split('/').pop();if(!(name in hashes))return;
+   const name='web/'+assetName(new URL(response.url()).pathname);if(!(name in hashes))return;
    const index=loads.length,when=phase;
    loads.push((async()=>{const bytes=await response.body(),saved=`served/${key}-${index}-${name.slice(4)}`;await writeFile(`${out}/${saved}`,bytes);
     return{name,phase:when,url:response.url(),status:response.status(),sha256:createHash('sha256').update(bytes).digest('hex'),saved};})().catch(e=>({name,phase:when,error:e.stack})));

@@ -349,8 +349,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   const frame642 = p => p.evaluate('new Promise(resolve=>requestAnimationFrame(resolve))');
   const observePage642 = async p => {
     await until(()=>p.evaluate("document.body.dataset.ready==='true'"),'item 642 topic is ready');
-    await p.evaluate(`(async()=>{const app=[...document.scripts].find(s=>s.src.includes('/app.mjs')).src;
-      const {NotebookPage}=await import(new URL('./notebook-page.mjs',app)),{NotebookSheet}=await import(new URL('./notebook-sheet.mjs',app));const open=NotebookSheet.prototype.open;
+    await p.evaluate(`(async()=>{
+      const {NotebookPage}=await import('/notebook-page.mjs'),{NotebookSheet}=await import('/notebook-sheet.mjs');const open=NotebookSheet.prototype.open;
       NotebookSheet.prototype.open=async function(...args){const answer=await open.apply(this,args);globalThis.opened642=true;return answer};
       const changed=NotebookPage.prototype.writingChanged;
       NotebookPage.prototype.writingChanged=function(...args){globalThis.page642=this;return changed.apply(this,args)};})()`);

@@ -423,12 +423,18 @@ test('item 785 timestamped trace captures scroll/read/render and unchanged lexic
  assert.doesNotMatch(JSON.stringify(trace),/headers|Authorization|token|requestId/);
  for(let i=0;i<TRACE_LIMIT785+10;i++)win.__trace785.record('bounded');assert.equal(win.__trace785.read().events.length,TRACE_LIMIT785);assert.ok(win.__trace785.read().dropped>0);
 });
-test('item 785 binds all Chromium probes to the stamped module even when bundling moves the targets',async t=>{
- const origin='http://127.0.0.1:7850',build='abc123',appUrl=origin+'/b/'+build+'/app.mjs';
+for(const scheme of ['stamped','content-named'])test(`item 785 binds all Chromium probes to the ${scheme} module even when bundling moves the targets`,async t=>{
+ const origin='http://127.0.0.1:7850',build='0123456789abcdef0123',prefix='/b/'+build+'/';
+ const imports={'/':prefix};
+ const mapped=scheme==='content-named';
+ const entry=mapped?'/c/app.123456789abc.mjs':prefix+'app.mjs',appUrl=origin+entry;
+ if(mapped)imports['/app.mjs']=imports['/c/app.mjs']=entry;
+ const marker=mapped?`<meta name="aim-next-build" content="${build}">`:'';
+ const html=`${marker}<script type="importmap">${JSON.stringify({imports})}</script><script type="module" src="${entry}"></script>`;
  const calls=[],page={send:async(method,args)=>{calls.push({method,args});return {breakpointId:'owned'}}};
  let served='// bundled entry\n\n'+source;
  t.mock.method(globalThis,'fetch',async url=>{
-  if(String(url)===origin+'/api/build')return Response.json({build});
+  if(String(url)===origin+'/')return new Response(html);
   assert.equal(String(url),appUrl);
   return new Response(served,{status:served===null?404:200});
  });

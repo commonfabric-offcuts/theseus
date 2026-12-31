@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Run against the real topic page. Delay the catalog and each new suggestions
 // response independently so the pointer can be in flight as either arrives.
 import assert from 'node:assert/strict';
@@ -48,7 +49,7 @@ try {
         if (request.url().endsWith('/api/command') && request.postDataJSON().kind === 'message.react')
           writes.push(request.postDataJSON().args.emoji);
       });
-      await page.route('**/emoji-picker-data.mjs', async route => {
+      await page.route(modulePattern('data/emoji-picker-data.mjs'), async route => {
         catalogs++;
         await catalog.promise;
         await route.continue();

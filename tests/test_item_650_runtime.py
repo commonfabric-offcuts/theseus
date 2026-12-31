@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests" / "fixtures"))
 from aim_next import web_build
+from served_modules import page_imports
 from item_650_runtime import BASE, TREE, Item650Runtime
 
 
@@ -44,14 +45,14 @@ class FullBaselineCase(unittest.TestCase):
         self.assertNotIn(b"keepReplyVisible", baseline.files["reader.mjs"])
         self.assertNotIn(b"keepReplyVisible", baseline.files["app.mjs"])
         self.assertNotIn("composer-width.mjs", baseline.files)
-        self.assertIn(("/b/" + baseline.stamp + "/app.mjs").encode(), baseline.index)
+        imports = page_imports(baseline.index, baseline.stamp)
         self.assertIn(baseline.files["boot.js"], baseline.index)
         for digest in baseline.script_hashes:
             self.assertIn("'" + digest + "'", self.server.csp)
         self.assertIn("style-src 'self'; object-src 'none'", self.server.csp)
         for name, data in baseline.files.items():
             if name != "index.html":
-                self.assertEqual(baseline.asset("/b/" + baseline.stamp + "/" + name), data)
+                self.assertEqual(baseline.asset(imports.get("/" + name, "/b/" + baseline.stamp + "/" + name)), data)
                 self.assertIsNone(baseline.asset("/b/" + self.candidate.stamp + "/" + name))
         receipt = self.runtime.select(self.server, "restored")
         self.assertTrue(receipt["restored"])

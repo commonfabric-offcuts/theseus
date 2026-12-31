@@ -1,3 +1,4 @@
+import { servedNames } from '../served_modules.mjs';
 // Real HTTP/Core outcomes, with native browser input. The caller owns processes.
 import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
@@ -35,8 +36,9 @@ async function nativeCase({browser,facts,evidence,key,look,theme='light'},act){
     if(request.url().endsWith('/api/command'))row.requests.push(request.postDataJSON());
   });
   const ended=request=>pending.delete(request);page.on('requestfinished',ended);page.on('requestfailed',ended);
+  const assetName = await servedNames(facts.origin);
   page.on('response',response=>{
-    const path=new URL(response.url()).pathname,file=path.split('/').at(-1);
+    const path=new URL(response.url()).pathname,file=assetName(path);
     if(owners.includes(file)){
       const job=response.body().then(async bytes=>{row.served[file]=sha(bytes);row.servedURLs[file]=response.url();await writeFile(dir+'/'+file,bytes);});
       job.catch(()=>{});jobs.push(job);

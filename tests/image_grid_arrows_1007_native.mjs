@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Actual thumbnail geometry, native keys and retained image menu/opening controls.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -32,7 +33,7 @@ try{
   const move=async(from,press,to)=>{await thumb(from.id).focus();await page.keyboard.press(press);const at=await active();observations.push({from:from.id,press,expected:to.id,active:at});assert.equal(at.image,to.id,press+' follows actual thumbnail placement');};
   try{
    await page.goto(origin+'/?topic=t1');await page.waitForFunction(()=>document.body.dataset.ready==='true');
-   const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);assert.equal(createHash('sha256').update(await(await page.request.get(new URL('./things-rail.mjs',app).href)).body()).digest('hex'),sourceHash,'exact served grid owner');
+   const asset=await pageAssets(page);assert.equal(createHash('sha256').update(await(await page.request.get(asset('things-rail.mjs'))).body()).digest('hex'),sourceHash,'exact served grid owner');
    await ensure();await page.waitForFunction(()=>{const rows=[...document.querySelectorAll('#things a[data-rail-image]')];return rows.length>=8&&rows.every(row=>row.querySelector('img.image-thumb')?.checkVisibility());});
    const checkGrid=async label=>{
     const rows=await layout();observations.push({phase:label,rows});assert.ok(rows.length>=2&&rows[0].length>=2&&rows[1].length>=2,'real multirow fixture');

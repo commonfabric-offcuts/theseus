@@ -1,3 +1,4 @@
+import { pageAssets } from './served_modules.mjs';
 // Actual visual viewport shrink and native writing; no physical software-keyboard claim.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -34,7 +35,7 @@ try{
   const inside=s=>{assert.ok(s.foot<=s.vv.top+s.vv.height-4,`footer ${s.foot} exceeds visible bottom ${s.vv.top+s.vv.height}`);assert.equal(s.focus,true);if(align993&&(kind==='card'||kind==='foot')){assert.ok(Math.abs(s.vv.top+s.vv.height-s.foot-8)<=2,'993 footer rests8px above reported keyboard');assert.ok(s.box.top>=s.vv.top-1,'993 field top stays visible');}};
   try{
    await page.goto(origin+'/?topic=t1');await page.waitForFunction(()=>document.body.dataset.ready==='true');
-   const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);assert.deepEqual(await(await page.request.get(new URL('./compose-bar.mjs',app).href)).body(),source,'served exact source');
+   const asset=await pageAssets(page);assert.deepEqual(await(await page.request.get(asset('compose-bar.mjs'))).body(),source,'served exact source');
    if(kind==='card'||kind==='reader'){
     const words=page.locator(`.message-card[data-id="${id}"]`).locator(':scope>.message-preview');await words.click();composer=page.locator(`[id="reply-${id}-composer"]`);field=composer.locator('textarea');await field.waitFor();
     if(kind==='reader'){await words.click();await page.locator('#reader[open]').waitFor();composer=page.locator('#reader-composer');field=page.locator('#writing-body');}

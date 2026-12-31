@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 //1037 real scratch Core/HTTP: three dossiers, native reorder/archive/Undo and retained key inputs.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -94,8 +95,9 @@ try {
     });
     const page = await context.newPage(); page.setDefaultTimeout(6500); page.on('pageerror', e => row.errors.push(e.stack));
     const captures = [];
+    const assetName = await servedNames(origin);
     page.on('response', response => {
-      const path = files.find(f => f.startsWith('web/') && f !== 'web/index.html' && new URL(response.url()).pathname.endsWith('/' + f.split('/').at(-1)));
+      const path = files.find(f => f.startsWith('web/') && f !== 'web/index.html' && assetName(new URL(response.url()).pathname) === f.slice(4));
       if (!path) return;
       captures.push((async () => {
         const bytes = await response.body(), digest = sha(bytes); assert.equal(digest, hashes[path]);

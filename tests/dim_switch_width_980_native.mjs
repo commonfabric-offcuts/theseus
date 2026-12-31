@@ -38,8 +38,7 @@ try{
     // A provisional current-outcome row precedes its real standing line.
     // Finish the actual owner's read before comparing absolute footer boxes.
     await page.evaluate(async()=>{
-      const app=[...document.scripts].find(s=>s.src.includes('/app.mjs'));
-      const {panes}=await import(new URL('./panes.mjs',app.src).href);
+      const {panes}=await import('/panes.mjs');
       if(!panes.outline)throw Error('actual outline owner missing');
       await panes.outline.reload();
     });
