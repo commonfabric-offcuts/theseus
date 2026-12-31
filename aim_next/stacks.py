@@ -758,6 +758,7 @@ def dossier_members(seed, *, carried=()):
 
 
 MEMBERS = dossier_members("SELECT :root")
+GROUPED_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
 
 
 # A person's closed or archived dossier returns for a new visible message
