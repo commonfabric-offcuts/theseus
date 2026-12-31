@@ -551,6 +551,14 @@ arrival Record. Reopening the dossier leaves it there. A deferred Record
 applies the same choice when the reader scrolls away. Opening Record reveals
 the original and groups folded messages by exchange where the dossier has
 named exchanges.
+
+In an open feed dossier,
+a visible focused reply keeps the opening, earlier-replies control and
+cards above it in place until focus leaves the reply, the reader makes a
+reading gesture, the dossier leaves the screen or the reader chooses New
+above. If the reader selects text across replies before or after an arrival,
+the automatic fold waits for the selection to clear.
+
 In the feed, a fold that would leave blank space above the reader waits until
 the dossier is off screen. New above applies waiting folds and places the
 first new message below the header if the top of the feed would hide it.
@@ -570,9 +578,23 @@ The feed checks the author, addressees and personal folds on each draw.
 In Cards it keeps these messages out of folded runs and shows them even
 under a settled exchange. Chat also shows your own replies before its
 recent window without displacing other bubbles. The rule applies to paged
-topic and conversation feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
-centering a dossier or using a separate dossier window turns the rule off.
+topic and conversation feeds that supply `headerUnread`. Closing the dossier,
+viewing Only new or centering a dossier turns the feed rule off.
 Dossiers beside the centered one also use their ordinary selection.
+
+In a separate dossier window, incoming messages addressed to you stay
+outside the Record until you fold them. This includes read replies when
+you open or restore the window, earlier pages and later arrivals. A cover
+window includes those replies alongside its unread and new messages.
+Keeping a read reply visible does not mark it new. Withdrawn, removed
+and withheld messages follow the usual window rules.
+
+The saved window remembers the IDs of those replies, including new arrivals.
+After placing the window, it requests only IDs missing from the loaded pages
+in bounded batches. A reply must still belong to this dossier, be available
+and address the reader, and remain unfolded. The reader can start a reply
+while the read is pending. This does not search for older messages that the
+window never saw or advance the Earlier messages cursor.
 
 An arrival still files read cards in the same order. In an open dossier the
 Record counts only the messages it hides. Opening it puts whole addressed
@@ -859,7 +881,12 @@ the opening message read. Opening the reply composer brings the original
 dossier into view. Applying the Example tag works from the pin even when
 that dossier is outside the loaded messages. A whole dossier still previews its cover above the
 messages. A message pin
-requests only the pinned ID. The tile’s accessible name ends with **Message**
+requests only the pinned ID. An open message or dossier panel reads `source`
+only for messages marked as previews and shows the entire matching revision
+in the card. Short messages and cover panels need no extra read. The panel
+discards late results after a fold or edit. Only visible message cards count
+as read, never loading or unavailable placeholders.
+The tile’s accessible name ends with **Message**
 when the reply count is zero or absent, **Message + 1 reply** for one, or
 **Message + 2 replies** and so on. The open card’s **Open in topic** link
 shows only positive reply counts, updates as replies arrive and takes the

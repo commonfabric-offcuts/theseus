@@ -53,12 +53,12 @@ export class TeamInlineSetup {
     return section;
   }
 
-  async load() {
+  async load(initialSetup) {
     this.page.paintIdentityColors();
     this.done.focus({ preventScroll: true });
     this.notice.textContent = 'Opening setup…';
     try {
-      const setup = await this.read();
+      const setup = initialSetup ?? await this.read();
       if (!setup) return;
       this.facts = setup;
       this.notice.textContent = '';
