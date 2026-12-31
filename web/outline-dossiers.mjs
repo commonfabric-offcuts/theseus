@@ -491,6 +491,7 @@ export class OutlineDossiers {
     const mine = () => owned() && (!recovering || recovering()) &&
       (!(foreground && scoped) || handles.topicReadAllowed?.() !== false &&
         handles.readable?.() !== false && handles.current?.() !== false);
+    const renewed = () => mine() && token !== handles.api?.token;
     const current = () => mine() && token === handles.api?.token && (!more || state.next === firstCursor) &&
       (!retry || this.recoveries.get(state) === retry && retry.current());
     const recoveryCurrent = () => mine() && this.states?.get(state.id) === state && state.visible !== false &&
@@ -500,8 +501,10 @@ export class OutlineDossiers {
     state.box.setAttribute('aria-busy','true');
     // Defer the read to a microtask so busy is set before sync can run again.
     const reading = state.busy = Promise.resolve().then(async () => {
-      let accepted = false;
-      try {
+      // Discarding a retired answer must still settle any refresh queued
+      // for the same reader. Only a current answer can publish or fail.
+      let accepted = null;
+      read: try {
         const name = this.pictureStars ? 'image_stars' : this.pageStars ? 'memory_stars' : 'stars';
         const readPage = async cursor => {
           if (!current()) return null;
@@ -535,7 +538,7 @@ export class OutlineDossiers {
           let before = null;
           do {
             const prefix = await readPage(before);
-            if (!prefix) return true;
+            if (!prefix) break read;
             stars.push(...prefix.items.filter(item => item.star >= firstCursor));
             before = prefix.next_cursor;
           } while (before !== null && before > firstCursor);
@@ -543,7 +546,7 @@ export class OutlineDossiers {
         let cursor = firstCursor;
         do {
           const answer = await readPage(cursor);
-          if (!answer) return true;
+          if (!answer) break read;
           if (restorePrefix && this.pageStars) {
             // A Conversation can stay readable after its outcome Notebook
             // loses access. Confirm that scope against this later snapshot.
@@ -553,7 +556,7 @@ export class OutlineDossiers {
           stars.push(...answer.items);
           cursor = answer.next_cursor;
         } while (!more && cursor !== null && state.extent !== null && cursor > state.extent);
-        if (!current()) return true;
+        if (!current()) break read;
         if (retry) this.cancelRecovery(state);
         if (!more) for (const preview of state.previews ?? []) if (preview.saved) state.previews.delete(preview);
         state.stars = stars; state.next = cursor;
@@ -563,8 +566,9 @@ export class OutlineDossiers {
         this.paint(state); accepted = true;
         if (this.pageStars) this.outline.warmOutlineScopes?.();
       } catch(error) {
-        if (!current()) return true;
+        if (!current()) break read;
         if (retry) this.cancelRecovery(state);
+        accepted = false;
         state.error = readFailure(error);
         state.error.more = more;
         // An answered failure belongs to the shared starred-list clock.
@@ -599,7 +603,7 @@ export class OutlineDossiers {
           if (!accepted) this.outline.openingStarReads?.delete(state);
           state.busy = null; state.box.setAttribute('aria-busy','false');
           if (retry && this.recoveries.get(state) === retry) this.deferRecovery(state);
-          if (more && !accepted && !current() && owned()) {
+          if (more && !accepted && !current() && owned() && !(state.again && renewed())) {
             state.stale = true;
             state.again = false;
           }
@@ -607,16 +611,20 @@ export class OutlineDossiers {
             queueMicrotask(() => this.reveal(state));
         }
       }
+      // A shared opening read may have no queued successor. After renewal,
+      // keep its checkpoint unless a fresh read below confirms the change.
+      if (accepted === null && !renewed()) return true;
       // The waiting refresh must include this newer read's result. Otherwise
       // its change cursor could advance while a stale answer is still shown.
       if (mine() && state.again && !this.recoveries?.get(state)?.more) {
         const scoped = state.again === 'scoped';
         state.again = false;
         if (this.recoveries?.get(state)?.attempt !== undefined) return false;
-        if (state.visible !== false && state.inViewport !== false) return this.load(state, false, null, { scoped });
+        if (state.visible !== false && state.inViewport !== false && !this.outline.starsPaused)
+          return this.load(state, false, null, { scoped });
         state.stale = true;
       }
-      return accepted;
+      return accepted === true;
     });
     // A load can wait in the batcher or rail queue before Api sees it.
     handles.api?.openingTiming?.trackStarWork(reading);
