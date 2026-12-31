@@ -19,7 +19,7 @@ function setup() {
   };
   const actions = menuActions({ bootstrap, api }, new AbortController().signal, () => state.live,
     hint => hints.push(hint), () => state.refreshes++, () => state.lists++, undo => { state.undo = undo; });
-  return { ...actions, sent, hints, state };
+  return { ...actions, sent, hints, state, viewer: bootstrap.actor };
 }
 
 test('filing a reply requires a visible public root in this topic and a human reader', () => {
@@ -129,4 +129,36 @@ test('only a confirmed archive offers Undo with the reverse field fence on the s
   assert.deepEqual(sent.map(r => r.args.archived), [true, true, false]);
   assert(sent.every(r => r.target.topic_id === 'orchard'));
   assert.equal(state.lists, 2);
+});
+
+const toolbarReceipt = r => ({ ...saved(r), result: { ...r.target, ...r.args, topic_id: 'garden' } });
+
+test('the same message owns a renewed thumb and each canonical emoji revision', async () => {
+  const { react, viewer, state, sent } = setup();
+  state.receipt = toolbarReceipt;
+  const item = { ...root, revision: 3, edited_ms: 200, reactions: { version: 4, thumbs: [{ actor_id: viewer, at_ms: 50 }],
+    answers: [], thumb_revision: 1, answer_revision: 0, emoji_revisions: { '❤️': 3 } } };
+  await react({ ...item, author_id: viewer }, '👍', true);
+  await react({ ...item, withdrawal: {} }, '❤️', true);
+  assert.equal(sent.length, 0);
+  await react(item, '👍', true);
+  await react(item, '❤', false);
+  assert.deepEqual(sent.map(r => r.target), [{ message_id: 'root' }, { message_id: 'root' }]);
+  assert.deepEqual(sent.map(r => r.expected), [{ authority, thumb_revision: 1, message_revision: 3 },
+    { authority, emoji_revision: 3 }]);
+  assert.deepEqual(sent[1].args, { emoji: '❤️', reacted: false });
+});
+
+test('a mismatched pin receipt cannot confirm another card or a whole dossier', async () => {
+  const { pin, hints, state, sent } = setup();
+  for (const change of [{ message_id: 'child' }, { topic_id: 'trail' }, { kind: 'dossier' }, { pinned: false }]) {
+    state.receipt = r => ({ ...saved(r), result: { ...toolbarReceipt(r).result, ...change } });
+    assert.equal(await pin(root, true), undefined);
+    assert.match(hints.at(-1), /Unconfirmed/);
+  }
+  state.receipt = toolbarReceipt;
+  await pin(root, true);
+  assert.equal(state.refreshes, 1);
+  assert(sent.every(r => r === sent[0]));
+  assert.deepEqual(sent[0].args, { kind: 'message', pinned: true });
 });

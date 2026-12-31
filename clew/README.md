@@ -17,10 +17,13 @@ node clew/bundle.mjs
 node clew/bundle.mjs --check
 ```
 
-Edit `clew/src/` for JavaScript and commit the generated entry files in
+Edit `clew/src/` for JavaScript and commit the generated files in
 `clew/public/` with the change. Import shared source modules directly from
 `../../web/` at build time. Put new files, styles and any adaptations under
 `clew/`. Adding modules to `web/` can invalidate the original startup archive.
+
+The bundle check covers both entries and `emoji-picker-data.mjs`. The
+catalog loads separately when you open the reaction picker.
 
 ## Reader
 
@@ -184,8 +187,15 @@ message ID. The message text stays in the existing reader.
 
 ### Menus
 
+Point at a message or press Tab from a focused card to reach its shared
+action bar. On a phone, tap the message once to show the bar at the bottom
+of the screen and again to fold. Reply starts the writer for that message.
+Thumbs up and React use the reader's reaction revisions. The pin here
+belongs to the message. The thread menu pins the entire thread.
+
 Use the dots on a message, thread or topic, right-click it, or press
-Shift-F10 while it has focus. A single menu is built on demand. Arrows,
+Shift-F10 while it has focus. On a phone, press and hold a thread or
+topic row to open its menu. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
 The phone sheet has the same commands and a caption for the selected item.
 
@@ -208,4 +218,4 @@ Run `node clew/check-menus.mjs FIXTURE SCRATCH [CHECKOUT]` with the same
 browser environment as the entry checks. Use only the disposable fixture.
 The driver changes reader preferences and records in a fresh instance per
 width and engine. Set `CLEW_PICTURES` to an existing directory to capture
-all three menus. The optional checkout serves the base to the same driver.
+the bar, reactions, rows and menus. The optional checkout serves the base to the same driver.

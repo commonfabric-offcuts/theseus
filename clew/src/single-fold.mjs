@@ -45,6 +45,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     lit?.classList.remove('lit');
     lit = card;
     lit?.classList.add('lit');
+    menus.light(card);
   }
   function setLines(card, lines) {
     if (lines) card.dataset.foldLines = lines;
@@ -117,7 +118,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     body.replaceChildren();
   }, { signal });
   doc.addEventListener('pointerdown', event => {
-    if (event.target.closest('.clew-menu')) return;
+    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop')) return;
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });
@@ -189,21 +190,17 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
       }
       for (const card of cards) {
         const item = items.get(card.dataset.id);
+        menus.controls(card, item?.withdrawal || item?.removal || item?.withheld ? null : item);
         if (!item || item.removal || item.withheld) {
           card.querySelector('.message-bubble')?.replaceWith(wordsOf(card));
           delete card.dataset.foldLines;
           continue;
         }
-        if (!card.querySelector('.message-actions')) {
-          const button = doc.createElement('button');
-          button.className = 'message-actions';
-          button.type = 'button';
-          button.setAttribute('aria-haspopup', 'menu');
-          button.setAttribute('aria-label', 'Message menu');
+        if (!card.querySelector('.message-bubble')) {
           const bubble = doc.createElement('div'), words = wordsOf(card);
           bubble.className = 'message-bubble';
           words.before(bubble);
-          bubble.append(words, button);
+          bubble.append(words);
         }
         apply(card, item);
       }

@@ -3,6 +3,7 @@ import { fileDossierKey } from '../../web/pane-keys.mjs';
 import { openWikiFiling } from '../../web/wiki-filing.mjs';
 import { topicMenuItems } from '../../web/topic-menu-items.mjs';
 import { dossierMenuRoute, menuRouteHash } from '../../web/menu-route.mjs';
+import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
 import { menuActions } from './menu-actions.mjs';
 
@@ -76,6 +77,13 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     removeNotice?.();
     removeNotice = showDossierUndo(doc, 'Archived', undo, undefined, 'Undo');
   });
+  const bar = messageBar(page, signal, session, {
+    current, actions, reply, more: open, tell, busy: () => menu?.open || sheet?.open,
+    lookup(card) {
+      const item = messages?.get(card.dataset.id);
+      return available(item) && item.topic_id === page.dataset.topic ? item : null;
+    },
+  });
   function file(root, anchor) {
     if (!root || sheet?.open) return;
     filing = root;
@@ -87,7 +95,8 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     if (!current() || event.defaultPrevented || doc.querySelector('dialog[open]')) return;
     const node = event.target;
     const rail = node.closest(rails), card = node.closest('.message-card');
-    const anchor = rail ?? card?.querySelector('.message-actions');
+    if (card && !key) bar.show(card);
+    const anchor = rail ?? card?.querySelector('.message-actions') ?? card;
     if (!anchor || anchor.closest('[hidden]')) return;
     const topic = topics.find(t => t.id === rail?.dataset.topicId);
     let fresh, pinned;
@@ -186,8 +195,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (event.target.closest('.message-actions') ||
-        rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
+    if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
           event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
@@ -219,11 +227,13 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
     if (event.key === ' ') open(event, 'reader');
   }, { signal });
   function check() {
+    bar.check();
     if (menu && !menu.current()) menu.close();
     if (sheet?.open && (!current() || !sameMessage(filing, messages?.get(filing.id)))) sheet.close();
   }
   function dismiss() {
     cancelHold();
+    bar.hide();
     removeNotice?.();
     menu?.close();
     if (sheet?.open) sheet.close();
@@ -232,7 +242,9 @@ export function mountMenus(page, signal, session, { reply, refresh, list }) {
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
     dismiss,
-    get open() { return menu?.open || sheet?.open; },
+    light: bar.show,
+    controls: bar.update,
+    get open() { return menu?.open || sheet?.open || bar.open; },
     topics(rows) { topics = rows; check(); },
     messages(rows, handlers) { messages = rows; tools = handlers; check(); },
   };

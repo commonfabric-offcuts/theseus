@@ -20,7 +20,11 @@ async function check(browser, origin, width) {
   const page = await browser.newPage({ colorScheme: 'dark', deviceScaleFactor: 2, hasTouch: phone,
     viewport: { width, height: phone ? 844 : 900 } });
   page.setDefaultTimeout(6000);
-  const errors = [], reads = [];
+  const errors = [], reads = [], catalogs = [], writes = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/emoji-picker-data.mjs')) catalogs.push(request.url());
+    if (request.url() === origin + '/api/command') writes.push(request.postDataJSON());
+  });
   page.on('dialog', async dialog => { errors.push(dialog.message()); await dialog.dismiss(); });
   const photo = async name => {
     if (CLEW_PICTURES) await page.screenshot({
@@ -67,20 +71,51 @@ async function check(browser, origin, width) {
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
     await page.locator('#outline [aria-current=page]').waitFor();
     await page.evaluate(() => document.fonts.ready);
-    assert.equal(await page.locator('.fold-menu, [role=menu], .wiki-filing').count(), 0, 'No menu DOM before pressing');
+    assert.equal(await page.locator('.fold-menu, [role=menu], .wiki-filing, .message-bar, .message-actions').count(), 0, 'No menu DOM before pressing');
+    assert(!reads.some(row => row.name === 'topic_pins'), 'No pin reads before interaction');
     const card = cards.nth(1), next = cards.nth(2);
     const id = await card.getAttribute('data-id'), other = await next.getAttribute('data-id');
     const words = card.locator('.message-words');
     if (phone) await words.tap();
     else await words.hover();
     const button = card.locator('.message-actions');
+    await button.waitFor();
+    const shared = await card.locator('.message-bar').elementHandle();
+    const barRect = await shared.boundingBox();
+    const bubble = await words.boundingBox();
+    assert.deepEqual(await shared.evaluate(el => Array.from(el.children, child => child.dataset.action)),
+      ['reply', 'thumb', 'react', 'pin', 'more']);
+    if (phone) {
+      assert(await card.evaluate(el => el.classList.contains('lit')));
+      assert.equal(barRect.width, width);
+      assert.equal(barRect.y + barRect.height, 844);
+      assert(await shared.evaluate(el => Array.from(el.children).every(child => child.clientWidth >= 44 && child.clientHeight >= 44)));
+    } else {
+      assert.equal(barRect.x + barRect.width, bubble.x + bubble.width);
+      assert.equal(barRect.y, bubble.y - 16);
+    }
+    await photo('bar');
     if (phone) await button.tap();
     else await button.click();
     const message = await opened('message');
+    if (!phone) {
+      const rect = await menu.boundingBox(), trigger = await button.boundingBox();
+      assert(Math.abs(rect.x + rect.width - trigger.x - trigger.width) <= 1);
+      assert(Math.abs(rect.y - trigger.y - trigger.height) <= 1);
+    }
     await press('End');
     assert(await menu.locator('button').last().evaluate(el => el === document.activeElement));
     await press('Escape');
     assert(await button.evaluate(el => el === document.activeElement));
+    await focus(card);
+    await press('Tab');
+    assert(await card.locator('[data-action=reply]').evaluate(el => el === document.activeElement));
+    await card.locator('[data-action=thumb]').dispatchEvent('pointerdown', { pointerType: 'mouse', button: 0 });
+    await focus(next);
+    assert(await next.evaluate((node, bar) => node.contains(bar), shared));
+    await next.locator('[data-action=thumb]').dispatchEvent('click', { detail: 1 });
+    assert.equal(await page.locator('.message-bar').count(), 1);
+    assert.equal(await next.locator('[data-action=thumb]').getAttribute('aria-pressed'), 'false');
     await focus(card);
     await card.evaluate(el => {
       const selection = getSelection();
@@ -120,6 +155,7 @@ async function check(browser, origin, width) {
     assert.deepEqual(reads.filter(row => row.name === 'wiki_dossier_wikis').map(row => row.args.message_id), [root, root]);
     const thread = page.locator('#threads a').first(), topic = page.locator('#outline a[data-topic-id=trail]');
     if (phone) {
+      await focus(card);
       for (const control of [button, thread, topic, page.locator('#thread-title')]) {
         const rect = await control.boundingBox();
         assert(rect.width >= 44 && rect.height >= 44, JSON.stringify(rect));
@@ -191,6 +227,73 @@ async function check(browser, origin, width) {
       }
       await press('Escape');
     }
+    assert(!writes.some(write => write.kind === 'message.thumb'));
+    assert.equal(catalogs.length, 0);
+    // Keep a real write pending, move the one bar and check that only the
+    // initial card shows the pending and confirmed thumb.
+    const selected = cards.and(page.locator('[data-id="' + id + '"]'));
+    const adjacent = cards.and(page.locator('[data-id="' + other + '"]'));
+    const tap = node => phone ? node.tap() : node.click();
+    const action = name => selected.locator('[data-action="' + name + '"]');
+    const chip = code => selected.locator('.message-reactions [data-emoji="' + code + '"]');
+    const sentThumb = Promise.withResolvers(), allowThumb = Promise.withResolvers();
+    await page.route(origin + '/api/command', async route => {
+      if (route.request().postDataJSON().kind === 'message.thumb') {
+        sentThumb.resolve();
+        await allowThumb.promise;
+      }
+      await route.continue();
+    });
+    const receipt = kind => page.waitForResponse(response => response.url() === origin + '/api/command' &&
+      response.request().postDataJSON().kind === kind).then(async response => {
+        const request = response.request().postDataJSON(), answer = await response.json();
+        assert.equal(answer.operation_id, request.operation_id);
+        assert.equal(answer.status, 'committed', JSON.stringify(answer.error));
+        assert.equal(request.target.message_id, id);
+        return request;
+      });
+    const thumb = receipt('message.thumb');
+    await focus(selected);
+    await tap(action('thumb'));
+    await sentThumb.promise;
+    await chip('👍').waitFor();
+    await focus(adjacent);
+    assert.equal(await adjacent.locator('[data-action=thumb]').getAttribute('aria-pressed'), 'false');
+    assert.equal(await adjacent.locator('.message-reactions').count(), 0);
+    allowThumb.resolve();
+    assert.equal((await thumb).args.thumbed, true);
+    await page.unrouteAll({ behavior: 'wait' });
+    await focus(selected);
+    await selected.locator('[data-action=thumb][aria-pressed=true][aria-disabled=false]').waitFor();
+    await tap(action('react'));
+    await page.locator('.emoji-category:enabled').last().waitFor();
+    assert.equal(catalogs.length, 1);
+    const heart = receipt('message.react');
+    await tap(page.locator('.emoji-choice[data-emoji="❤️"]').first());
+    assert.equal((await heart).args.reacted, true);
+    await selected.locator('.message-reactions [aria-disabled=false]').first().waitFor();
+    assert.equal(await selected.locator('.message-reactions button').count(), 2);
+    await photo('reactions');
+    for (const [emoji, kind] of [['❤️', 'message.react'], ['👍', 'message.thumb']]) {
+      const result = receipt(kind);
+      await tap(chip(emoji));
+      const sent = await result;
+      assert.equal(sent.args.reacted ?? sent.args.thumbed, false);
+      await chip(emoji).waitFor({ state: 'detached' });
+      // Removing the last chip lets the next card slide under the pointer.
+      await focus(selected);
+      await selected.locator('[data-action=thumb][aria-disabled=false]').waitFor();
+    }
+    for (const pinned of [true, false]) {
+      const result = receipt('topic_pin.set');
+      await tap(action('pin'));
+      assert.deepEqual((await result).args, { kind: 'message', pinned });
+      await selected.locator('[data-action=pin][aria-disabled=false][aria-pressed=' + pinned + ']').waitFor();
+    }
+    await tap(action('reply'));
+    await page.locator('#reply[data-reply-target="' + id + '"] textarea:focus').waitFor();
+    assert.equal(await page.locator('.message-bar').count(), 0);
+    await press('Escape');
     // Check the actual Core receipt, not just the presence of a button.
     async function save(row, choice, kind, target) {
       await focus(row);
@@ -205,7 +308,6 @@ async function check(browser, origin, width) {
       assert.deepEqual(sent.target, target);
       return sent;
     }
-    const selected = cards.and(page.locator('[data-id="' + id + '"]'));
     await save(selected, 'unread', 'message.mark', { message_id: id });
     // Wait for the committed star to reach this visit. Reloading would
     // hide stale live updates and interrupt WebKit's outstanding view.
@@ -231,7 +333,7 @@ async function check(browser, origin, width) {
     await save(topic, 'down', 'outline.order_set', { workspace_id: 'w' });
     await page.waitForFunction(() => document.querySelector('#outline a')?.dataset.topicId !== 'trail');
     // This fixture reader cannot archive. Simulate only the manager projection
-    // and its two receipts, leaving the nine real writes above untouched.
+    // and its two receipts, leaving the fifteen real writes above untouched.
     const archives = [], ready = Promise.withResolvers(), gate = Promise.withResolvers();
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
@@ -274,7 +376,7 @@ async function check(browser, origin, width) {
       await page.waitForURL(/message=/);
     }
     assert.deepEqual(errors, []);
-    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 4, draft: true, committed: 9 };
+    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: 15, moved: true, catalogs: catalogs.length };
   } finally { await page.close(); }
 }
 const directory = await mkdtemp(join(scratch, 'menus-'));

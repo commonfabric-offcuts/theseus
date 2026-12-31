@@ -1,3 +1,5 @@
+import { reactionsOf, thumbed } from '../../web/reactions.mjs';
+import { emojiKey } from '../../web/emoji-catalog.mjs';
 import { same } from '../../web/cleanup.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { topicUpdateEnvelope, topicFieldFences } from '../../web/topic-state.mjs';
@@ -17,7 +19,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
     return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };
   };
-  async function apply(key, id, prepare, topics = false, intent) {
+  async function apply(key, id, prepare, topics = false, intent, topicId) {
     const scope = JSON.stringify([instance_id, actor, authority, key, id]);
     if (!current() || flights.has(scope)) return;
     flights.add(scope);
@@ -34,6 +36,10 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
           answer.kind !== request.kind || answer.recorded !== true ||
           !(answer.status === 'committed' && !answer.error ||
             answer.status === 'rejected' && answer.error?.code && answer.result === null)) throw Error('No receipt');
+      if (answer.status === 'committed' && ['message.thumb', 'message.react', 'topic_pin.set'].includes(request.kind) &&
+          (answer.result?.message_id !== request.target.message_id || answer.result.topic_id !== topicId ||
+          Object.entries(request.args).some(([k, v]) => k === 'emoji'
+            ? emojiKey(answer.result.emoji) !== emojiKey(v) : answer.result[k] !== v))) throw Error('Wrong receipt');
       attempts.delete(scope);
       if (!current()) return;
       if (answer.status === 'committed' && key === 'archive' && request.args.archived) {
@@ -41,6 +47,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       } else tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
       if (topics) void list();
       void refresh();
+      if (answer.status === 'committed') return answer.result;
     } catch {
       if (current()) tell(attempts.has(scope) ? 'Unconfirmed. Choose the same action to check it again.' : 'Couldn’t verify that action.');
     } finally { flights.delete(scope); }
@@ -84,7 +91,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
           return command('stack.aside', target, args, { aside_revision: position.aside_revision });
         }
       }
-    }, false, intent);
+    }, false, intent, topic_id);
   }
   function topic(item, key) {
     const { id, workspace_id } = item;
@@ -118,5 +125,26 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       }
     }, true, key === 'state' ? item.state !== 'done' : key === 'archive' ? !item.archived : undefined);
   }
-  return { read, message, topic };
+  function react(item, emoji, value) {
+    if (item.author_id === actor || item.withheld || item.removal || item.withdrawal) return;
+    const target = { message_id: item.id };
+    return apply('reaction:' + emojiKey(emoji), item.id, () => {
+      const reactions = reactionsOf(item);
+      if (emoji === '👍') {
+        const expected = { thumb_revision: reactions.thumb_revision };
+        if (value && !thumbed(item, actor) && reactions.thumbs.some(row => row.actor_id === actor)) {
+          expected.message_revision = item.revision;
+        }
+        return command('message.thumb', target, { thumbed: value }, expected);
+      }
+      const revisions = reactions.emoji_revisions ?? {};
+      const known = Object.keys(revisions).find(code => emojiKey(code) === emojiKey(emoji)) ?? emoji;
+      return command('message.react', target, { emoji: known, reacted: value }, { emoji_revision: revisions[known] ?? 0 });
+    }, false, value, item.topic_id);
+  }
+  function pin(item, value) {
+    return apply('pin-message', item.id, () => command('topic_pin.set',
+      { topic_id: item.topic_id, message_id: item.id }, { kind: 'message', pinned: value }), false, value, item.topic_id);
+  }
+  return { read, message, topic, react, pin };
 }

@@ -15,6 +15,7 @@ export async function checkFolds(browser, origin) {
     const id = n => n === 19 && destination ? destination : 'm-' + n.toString(16).padStart(32, '0');
     const lines = 'One board\nTwo posts\nThree planks';
     const card = n => page.locator('.message-card[data-id="' + id(n) + '"]');
+    const light = async n => card(n).evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
     const words = n => card(n).locator('.message-words');
     const row = page.locator('#messages button.stack-run');
     const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -132,6 +133,7 @@ export async function checkFolds(browser, origin) {
         await idle(19, true);
         await writer.press('Escape');
         await page.locator('#reply[data-writing]').waitFor({ state: 'detached' });
+        await light(8);
         await card(8).locator('.message-actions').press('Enter');
         await page.locator('.fold-menu button').waitFor();
         await idle(19, true);
@@ -155,6 +157,7 @@ export async function checkFolds(browser, origin) {
       if (phone) {
         await words(18).tap();
         assert(await card(18).evaluate(el => el.classList.contains('lit')));
+        assert.equal(await card(18).locator('.message-bar button:visible').count(), 5);
         assert.equal(await card(18).getAttribute('data-fold-lines'), null);
         await words(18).tap();
       } else {
@@ -166,15 +169,26 @@ export async function checkFolds(browser, origin) {
       }
       await page.locator('.message-card.unread[data-fold-lines="2"]').waitFor();
       assert.equal((await words(18).boundingBox()).height, 69);
+      await light(18);
       await card(18).locator('.message-actions').focus();
       await page.keyboard.press('x');
       assert.equal(await card(18).getAttribute('data-fold-lines'), null);
       const menu = async n => {
+        await light(n);
         const control = card(n).locator('.message-actions');
         await control.focus();
         await control.press('Enter');
         await page.locator('.fold-menu button').click();
       };
+      await light(16);
+      const own = card(16).locator('.message-bar');
+      assert.equal(await own.locator('button:disabled').count(), 2);
+      assert.equal(await own.locator('[data-action=thumb]:disabled, [data-action=react]:disabled').count(), 2);
+      if (!phone) {
+        const box = await own.boundingBox(), bounds = await words(16).boundingBox();
+        assert.equal(box.x + box.width, bounds.x + bounds.width);
+      }
+      await capture('own-bar');
       await menu(16);
       await menu(17);
       assert.equal((await words(16).boundingBox()).height, 69);
@@ -186,10 +200,17 @@ export async function checkFolds(browser, origin) {
       else await words(17).hover();
       const action = card(17).locator('.message-actions');
       const control = await action.boundingBox(), bubble = await words(17).boundingBox();
-      assert.equal(control.width, 44);
-      assert.equal(control.height, 44);
-      assert.equal(control.y + 10, bubble.y - 15);
-      assert(phone ? control.x + control.width >= bubble.x + bubble.width : control.x < bubble.x);
+      const bar = await card(17).locator('.message-bar').boundingBox();
+      if (phone) {
+        assert(control.width >= 44 && control.height >= 44);
+        assert.equal(bar.y + bar.height, 844);
+        assert.equal(bar.width, width);
+      } else {
+        assert.equal(control.width, 32);
+        assert.equal(control.height, 26);
+        assert.equal(bar.y, bubble.y - 16);
+        assert.equal(bar.x + bar.width, bubble.x + bubble.width);
+      }
       assert.equal(await action.evaluate(el => getComputedStyle(el).opacity), '1');
       assert.equal(await page.locator('.message-actions').evaluateAll(nodes =>
         nodes.filter(node => node.getClientRects().length && getComputedStyle(node).opacity === '1').length), 1);

@@ -2241,9 +2241,9 @@ function finishPageNotice(notice, onClose) {
 // when Theseus answered the failed read and the feed is still live.
 const parts = what => [what].flat().filter(part => part !== '' && part !== null && part !== undefined);
 const failure = part => typeof part?.message === 'string';
-const words = part => typeof part === 'string' || failure(part);
+const words$1 = part => typeof part === 'string' || failure(part);
 
-const lineText$1 = what => [...new Set(parts(what).filter(words).map(part => {
+const lineText$1 = what => [...new Set(parts(what).filter(words$1).map(part => {
   if (part.code === 'REQUEST_UNCONFIRMED' || part.details?.error?.code === 'REQUEST_UNCONFIRMED')
     return part.view ? readMessage(part.view) : 'Theseus couldn’t confirm the request.';
   if (isBusy(part) && (!part.cause || part.message === part.cause.message)) return 'Try again in a moment.';
@@ -2262,7 +2262,7 @@ function showLineVisibility(element, visible, { dismissible = true } = {}) {
 }
 
 const paint$1 = (element, given) => {
-  const controls = given.filter(part => !words(part));
+  const controls = given.filter(part => !words$1(part));
   element.textContent = lineText$1(given);
   if (controls.length) element.append(' ', ...controls);
   showLineVisibility(element, given.length > 0);
@@ -2731,7 +2731,7 @@ function glyph(name, doc = globalThis.document, size = 18) {
     const [control, selector] = BORROWED_DRAWINGS[name];
     const source = doc.getElementById?.(control);
     // Older surfaces supply just the unmarked pencil.
-    const drawing = source?.querySelector(selector) ?? (null);
+    const drawing = source?.querySelector(selector) ?? (name === 'pencil' ? source?.querySelector('svg') : null);
     if (!drawing) throw Error(`The page has no #${control} drawing matching ${selector} for the ${name} glyph.`);
     node = drawing.cloneNode(true);
   } else if (Object.hasOwn(TYPED, name)) {
@@ -4325,6 +4325,199 @@ function oldestUnreadOf(answer) {
     (sent === undefined || sent === null || Number.isSafeInteger(sent))) || !Number.isSafeInteger(at) || at < 0)
     throw Object.assign(Error('The oldest unread message is malformed.'), { code: 'INVALID_FRESHNESS_VIEW' });
   return { value, at };
+}
+
+// Only the public catalog is shared across viewers. A warm picker can
+// build all nine groups synchronously.
+const emojiKey$1 = emoji => emoji.replaceAll('\ufe0f', '');
+let emojiCatalog;
+let loading;
+
+function loadEmojiCatalog() {
+  return loading ??= import('./emoji-picker-data.mjs').then(({ categories }) => {
+    const entries = categories.flatMap(([, group]) => group);
+    const byEmoji = new Map(entries.map(entry => [emojiKey$1(entry[0]), entry]));
+    emojiCatalog = { categories, entries, byEmoji };
+    return emojiCatalog;
+  }).catch(error => {
+    loading = null;
+    throw error;
+  });
+}
+
+// Topic visits replace Reactions, but keep this document. Read once on the
+// first picker open, and let later opens see the last confirmed row. Neither
+// creating the owner nor painting a message accesses storage or the network.
+
+const sessions = new WeakMap();
+const stamp = 'theseus-emoji-session';
+
+function cachedRow(win, key) {
+  try {
+    const saved = JSON.parse(win?.localStorage?.getItem(key) ?? 'null');
+    if (Array.isArray(saved) && saved.length <= 8 && saved.every(pair => Array.isArray(pair) && pair.length === 2 &&
+        pair.every(text => typeof text === 'string' && text.length && text.length <= 128))) return saved;
+  } catch { /* Storage is optional. */ }
+  return null;
+}
+
+function sessionFor(owner) {
+  const { instanceId, viewer, doc } = owner;
+  const key = 'theseus-emoji:' + JSON.stringify([instanceId, viewer]);
+  // outline_session is the public login identifier, never the bearer token.
+  const login = owner.session();
+  const id = JSON.stringify([instanceId, viewer, login]);
+  const prior = sessions.get(doc ?? owner);
+  if (prior?.id === id) return prior;
+  const win = doc?.defaultView;
+  const saved = cachedRow(win, key);
+  const session = { key, id, login, row: saved ?? [], fresh: false, pending: null };
+  try { session.fresh = saved !== null && win?.sessionStorage?.getItem(stamp) === id; }
+  catch { /* Fall back to memory for this document. */ }
+  sessions.set(doc ?? owner, session);
+  return session;
+}
+
+async function refresh$1(owner, session) {
+  const { api, doc } = owner;
+  const win = doc?.defaultView;
+  const current = () => owner.current() && !api.signedOut && sessions.get(doc ?? owner) === session &&
+    session.pending === current && owner.session() === session.login;
+  session.pending = current;
+  try {
+    // A post-commit refresh must not join a read that started before the write.
+    const [catalog, answer] = await Promise.all([
+      loadEmojiCatalog(), api.view('emoji_suggestions', {}, { readClass: 'background', retryBusy: false }),
+    ]);
+    if (!current() || answer?.instance_id !== owner.instanceId || !Array.isArray(answer.emoji) ||
+        !answer.emoji.every(value => typeof value === 'string')) return;
+    const entries = new Set(answer.emoji.map(value => catalog.byEmoji.get(emojiKey$1(value))).filter(Boolean));
+    session.row = [...entries].slice(0, 8).map(([emoji, name]) => [emoji, name]);
+    session.fresh = true;
+    win?.localStorage?.setItem(session.key, JSON.stringify(session.row));
+    win?.sessionStorage?.setItem(stamp, session.id);
+  } catch { /* Preserve the last good row if a read or storage fails. */ }
+  finally { if (session.pending === current) session.pending = null; }
+}
+
+function suggestedEmoji(owner, { committed = false } = {}) {
+  if (!owner.instanceId || !owner.viewer || !owner.current() || owner.api.signedOut) return [];
+  const session = sessionFor(owner);
+  if (committed) {
+    // Clicking an existing chip before opening the picker needs no read.
+    if (!session.fresh && !session.pending) return session.row;
+    // If this refresh fails, the next open (even after reload) must retry.
+    session.fresh = false;
+    try { owner.doc?.defaultView?.sessionStorage?.removeItem(stamp); }
+    catch { /* This document still tracks freshness in memory. */ }
+  }
+  if (committed || (!session.fresh && !session.pending?.())) void refresh$1(owner, session);
+  return session.row;
+}
+
+// A modal pop-up closes when the person clicks or taps outside it, on its
+// backdrop (docs/links.md, "Clicking outside a pop-up"). close is the same
+// close its × and Escape use, so whatever that close keeps, waits for or
+// refuses, an outside click keeps, waits for or refuses too.
+//
+// Only a press that starts and ends outside counts: a drag or selection that
+// starts in the pop-up and is let go outside is not a click outside, nor is a
+// press that starts outside and ends inside. A press that closes a smaller
+// pop-up open inside it (an element with role="dialog") closes only that one.
+// win is the page's window, where the press is seen first.
+
+// Menus and cards that own a dismissal consume the press and its native click.
+// Keep the click guard after removal, since the browser may target the page
+// that was underneath the popover. A new press starts a new interaction.
+const popovers = new WeakMap();
+
+// Prevent the browser from counting a consumed click toward a double-click
+// on the page. The next physical click can still activate the control once.
+function consumeDoubleClick(target) {
+  const nextClick = event => {
+    if (event.detail === 0) return;
+    if (event.detail !== 2) clear();
+    else {
+      target.removeEventListener('click', nextClick, true);
+      target.addEventListener('pointerdown', clear, true);
+    }
+  };
+  const doubleClick = event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    clear();
+  };
+  function clear() {
+    target.removeEventListener('click', nextClick, true);
+    target.removeEventListener('pointerdown', clear, true);
+    target.removeEventListener('dblclick', doubleClick, true);
+  }
+  target.addEventListener('click', nextClick, true);
+  target.addEventListener('dblclick', doubleClick, true);
+}
+
+function consumeClick(doc, press) {
+  const target = doc.defaultView?.addEventListener ? doc.defaultView : doc;
+  const samePointer = event => event.pointerId == null || event.pointerId === press.pointerId;
+  let context = false;
+  const click = event => {
+    if (!samePointer(event)) return;
+    if (event.type === 'contextmenu') context = true;
+    else {
+      // WebKit can follow a context menu with a primary click from the same press.
+      const followsContext = context && event.type === 'click' && event.button === 0;
+      if (event.detail === 0 || event.button !== press.button && !followsContext) return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === 'click') {
+      clear();
+      if (event.button === 0) consumeDoubleClick(target);
+    }
+  };
+  const canceled = event => { if (samePointer(event)) clear(); };
+  const nextPress = event => { if (event.isPrimary !== false) clear(); };
+  const blurred = event => { if (event.target === target) clear(); };
+  const listeners = { click, auxclick: click, contextmenu: click, pointercancel: canceled, pointerdown: nextPress, blur: blurred };
+  function clear() {
+    for (const [name, handler] of Object.entries(listeners)) target.removeEventListener(name, handler, true);
+  }
+  for (const [name, handler] of Object.entries(listeners)) target.addEventListener(name, handler, true);
+}
+
+function dismissPopoverOnPress(doc, root, inside, close, canEscape = () => true) {
+  let stack = popovers.get(doc);
+  if (!stack) popovers.set(doc, stack = []);
+  const canDismiss = target => {
+    if (stack.at(-1) !== outside) return false;
+    const dialog = target?.closest?.('dialog[open]');
+    if (dialog?.matches(':modal')) return dialog.contains(root);
+    // Native dialogs can intercept the interaction even when focus fell back
+    // to the document. A popover behind one must leave that dialog in control.
+    return Array.from(doc.querySelectorAll('dialog:modal')).every(modal => modal.contains(root));
+  };
+  const outside = event => {
+    if (event.isPrimary === false || inside(event.target) || !canDismiss(event.target)) return;
+    consumeClick(doc, event);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close(false);
+  };
+  const escape = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !canDismiss(event.target) || !canEscape(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close(true);
+  };
+  stack.push(outside);
+  doc.addEventListener('pointerdown', outside, true);
+  doc.addEventListener('keydown', escape, true);
+  return () => {
+    doc.removeEventListener('pointerdown', outside, true);
+    doc.removeEventListener('keydown', escape, true);
+    const index = stack.indexOf(outside);
+    if (index !== -1) stack.splice(index, 1);
+  };
 }
 
 const DOSSIER_UNDO_MS = 6500;
@@ -7043,6 +7236,9 @@ function reactionsOf(item) {
       !integer$1(value.thumb_revision) || !integer$1(value.answer_revision)) throw Error('The reactions on this message are malformed.');
   return value;
 }
+const beforeEdit = (item, thumb) => integer$1(item?.edited_ms) && integer$1(thumb.at_ms) && thumb.at_ms < item.edited_ms;
+const currentThumbs = item => reactionsOf(item).thumbs.filter(thumb => !beforeEdit(item, thumb));
+const thumbed = (item, viewer) => currentThumbs(item).some(thumb => thumb.actor_id === viewer);
 
 // What Core answered of one message's reactions, kept on its loaded item.
 function learnReactions(messages, answer) {
@@ -12504,6 +12700,582 @@ function topicMenuItems(topic, { actor, act, includeUnavailable = false, reading
   ];
 }
 
+const defaults = [
+  ['❤️', 'red heart'], ['😂', 'face with tears of joy'], ['🎉', 'party popper'], ['🙌', 'raising hands'],
+  ['👀', 'eyes'], ['🚀', 'rocket'], ['🔥', 'fire'], ['✅', 'check mark button'],
+];
+const categoryNames = ['Frequent', 'Smileys & Emotion', 'People & Body', 'Animals & Nature', 'Food & Drink',
+  'Travel & Places', 'Activities', 'Objects', 'Symbols', 'Flags'];
+const categoryIcons = ['🕘', '😀', '👋', '🐻', '🍎', '🚗', '⚽', '💡', '💟', '🏁'];
+const openPickers = new WeakMap();
+const columns = 8;
+const words = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const node = (doc, tag, className, text = '') => Object.assign(doc.createElement(tag), { className, textContent: text });
+
+function emojiMatches(entries, query) {
+  const text = query.trim();
+  if (!text) return [];
+  const terms = words(text);
+  return entries.filter(([emoji, name, keywords]) => {
+    if (!terms.length) return emojiKey$1(emoji) === emojiKey$1(text);
+    const tokens = words(name + ' ' + keywords);
+    return terms.every(term => tokens.some(token => token.startsWith(term)));
+  });
+}
+
+function openEmojiPicker(anchor, { suggest, state, choose }) {
+  const doc = anchor.ownerDocument, win = doc.defaultView;
+  const previous = openPickers.get(doc);
+  previous?.close(previous.anchor === anchor);
+  if (previous?.anchor === anchor) return;
+
+  const touch = win.matchMedia('(pointer: coarse)').matches;
+  const sheet = win.matchMedia('(pointer: coarse), (max-width: 600px)').matches;
+  const root = node(doc, 'div', 'emoji-picker');
+  const backdrop = sheet ? node(doc, 'div', 'emoji-picker-backdrop') : null;
+  root.classList.toggle('emoji-picker-sheet', sheet);
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-label', 'Add emoji reaction');
+  const toolbar = node(doc, 'div', 'emoji-picker-tabs');
+  toolbar.setAttribute('role', 'group');
+  toolbar.setAttribute('aria-label', 'Emoji categories');
+  const search = node(doc, 'input', 'emoji-picker-search');
+  search.type = 'search';
+  search.hidden = true;
+  search.autocomplete = 'off';
+  search.placeholder = 'Search emoji';
+  search.setAttribute('aria-label', 'Search emoji');
+  const scroll = node(doc, 'div', 'emoji-picker-scroll');
+  const browse = node(doc, 'div', 'emoji-picker-browse');
+  const resultsHeading = node(doc, 'h2', 'emoji-picker-heading');
+  resultsHeading.hidden = true;
+  const results = node(doc, 'div', 'emoji-choices');
+  results.hidden = true;
+  const empty = node(doc, 'div', 'emoji-picker-empty');
+  empty.setAttribute('role', 'status');
+  empty.hidden = true;
+  const footer = node(doc, 'footer', 'emoji-picker-name');
+  scroll.append(browse, resultsHeading, results, empty);
+  root.append(toolbar, search, scroll, footer);
+
+  const openingBox = anchor.getBoundingClientRect();
+  const viewport = win.visualViewport;
+  const place = () => {
+    if (sheet) {
+      root.style.setProperty('--emoji-viewport', (viewport?.height ?? win.innerHeight) + 'px');
+      root.style.bottom = Math.max(0, win.innerHeight - (viewport?.height ?? win.innerHeight) - (viewport?.offsetTop ?? 0)) + 'px';
+      return;
+    }
+    const box = anchor.getBoundingClientRect();
+    const below = box.bottom + 4;
+    root.style.top = Math.max(8, below + root.offsetHeight + 8 <= win.innerHeight ? below : box.top - root.offsetHeight - 4) + 'px';
+    root.style.left = Math.max(8, Math.min(box.left, win.innerWidth - root.offsetWidth - 8)) + 'px';
+  };
+  const scrolled = event => {
+    if (root.contains(event.target)) return;
+    const box = anchor.getBoundingClientRect();
+    if (!anchor.isConnected || !sheet && (Math.abs(openingBox.top - box.top) > 1 || Math.abs(openingBox.left - box.left) > 1)) {
+      picker.close(root.contains(doc.activeElement));
+    }
+  };
+
+  let priorFocus, priorScroll = 0, focused = null;
+  let catalog = null, loadFailed = false;
+  const groups = [];
+  const labels = new WeakMap();
+  const showName = choice => { footer.textContent = labels.get(choice) ?? ''; };
+  const setFocus = choice => {
+    if (!choice) return;
+    focused?.setAttribute('tabindex', '-1');
+    focused = choice;
+    choice.tabIndex = 0;
+    choice.focus({ preventScroll: true });
+    choice.scrollIntoView({ block: 'nearest' });
+    showName(choice);
+  };
+  const refresh = (container = root) => {
+    const { selected, saving } = state();
+    const blocked = saving.size > 0;
+    root.setAttribute('aria-busy', String(blocked));
+    for (const choice of container.querySelectorAll('.emoji-choice')) {
+      const key = emojiKey$1(choice.dataset.emoji);
+      const picked = selected.has(key);
+      choice.setAttribute('aria-pressed', String(picked));
+      choice.setAttribute('aria-label', `${picked ? 'Remove' : 'Add'} ${choice.dataset.emoji} (${labels.get(choice)})`);
+      choice.setAttribute('aria-disabled', String(blocked));
+      choice.toggleAttribute('data-emoji-saving', saving.has(key));
+    }
+  };
+  const choice = ([emoji, name]) => {
+    const item = node(doc, 'button', 'emoji-choice', emoji);
+    item.type = 'button';
+    item.tabIndex = -1;
+    item.dataset.emoji = emoji;
+    labels.set(item, name);
+    item.onclick = () => {
+      const { selected, saving } = state();
+      if (saving.size) { refresh(); return; }
+      picker.close(!touch);
+      choose(emoji, !selected.has(emojiKey$1(emoji)));
+    };
+    return item;
+  };
+  const group = title => {
+    const section = node(doc, 'section', 'emoji-picker-group');
+    const heading = node(doc, 'h2', 'emoji-picker-heading', title);
+    const grid = node(doc, 'div', 'emoji-choices');
+    section.append(heading, grid);
+    return { section, grid };
+  };
+  const tabs = categoryNames.map((title, index) => {
+    const tab = node(doc, 'button', 'emoji-category');
+    const icon = node(doc, 'span', 'emoji-category-icon', categoryIcons[index]);
+    icon.setAttribute('aria-hidden', 'true');
+    tab.append(icon);
+    tab.type = 'button';
+    tab.title = title;
+    tab.setAttribute('aria-label', title);
+    tab.setAttribute('aria-pressed', String(index === 0));
+    tab.disabled = index > 0;
+    tab.onclick = () => {
+      if (!search.hidden) clearSearch(false);
+      tabs.forEach((other, i) => other.setAttribute('aria-pressed', String(i === index)));
+      const { section, grid } = groups[index];
+      scroll.scrollTop += section.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+      focused?.setAttribute('tabindex', '-1');
+      focused = grid.firstElementChild;
+      if (focused) focused.tabIndex = 0;
+    };
+    return tab;
+  });
+  const searchButton = node(doc, 'button', 'emoji-search-toggle');
+  searchButton.append(glyph('search', doc, 16));
+  searchButton.type = 'button';
+  searchButton.setAttribute('aria-label', 'Search emoji');
+  searchButton.setAttribute('aria-expanded', 'false');
+  searchButton.onclick = () => search.hidden ? startSearch('') : search.focus();
+  const frequent = group('Frequent');
+  groups.push(frequent);
+  browse.append(frequent.section);
+  // Take one snapshot. Late suggestions belong to the next picker, even
+  // while the pointer is moving toward a button and no press has begun.
+  const row = new Map();
+  for (const entry of [...(suggest?.() ?? []), ...defaults]) {
+    row.set(emojiKey$1(entry[0]), entry);
+    if (row.size === columns) break;
+  }
+  frequent.grid.append(...[...row.values()].map(choice));
+  refresh();
+  toolbar.append(...tabs, searchButton);
+
+  function paintResults() {
+    const querying = Boolean(search.value.trim());
+    browse.hidden = querying;
+    results.hidden = !querying;
+    const matches = querying ? emojiMatches(catalog ?? [], search.value) : [];
+    resultsHeading.hidden = !querying || !catalog;
+    resultsHeading.textContent = `Results · ${matches.length}`;
+    results.replaceChildren(...matches.map(choice));
+    empty.hidden = !querying || matches.length > 0;
+    empty.textContent = loadFailed ? 'Could not load emoji. Close the picker and try again.'
+      : !catalog ? 'Loading emoji…' : 'No matching emoji';
+    if (results.firstElementChild) results.firstElementChild.tabIndex = 0;
+    scroll.scrollTop = 0;
+    footer.textContent = '';
+    refresh(results);
+  }
+  function startSearch(seed) {
+    if (search.hidden) {
+      priorFocus = focused;
+      priorScroll = scroll.scrollTop;
+      search.hidden = false;
+      searchButton.setAttribute('aria-expanded', 'true');
+      search.value = seed;
+    } else {
+      search.value += seed;
+    }
+    search.focus();
+    paintResults();
+  }
+  function clearSearch(restore = true) {
+    search.value = '';
+    search.hidden = resultsHeading.hidden = results.hidden = empty.hidden = true;
+    browse.hidden = false;
+    searchButton.setAttribute('aria-expanded', 'false');
+    scroll.scrollTop = priorScroll;
+    if (restore && !touch) setFocus(priorFocus?.isConnected ? priorFocus : frequent.grid.firstElementChild);
+    else if (restore) searchButton.focus({ preventScroll: true });
+  }
+  search.oninput = paintResults;
+  root.addEventListener('focusin', event => {
+    if (!labels.has(event.target)) return;
+    focused?.setAttribute('tabindex', '-1');
+    focused = event.target;
+    focused.tabIndex = 0;
+    showName(focused);
+  });
+  root.addEventListener('pointerover', event => {
+    if (labels.has(event.target)) showName(event.target);
+  });
+  root.onkeydown = event => {
+    if (event.isComposing) return;
+    const at = event.target;
+    if (at === search) {
+      if (event.key === 'ArrowDown' || event.key === 'Enter') {
+        event.preventDefault();
+        if (event.key === 'Enter') results.firstElementChild?.click();
+        else setFocus((browse.hidden ? results : frequent.grid).firstElementChild);
+      }
+      return;
+    }
+    if (!event.ctrlKey && !event.altKey && !event.metaKey && /^\p{L}$/u.test(event.key)) {
+      event.preventDefault();
+      startSearch(event.key);
+      return;
+    }
+    if (!labels.has(at)) return;
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key];
+    if (step === undefined) return;
+    const visible = [...(browse.hidden ? results : browse).querySelectorAll('.emoji-choice')];
+    event.preventDefault();
+    setFocus(visible[Math.max(0, Math.min(visible.length - 1, visible.indexOf(at) + step))]);
+  };
+
+  function addCatalog({ entries, categories }) {
+    catalog = entries;
+    const fragment = doc.createDocumentFragment();
+    for (const [title, choices] of categories) {
+      const section = group(title);
+      section.grid.append(...choices.map(choice));
+      fragment.append(section.section);
+      groups.push(section);
+    }
+    refresh(fragment);
+    browse.append(fragment);
+    tabs.forEach(tab => { tab.disabled = false; });
+    if (!search.hidden) paintResults();
+  }
+  if (emojiCatalog) addCatalog(emojiCatalog);
+  else loadEmojiCatalog().then(data => {
+    if (root.isConnected) addCatalog(data);
+  }, () => {
+    loadFailed = true;
+    if (!search.hidden && root.isConnected) paintResults();
+  });
+
+  const dismissal = dismissPopoverOnPress(doc, root, target => target === backdrop || root.contains(target) || anchor.contains(target),
+    restore => picker.close(restore), event => {
+      if (search.hidden) return true;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      clearSearch();
+      return false;
+    });
+  const picker = { anchor, refresh, close(restore) {
+    if (openPickers.get(doc) !== picker) return;
+    openPickers.delete(doc);
+    dismissal();
+    doc.removeEventListener('scroll', scrolled, true);
+    win.removeEventListener('resize', place);
+    viewport?.removeEventListener('resize', place);
+    viewport?.removeEventListener('scroll', place);
+    backdrop?.remove();
+    root.remove();
+    anchor.setAttribute('aria-expanded', 'false');
+    if (restore && anchor.isConnected) anchor.focus({ preventScroll: true });
+  } };
+  openPickers.set(doc, picker);
+  anchor.setAttribute('aria-expanded', 'true');
+  const host = anchor.closest('dialog[open]') ?? doc.body;
+  if (backdrop) {
+    // Leave the hit target in place through the click on a touch screen.
+    // Removing the sheet on pointerdown can send WebKit's click to the page.
+    backdrop.onclick = event => {
+      event.stopPropagation();
+      picker.close(false);
+    };
+    host.append(backdrop);
+  }
+  host.append(root);
+  doc.addEventListener('scroll', scrolled, true);
+  win.addEventListener('resize', place);
+  viewport?.addEventListener('resize', place);
+  viewport?.addEventListener('scroll', place);
+  place();
+  frequent.grid.firstElementChild.tabIndex = 0;
+  if (!touch) setFocus(frequent.grid.firstElementChild);
+}
+
+function refreshEmojiPicker(anchor) {
+  const picker = anchor && openPickers.get(anchor.ownerDocument);
+  if (picker && picker.anchor === anchor) picker.refresh();
+}
+
+const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
+
+function mayReact(item, viewer) {
+  return Boolean(item && !item.removal && !item.withheld && item.author_id !== viewer);
+}
+
+function emojiGroups(item, viewer, nameOf, pending = []) {
+  const groups = new Map();
+  if (item?.removal || item?.withheld) return groups;
+  const newer = new Set(pending.map(({ emoji }) => emojiKey(emoji)));
+  const add = (emoji, id, name) => {
+    if (!groups.has(emoji)) groups.set(emoji, { names: [], mine: false });
+    const group = groups.get(emoji);
+    group.names.push(id === viewer ? 'You' : (name || nameOf(id)));
+    group.mine ||= id === viewer;
+  };
+  for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
+    if (id !== viewer || !newer.has(emojiKey(emoji))) add(emoji, id, name);
+  }
+  for (const { emoji, reacted } of pending) {
+    if (!reacted) continue;
+    const shown = [...groups.keys()].find(value => emojiKey(value) === emojiKey(emoji));
+    add(shown ?? emoji, viewer);
+  }
+  return groups;
+}
+
+const paths = {
+  thumb: 'M7 10V20H3V10Z M7 10l4-7q3 0 2 6h6q2 0 1.5 2L19 18q-.5 2-2 2H7',
+  react: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M9 10v.1 M15 10v.1 M8.5 14.5q3.5 4 7 0',
+  more: 'M5 12h.1 M12 12h.1 M19 12h.1',
+};
+function icon(doc, name) {
+  if (!paths[name]) return glyph(name, doc, 20);
+  const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = doc.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+const label = (button, text) => {
+  button.title = text;
+  button.setAttribute('aria-label', text);
+};
+
+// Only the controls move. Feedback and the operation always belong to the
+// message on which the reader pressed, even as the next card lights up.
+function messageBar(page, signal, { api, bootstrap }, { current, actions, lookup, busy, reply, more, tell }) {
+  const doc = page.ownerDocument, viewer = bootstrap.actor;
+  const owner = { instanceId: bootstrap.instance_id, viewer, api, doc, current, session: () => bootstrap.outline_session };
+  const pending = new Map(), pinning = new Map();
+  let bar, target, pressed, pins, loading;
+  const buttons = {};
+  const picker = () => buttons.react?.getAttribute('aria-expanded') === 'true';
+  const allowed = card => card?.isConnected && !card.closest('[hidden]') && current() && lookup(card);
+  const valid = pick => {
+    const item = allowed(pick?.card);
+    return item && item.id === pick.id && item.revision === pick.revision && item;
+  };
+  const on = item => pending.get(item.id)?.emoji === '👍' ? pending.get(item.id).reacted : thumbed(item, viewer);
+  const groups = item => {
+    const change = pending.get(item.id);
+    return emojiGroups(item, viewer, id => id, change && change.emoji !== '👍' ? [change] : []);
+  };
+  function chips(card, item) {
+    let line = card.querySelector('.message-reactions');
+    const part = pending.get(item?.id);
+    if (!item || !(item.reactions?.emoji?.length || item.reactions?.thumbs?.length || part)) return line?.remove();
+    const rows = groups(item), names = [];
+    for (const row of currentThumbs(item)) {
+      if (row.actor_id !== viewer) names.push(row.actor_name ?? row.actor_id);
+    }
+    if (on(item)) names.push('You');
+    if (names.length) rows.set('👍', { names, mine: on(item) });
+    if (!rows.size) return line?.remove();
+    if (!line) {
+      line = doc.createElement('div');
+      line.className = 'message-reactions';
+      card.append(line);
+    }
+    const old = new Map(Array.from(line.children, node => [node.dataset.emoji, node]));
+    for (const [emoji, group] of rows) {
+      const node = old.get(emoji) ?? doc.createElement('button');
+      node.type = 'button';
+      node.dataset.emoji = emoji;
+      node.textContent = emoji + (group.names.length > 1 ? ' ' + group.names.length : '');
+      node.setAttribute('aria-pressed', String(group.mine));
+      node.setAttribute('aria-disabled', String(!mayReact(item, viewer) || !!part));
+      label(node, emoji + ' ' + group.names.join(', '));
+      if (!node.parentNode) line.append(node);
+      old.delete(emoji);
+    }
+    for (const node of old.values()) node.remove();
+  }
+  function paint() {
+    const item = valid(target);
+    if (!item) return hide();
+    const reacting = pending.has(item.id), pinned = pinning.get(item.id) ?? pins?.has(item.id);
+    buttons.reply.disabled = !!item.whisper;
+    buttons.thumb.disabled = buttons.react.disabled = !mayReact(item, viewer);
+    buttons.thumb.setAttribute('aria-pressed', String(on(item)));
+    label(buttons.thumb, on(item) ? 'Remove thumbs-up' : 'Thumbs up');
+    buttons.thumb.setAttribute('aria-disabled', String(reacting || buttons.thumb.disabled));
+    buttons.react.setAttribute('aria-disabled', String(reacting || buttons.react.disabled));
+    buttons.pin.setAttribute('aria-disabled', String(pinned === undefined || pinning.has(item.id)));
+    buttons.pin.setAttribute('aria-pressed', String(!!pinned));
+    label(buttons.pin, pinned ? 'Unpin message' : 'Pin message');
+    label(buttons.more, target.card.dataset.foldLines ? 'Message menu, folded' : 'Message menu');
+    if (picker()) refreshEmojiPicker(buttons.react);
+  }
+  async function loadPins(topic_id) {
+    if (loading || pins) return;
+    loading = true;
+    try {
+      const data = await actions.read('topic_pins', { topic_id });
+      if (!current() || data.topic_id !== topic_id || !Array.isArray(data.pins)) return;
+      pins = new Set(data.pins.filter(pin => pin.kind === 'message').map(pin => pin.id));
+      if (target) paint();
+    } catch { /* A later visit to the button can retry. */ }
+    finally { loading = false; }
+  }
+  async function react(pick, emoji, reacted) {
+    const item = valid(pick);
+    if (!item || !mayReact(item, viewer) || pending.has(item.id)) return;
+    const change = { emoji, reacted, revision: item.revision };
+    pending.set(item.id, change);
+    chips(pick.card, item);
+    if (target === pick) paint();
+    const result = await actions.react(item, emoji, reacted);
+    if (!current()) return;
+    if (result && emoji !== '👍') suggestedEmoji(owner, { committed: true });
+    change.version = result?.reaction_version;
+    // A refresh can edit the message or replace its card during the write.
+    // Retire feedback for the old revision without touching a later attempt.
+    if (pending.get(item.id) !== change) return;
+    const latest = lookup(pick.card);
+    if (!latest || latest.revision !== pick.revision || !change.version || latest.reactions?.version >= change.version) {
+      pending.delete(item.id);
+    }
+    if (latest?.id === pick.id && pick.card.isConnected) chips(pick.card, latest);
+    if (target?.id === pick.id) paint();
+  }
+  async function pin(item) {
+    if (!pins || pinning.has(item.id)) return;
+    const value = !pins.has(item.id);
+    pinning.set(item.id, value);
+    paint();
+    const result = await actions.pin(item, value);
+    pinning.delete(item.id);
+    if (!current()) return;
+    if (result) {
+      if (value) pins.add(item.id);
+      else pins.delete(item.id);
+    }
+    if (target?.id === item.id) paint();
+  }
+  function activate(event) {
+    const button = event.target.closest('button');
+    if (!button || event.defaultPrevented || event.detail && pressed !== target) return;
+    const pick = target, item = valid(pick);
+    if (!item) return hide();
+    if (button === buttons.pin && !pins && !loading) {
+      tell('Couldn’t verify pins. Checking again.');
+      return loadPins(item.topic_id);
+    }
+    if (button.disabled || button.getAttribute('aria-disabled') === 'true') return;
+    if (button === buttons.more) return more(event);
+    if (button === buttons.reply) return reply(item.id);
+    if (button === buttons.pin) return pin(item);
+    if (button === buttons.thumb) return react(pick, '👍', !on(item));
+    if (button === buttons.react) openEmojiPicker(button, {
+      suggest: () => suggestedEmoji(owner),
+      state() {
+        const row = valid(pick);
+        const selected = new Set();
+        if (row) {
+          for (const [emoji, group] of groups(row)) if (group.mine) selected.add(emojiKey$1(emoji));
+          if (on(row)) selected.add('👍');
+        }
+        return { selected, saving: !row || pending.has(item.id) ? new Set([item.id]) : new Set() };
+      },
+      choose: (emoji, value) => { if (pick === target) void react(pick, emoji, value); },
+    });
+  }
+  function build() {
+    bar = doc.createElement('div');
+    bar.className = 'message-bar';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Message actions');
+    for (const [name, text] of Object.entries({ reply: 'Reply', thumb: 'Thumbs up', react: 'React', pin: 'Pin message', more: 'Message menu' })) {
+      const button = buttons[name] = doc.createElement('button');
+      button.type = 'button';
+      button.dataset.action = name;
+      label(button, text);
+      button.append(icon(doc, name));
+      bar.append(button);
+    }
+    buttons.more.className = 'message-actions';
+    buttons.more.setAttribute('aria-haspopup', 'menu');
+    buttons.react.setAttribute('aria-haspopup', 'dialog');
+    bar.addEventListener('pointerdown', () => { pressed = target; });
+    bar.addEventListener('click', activate);
+  }
+  function hide() {
+    if (picker()) openEmojiPicker(buttons.react, {}); // same anchor toggles the shared picker closed
+    bar?.remove();
+    target = null;
+  }
+  function show(card) {
+    if (busy() || picker()) return;
+    const item = allowed(card), bubble = card?.querySelector('.message-bubble');
+    if (!item || !bubble) return hide();
+    if (!bar) build();
+    if (card !== target?.card || !valid(target)) {
+      target = { card, id: item.id, revision: item.revision };
+      bubble.prepend(bar);
+    }
+    paint();
+    void loadPins(item.topic_id);
+  }
+  // Layout can move a different card under a stationary pointer. Only a
+  // real move changes the target. Touch uses the fold owner's first tap.
+  const hover = doc.defaultView.matchMedia('(hover: hover) and (pointer: fine)');
+  page.addEventListener('pointermove', event => {
+    if (!hover.matches || event.pointerType === 'touch' || event.buttons || bar?.contains(event.target)) return;
+    const card = event.target.closest('.message-card');
+    if (card !== target?.card) show(card);
+  }, { signal });
+  page.addEventListener('pointerleave', event => {
+    if (hover.matches && event.pointerType !== 'touch' && !busy() && !picker() && !bar?.contains(doc.activeElement)) hide();
+  }, { signal });
+  page.addEventListener('focusin', event => {
+    if (event.target.closest('#reply')) return hide();
+    if (event.target.matches('.message-card')) show(event.target);
+  }, { signal });
+  page.addEventListener('keydown', event => {
+    if (event.key !== 'Tab' || event.shiftKey || event.defaultPrevented || !event.target.matches('.message-card')) return;
+    show(event.target);
+    if (target?.card !== event.target) return;
+    event.preventDefault();
+    bar.querySelector('button:enabled').focus();
+  }, { signal });
+  page.addEventListener('click', event => {
+    const chip = event.target.closest('.message-reactions button');
+    if (!chip || event.defaultPrevented || chip.getAttribute('aria-disabled') === 'true') return;
+    const card = chip.closest('.message-card'), item = allowed(card);
+    if (item) void react({ card, id: item.id, revision: item.revision }, chip.dataset.emoji, chip.getAttribute('aria-pressed') !== 'true');
+  }, { signal });
+  return {
+    show, hide, get open() { return picker(); },
+    check() { if (target && !valid(target)) hide(); },
+    update(card, item) {
+      const change = pending.get(card.dataset.id);
+      if (change && (item?.revision !== change.revision || change.version && item.reactions?.version >= change.version)) {
+        pending.delete(card.dataset.id);
+      }
+      chips(card, item);
+      if (card === target?.card) paint();
+    },
+  };
+}
+
 // No menu nodes, per-row listeners, or menu data until the user opens one.
 // Each invocation owns its listeners and the identity it was opened on.
 function presentMenu({ anchor, label, excerpt, groups, choose, current, point, closed, restoreTo = anchor }) {
@@ -12647,7 +13419,7 @@ function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, a
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
     return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };
   };
-  async function apply(key, id, prepare, topics = false, intent) {
+  async function apply(key, id, prepare, topics = false, intent, topicId) {
     const scope = JSON.stringify([instance_id, actor, authority, key, id]);
     if (!current() || flights.has(scope)) return;
     flights.add(scope);
@@ -12664,6 +13436,10 @@ function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, a
           answer.kind !== request.kind || answer.recorded !== true ||
           !(answer.status === 'committed' && !answer.error ||
             answer.status === 'rejected' && answer.error?.code && answer.result === null)) throw Error('No receipt');
+      if (answer.status === 'committed' && ['message.thumb', 'message.react', 'topic_pin.set'].includes(request.kind) &&
+          (answer.result?.message_id !== request.target.message_id || answer.result.topic_id !== topicId ||
+          Object.entries(request.args).some(([k, v]) => k === 'emoji'
+            ? emojiKey$1(answer.result.emoji) !== emojiKey$1(v) : answer.result[k] !== v))) throw Error('Wrong receipt');
       attempts.delete(scope);
       if (!current()) return;
       if (answer.status === 'committed' && key === 'archive' && request.args.archived) {
@@ -12671,6 +13447,7 @@ function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, a
       } else tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
       if (topics) void list();
       void refresh();
+      if (answer.status === 'committed') return answer.result;
     } catch {
       if (current()) tell(attempts.has(scope) ? 'Unconfirmed. Choose the same action to check it again.' : 'Couldn’t verify that action.');
     } finally { flights.delete(scope); }
@@ -12714,7 +13491,7 @@ function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, a
           return command('stack.aside', target, args, { aside_revision: position.aside_revision });
         }
       }
-    }, false, intent);
+    }, false, intent, topic_id);
   }
   function topic(item, key) {
     const { id, workspace_id } = item;
@@ -12748,7 +13525,28 @@ function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, a
       }
     }, true, key === 'state' ? item.state !== 'done' : key === 'archive' ? !item.archived : undefined);
   }
-  return { read, message, topic };
+  function react(item, emoji, value) {
+    if (item.author_id === actor || item.withheld || item.removal || item.withdrawal) return;
+    const target = { message_id: item.id };
+    return apply('reaction:' + emojiKey$1(emoji), item.id, () => {
+      const reactions = reactionsOf(item);
+      if (emoji === '👍') {
+        const expected = { thumb_revision: reactions.thumb_revision };
+        if (value && !thumbed(item, actor) && reactions.thumbs.some(row => row.actor_id === actor)) {
+          expected.message_revision = item.revision;
+        }
+        return command('message.thumb', target, { thumbed: value }, expected);
+      }
+      const revisions = reactions.emoji_revisions ?? {};
+      const known = Object.keys(revisions).find(code => emojiKey$1(code) === emojiKey$1(emoji)) ?? emoji;
+      return command('message.react', target, { emoji: known, reacted: value }, { emoji_revision: revisions[known] ?? 0 });
+    }, false, value, item.topic_id);
+  }
+  function pin(item, value) {
+    return apply('pin-message', item.id, () => command('topic_pin.set',
+      { topic_id: item.topic_id, message_id: item.id }, { kind: 'message', pinned: value }), false, value, item.topic_id);
+  }
+  return { read, message, topic, react, pin };
 }
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });
@@ -12821,6 +13619,13 @@ function mountMenus(page, signal, session, { reply, refresh, list }) {
     removeNotice?.();
     removeNotice = showDossierUndo(doc, 'Archived', undo, undefined, 'Undo');
   });
+  const bar = messageBar(page, signal, session, {
+    current, actions, reply, more: open, tell, busy: () => menu?.open || sheet?.open,
+    lookup(card) {
+      const item = messages?.get(card.dataset.id);
+      return available(item) && item.topic_id === page.dataset.topic ? item : null;
+    },
+  });
   function file(root, anchor) {
     if (!root || sheet?.open) return;
     filing = root;
@@ -12832,7 +13637,8 @@ function mountMenus(page, signal, session, { reply, refresh, list }) {
     if (!current() || event.defaultPrevented || doc.querySelector('dialog[open]')) return;
     const node = event.target;
     const rail = node.closest(rails), card = node.closest('.message-card');
-    const anchor = rail ?? card?.querySelector('.message-actions');
+    if (card && !key) bar.show(card);
+    const anchor = rail ?? card?.querySelector('.message-actions') ?? card;
     if (!anchor || anchor.closest('[hidden]')) return;
     const topic = topics.find(t => t.id === rail?.dataset.topicId);
     let fresh, pinned;
@@ -12931,8 +13737,7 @@ function mountMenus(page, signal, session, { reply, refresh, list }) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (event.target.closest('.message-actions') ||
-        rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
+    if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
           event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
@@ -12964,11 +13769,13 @@ function mountMenus(page, signal, session, { reply, refresh, list }) {
     if (event.key === ' ') open(event, 'reader');
   }, { signal });
   function check() {
+    bar.check();
     if (menu && !menu.current()) menu.close();
     if (sheet?.open && (!current() || !sameMessage(filing, messages?.get(filing.id)))) sheet.close();
   }
   function dismiss() {
     cancelHold();
+    bar.hide();
     removeNotice?.();
     menu?.close();
     if (sheet?.open) sheet.close();
@@ -12977,7 +13784,9 @@ function mountMenus(page, signal, session, { reply, refresh, list }) {
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
     dismiss,
-    get open() { return menu?.open || sheet?.open; },
+    light: bar.show,
+    controls: bar.update,
+    get open() { return menu?.open || sheet?.open || bar.open; },
     topics(rows) { topics = rows; check(); },
     messages(rows, handlers) { messages = rows; tools = handlers; check(); },
   };
@@ -13102,6 +13911,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     lit?.classList.remove('lit');
     lit = card;
     lit?.classList.add('lit');
+    menus.light(card);
   }
   function setLines(card, lines) {
     if (lines) card.dataset.foldLines = lines;
@@ -13174,7 +13984,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
     body.replaceChildren();
   }, { signal });
   doc.addEventListener('pointerdown', event => {
-    if (event.target.closest('.clew-menu')) return;
+    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop')) return;
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });
@@ -13246,21 +14056,17 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus) {
       }
       for (const card of cards) {
         const item = items.get(card.dataset.id);
+        menus.controls(card, item?.withdrawal || item?.removal || item?.withheld ? null : item);
         if (!item || item.removal || item.withheld) {
           card.querySelector('.message-bubble')?.replaceWith(wordsOf(card));
           delete card.dataset.foldLines;
           continue;
         }
-        if (!card.querySelector('.message-actions')) {
-          const button = doc.createElement('button');
-          button.className = 'message-actions';
-          button.type = 'button';
-          button.setAttribute('aria-haspopup', 'menu');
-          button.setAttribute('aria-label', 'Message menu');
+        if (!card.querySelector('.message-bubble')) {
           const bubble = doc.createElement('div'), words = wordsOf(card);
           bubble.className = 'message-bubble';
           words.before(bubble);
-          bubble.append(words, button);
+          bubble.append(words);
         }
         apply(card, item);
       }
