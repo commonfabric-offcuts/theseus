@@ -154,6 +154,14 @@
   border-bottom: 1px solid var(--way);
 }
 #knowledge .knowledge-form textarea { min-height: 140px; resize: vertical; }
+#knowledge .knowledge-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 10px;
+  color: var(--read);
+  font-size: 14px;
+}
 #knowledge .knowledge-actions {
   display: flex;
   align-items: baseline;

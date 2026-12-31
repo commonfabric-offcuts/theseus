@@ -76,11 +76,15 @@ test('An unconfirmed post can be retried only with its original operation in the
       result: { topic: { id: 'garden' }, message_id: 'added' } };
   } });
   const first = additions(session, () => true);
-  await assert.rejects(first.submit('Ask', { keeper: 'worker', body: 'Has the garden been watered?' }), /Unconfirmed/);
+  const draft = { preset: { keeper: 'worker' }, values: { body: ' Has the garden been watered? ' } };
+  await assert.rejects(first.submit('Ask', { keeper: 'worker', body: draft.values.body.trim() }, draft), /Unconfirmed/);
+  assert.equal(saved[0].args.body, draft.values.body.trim());
+  assert.equal(Object.hasOwn(saved[0], 'draft'), false);
   for (const other of [{ topicId: 'orchard' }, { bootstrap: { ...session.bootstrap, actor: 'elsewhere' } }])
     assert.equal(additions({ ...session, ...other }, () => true).pending(), undefined);
   const resumed = additions(session, () => true);
   assert.equal(resumed.pending().kind, 'Ask');
+  assert.deepEqual(resumed.pending().draft, draft);
   await assert.rejects(resumed.submit('Page', {}), /earlier change/);
   await resumed.submit('Ask', {});
   assert.deepEqual(saved[0], saved[1]);

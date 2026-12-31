@@ -89,9 +89,9 @@ export function additions({ api, bootstrap, topicId, workspaceId, signal }, curr
         result.sha256 !== attempt.begin.args.sha256) throw Error('Upload not confirmed.');
     attempt.ready = true;
   }
-  async function submit(kind, value) {
+  async function submit(kind, value, draft) {
     allowed();
-    const attempt = pending.get(scope) ?? { kind, command: prepare(kind, value), file: value.file };
+    const attempt = pending.get(scope) ?? { kind, command: prepare(kind, value), file: value.file, draft };
     if (attempt.kind !== kind || attempt.sending) throw Error('Resolve the earlier change first.');
     pending.set(scope, attempt);
     attempt.sending = true;

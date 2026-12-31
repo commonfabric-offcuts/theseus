@@ -235,9 +235,9 @@ function additions({ api, bootstrap, topicId, workspaceId, signal }, current) {
         result.sha256 !== attempt.begin.args.sha256) throw Error('Upload not confirmed.');
     attempt.ready = true;
   }
-  async function submit(kind, value) {
+  async function submit(kind, value, draft) {
     allowed();
-    const attempt = pending.get(scope) ?? { kind, command: prepare(kind, value), file: value.file };
+    const attempt = pending.get(scope) ?? { kind, command: prepare(kind, value), file: value.file, draft };
     if (attempt.kind !== kind || attempt.sending) throw Error('Resolve the earlier change first.');
     pending.set(scope, attempt);
     attempt.sending = true;
@@ -309,27 +309,31 @@ function addForm(parent, kind, preset, writes, finish, current) {
   const form = node(parent, 'form', 'knowledge-form');
   node(form, 'h2', '', preset.title || action[kind]);
   if (kind === 'Link') node(form, 'p', '', 'This link will be visible across the outcome.');
+  const previous = writes.pending();
   const inputs = [];
-  if (!writes.pending()) {
+  function showFields(values = {}) {
     for (const [key, title, type] of fields[kind]) {
       const label = node(form, 'label', '', title);
       const input = node(label, type === 'textarea' ? 'textarea' : 'input');
       if (type && type !== 'textarea') input.type = type;
+      if (type !== 'file') input.value = values[key] ?? '';
       input.name = key;
       input.required = key !== 'keeps';
       inputs.push(input);
     }
   }
+  if (!previous) showFields();
   const buttons = node(form, 'div', 'knowledge-actions');
-  const submit = node(buttons, 'button', '', writes.pending() ? 'Retry' : publish[kind] || 'Save');
-  const cancel = button(buttons, writes.pending() ? 'Back' : 'Cancel', () => finish());
-  const status = node(form, 'p', '', writes.pending() ? 'Check the earlier change before adding another.' : '');
+  const submit = node(buttons, 'button', '', previous ? 'Retry' : publish[kind] || 'Save');
+  const cancel = button(buttons, previous ? 'Back' : 'Cancel', () => finish());
+  const status = node(form, 'p', '', previous ? 'Check the earlier change before adding another.' : '');
   status.setAttribute('role', 'status');
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled || !current()) return;
-    const value = { ...preset };
+    const value = { ...preset }, values = {};
     for (const input of inputs) {
+      if (!input.files) values[input.name] = input.value;
       value[input.name] = input.files ? input.files[0] : input.value.trim();
       if (input.required && !value[input.name]) return input.focus();
     }
@@ -337,15 +341,21 @@ function addForm(parent, kind, preset, writes, finish, current) {
     submit.disabled = cancel.disabled = true;
     status.textContent = 'Saving…';
     let result;
-    try { result = await writes.submit(kind, value); }
+    try { result = await writes.submit(kind, value, { preset, values }); }
     catch (error) {
       // A temporary identity check can interrupt a save. Keep Retry usable
       // when this same form is uncovered, but never update a retired one.
       if (!form.isConnected) return;
       const pending = !!writes.pending();
+      // A reopened Retry has no fields until a confirmed refusal makes
+      // editing safe. Restore the exact text, including untrimmed spaces.
+      if (!pending && !inputs.length) {
+        showFields(previous.draft.values);
+        form.append(buttons, status);
+        inputs[0].focus({ preventScroll: true });
+      }
       for (const input of inputs) input.disabled = pending;
-      cancel.disabled = false;
-      submit.disabled = !pending && !inputs.length;
+      submit.disabled = cancel.disabled = false;
       submit.textContent = pending ? 'Retry' : publish[kind] || 'Save';
       cancel.textContent = pending ? 'Back' : 'Cancel';
       status.textContent = pending ? 'Couldn’t confirm the change. Retry to check it.' : error.message;
@@ -453,7 +463,7 @@ async function openKnowledge(host, options) {
     const previous = writes.pending();
     if (previous) {
       kind = previous.kind;
-      preset = {};
+      preset = previous.draft.preset;
     }
     detail.hidden = index.hidden = true;
     editor.hidden = false;
@@ -465,6 +475,7 @@ async function openKnowledge(host, options) {
       editor.replaceChildren();
       if (result) {
         selected = null;
+        detail.replaceChildren();
         input.value = '';
         status.textContent = publish[kind] ? 'Posted to the topic.' : 'Saved.';
         refresh();
@@ -489,7 +500,13 @@ async function openKnowledge(host, options) {
     opener.dataset.key = 'add-' + kind;
   }
   function checkEarlier(parent) {
-    if (writes.pending()) button(parent, 'Check earlier change', () => edit()).dataset.key = 'check';
+    if (!writes.pending()) return;
+    const row = node(parent, 'div', 'knowledge-recovery');
+    const warning = node(row, 'span', '', 'Your last change may not have saved.');
+    warning.id = parent === results ? 'knowledge-check-list' : 'knowledge-check-detail';
+    const check = button(row, 'Check earlier change', () => edit());
+    check.dataset.key = 'check';
+    check.setAttribute('aria-describedby', warning.id);
   }
   function more(parent, list, label) {
     if (list.busy) node(parent, 'p', 'none', 'Loading ' + label + '…');

@@ -51,6 +51,13 @@ async function exercise(browser, width, { origin, instance, message }) {
       const command = route.request().postDataJSON();
       if (command.kind !== 'memory.create') return route.continue();
       writes.push(command);
+      if (command.args.title === 'Unsaved page') {
+        // Neither attempt reaches the board. Lose the first receipt, then
+        // return a confirmed refusal for the same operation.
+        return route.fulfill({ json: { ...command, recorded: true, status: 'rejected',
+          operation_id: writes.length === 3 ? 'unrelated' : command.operation_id,
+          error: { code: 'INVALID_ARGUMENT', message: 'Choose a different title.' } } });
+      }
       if (writes.length !== 1) return route.continue();
       const response = await route.fetch();
       const receipt = await response.json();
@@ -113,6 +120,17 @@ async function exercise(browser, width, { origin, instance, message }) {
     await panel.getByRole('button', { name: 'Retry', exact: true }).waitFor();
     await press('Back');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Check earlier change');
+    const check = panel.getByRole('button', { name: 'Check earlier change', exact: true });
+    const warning = 'Your last change may not have saved.';
+    assert.equal(await check.evaluate(el => document.getElementById(el.getAttribute('aria-describedby'))?.textContent),
+      warning);
+    const bounds = await check.evaluate(el => {
+      const words = document.getElementById(el.getAttribute('aria-describedby'));
+      return { top: words.offsetTop, action: el.offsetTop, color: getComputedStyle(words).color,
+        caption: getComputedStyle(document.querySelector('.wks')).color };
+    });
+    assert.equal(bounds.color, bounds.caption);
+    if (!phone) assert(Math.abs(bounds.action - bounds.top) < 10);
     await capture('check');
     await press('Check earlier change');
     await back();
@@ -122,6 +140,24 @@ async function exercise(browser, width, { origin, instance, message }) {
     await panel.locator('.kp a').filter({ hasText: 'Spare lumber' }).waitFor();
     assert.equal(writes.length, 2);
     assert.deepEqual(writes[1], writes[0]);
+    assert.equal(await check.count(), 0);
+    assert.equal(await panel.getByText(warning, { exact: true }).count(), 0);
+    await press('New page');
+    const words = '  Keep this line.\nAnd this one.  ';
+    await panel.locator('[name=title]').fill('Unsaved page');
+    await panel.locator('[name=body]').fill(words);
+    await press('Save');
+    await press('Back');
+    await check.click();
+    await press('Retry');
+    await panel.getByText('Choose a different title.', { exact: true }).waitFor();
+    assert.deepEqual(writes[3], writes[2]);
+    assert.equal(await panel.locator('[name=title]').inputValue(), 'Unsaved page');
+    assert.equal(await panel.locator('[name=body]').inputValue(), words);
+    assert(await panel.locator('[name=body]').isEditable());
+    await press('Cancel');
+    assert.equal(await check.count(), 0);
+    assert.equal(await panel.getByText(warning, { exact: true }).count(), 0);
     await row.click();
     await panel.locator('button.wkf').filter({ hasText: 'Check the posts' }).click();
     await page.waitForURL(url => url.searchParams.get('message') === message);
