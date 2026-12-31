@@ -92,42 +92,6 @@ class DossierBatchUndoTest(StackCase):
         self.assert_refusals(self.undo(forward), (root, "STACK_CHANGED"))
         self.assertFalse(self.acts(another)["starred"])
 
-    def tag(self, root, name, revision=0):
-        return self.committed(self.command("stack.tag", {"name": name, "applied": True},
-                                           {"message_id": root}, {"tag_revision": revision}))
-
-    def test_undo_clear_tag_restores_applied_and_resting_assignments_with_counts(self):
-        visible, resting = self.post(), self.post()
-        self.tag(visible, "Work")
-        self.tag(resting, "Work")
-        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": resting}, {"trash_revision": 0}))
-        forward = self.forward("stack.tag", [{"message_id": visible, "revision": 1},
-                                             {"message_id": resting, "revision": 2}], name="work", applied=False)
-        self.committed(forward)
-        self.assertEqual(self.sql("SELECT dossier_count,holding_count FROM tag_names"), [(0, 0)])
-        before = self.checkpoint()
-        self.one_publication(self.undo(forward), before)
-        self.assertEqual(self.sql("SELECT dossier_count,holding_count FROM tag_names"), [(1, 2)])
-        self.assertEqual(self.sql("SELECT target_id,state,revision FROM target_tags ORDER BY target_seq"),
-                         [(visible, "applied", 3), (resting, "resting", 4)])
-
-    def test_undo_tag_rechecks_capacity_and_can_clear_a_forward_tag(self):
-        first, second = self.post(), self.post()
-        forward = self.forward("stack.tag", [{"message_id": first, "revision": 0},
-                                             {"message_id": second, "revision": 0}], name="Work", applied=True)
-        self.committed(forward)
-        self.committed(self.undo(forward))
-        self.assertEqual(self.sql("SELECT dossier_count,holding_count FROM tag_names"), [(0, 0)])
-        for root in (first, second):
-            self.tag(root, "Work", revision=2)
-        cleared = self.forward("stack.tag", [{"message_id": first, "revision": 3},
-                                             {"message_id": second, "revision": 3}], name="Work", applied=False)
-        self.committed(cleared)
-        for index in range(20):
-            self.tag(second, "Full %d" % index)
-        self.assert_refusals(self.undo(cleared), (second, "DOSSIER_TAG_LIMIT"))
-        self.assertEqual(self.sql("SELECT state FROM target_tags WHERE name_key='work'"), [("cleared",), ("cleared",)])
-
     def test_undo_archive_restores_the_saved_rank_and_preserves_cleared_new(self):
         root = self.post()
         through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]

@@ -172,8 +172,6 @@ class ForYouCase(ReaderCase):
 
     def test_unconfirmed_ask_leaves_the_wait_counts_and_confirmed_ask_returns(self):
         ask = self.ask("Choose the review date")
-        self.committed(self.command("stack.tag", {"name": "Reviews", "applied": True},
-                                    {"message_id": ask}, {"tag_revision": 0}))
 
         def view(kind, **args):
             result = self.store.view("owner", kind, args)
@@ -199,9 +197,7 @@ class ForYouCase(ReaderCase):
             for topic in (topic, view("topic", topic_id="t1")["topic"]):
                 raw = next(entry for entry in topic["asks"] if entry["message_id"] == ask)
                 self.assertEqual(raw.get("checking", False), not active)
-            for name, args in (("topic_open_dossiers", {}),
-                               ("topic_open_dossiers_by_tag", {"name": "Reviews"}),
-                               ("dossier_tagged", {"name": "Reviews"})):
+            for name, args in (("topic_open_dossiers", {}), ("topic_open_dossiers", {"one_dossier": True})):
                 with self.subTest(surface=name, active=active):
                     row = next(row for row in view(name, topic_id="t1", **args)["items"]
                                if row["root_id"] == ask)

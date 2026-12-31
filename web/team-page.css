@@ -1965,7 +1965,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 /* Home controls and Links stay on the Black ground on either system appearance. */
 :is(.topic-knowledge, .wiki-filing),
 :root[data-look=black] .topic-knowledge-home > :is(.knowledge-home-head, .knowledge-home-search,
-  .topic-wikis, .knowledge-all-facts, .knowledge-materials, #outcome-knowledge-tags) {
+  .topic-wikis, .knowledge-all-facts, .knowledge-materials) {
   --knowledge-ink: #ebe6de;
   --knowledge-muted: #a29d94;
   --knowledge-paper: #171d20;
@@ -2001,7 +2001,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
    these controls sit directly on that column. */
 @media (prefers-color-scheme: dark) {
   :root[data-look=paper] .topic-knowledge-home > :is(.knowledge-home-head, .knowledge-home-search,
-    .topic-wikis, .knowledge-all-facts, .knowledge-materials, #outcome-knowledge-tags) {
+    .topic-wikis, .knowledge-all-facts, .knowledge-materials) {
     --knowledge-ink: var(--ink);
     --knowledge-muted: #adb7b4;
     --knowledge-paper: var(--panel);
@@ -2354,7 +2354,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
   display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem;
   min-block-size: 1.5rem; margin-block: .1rem .6rem; color: var(--knowledge-muted);
 }
-.knowledge-home-head .knowledge-eyebrow, #outcome-knowledge-tags h2, .knowledge-materials-head h2 {
+.knowledge-home-head .knowledge-eyebrow, .knowledge-materials-head h2 {
   color: var(--knowledge-muted); font-size: .6875rem; font-weight: 650; letter-spacing: .1em;
   text-transform: uppercase; margin: 0;
 }
@@ -2587,20 +2587,7 @@ body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-
 .topic-knowledge-home[data-view=facts] > .knowledge-all-facts,
 .topic-knowledge-home[data-view=facts] > .knowledge-materials,
 .topic-knowledge-home[data-view=facts] > :is(.topic-wikis, .knowledge-home-search) { display: none; }
-.topic-knowledge-home[data-view=facts] > #outcome-knowledge-tags:not([hidden]),
-[data-outcome-conversation] #things :is(#outcome-references, #outcome-tags) { display: none; }
-#outcome-knowledge-tags > .rail-heading {
-  display: flex; align-items: center; gap: .6rem; min-block-size: 2rem;
-}
-#outcome-knowledge-tags { margin-block: 1.8rem .2rem; }
-#outcome-knowledge-tags:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .9rem; }
-#outcome-knowledge-tags > ul { display: contents; }
-#outcome-knowledge-tags .outcome-tag {
-  min-inline-size: 0; padding: .3rem .4rem; margin-inline: -.4rem; border: 0; border-radius: 6px; color: var(--knowledge-ink);
-}
-#outcome-knowledge-tags .outcome-tag span::before { content: '#'; }
-#outcome-knowledge-tags .outcome-tag small { color: var(--knowledge-muted); }
-#outcome-knowledge-tags .outcome-tag:hover { background: var(--row-hover); }
+[data-outcome-conversation] #things #outcome-references { display: none; }
 .topic-knowledge .knowledge-facts-back[hidden] { display: none; }
 :is(.knowledge-facts-back, .knowledge-section-head > .knowledge-outline) { flex: none; }
 .topic-knowledge :is(.knowledge-facts-back, .knowledge-section-head > .knowledge-outline) { white-space: nowrap; }
@@ -2649,7 +2636,7 @@ body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-
   :is(.topic-knowledge, .pencil-search-detail) .knowledge-card .knowledge-source-list .knowledge-source:is(a, button) { min-block-size: 44px; align-content: center; }
   .knowledge-search-field { block-size: 2.75rem; }
   .topic-knowledge .knowledge-search-field input { min-block-size: 0; font-size: 1rem; }
-  .topic-knowledge .knowledge-home-head .knowledge-tell, #outcome-knowledge-tags .outcome-tag,
+  .topic-knowledge .knowledge-home-head .knowledge-tell,
   .topic-knowledge .knowledge-all-facts { min-block-size: 44px; align-items: center; }
   .knowledge-facts > .knowledge-section-head { flex-wrap: wrap; gap: .1rem .5rem; }
   .topic-knowledge .knowledge-facts-back:not([hidden]) { flex: 1 0 100%; padding-inline: 0; }

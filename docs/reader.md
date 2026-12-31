@@ -117,7 +117,7 @@ Both file the public dossier. The shortcut leaves writing alone. Wide and
 Stacked appear on desktop. A Notebook page keeps its own menu.
 
 Close the Reader with Esc to use the dossier’s ⋯ for Close, Mark done,
-Archive, Trash, Tags, moving and pinning the dossier or its cover.
+Archive, Trash, moving and pinning the dossier or its cover.
 Dossier shortcuts stay outside the Reader.
 
 The footer follows the header arrows, close and reply. Fold on a starred

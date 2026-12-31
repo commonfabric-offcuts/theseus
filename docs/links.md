@@ -325,7 +325,7 @@ in the filing sheet before confirmation. Other message actions include
 
 Dossier and card menus start with Reply and the icon row. When available,
 Mark done (⇧⌘→), Archive and Close or Put away come next, followed by Snooze
-or Withdraw question. Quote in and Open in precede Show as, Pin to top, Tags…,
+or Withdraw question. Quote in and Open in precede Show as, Pin to top,
 File to wiki…, Move dossier to and Update cover. Other actions follow, and
 Move to Trash and Retract or Unsend finish the menu. Close and Put away
 display “· or swipe right” in the menu. Show as offers Cards and Chat side
@@ -334,7 +334,7 @@ the menu and leaves the saved view alone. Mark done applies to the whole
 dossier, even on a reply. A
 floating card keeps Mark done when its dossier leaves the feed. A
 right-click on a floating dossier window’s header opens the dossier menu,
-including Archive, Trash, Tags, moves and the picker for joined sources.
+including Archive, Trash, moves and the picker for joined sources.
 Tab and Window open the dossier link and close just that floating window.
 The card inside still has its own message menu.
 
@@ -397,25 +397,8 @@ window's More menu close as an outside pointer press begins. That press and
 its click belong to dismissal. A second press can activate the control
 underneath. Escape closes the open popover and restores focus to its opener.
 
-## Personal tags on saved Links
-
-Use **Tags…** in a saved Link's tile menu or press Alt+T on the tile.
-The tag glyph shows the number when there is more than one tag. The
-tile's accessible label and its menu list all the names.
-
-A person can call `stack.tag` with `target: {workspace_id, link_seq}`,
-`args: {name, applied}` and the expected `tag_revision`. Use the `seq`
-from `workspace_links` as `link_seq`. The same scope and sequence in
-`dossier_tag_names` identify the assignment and its revision. Link previews
-without a saved row have no tag assignment.
-
 Equivalent navigation addresses share one tile. The latest update wins,
-with the saved sequence breaking timestamp ties. The winner owns the
-visible tags, and a removed winner hides the tile. Changing the winner,
-removing or restoring it and changing outcome membership settle marks
-and counts in the same transaction. The person's Links read includes
-their marks, and the tag counts once in the outcome picker and once in
-each readable topic's Tags panel.
+with the saved sequence breaking timestamp ties. A removed winner hides the tile.
 The navigation comparison follows current browsers' non-strict domain
 handling for saved ASCII hosts, including older stored spellings. Existing
 rows keep their exact write keys. [URL Standard](https://url.spec.whatwg.org/#idna)

@@ -344,13 +344,6 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 #things .file-tile .file-kind svg{width:14px;height:14px;flex:none;color:var(--muted)}
 #things .file-tile .file-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:.68rem;line-height:1.25;overflow-wrap:anywhere}
 
-.rail-tagged-tile{position:relative}
-.rail-tile-tags{position:absolute;bottom:.18rem;right:.18rem;display:flex;align-items:center;gap:.12rem;
-  min-height:.95rem;padding:.04rem .18rem;border-radius:.28rem;background:var(--paper);color:var(--accent);
-  font-size:.65rem;line-height:1;pointer-events:none}
-.rail-tile-tags svg{width:.7rem;height:.7rem}
-#things .things-thumbs a.file-tile.rail-tagged-tile,.outcome-link.rail-tagged-tile{padding-bottom:1.2rem}
-
 .message-menu-list:is([aria-label="Image"],[aria-label="PDF"],[aria-label="File"],[aria-label="Link"]){
   max-height:calc(100dvh - 16px);overflow-y:auto}
 .message-menu-list:is([aria-label="Image"],[aria-label="PDF"],[aria-label="File"],[aria-label="Link"]) .menu-description{overflow-wrap:anywhere}
@@ -410,7 +403,6 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   [data-rails] .things:has(.things-selection-bar:not([hidden])){--things-top-inset:0rem}
   #things .things-selection-bar:not([hidden]){position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
     gap:.5rem;padding-inline:.25rem;background:var(--paper);border-bottom:1px solid var(--line)}
-  #things .rail-top-controls:has(.rail-tag-bar:not([hidden]))>.things-selection-bar:not([hidden]){position:static;margin-top:.35rem}
   #things .things-selection-count{color:var(--accent);font-weight:650;font-size:.85rem}
   #things .things-selection-done{min-width:44px;min-height:44px;color:var(--accent)}
   #things :is(button[data-open-dossier],.archive-shelf-row .shelf-dossier,

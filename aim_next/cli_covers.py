@@ -258,12 +258,7 @@ class CoverVerbs:
                        (hint["reply_id"], hint["root_id"], hint["name_revision"], hint["cover_revision"],
                         ' --name "Two to five words"' if hint["can_name"] else ''))
         self.out.plain("Card kinds: " + ", ".join(COVER_NATURES))
-        if examples := hint.get("examples"):
-            self.out.plain("Example dossiers from this outcome")
-            for example in examples:
-                label = example["name"] or example["topic_title"]
-                self.out.plain("  %s · aim-next cover %s" % (label, shlex.quote(example["message_id"])))
-        elif "examples" in hint:
+        if "examples" in hint:
             self.out.plain("Starter Example covers")
             for nature, done, now, next_step in STARTER_COVERS:
                 self.out.plain(f"  {nature} · Done when {done}")

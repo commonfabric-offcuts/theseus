@@ -17,7 +17,7 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   result.browserVersion = browser.version();
   for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
-    const label = `${width}-${colorScheme}`, phone = width === 390, topic = 'tag-line-' + label;
+    const label = `${width}-${colorScheme}`, phone = width === 390, topic = 'writing-keys-' + label;
     await control({ method: 'light_outcome', outcome: 'books-' + label, title: 'Books', topic: { id: topic, title: 'Reading list' } });
     const posted = await control({ method: 'agent_message', source: 'topic', sender: actor, topic_id: topic,
       body: 'Winter reading', read: true, divergence_reason: 'Independent fixture dossier.',
@@ -34,39 +34,32 @@ try {
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       const picker = page.getByRole('dialog', { name: 'Tags', exact: true });
-      const field = picker.getByRole('textbox');
       const dossier = page.locator(`#messages .reply-stack[data-stack="${id}"]`);
-      const card = dossier.locator('.message-card').first();
+      const card = dossier.locator(`.message-card[data-id="${id}"]`);
+      const lit = card.and(page.locator('.lit'));
       await card.waitFor();
-      const anchor = dossier.locator('[data-tool=menu]');
-      if (phone) await card.locator('.message-time').tap();
-      else await dossier.locator('.stack-head-card > .stack-head').hover();
       const activate = locator => phone ? locator.tap() : locator.click();
-      await activate(anchor);
-      await activate(page.getByRole('menuitem', { name: 'Tags…', exact: true }));
-      for (const name of ['Favorites', 'Ideas', 'Novels']) {
-        await field.fill(name);
-        await activate(picker.getByRole('button', { name: `Add “${name}”`, exact: true }));
-        await picker.getByRole('button', { name, exact: true, pressed: true }).waitFor();
-      }
+      const more = page.locator('.message-bar:visible [data-act=more]');
+      const menu = page.locator('.message-menu-list:visible');
+      const openCardMenu = async () => {
+        // A new reply can reduce the opening message to one row.
+        const row = card.locator(':scope > .message-earlier:visible, :scope > .message-folded:visible');
+        if (await row.isVisible()) await activate(row);
+        const preview = card.locator(':scope > .message-preview');
+        await preview.waitFor();
+        if (phone) {
+          // Tapping our own words opens the editor. The header reveals the actions.
+          if (!await lit.isVisible() || !await more.isVisible()) await card.locator('.message-author').tap();
+        } else await preview.hover();
+        await lit.waitFor();
+        assert.equal(await page.locator('#messages').getAttribute('data-last-message'), id);
+        await activate(more);
+        await menu.waitFor();
+      };
+      await openCardMenu();
+      assert.equal(await page.getByRole('menuitem', { name: 'Tags…', exact: true }).count(), 0);
+      await page.screenshot({ path: join(out, label + '-menu.png'), animations: 'disabled' });
       await page.keyboard.press('Escape');
-      await picker.waitFor({ state: 'hidden' });
-      const line = dossier.locator('.stack-head .stack-tags');
-      await line.locator('.stack-tags-more').waitFor();
-      const mark = line.getByRole('img', { name: 'Tags', exact: true });
-      assert.equal(await mark.getAttribute('width'), '13');
-      assert.equal(await mark.locator('path').getAttribute('fill'), 'currentColor');
-      assert.deepEqual(await line.locator('.stack-tag').allTextContents(), ['Favorites', 'Ideas']);
-      assert.equal(await line.locator('.stack-tag-comma').textContent(), ', ');
-      assert.equal(await line.locator('.stack-tags-more').textContent(), '+1');
-      assert.equal(await line.locator('.stack-tags-more').getAttribute('aria-label'), '1 more tag');
-      await activate(page.locator('#topic-title'));
-      await page.locator('#topic-title-edit').waitFor({ state: 'hidden' });
-      assert.ok(await line.evaluate(tags => {
-        const last = tags.lastElementChild.getBoundingClientRect(), clip = tags.getBoundingClientRect();
-        return last.width > 0 && last.right <= clip.right + 1;
-      }), 'the count fits on the tag line');
-      await page.screenshot({ path: join(out, label + '-dossier-tags.png'), animations: 'disabled' });
 
       // Chromium's native key input supplies both layout interpretations of
       // the same physical key. WebKit's native Alt+T makes the usual key.
@@ -78,33 +71,24 @@ try {
         await cdp.send('Input.dispatchKeyEvent', { ...args, type: 'keyUp' });
       };
       await page.evaluate(() => {
-        window.optionTagEvents = [];
+        window.optionKeyEvents = [];
         document.addEventListener('keydown', event => {
-          if (event.code === 'KeyT') window.optionTagEvents.push([event.key,event.isTrusted,event.altKey]);
+          if (event.code === 'KeyT') window.optionKeyEvents.push([event.key,event.isTrusted,event.altKey]);
         }, true);
       });
       const variants = cdp ? ['†', '¥'] : ['t'];
       for (const symbol of variants) {
         await card.focus();
         await physical(symbol);
-        await picker.waitFor();
-        assert.equal(await field.inputValue(), '');
-        await picker.getByRole('button', { name: 'Novels', exact: true, pressed: true }).waitFor();
-        await page.keyboard.press('Escape');
-        await picker.waitFor({ state: 'hidden' });
+        assert.equal(await picker.count(), 0);
       }
-      assert.deepEqual(await page.evaluate(() => window.optionTagEvents), variants.map(symbol => [symbol, true, true]));
+      assert.deepEqual(await page.evaluate(() => window.optionKeyEvents), variants.map(symbol => [symbol, true, true]));
 
       if (colorScheme === 'light') {
-        const send = async (suffix, words) => {
-          const receipt = await control({ method: 'agent_message', source: 'topic',
-            topic_id: topic, operation_id: suffix + '-' + label,
-            ...(words.reply_to ? { reply_without_quote: 'Synthetic fixture reply.' }
-              : { divergence_reason: 'Separate synthetic fixture dossier.' }), ...words });
-          assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
-          return receipt.result.message_id;
-        };
-        await send('human-reply', { sender: actor, reply_to: id, body: 'The reading list is ready.' });
+        const reply = await control({ method: 'agent_message', sender: actor, topic_id: topic,
+          operation_id: 'human-reply-' + label, reply_to: id, reply_without_quote: 'Synthetic fixture reply.',
+          body: 'The reading list is ready.' });
+        assert.equal(reply.status, 'committed', JSON.stringify(reply));
         const chevron = dossier.locator(':scope > .stack-toggle');
         await chevron.waitFor();
         if (await dossier.getAttribute('data-fold') !== 'open') await activate(chevron);
@@ -114,10 +98,7 @@ try {
         await page.getByRole('toolbar', { name: 'This message', exact: true }).waitFor({ state: 'hidden' });
         assert.equal(await chevron.getAttribute('aria-expanded'), 'true');
         await physical(variants[0]);
-        await picker.waitFor();
-        assert.equal(await chevron.getAttribute('aria-expanded'), 'true');
-        await page.keyboard.press('Escape');
-        await picker.waitFor({ state: 'hidden' });
+        assert.equal(await picker.count(), 0);
         assert.equal(await chevron.getAttribute('aria-expanded'), 'true');
         assert.equal(await dossier.getAttribute('data-fold'), 'open');
         assert.equal(await chevron.evaluate(button => button === document.activeElement), true);
@@ -126,7 +107,7 @@ try {
           const heading = card.locator(':scope > .stack-head');
           // Give the fixture the tall card and two head positions from the design review.
           await card.evaluate(node => { node.style.minHeight = '60dvh'; });
-          for (const [y, side] of [[150, 'below'], [700, 'above']]) {
+          for (const y of [150, 700]) {
             await heading.evaluate((head, top) => {
               const stack = head.closest('.reply-stack');
               stack.style.position = 'relative';
@@ -135,21 +116,8 @@ try {
             }, y);
             await chevron.evaluate(node => node.focus({ preventScroll: true }));
             await physical(variants[0]);
-            await picker.getByRole('button', { name: 'Novels', exact: true, pressed: true }).waitFor();
-            const [headBox, pickerBox, cardBox] = await Promise.all([
-              heading.boundingBox(), picker.boundingBox(), card.boundingBox(),
-            ]);
-            assert.ok(cardBox.height >= 510, 'the fixture card is tall');
-            assert.ok(Math.abs(pickerBox.x + pickerBox.width - headBox.x - headBox.width) <= 1,
-              'picker and dossier head right edges line up');
-            const expectedTop = side === 'below' ? headBox.y + headBox.height + 4 : headBox.y - pickerBox.height - 4;
-            assert.ok(Math.abs(pickerBox.y - expectedTop) <= 1, `picker sits just ${side} the dossier head`);
-            assert.ok(pickerBox.y >= 8 && pickerBox.y + pickerBox.height <= 852,
-              'the picker, including its chips, fits in the viewport');
-            await page.screenshot({ path: join(out, '1280-light-picker-' + side + '.png'), animations: 'disabled' });
-            (result.headPlacement ??= []).push({ side, headBox, pickerBox, cardHeight: cardBox.height });
-            await page.keyboard.press('Escape');
-            await picker.waitFor({ state: 'hidden' });
+            assert.equal(await picker.count(), 0);
+            assert.ok((await card.boundingBox()).height >= 510, 'the fixture card is tall');
             assert.equal(await chevron.evaluate(button => button === document.activeElement), true);
           }
           await card.evaluate(node => {
@@ -160,39 +128,59 @@ try {
           });
         }
 
-        await send('agent-primer', { sender: 'aim-ux', join: true, addressees: [actor], body: 'Ready to review.' });
-        const internal = await send('agent-root', { sender: 'aim-core', join: true, addressees: ['aim-ux'],
-          body: 'Check between agents.' });
-        await send('agent-reply', { sender: 'aim-ux', addressees: ['aim-core'], reply_to: internal, body: 'Checked.' });
+        // A divergence reason gives an agent root a cover and a Record.
+        // Use the empty Conversation so its first exchange has neither.
+        const workspace_id = 'books-' + label;
+        for (const member of ['aim-ux', 'aim-core']) {
+          const added = await control({ method: 'outcome_change', sender: actor, workspace_id,
+            member, present: true, operation_id: 'coordination-' + member + '-' + label });
+          assert.equal(added.status, 'committed', JSON.stringify(added));
+        }
+        const { conversation } = await control({ method: 'agent_view', actor, name: 'conversation', args: { workspace_id } });
+        const agentPost = async (sender, to, body, replyTo) => {
+          const receipt = await control({ method: 'agent_message', sender, whole_topic: true, read: true,
+            operation_id: 'quiet-' + sender + '-' + label, topic_id: conversation.topic_id, body,
+            post_args: { intent: 'tell', addressees: [to],
+              ...(replyTo && { reply_to: replyTo, reply_without_quote: 'Synthetic fixture reply.' }) } });
+          assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+          return receipt.result.message_id;
+        };
+        const internal = await agentPost('aim-core', 'aim-ux', 'Check between agents.');
+        await agentPost('aim-ux', 'aim-core', 'Checked.', internal);
         const quietPage = await context.newPage();
         quietPage.on('pageerror', error => errors.push(error.message));
         // Open with the reader's existing choice to show coordination.
         await quietPage.addInitScript(key => sessionStorage.setItem(key, 'true'),
           JSON.stringify(['theseus-coordination', instanceId, actor]));
-        await quietPage.goto(origin + '/?topic=' + topic);
+        await quietPage.goto(origin + '/?topic=' + conversation.topic_id);
         await quietPage.locator('body[data-ready=true]').waitFor();
+        await quietPage.locator('#messages[data-show-coordination=true]').waitFor();
         const compact = quietPage.locator(`#messages .reply-stack[data-stack="${internal}"][data-compact=true]`);
         await compact.waitFor();
         const compactChevron = compact.locator(':scope > .stack-toggle');
         await compactChevron.focus();
         await quietPage.keyboard.press('Alt+t');
         const quietPicker = quietPage.getByRole('dialog', { name: 'Tags', exact: true });
-        await quietPicker.waitFor();
-        await quietPicker.getByRole('textbox').fill('Internal');
-        await activate(quietPicker.getByRole('button', { name: 'Add “Internal”', exact: true }));
-        await quietPicker.getByRole('button', { name: 'Internal', exact: true, pressed: true }).waitFor();
-        await quietPage.keyboard.press('Escape');
-        await quietPicker.waitFor({ state: 'hidden' });
-        await compact.locator('.stack-tags .stack-tag').filter({ hasText: /^Internal$/ }).waitFor();
+        assert.equal(await quietPicker.count(), 0);
+        assert.equal(await compactChevron.evaluate(button => button === document.activeElement), true);
         assert.equal(await compact.getAttribute('data-fold'), 'head');
-        assert.ok((await compact.boundingBox()).height <= 52, 'tagged coordination stays one quiet row');
-        await compact.screenshot({ path: join(out, label + '-compact-tags.png'), animations: 'disabled' });
+        assert.ok((await compact.boundingBox()).height <= 52, 'compact coordination stays one quiet row');
+        await compact.screenshot({ path: join(out, label + '-compact.png'), animations: 'disabled' });
+        await quietPage.close();
         await page.bringToFront();
-        (result.shortcutAndCompact ??= []).push({ label, chevronStillOpen: true, focusReturned: true, compactTag: 'Internal' });
+        (result.shortcutAndCompact ??= []).push({ label, chevronStillOpen: true, focusReturned: true, compact: true });
       }
 
       // The same event during real writing leaves the character to the browser.
-      const editor = page.locator('#inline-writing-body');
+      const editor = page.locator('#reply-' + id + '-writing-body');
+      // Dossier Reply can target the newest reply. Use this message's own action.
+      if (!await editor.isVisible()) {
+        // A focused dossier chevron keeps its keyboard selection on hover.
+        // Return focus to this message before testing writing in its reply.
+        if (!phone && await dossier.locator(':scope > .stack-toggle:focus').count()) await card.focus();
+        await openCardMenu();
+        await activate(menu.locator('[data-menu-key=reply]'));
+      }
       await editor.waitFor();
       await editor.focus();
       await editor.fill('Reading ');
@@ -205,11 +193,11 @@ try {
       assert.equal(await picker.count(), 0);
       assert.equal(await editor.inputValue(), 'Reading †');
       assert.deepEqual(errors, []);
-      result.cases.push({ label, nativePhysicalKey: true, deliveredKeys: variants, tagsOnLine: 2, more: 1 });
+      result.cases.push({ label, nativePhysicalKey: true, deliveredKeys: variants, writingPreserved: true });
       console.log('PASS', label);
     } catch (error) {
       result.failure = error.stack;
-      await context.pages()[0]?.screenshot({ path: join(out, label + '-failure.png') }).catch(() => {});
+      await context.pages().at(-1)?.screenshot({ path: join(out, label + '-failure.png') }).catch(() => {});
       throw error;
     } finally {
       await context.close();

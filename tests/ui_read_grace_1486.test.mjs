@@ -342,7 +342,7 @@ function deferredReaders() {
   const api = new Api('test', async (url, { body, headers }) => {
     const { name, args } = JSON.parse(body);
     calls.push([name, headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
-    return Response.json({ instance_id: 'i', ...args, key: 'tag', pulse: null,
+    return Response.json({ instance_id: 'i', ...args, pulse: null,
       items: [], next_cursor: null, commit_seq: 3 });
   });
   const code = (from, to) => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from)));
@@ -378,14 +378,11 @@ test('1822 deferred wheelhouse reads retain their cause without labelling cover 
     ['dossier_cover_revisions', 'background', 'other']]);
 });
 
-test('1822 both open dossier rail readers keep the fixed cause after invalidation', async () => {
+test('1822 the open dossier rail reader keeps the fixed cause after invalidation', async () => {
   const { calls, readOpenDossiers } = deferredReaders();
   const current = () => true;
-  for (const tag of [null, { key: 'tag', name: 'private filter' }]) {
-    await readOpenDossiers({ limit: 20 }, current, tag, { whileBusy: current });
-  }
-  assert.deepEqual(calls, [['topic_open_dossiers', 'background', 'open_dossiers'],
-    ['topic_open_dossiers_by_tag', 'background', 'open_dossiers']]);
+  await readOpenDossiers({ limit: 20 }, current, { whileBusy: current });
+  assert.deepEqual(calls, [['topic_open_dossiers', 'background', 'open_dossiers']]);
 });
 
 test('1819 folder clicks pass held syncs one at a time and drop obsolete requests', async () => {

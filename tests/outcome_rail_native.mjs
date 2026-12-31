@@ -5232,37 +5232,34 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  await check('rail arrows ↑ above the right rail reach Clear tag, ↓ returns to Dossiers, and the keys reach the current topic’s Notebook and every rail control', async () => {
-    // A topic normally shows the Dock alone. A real tag filter draws the
-    // Notebook here with a control above the first section. The same tag
-    // on a sibling topic must never bring that topic’s page into this tree.
+  await check('rail arrows ↑ above the right rail opening returns to Dossiers, and the keys reach the current topic’s Notebook and every rail control', async () => {
     const [a, b] = await railPair('rail-keys');
-    const tag = (id, target) => fixtureCommand(facts, 'rail-tag-' + id, 'stack.tag', target,
-      { name: 'Fieldwork', applied: true }, { tag_revision: 0 });
-    await tag('opening', { message_id: a.root });
-    for (const { id } of [a, b]) {
+    const addNote = async ({ id }) => {
       const page = id + '-page';
       const receipt = await control({ method: 'agent_page', operation_id: 'create-' + page, topic_id: id,
         item_id: page, title: 'Field notes', body: 'Observations in ' + id });
       assert.equal(receipt.status, 'committed');
-      await tag(page, { topic_id: id, page_id: page });
-    }
+    };
+    await addNote(b);
     // The agent opened this topic. Start with it read so the separate unread
     // action cannot disappear between the two Down presses.
     await fixtureCommand(facts, 'rail-keys-read', 'topic.read_through', { topic_id: a.id }, { seq: Number.MAX_SAFE_INTEGER });
     const p = await arrowsAt('rail-arrows-things', '/?topic=' + a.id, 'laptop');
     await settled(p, 'the topic is up');
     await noScope(p);
-    const filter = '#things .tag-switch[data-tag-key=fieldwork]';
     const first = dock + ' > summary', opening = dock + ` button[data-open-dossier="${a.root}"]`;
     const notebook = '#things details[data-key=notebook]', heading = notebook + ' > summary';
     const create = heading + ' .notebook-create', note = notebook + ' a[data-page-id]';
     const drawn = selector => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.checkVisibility({visibilityProperty:true}))`);
-    await until(() => drawn(filter), 'the topic offers the seeded tag');
-    await press(p, filter);
-    await until(async () => await drawn(filter + '[aria-pressed=true]') && await drawn(opening) &&
-      await drawn(create) && await drawn(note + '[role=treeitem]'), 'the tag shows its dossier, Notebook action and page');
-    await settled(p, 'tagged sections have finished reading');
+    await until(() => drawn(opening), 'the topic shows its dossier');
+    assert.equal(await drawn(heading), false, 'an ordinary topic shows the Dock alone');
+    // Exercise the full ThingsRail component with real topic data. Normal
+    // topic pages now put their Notebook in Knowledge, outside the Dock.
+    await p.evaluate("document.getElementById('things').removeAttribute('data-topic-dock')");
+    await addNote(a);
+    await until(async () => await drawn(opening) && await drawn(create) && await drawn(note + '[role=treeitem]'),
+      'the full rail shows the dossier, Notebook action and current page');
+    await settled(p, 'the sections have finished reading');
     await until(async () => !(await drawn(dock + ' [data-open-dossier-unread]')), 'the opening has no unread stop');
     await noScope(p);
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('${note}')].map(e=>[e.dataset.pageId,e.getAttribute('href')])`),
@@ -5288,10 +5285,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.ok(await focusInView(p), 'the outline topic is in view');
     await reachRail();
     await step('Home', first, 'Home reaches Dossiers');
-    await step('ArrowUp', '#things .rail-tag-clear', '↑ above the first heading reaches Clear tag');
-    await step('ArrowDown', first, '↓ returns to the first heading');
+    await step('ArrowDown', opening, '↓ from the first heading reaches the opening');
+    await step('ArrowUp', first, '↑ from the opening returns to the first heading');
     await step('ArrowRight', first + ' .things-disclosure', '→ reaches the separate disclosure');
-    await step('ArrowDown', opening, '↓ from the disclosure reaches the tagged opening');
+    await step('ArrowDown', opening, '↓ from the disclosure reaches the opening');
     await step('ArrowDown', heading, '↓ reaches the Notebook heading');
     const toCreate = async () => {
       await step('ArrowRight', heading + ' .things-disclosure', '→ on open Notebook reaches its disclosure');
@@ -5315,7 +5312,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await toCreate();
     await step('ArrowLeft', '#messages [data-id], #messages [data-id] *', '← from New page returns to the messages');
     await reachRail();
-    await step('End', filter, 'End reaches the last row, the only tag');
+    await step('End', '#things details[data-key=previews] > summary', 'End reaches the last row, the Links heading');
     await step('Home', first, 'Home returns from the last row');
     // Left into the feed and Right back were checked above. Following
     // the other panes' arrows here can change the topic and discard the

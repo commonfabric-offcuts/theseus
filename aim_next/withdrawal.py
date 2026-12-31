@@ -23,7 +23,7 @@ WITHDRAWAL_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_withdrawals)"
 
 
 def dossier_excerpt_sql():
-    """The archive, tagged and Trash lists use this excerpt only as a fallback title."""
+    """The archive and Trash lists use this excerpt only as a fallback title."""
     from .message_edit import words
     return "CASE WHEN " + OWN_WITHDRAWN_ASK + " THEN '' ELSE " + words("m", chars=160) + " END"
 

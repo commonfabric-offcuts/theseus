@@ -12,7 +12,6 @@ import time
 from urllib.parse import urlencode
 
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json
-from .dossier_tags import PLACE_NAMES, _normalize, _tag_name, shown_tags
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .invite import name_key
 from .knowledge import RECALL_READABLE, SOURCE_LIMIT
@@ -25,8 +24,7 @@ from .search_query import (
     MAX_EXCERPT_CHARACTERS, QUERY_PARTS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter,
 )
 from .search_tags import (
-    archived_query, outcome_filter, place_candidates, place_query, resource_query, suggestions,
-    tagged_candidates, tagged_query, tagged_resources, word_suggestion,
+    PLACE_ACTS, PLACE_NAMES, archived_query, outcome_filter, place_candidates, place_query,
 )
 from .stacks import StackRoots, current_acts, dossier_members
 from .unfollow import unfollowed_outcomes
@@ -38,13 +36,11 @@ KINDS = ('knowledge', 'dossier', 'page', 'file', 'link', 'topic', 'outcome', 'pe
 DEFAULT_KINDS = KINDS[:-2]
 WIKI_KINDS = ('knowledge', 'knowledge_page')
 FACT_KINDS = ('knowledge', 'knowledge_set_aside')
-TAG_RESOURCE_KINDS = ('page', 'file', 'link')
 MAX_RESULTS = 30
 MAX_MATCH_ROWS = 1536
 KNOWLEDGE_SOURCE_PREVIEW = 2
 WIKI_PAGE_MATCH_PREVIEW = 4
 BUDGET_SECONDS = .075
-TAG_SUGGESTION_SECONDS = .005
 # A message's source remains fenced by the same topic and whisper rules as a
 # normal read. Counts, grouping and cursors are built from the projected rows.
 RESULT_COLUMNS = """
@@ -334,7 +330,7 @@ WHERE v.deleted=0 AND (:agent=0 OR v.draft=0)
 """
 
 
-TAG_MATCH_FROM = f"""
+PLACE_MATCH_FROM = f"""
 FROM members p CROSS JOIN messages m ON m.id=p.id
 CROSS JOIN search_documents d INDEXED BY search_document_source
   ON d.source IN ('message','cover') AND d.source_id=m.id AND d.scope_id=m.topic_id
@@ -343,58 +339,20 @@ JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
 {LATEST_EDIT}
 WHERE search_fts MATCH :expression AND d.kind='dossier'
 """
-TAG_MATCH = dossier_members("SELECT value FROM json_each(:tagged)") + SEARCH_COLUMNS + TAG_MATCH_FROM
-TAG_ONLY_FROM = f"""
+PLACE_MATCH = dossier_members("SELECT value FROM json_each(:placed)") + SEARCH_COLUMNS + PLACE_MATCH_FROM
+PLACE_ONLY_FROM = f"""
 JOIN messages m ON m.id=p.value
 JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
 {LATEST_EDIT}
 """
-TAG_ONLY = f"""
+PLACE_ONLY = f"""
 SELECT m.seq AS id,'message' AS source,m.id AS source_id,'dossier' AS kind,
        'topic' AS scope_kind,m.topic_id AS scope_id,'tag' AS field,'' AS ref,
        {RESULT_COLUMNS},
        CASE WHEN {CURRENT_MESSAGE}
             THEN substr(coalesce(edited.body,m.body),1,{MAX_EXCERPT_CHARACTERS})
             ELSE '' END AS marked
-FROM json_each(:tagged) p {TAG_ONLY_FROM}
-"""
-
-
-TAG_RESOURCE_FROM = f"""
-FROM json_each(:tagged_resources) chosen
-CROSS JOIN search_documents d INDEXED BY search_document_source
-  ON d.source=json_extract(chosen.value,'$[0]') AND d.source_id=json_extract(chosen.value,'$[1]')
-  AND d.scope_id=json_extract(chosen.value,'$[2]') AND d.kind=json_extract(chosen.value,'$[3]')
-  AND d.ref=json_extract(chosen.value,'$[4]') AND d.field<>'draft_title'
-LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
-JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id ELSE d.scope_id END
-LEFT JOIN messages m ON d.source='message' AND m.id=d.source_id AND m.topic_id=t.id
-{LATEST_EDIT}
-{NOTEBOOK_JOIN}
-"""
-TAG_RESOURCE_MATCH = NOTEBOOK_COLUMNS + TAG_RESOURCE_FROM + """
-CROSS JOIN search_fts ON search_fts.rowid=d.id WHERE search_fts MATCH :expression
-"""
-TAG_RESOURCE_ONLY = f"""
-SELECT {SEARCH_FIELDS},{NOTEBOOK_FIELDS},
-       CASE WHEN d.source!='page' OR instr(d.words,'<!-- theseus-card: ')=0
-            THEN substr(d.words,1,{MAX_EXCERPT_CHARACTERS}) END AS marked
-{TAG_RESOURCE_FROM}
-"""
-
-
-# Withdrawal or retraction can remove a message from the writing index while
-# its attachment remains openable. Match the eligible attachment's own name.
-TAG_FILE_ROWS = f"""
-SELECT m.seq AS id,'message' AS source,m.id AS source_id,'file' AS kind,
-       'topic' AS scope_kind,t.id AS scope_id,'file' AS field,i.id AS ref,
-       {RESULT_COLUMNS},i.name AS filename
-FROM json_each(:tagged_files) chosen
-CROSS JOIN messages m ON m.id=json_extract(chosen.value,'$[1]')
-CROSS JOIN topics t ON t.id=m.topic_id AND t.id=json_extract(chosen.value,'$[2]')
-JOIN workspaces w ON w.id=t.workspace_id
-CROSS JOIN media_intents i ON i.id=json_extract(chosen.value,'$[4]')
-{LATEST_EDIT}
+FROM json_each(:placed) p {PLACE_ONLY_FROM}
 """
 
 
@@ -408,25 +366,6 @@ def _local_fts(expire):
         db.close()
         raise
     return db
-
-
-def _tagged_file_rows(db, params, expire):
-    rows = [dict(row) for row in db.execute(TAG_FILE_ROWS, params)]
-    if params['expression'] is None:
-        for row in rows:
-            yield dict(row, marked=row['filename'][:MAX_EXCERPT_CHARACTERS])
-        return
-    fts = _local_fts(expire)
-    try:
-        fts.executemany('INSERT INTO local_fts(rowid,words) VALUES (?,?)',
-                        ((index, row['filename']) for index, row in enumerate(rows, 1)))
-        for index, marked in fts.execute(
-            "SELECT rowid,snippet(local_fts,0,:open,:close,'…',24) FROM local_fts WHERE local_fts MATCH :expression",
-            params,
-        ):
-            yield dict(rows[index - 1], marked=marked)
-    finally:
-        fts.close()
 
 
 def _page_token(fingerprint, kind, ordinal, identity, exact_name=False):
@@ -555,7 +494,7 @@ class SearchResults:
         archived = bool(topic_archived or (acts.get('aside') is not None and not acts.get('aside_keep')))
         return root, acts, archived
 
-    def _message(self, row, *, tagged_file=False):
+    def _message(self, row):
         mid, topic = row['source_id'], row['scope_id']
         waiting = row['waiting_words'] if row['field'] == 'waiting' else None
         state = self.message_state(mid, row['source'], row['field'], waiting, row['archived'])
@@ -564,17 +503,14 @@ class SearchResults:
         root, acts, archived = state
         trashed = bool(acts.get('trashed'))
         title = (acts.get('name') or {}).get('text') or row['topic_title']
-        group = 'trash' if trashed and not tagged_file else row['kind']
+        group = 'trash' if trashed else row['kind']
         identity = root if group in ('dossier', 'trash') else (row['ref'] or mid)
         match = {'field': row['field'], 'message_id': mid, 'dossier_id': root}
         if row['kind'] == 'release':
             from .release_cards import card_value
             card = card_value(self.db, mid)
             title = (card or {}).get('payload', {}).get('title') or title
-        if tagged_file:
-            title = row['filename']
-            match['media_id'] = row['ref']
-        elif group == 'file':
+        if group == 'file':
             media = self.db.execute('SELECT name FROM media_intents WHERE id=?', (row['ref'],)).fetchone()
             title = media['name'] if media else title
             match['media_id'] = row['ref']
@@ -597,10 +533,10 @@ class SearchResults:
             return 'file', row['ref'], found['name'], row['page_author'], None, False, match, location
         return 'page', identity, row['page_title'], row['page_author'], None, False, match, location
 
-    def read(self, row, *, tagged_file=False):
+    def read(self, row):
         source, key, scope = (row[name] for name in ('source', 'source_id', 'scope_id'))
         if source in ('message', 'cover', 'release'):
-            return self._message(row, tagged_file=tagged_file)
+            return self._message(row)
         if source == 'page':
             return self._page(row)
         match = {'field': row['field']}
@@ -653,9 +589,7 @@ _PROBE_PAGE = """(d.source<>'page' OR d.field<>'page' OR instr(d.words,'<!-- the
                   OR search_cards(saved.title,saved.body))"""
 
 
-def _probe_roots(params, place):
-    if not place:
-        return tagged_query(params, hidden=True)
+def _probe_roots(place):
     acts = place_query(place, hidden=True)
     roots = f"SELECT search_root(message_id) AS target_id FROM ({acts}) WHERE eligible"
     if place != 'Starred':
@@ -665,36 +599,18 @@ def _probe_roots(params, place):
     return roots
 
 
-def _probe_tagged(params, groups, place):
+def _probe_place(params, groups, place):
     if 'dossier' in groups or 'trash' in groups:
-        roots = _probe_roots(params, place)
+        roots = _probe_roots(place)
         if params['expression']:
-            yield f"SELECT 1 FROM ({dossier_members(roots)} SELECT 1 {TAG_MATCH_FROM} AND {_PROBE_MESSAGE})"
+            yield f"SELECT 1 FROM ({dossier_members(roots)} SELECT 1 {PLACE_MATCH_FROM} AND {_PROBE_MESSAGE})"
         else:
-            yield f"""SELECT 1 FROM (SELECT target_id AS value FROM ({roots})) p {TAG_ONLY_FROM}
+            yield f"""SELECT 1 FROM (SELECT target_id AS value FROM ({roots})) p {PLACE_ONLY_FROM}
                 WHERE search_message(m.id,'message','tag',NULL,t.archived,'dossier')"""
-    for kind in TAG_RESOURCE_KINDS:
-        if kind not in groups:
-            continue
-        targets = resource_query(params, kind, hidden=True)
-        source = f"(WITH targets(id,source,source_id,scope_id,ref) AS ({targets}) SELECT * FROM targets) p"
-        if kind == 'file':
-            # A retracted carrier can still have a visible, tagged file.
-            yield f"""SELECT 1 FROM {source} JOIN media_intents i ON i.id=p.ref
-                WHERE :expression IS NULL OR search_filename(i.name)"""
-        else:
-            query = f"""SELECT 1 FROM {source}
-                CROSS JOIN search_documents d INDEXED BY search_document_source
-                  ON d.source=p.source AND d.source_id=p.source_id AND d.scope_id=p.scope_id
-                  AND d.kind='{kind}' AND d.ref=p.ref AND d.field<>'draft_title'"""
-            if params['expression']:
-                query += f""" {NOTEBOOK_JOIN} CROSS JOIN search_fts ON search_fts.rowid=d.id
-                    WHERE search_fts MATCH :expression AND {_PROBE_PAGE}"""
-            yield query
 
 
-def _unfollowed_matches(db, params, projector, groups, placeholders, tag, place, archived_only, expire):
-    if tag is None or (place in ('Archived', 'Trash') and params['expression']):
+def _unfollowed_matches(db, params, projector, groups, placeholders, place, archived_only, expire):
+    if place is None or (place in ('Archived', 'Trash') and params['expression']):
         queries = []
         if placeholders:
             queries.append(f"""SELECT 1 {MATCH_FROM} AND {outcome_filter(hidden=True)}
@@ -707,7 +623,7 @@ def _unfollowed_matches(db, params, projector, groups, placeholders, tag, place,
                 params = dict(params, fact_floor=1, fact_ceiling=0, fact_kind='knowledge', fact_state='current')
             queries.append(f"SELECT 1 {KNOWLEDGE_MATCH} AND {outcome_filter(hidden=True)}")
     else:
-        queries = list(_probe_tagged(params, groups, place))
+        queries = list(_probe_place(params, groups, place))
     if not queries:
         return False
 
@@ -720,22 +636,12 @@ def _unfollowed_matches(db, params, projector, groups, placeholders, tag, place,
         return group in groups and (group != 'dossier' or not archived_only or archived)
 
     notebook = NotebookMatches(expire)
-    filenames = None
-
-    def filename(name):
-        nonlocal filenames
-        if filenames is None:
-            filenames = _local_fts(expire)
-        filenames.execute('DELETE FROM local_fts')
-        filenames.execute('INSERT INTO local_fts(words) VALUES (?)', (name,))
-        match = filenames.execute('SELECT 1 FROM local_fts WHERE local_fts MATCH :expression', params)
-        return match.fetchone() is not None
 
     def cards(title, body):
         return notebook.read(title, body, params)[0] is not None
 
     functions = [('search_root', 1, projector.roots.root), ('search_message', 6, shown),
-                 ('search_cards', 2, cards), ('search_filename', 1, filename)]
+                 ('search_cards', 2, cards)]
     try:
         for name, arity, callback in functions:
             db.create_function(name, arity, callback)
@@ -746,8 +652,6 @@ def _unfollowed_matches(db, params, projector, groups, placeholders, tag, place,
         for name, arity, _ in functions:
             db.create_function(name, arity, None)
         notebook.close()
-        if filenames is not None:
-            filenames.close()
 
 
 class Search:
@@ -986,14 +890,14 @@ class Search:
         tag, words = tag_filter(query)
         if outcome_knowledge and tag is not None:
             raise Refusal('INVALID_ARGUMENT', 'Search Outcome Knowledge by words')
-        bare_tag = query.strip().casefold() == 'tag:'
         place = None
-        tag_key = None
+        list_places = query.strip().casefold() == 'tag:'
         if tag is not None:
-            self._tag_reader(db, actor)
-            if not bare_tag:
-                place = PLACE_NAMES.get(_normalize(tag).casefold())
-                tag, tag_key = (place, place.casefold()) if place else _tag_name(tag)
+            if self._actor_kind(db, actor) != "human":
+                raise Refusal("FORBIDDEN", "Personal places belong to their reader")
+            place = PLACE_NAMES.get(tag.strip().casefold())
+            if place is None and not list_places:
+                raise Refusal('INVALID_ARGUMENT', 'Choose Starred, Archived or Trash')
         count_wikis = args.get('all_wikis') is True and query == ''
         expression = match_expression(words) if not count_wikis and (tag is None or words) else None
         scope = self._search_scope(db, actor, args)
@@ -1018,18 +922,16 @@ class Search:
         if (not isinstance(requested, list) or not requested or len(requested) > len(KINDS) + 1
                 or any(not isinstance(kind, str) or kind not in supported for kind in requested)):
             raise Refusal('INVALID_ARGUMENT', 'Choose one or more search kinds')
+        if list_places:
+            if scope.get('everywhere') or 'more' in args:
+                raise Refusal('INVALID_ARGUMENT', 'Choose an outcome to list places')
+            return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
+                    'partial': False, 'groups': [], 'places': list(PLACE_ACTS)}
         if all_wikis:
             kinds = tuple(kind for kind in WIKI_KINDS if kind in requested)
             return self._search_all_wikis(db, actor, query, expression, scope, kinds, limit, args)
         if include_set_aside and 'knowledge_set_aside' not in requested:
             requested = [*requested, 'knowledge_set_aside']
-        if bare_tag:
-            if scope.get('everywhere') or 'more' in args:
-                raise Refusal('INVALID_ARGUMENT', 'Choose an outcome to list its tags')
-            workspace = scope.get('outcome') or db.execute(
-                'SELECT workspace_id FROM topics WHERE id=?', (scope['topic'],)).fetchone()[0]
-            return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
-                    'partial': False, 'groups': [], 'tag_suggestions': suggestions(db, actor, workspace, scope.get('topic'))}
         archived_only = place == 'Archived' or 'archived' in requested and 'dossier' not in requested
         kinds = tuple(kind for kind in (wiki_kinds if wiki else topic_kinds)
                       if kind in requested or kind == 'dossier' and archived_only)
@@ -1037,8 +939,6 @@ class Search:
             kinds = ('trash',) if set(kinds) & {'dossier', 'trash'} else ()
         elif place is not None:
             kinds = ('dossier',) if 'dossier' in kinds else ()
-        elif tag is not None:
-            kinds = tuple(kind for kind in kinds if kind in ('dossier', *TAG_RESOURCE_KINDS))
         unfollowed = _unfollowed(db, actor) if scope.get('everywhere') and not include_unfollowed else None
         statement_key = [self.instance_id, actor, expression, scope, kinds, archived_only]
         if scope.get('everywhere'):
@@ -1050,16 +950,14 @@ class Search:
             statement_key.append(page_name_key)
         if include_set_aside:
             statement_key.append(include_set_aside)
-        if tag_key is not None:
-            statement_key.append(tag_key)
+        if place:
+            statement_key.append(place.casefold())
         fingerprint = hashlib.sha256(_json(statement_key).encode()).hexdigest()
         cursor = _read_token(args['more'], fingerprint, kinds) if 'more' in args else None
         groups = {kind: {} for kind in ((cursor[0],) if cursor else kinds)}
         answer = {'instance_id': self.instance_id, 'query': query, 'scope': scope, 'partial': False, 'groups': []}
-        if tag is not None:
-            answer.update(tag=tag, tag_words=words)
-            if place:
-                answer['tag_place'] = place
+        if place:
+            answer.update(tag=place, tag_words=words, tag_place=place)
         if not groups:
             return answer
         sources = set(groups)
@@ -1084,7 +982,7 @@ class Search:
             params[f'k{index}'] = kind
         placeholders = ','.join(f':k{index}' for index in range(len(indexed_kinds)))
         budget_finished = False
-        too_many_tags = False
+        too_many_places = False
         capped_matches = set()
         deadline = time.monotonic() + BUDGET_SECONDS
 
@@ -1100,27 +998,13 @@ class Search:
                     break
                 yield row
 
-        if tag is None and cursor is None and actor_kind == 'human' and not (wiki or outcome_knowledge):
-            suggestion_deadline = min(deadline, time.monotonic() + TAG_SUGGESTION_SECONDS)
-            db.set_progress_handler(lambda: int(time.monotonic() >= suggestion_deadline), 250)
-            try:
-                suggestion = word_suggestion(db, actor, scope, query, unfollowed)
-                if suggestion is not None:
-                    answer['tag_suggestion'] = suggestion
-            except sqlite3.OperationalError as error:
-                if str(error) != 'interrupted':
-                    raise
-            finally:
-                db.set_progress_handler(None, 0)
-
         projector = SearchResults(db, actor)
         notebook = NotebookMatches(expire)
         db.set_progress_handler(expire, 250)
         try:
             statements = []
             wiki_rows = ()
-            tagged_files = []
-            if tag is None or (place in ('Archived', 'Trash') and expression):
+            if place is None or (place in ('Archived', 'Trash') and expression):
                 if 'knowledge_page' in groups:
                     exact, match = (WIKI_PAGE_EXACT, WIKI_PAGE_MATCH) if wiki else (TOPIC_PAGE_EXACT, TOPIC_PAGE_MATCH)
                     if outcome_knowledge:
@@ -1129,39 +1013,21 @@ class Search:
                 if placeholders:
                     statements.append(MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC')
             else:
-                params['tag_key'] = tag_key
                 if params['topic'] is not None:
                     params['workspace'] = db.execute('SELECT workspace_id FROM topics WHERE id=?',
                                                      (params['topic'],)).fetchone()[0]
-                roots = []
-                if place:
-                    roots, too_many_tags = place_candidates(db, params, place, MAX_MATCH_ROWS, projector.roots)
-                elif 'dossier' in groups:
-                    roots, too_many_tags = tagged_candidates(db, params, MAX_MATCH_ROWS)
+                roots, too_many_places = place_candidates(db, params, place, MAX_MATCH_ROWS, projector.roots)
                 if roots:
-                    params['tagged'] = _json(roots)
-                    statements.append(TAG_MATCH if expression else TAG_ONLY)
-                resources = tuple(kind for kind in TAG_RESOURCE_KINDS if kind in groups)
-                if resources:
-                    targets, partial = tagged_resources(db, params, MAX_MATCH_ROWS - len(roots), resources)
-                    too_many_tags |= partial
-                    if targets:
-                        tagged_files = [target for target in targets if target[3] == 'file']
-                        indexed_targets = [target for target in targets if target[3] != 'file']
-                        if indexed_targets:
-                            params['tagged_resources'] = _json(indexed_targets)
-                            statements.append(TAG_RESOURCE_MATCH if expression else TAG_RESOURCE_ONLY)
+                    params['placed'] = _json(roots)
+                    statements.append(PLACE_MATCH if expression else PLACE_ONLY)
             # Several hits can belong to one dossier. Limit that raw scan
             # separately from the distinct resources already admitted above.
             rows = chain(bounded_matches(wiki_rows), chain.from_iterable(
                 bounded_matches(db.execute(statement + ' LIMIT :matches', params)) for statement in statements))
-            if tagged_files:
-                params['tagged_files'] = _json(tagged_files)
-                rows = chain(rows, _tagged_file_rows(db, params, expire))
             for row in rows:
                 if expire():
                     break
-                result = projector.read(row, tagged_file=tag is not None and place is None and row['kind'] == 'file')
+                result = projector.read(row)
                 if result is None:
                     continue
                 group, identity, title, author, updated, archived, match, location = result
@@ -1211,7 +1077,7 @@ class Search:
 
         # A completed scan retains its totals and cursors when the other scan
         # hits its row cap or runs out of the shared time budget afterward.
-        other_partial = budget_finished or too_many_tags or None in capped_matches
+        other_partial = budget_finished or too_many_places or None in capped_matches
         for fact_kind in FACT_KINDS:
             if fact_kind not in groups or expire():
                 continue
@@ -1251,8 +1117,6 @@ class Search:
             rows = sorted(records.values(), key=_result_order)
             remaining = rows if not cursor else [row for row in rows if _result_order(row) > cursor[1]]
             candidates = remaining[:limit]
-            tags = (shown_tags(db, actor, [row['id'] for row in candidates])
-                    if kind == 'dossier' and actor_kind == 'human' and candidates else {})
             hits = {}
             if kind in FACT_KINDS and candidates and not expire():
                 db.set_progress_handler(expire, 250)
@@ -1291,9 +1155,6 @@ class Search:
                     if hit is None:
                         continue
                     row.update(hit)
-                names = tags.get(row['id'])
-                if names:
-                    row.update(tags=[tag['name'] for tag in names[:2]], more_tags=max(0, len(names) - 2))
                 item_bytes = len(_json(plain(row)).encode('utf-8')) + 1
                 while item_bytes > group_budget and row.get('sources'):
                     row['sources'].pop()
@@ -1314,7 +1175,7 @@ class Search:
         if unfollowed and cursor is None and not any(group['results'] for group in output) and not expire():
             db.set_progress_handler(expire, 250)
             try:
-                if _unfollowed_matches(db, params, projector, groups, placeholders, tag, place, archived_only, expire):
+                if _unfollowed_matches(db, params, projector, groups, placeholders, place, archived_only, expire):
                     answer['unfollowed_matches'] = True
             except sqlite3.OperationalError as error:
                 if not budget_finished or str(error) not in ('interrupted', 'user-defined function raised exception'):

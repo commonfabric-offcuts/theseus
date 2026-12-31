@@ -203,9 +203,6 @@ async function check(page, name, result, phone, frame) {
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
     }
-    await pic.press('Alt+t');
-    await page.locator('.dossier-tag-picker').waitFor();
-    await page.keyboard.press('Escape');
     for (const tile of [note, pic, link]) {
       await tile.click({ button: 'right' });
       const actions = page.locator('.message-menu-list:visible');

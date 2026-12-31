@@ -28,10 +28,10 @@ try {
   };
   let serial = 0;
   const send = (kind, target, args, revision) => commit(api.command({ v: 1, instance_id: facts.instance_id,
-    operation_id: 'tag-search-262-' + ++serial, kind, target, args,
+    operation_id: 'search-262-' + ++serial, kind, target, args,
     expected: { authority: { authority_id, authority_epoch }, ...revision } }));
   const topic_id = 't1', source = 'topic', sender = 'person';
-  const { message_id: dossier } = await commit(control({ method: 'agent_message', operation_id: 'field-outing',
+  await commit(control({ method: 'agent_message', operation_id: 'field-outing',
     topic_id, source, sender, body: 'Violet survey itinerary', divergence_reason: 'Independent field survey.' }));
   await commit(control({ method: 'agent_page', operation_id: 'field-notebook', topic_id,
     item_id: 'survey-notebook', title: 'Trail notes', body: 'Violet plants along the ridge.' }));
@@ -39,12 +39,8 @@ try {
     topic_id, source, sender, body: 'Survey images from Friday', divergence_reason: 'Independent field photographs.',
     attachments: [{ name: 'Violet habitat.png', png: [64, 40] }] }));
   const saved = 'https://field-guide.test/species/violet';
-  const { link } = await send('workspace.link_set', { workspace_id: 'w1' },
+  await send('workspace.link_set', { workspace_id: 'w1' },
     { url: saved, title: 'Field guide', removed: false }, { link_revision: 0 });
-  for (const target of [
-    { message_id: dossier }, { page_id: 'survey-notebook', topic_id },
-    { media_id: 'field-photos-media-0', topic_id }, { workspace_id: 'w1', link_seq: link.seq },
-  ]) await send('stack.tag', target, { name: 'Field kit', applied: true }, { tag_revision: 0 });
 
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
@@ -64,15 +60,15 @@ try {
       const activate = target => phone ? target.tap() : target.click();
       const sheet = page.locator('#new-message-sheet');
       const open = async () => {
-        await activate(page.locator('#new-message'));
+        await activate(page.locator(phone ? '#phone-note' : '#new-message'));
         await activate(sheet.getByRole('tab', { name: 'Search' }));
         await activate(sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }));
       };
       await open();
       const query = sheet.getByRole('combobox', { name: 'Search this outcome' });
-      const search = 'tag:"Field kit" violet';
+      const search = 'violet';
       await query.fill(search);
-      const labels = ['Dossiers 1', 'Notebook pages 1', 'Files 1', 'Links 1'];
+      const labels = ['Dossiers 1', 'Notebook 1', 'Files 1', 'Links 1'];
       const groups = labels.map(name => sheet.getByRole('group', { name, exact: true }));
       for (const [index, match] of ['Violet survey itinerary', 'Trail notes', 'Violet habitat.png', 'Field guide'].entries()) {
         const row = groups[index].getByRole('option');

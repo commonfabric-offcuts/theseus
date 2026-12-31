@@ -334,9 +334,6 @@ export class KnowledgeShelf {
       anchor.notebookScope = outcome ? { kind: 'workspace', id: outcome.workspace } : target;
       anchor.pageTarget = { ...anchor.notebookScope, page: item.id };
       anchor.dataset.pageId = item.id;
-      if (Array.isArray(item.tags)) anchor.railTagResource = {
-        target: { page_id: item.id, topic_id: target.id }, title: name, tags: item.tags,
-      };
       anchor.showMenu = at => rail.notebookMenus.open(anchor, at);
     } else if (file) {
       const { attachment, source_ref, topic_id } = item;
@@ -355,10 +352,6 @@ export class KnowledgeShelf {
           instanceId: handles.bootstrap.instance_id, current: () => anchor.isConnected && owner.active(),
           notice: error => { if (error) rail.imageMenus.notice(error); } });
       }
-      if (handles.bootstrap.actor_kind === 'human') anchor.railTagResource = {
-        target: { media_id: attachment.id, topic_id }, title: name,
-        tags: item.tags ?? (item.file_tag_labels ?? []).map(name => ({ name })),
-      };
       anchor.showMenu = at => rail.imageMenus.open(anchor, at);
     } else {
       anchor = rail.links.anchor(item);

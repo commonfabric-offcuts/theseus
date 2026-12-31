@@ -1069,11 +1069,6 @@ VIEW_PATHS = {
     "assessments": "paged readable-topic or own-assessor metadata; private citations refused before recording",
     "topic_messages": "VISIBLE in each of its queries; a hidden parent's excerpt is blanked",
     "topic_author_history": "bounded named messages and reply sources pass _message_access before returning only actor labels",
-    "topic_open_dossiers_by_tag": "the authenticated person's applied tags after topic access; visible roots and members only",
-    "dossier_archive_by_tag": "the authenticated person's tag, visible root and scoped aside before the ordinary replica projection",
-    "topic_files_by_tag": "private tags; topic reach and eligible carriers checked before the file page",
-    "topic_pages_by_tag": "the person's own tags on reachable topic Notebook pages",
-    "topic_links_by_tag": "topic and outcome reach precede the person's tag on saved Links",
     "topic_images": "VISIBLE in its window over each topic's newest messages",
     "topic_links": "_topic checks reach. Both link copies and the paged read use VISIBLE before selecting link sources or titles.",
     "source": "_message_access applies visible(); quotes are redacted",
@@ -1173,10 +1168,7 @@ VIEW_PATHS = {
                             "requires a public root.",
     "dossier_moves": "READABLE and VISIBLE precede paging. Each move also checks visible() and _message_access.",
     "dossier_selection": "_acted_message admits roots and dossier_members checks visibility before the reader's star "
-                         "and tag state is returned.",
-    "dossier_tag_names": "The reader's own tag names, after checking any specified root, file or page.",
-    "dossier_tagged": "Only the reader's tags on READABLE, VISIBLE messages contribute excerpts or waits.",
-    "dossier_topic_tags": "Counts the reader's own applied tags in an accessible topic.",
+                         "state is returned.",
     "dossier_trash": "The reader's Trash acts supply candidates. Only VISIBLE eligible roots supply names, excerpts "
                      "and unread state.",
     "dossier_wake": "Outcome organiser's wake preference only.",
@@ -1322,14 +1314,9 @@ MESSAGE_READS = {
                          "turn details. Holds and waits revisit eligible sources. Dossier titles use VISIBLE. Checks "
                          "revisit the reader's Asks or check records. The global maximum sequence is a cursor only.", 18),
     "aim_next/media.py": ("reattachment needs a readable, visible and unheld carrier in the destination outcome", 1),
-    "aim_next/file_tags.py": ("Carrier indexing and tag refresh are internal. Tagging and file pages check topic "
-                              "access and visible carriers. Change notices reach public readers or the whisper pair.", 10),
-    "aim_next/dossier_tags.py": ("tag views admit the person and topic and use only the reader's visible dossier roots; "
-                               "a Conversation checks reopening only within the root's visible membership; "
-                               "writer-only source checks settle stored tag assignments and counts", 5),
-    "aim_next/search.py": ("READABLE and VISIBLE gate matches and knowledge references. Tagged results use visible "
-                           "members and admitted roots, resources and file carriers from search_tags before fetching "
-                           "excerpts.", 6),
+    "aim_next/file_tags.py": ("existing carriers require access and visibility, notices go to public readers or the authorized whisper pair", 8),
+    "aim_next/dossier_tags.py": ("writer-only access checks maintain dormant assignments for rollback", 1),
+    "aim_next/search.py": ("search results and their referenced messages require readable scope and message visibility before projection", 4),
     "aim_next/knowledge.py": ("Both the source and the dossier in a use must be READABLE and VISIBLE. Dispute notices "
                               "recheck reach. Research records a cover for its own newly posted message.", 4),
     "aim_next/data_subjects.py": ("Subject access and visible file carriers precede discussion reads. VISIBLE gates "
@@ -1439,7 +1426,7 @@ MESSAGE_READS = {
                            "VISIBLE, which keep a dossier above More for them (item 635); and the root of the dossier their star brings "
                            "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate. "
                            "Named position IDs, paged acts and both recent and fallback clock queries apply VISIBLE. "
-                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers", 59),
+                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers", 58),
     "aim_next/message_design.py": ("the opening's reply link, after _editable checks visibility, "
                                      "authorship and an open outcome; private messages are refused before writing", 1),
     "aim_next/message_links.py": ("publication and backfill derive rows internally. The link page and same-URL lookup "
@@ -1534,8 +1521,7 @@ MESSAGE_READS = {
                                     "access for each recipient, copy eligibility and message activity.", 4),
     "aim_next/retirements.py": ("Count and hand over public deliveries only. Signal and conversation wait cleanup "
                                 "follows the retiring actor's existing waits.", 4),
-    "aim_next/search_tags.py": ("Only the reader's applied tags and placements in readable scopes count. Message and "
-                                "archive candidates require VISIBLE. File results require FILE_CARRIER_VISIBLE.", 5),
+    "aim_next/search_tags.py": ("The reader's place acts and archive members require visible messages in the chosen scope.", 2),
     "aim_next/snoozed_dossiers.py": ("Timer and wake lookups require VISIBLE. The aside write uses the root resolved "
                                      "by the reader's StackRoots for the snoozed message.", 3),
     "aim_next/stale_asks.py": ("Checks and closures follow recorded public Asks and the reader's own check. "

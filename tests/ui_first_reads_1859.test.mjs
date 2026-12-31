@@ -5,8 +5,8 @@ import { Api } from '../web/api.mjs';
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const projections = [
   'actors', 'attention', 'changes', 'health_light', 'conversation', 'memory_items', 'workspace_members',
-  'workspace_topics', 'workspace_counts', 'topic_open_dossiers', 'topic_open_dossiers_by_tag',
-  'outline_star_pages', 'dossier_topic_tags', 'topic_dossier_counts', 'people', 'coming_up',
+  'workspace_topics', 'workspace_counts', 'topic_open_dossiers',
+  'outline_star_pages', 'topic_dossier_counts', 'people', 'coming_up',
   'topic_links', 'for_you', 'colors', 'capabilities', 'topic_pulse', 'wakes', 'stars', 'topic_pins', 'topic_unread',
 ];
 function fixture() {

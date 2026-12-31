@@ -414,7 +414,7 @@ test('the Dock shortcut follows the live center before the swipe updates the row
   assert.deepEqual(calls, [['close', 'new'], ['quiet', 'old']]);
 });
 
-test('an Archive follows a newly selected tag through refill and recovers both copies on refusal', async () => {
+test('an Archive survives a refill and recovers both copies on refusal', async () => {
   const doc = miniDocument(), page = { items: new Map([['a', { root_id: 'a' }]]) };
   const list = () => {
     const item = doc.createElement('li'), button = doc.createElement('button');
@@ -437,12 +437,11 @@ test('an Archive follows a newly selected tag through refill and recovers both c
   assert.deepEqual(dock.fullRows(), [{ root_id: 'a' }]);
   for (const view of [popList, railList]) assert.equal(view.item.hidden, false);
   const second = dock.foldArchive('a');
-  dock.setTag({ key: 'trail' });
   first.restore();
   assert.equal(railList.item.hidden, true, 'the earlier refusal cannot undo a later Archive');
   second.confirmed();
   await dock.readRows(dock.railPage);
-  assert.equal(dock.archiveFolds.size, 0, 'a tagged refill releases the row for Undo');
+  assert.equal(dock.archiveFolds.size, 0, 'a refill releases the row for Undo');
 });
 
 function archiving() {
@@ -500,7 +499,6 @@ test('a superseding position or filtered Dock keeps the server refill on Archive
     ({ latest }) => { latest.at.messages++; },
     ({ latest }) => { latest.aside_revision++; },
     ({ latest }) => { latest.through++; },
-    ({ dock }) => { dock.narrowed = {}; },
     ({ page }) => { page.busy = true; },
     ({ page }) => { page.items = new Map(page.items); },
     ({ receipt }) => { receipt.message_id = 'elsewhere'; },
