@@ -13,6 +13,138 @@ const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_CAPTURE_DIR } = process.env;
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 const message = 'Reconnecting. What you write is kept.';
 
+// Check the empty opening, then keep a message in place through three errors.
+// Opening the writer itself can scroll, so measure that case from focus.
+async function refreshFailure(browser, origin, engine, width, withBar = '', writing = false) {
+  const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
+    isMobile: width === 390, hasTouch: width === 390, colorScheme: 'dark' });
+  page.setDefaultTimeout(8000);
+  const retry = page.locator('#retry'), list = page.locator('#retry-topics');
+  const note = page.locator('#connection-note'), box = page.locator('#reply textarea');
+  const label = 'Couldn’t refresh this topic.';
+  const wake = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  let topicFailed = !withBar, listFailed = false;
+  await page.route(origin + '/api/view', route => {
+    const { name, args } = route.request().postDataJSON();
+    const scope = kind => name === 'changes' && (args.windows ?? [args]).some(row => row.scope.kind === kind);
+    if (topicFailed && (name === 'topic_opening' || scope('topic')) || listFailed && scope('workspace')) {
+      return route.fulfill({ status: 400, json: { error: { code: 'INVALID_ARGUMENT', message: 'Test miss' } } });
+    }
+    return route.continue();
+  });
+  async function layout(button, name) {
+    const result = await button.evaluate(el => {
+      const note = document.getElementById('connection-note');
+      const r = note.getBoundingClientRect(), b = el.getBoundingClientRect();
+      return { text: note.textContent,
+        target: document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === el,
+        inside: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
+        clear: [...document.querySelectorAll('#for-you, #reply .reply-box, #reply .reply-to')].every(other => {
+          const rect = other.getBoundingClientRect();
+          return !rect.height || r.bottom <= rect.top || r.top >= rect.bottom || r.right <= rect.left || r.left >= rect.right;
+        }) };
+    });
+    if (CLEW_CAPTURE_DIR) await page.screenshot({ path: join(CLEW_CAPTURE_DIR, engine + '-' + width + '-' + name + '.png') });
+    return result;
+  }
+  try {
+    await page.goto(origin + '/clew/?topic=' + (withBar ? 'orchard' : 'trail'));
+    if (!withBar) {
+      await retry.waitFor();
+      assert.equal(await page.locator('#reader-status').textContent(), label);
+      assert.equal(await note.textContent(), '');
+      topicFailed = false;
+      await retry.press('Enter');
+    }
+    await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+    await page.locator('#for-you').waitFor();
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
+    const card = page.locator('#messages .message-card').nth(withBar ? 1 : 0);
+    const spacer = await page.locator('#reading-adjust').evaluate(el => el.getBoundingClientRect().height);
+    if (CLEW_CAPTURE_DIR) await page.screenshot({ path: join(CLEW_CAPTURE_DIR, engine + '-' + width + '-recovered.png') });
+    // On phones, tapping a card replaces For you with a fixed action bar.
+    // Keep the writer below the viewport so it cannot mask a covered Retry.
+    if (withBar) {
+      if (writing) {
+        // With an open writer, For you stays hidden when the actions close.
+        await box.tap();
+        await page.keyboard.press('Tab');
+        await page.locator('#reply[data-writing]').waitFor({ state: 'attached' });
+        await settle();
+      }
+      await card.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await card.locator('.message-words').tap();
+      await card.locator('.message-bar').waitFor();
+      if (await card.getAttribute('data-fold-lines')) {
+        await card.locator('.message-actions').focus();
+        await page.keyboard.press('x');
+      }
+      await page.evaluate(() => scrollTo(0, 0));
+    }
+    for (const mode of withBar ? [withBar] : ['keyboard', 'writing', 'list']) {
+      if (mode === 'writing') await box.focus();
+      if (!withBar && mode === 'list') await box.blur();
+      await settle();
+      const before = await card.evaluate(el => {
+        const top = el.getBoundingClientRect().top;
+        const measure = window.readingPosition = { frames: 0, peak: 0 };
+        function sample() {
+          if (window.readingPosition !== measure) return;
+          measure.frames++;
+          measure.peak = Math.max(measure.peak, Math.abs(el.getBoundingClientRect().top - top));
+          requestAnimationFrame(sample);
+        }
+        sample();
+        return top;
+      });
+      topicFailed = mode !== 'list';
+      listFailed = mode === 'list' || mode === 'writing';
+      await wake();
+      const action = mode === 'list' ? list : retry;
+      await action.waitFor();
+      if (CLEW_CAPTURE_DIR && mode !== 'writing') await layout(action, mode + '-rest');
+      if (!withBar && mode !== 'writing') await action.focus();
+      await settle();
+      const during = await card.evaluate(el => el.getBoundingClientRect().top);
+      const result = await layout(action, withBar ? 'bar-' + mode : mode);
+      topicFailed = listFailed = false;
+      if (mode === 'writing') await wake();
+      else if (withBar) {
+        const bar = await card.locator('.message-bar').boundingBox();
+        const rect = await note.boundingBox(), button = await action.boundingBox();
+        const x = button.x + button.width / 2, y = button.y + button.height / 2;
+        const gap = bar.y - rect.y - rect.height;
+        const writer = (await box.boundingBox()).y;
+        console.log(JSON.stringify({ engine, mode, writing, x, y, gap, writer, target: result.target }));
+        assert.equal(await page.locator('#reply[data-writing]').count(), Number(writing));
+        assert(writer >= 844 && gap >= 11.5 && result.target);
+        await page.touchscreen.tap(x, y);
+      } else await page.keyboard.press('Enter');
+      await action.waitFor({ state: 'hidden' });
+      await list.waitFor({ state: 'hidden' });
+      await settle();
+      const after = await card.evaluate(el => el.getBoundingClientRect().top);
+      const movement = await page.evaluate(() => {
+        const measured = window.readingPosition;
+        delete window.readingPosition;
+        return measured;
+      });
+      console.log(JSON.stringify({ engine, width, mode, withBar, before, during, after, spacer, ...result, ...movement }));
+      assert(spacer < 1, 'Empty-page Retry left a gap above the first message');
+      assert.equal(await note.textContent(), '');
+      assert.equal(await page.locator('#reader-status').textContent(), '');
+      if (mode === 'writing') assert(await box.evaluate(el => document.activeElement === el));
+      const text = mode === 'list' ? 'Couldn’t refresh your topics.Retry' : label + 'Retry';
+      assert.deepEqual(result, { text, target: true, clear: true, inside: true });
+      assert(movement.frames > 1 && movement.peak <= .5 && Math.abs(during - before) <= .5 && Math.abs(after - before) <= .5);
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 async function exercise(browser, origin, engine, width, end) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
     isMobile: width === 390, hasTouch: width === 390, colorScheme: 'dark' });
@@ -214,8 +346,13 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+    // Use the long synthetic messages before exercise posts its short replies.
+    for (const writing of [false, true]) {
+      for (const mode of ['topic', 'list']) await refreshFailure(browser, origin, engine.name(), 390, mode, writing);
+    }
     await exercise(browser, origin, engine.name(), 1440, 'out');
     await exercise(browser, origin, engine.name(), 390, 'other');
+    for (const width of [1440, 390]) await refreshFailure(browser, origin, engine.name(), width);
   } finally {
     await browser?.close();
     if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');

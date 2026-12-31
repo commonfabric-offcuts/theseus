@@ -433,6 +433,8 @@ html { overflow-anchor: none; }
 .fold-note:not(:empty) { bottom: 24px; }
 .fold-note:not(:empty), #connection-note:not(:empty) { left: 50%; transform: translateX(-50%); padding: 10px 15px; }
 #connection-note { width: max-content; max-width: calc(100% - 52px); pointer-events: none; text-align: center; }
+#connection-note button { pointer-events: auto; }
+#connection-note #retry, #retry-topics { margin-inline-start: 12px; }
 .fold-reader { max-width: min(660px, 90vw); max-height: 85dvh; padding: 12px; box-sizing: border-box; }
 .fold-reader::backdrop { background: var(--ground); opacity: .8; }
 .fold-reader .message-words { max-width: 100%; overflow-wrap: anywhere; }

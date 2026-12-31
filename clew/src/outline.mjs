@@ -188,7 +188,7 @@ function panels(signal, dismiss) {
   return { close, reveal };
 }
 
-export function mountOutline(session, signal, openTopic, expired) {
+export function mountOutline(session, signal, openTopic, expired, listFailed) {
   const rail = get('outline'), retry = get('retry-topics'), more = get('more-topics');
   const links = new Map(), join = connector(get('topic-scroll'), signal);
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
@@ -303,7 +303,7 @@ export function mountOutline(session, signal, openTopic, expired) {
     busy(active) { retry.disabled = more.disabled = active; },
     failed(error) {
       if (error && expired(error)) return;
-      retry.hidden = !error;
+      listFailed(Boolean(error));
       if (!current) get('messages').removeAttribute('aria-busy');
     },
   });
@@ -339,7 +339,7 @@ export function mountOutline(session, signal, openTopic, expired) {
       list.clear();
       directory.clear();
       text(get('topic-path'), '');
-      retry.hidden = true;
+      listFailed(false);
     },
     close, reveal,
     show(id) {
