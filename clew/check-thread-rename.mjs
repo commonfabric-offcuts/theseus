@@ -44,7 +44,12 @@ async function refuseViews(page, origin) {
   const busy = async route => {
     if (gate) {
       await gate;
-      return route.continue();
+      try { await route.continue(); }
+      catch (error) {
+        // Command invalidation can cancel an unrelated queued read.
+        if (!error.message.includes('Route is already handled!')) throw error;
+      }
+      return;
     }
     refusals++;
     return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
@@ -201,12 +206,18 @@ async function scenario(browser, origin, width) {
     await shown(page, saved);
 
     if (!phone) {
-      // Make the same desktop visit short enough to hold its title.
+      // Start a fresh visit after the refusal test, and make the window
+      // short enough to hold its title.
       await page.setViewportSize({ width, height: 650 });
-      await page.evaluate(() => window.scrollTo(0, Math.min(420, document.body.scrollHeight - innerHeight)));
+      await open(page, origin + '/clew/?topic=orchard&message=' + id);
+      await shown(page, saved);
+      const history = page.locator('#messages button.stack-run[aria-expanded=false]:visible');
+      if (await history.count()) await history.click();
+      await page.locator('#messages .message-card:visible').nth(9).waitFor();
       const held = page.locator('#held-more');
-      await held.waitFor({ timeout: 6500 });
       for (const exit of ['Cancel', 'Escape', 'Save']) {
+        await page.evaluate(() => window.scrollTo({ top: 420, behavior: 'instant' }));
+        await held.waitFor();
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const before = await page.evaluate(() => {
           const inset = document.querySelector('#held .held-line').getBoundingClientRect().bottom;
@@ -218,8 +229,7 @@ async function scenario(browser, origin, width) {
           }
         });
         assert(before, 'A message is readable below the held title');
-        const menuButton = await held.boundingBox();
-        await page.mouse.click(menuButton.x + menuButton.width / 2, menuButton.y + menuButton.height / 2);
+        await held.click();
         const rename = page.getByRole('menuitem', { name: 'Rename', exact: true });
         await rename.waitFor({ timeout: 6500 });
         assert(await rename.evaluate(button => button === document.activeElement));
