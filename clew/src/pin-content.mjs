@@ -143,7 +143,12 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
         !visibleMessage(source, topicId))) throw Error('This message has changed. Reopen the pin to read it.');
     const words = doc.createElement('div');
     words.className = 'pin-words';
-    words.append(...prose(doc, source.body ?? ''));
+    const content = prose(doc, source.body ?? '');
+    if (pin.kind === 'message') {
+      const first = content.findIndex(node => node.classList?.contains('md-p'));
+      if (first >= 0 && content[first].textContent.trim() === pin.title) content.splice(first, 1);
+    }
+    words.append(...content);
     nodes.push(words);
   }
   return { nodes, update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };

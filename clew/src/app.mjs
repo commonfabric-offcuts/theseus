@@ -132,40 +132,87 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
   }
 }
 
+const pinLayouts = new Map();
+
 function offerPins(signal, { topicId, workspaceId, place }) {
   const rail = get('pins-rail'), entry = get('open-pins');
-  rail.hidden = entry.hidden = false;
-  let pins, opening;
+  page.querySelector('.topic-tabs [data-more]')?.after(entry);
+  const saved = pinLayouts.get(topicId);
+  if (saved) rail.style.minHeight = saved.height + 'px';
+  rail.hidden = false;
+  const { api, bootstrap } = session;
+  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
   const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
+  let pins, opening, summary, version = 0;
+  const showCount = pieces => {
+    entry.hidden = !pieces.length;
+    entry.textContent = 'Pinned' + (pieces.length ? ' ' + pieces.length : '');
+  };
+  async function readSummary() {
+    const stamp = ++version;
+    const result = checkedView(await api.view('topic_pins', { topic_id: topicId },
+      { signal, readClass: 'background', whileBusy: current }), bootstrap.instance_id);
+    if (!current() || stamp !== version) return;
+    if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
+    summary = result.pins;
+    showCount(summary);
+    pins?.update(summary);
+  }
   signal.addEventListener('abort', () => {
     rail.hidden = entry.hidden = true;
+    rail.style.minHeight = '';
     entry.textContent = 'Pinned';
     busy(false);
   }, { once: true });
-  for (const button of buttons) {
-    button.addEventListener('click', async () => {
-      if (opening || session.api.peopleChecking) return;
-      try {
-        if (!pins) {
-          busy(true);
-          opening = import('./pinned-pieces.mjs');
-          const module = await opening;
-          signal.throwIfAborted();
-          pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place,
-            navigate: (topic, message) => navigate('/clew/?' + new URLSearchParams({
-              topic, ...(message && { message }),
-            })), current: () => !signal.aborted && !session.api.peopleChecking && !page.hidden });
-        }
-        await pins.toggle(button);
-      } catch {
-        if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
-      } finally {
-        opening = null;
-        if (!signal.aborted) busy(false);
+  async function open(button) {
+    if (opening || !current()) return;
+    try {
+      if (!pins) {
+        busy(true);
+        opening = import('./pinned-pieces.mjs');
+        const module = await opening;
+        signal.throwIfAborted();
+        pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
+          initialPins: summary, compactOpen: saved?.compact ?? false,
+          onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
+          remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
+          navigate: (topic, message) => navigate('/clew/?' + new URLSearchParams({
+            topic, ...(message && { message }),
+          })) });
       }
-    }, { signal });
+      if (button) await pins.toggle(button);
+    } catch {
+      if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
+    } finally {
+      opening = null;
+      if (!signal.aborted) busy(false);
+    }
   }
+  for (const button of buttons) button.addEventListener('click', () => {
+    const team = button.closest('#team-list');
+    if (!team) { void open(button); return; }
+    // Team moves the shared tab row and owns a history entry. Leave it
+    // through its Feed action before opening the pinned gallery.
+    const closed = new MutationObserver(() => {
+      if (!team.hidden) return;
+      closed.disconnect();
+      void open(button);
+    });
+    closed.observe(team, { attributes: true, attributeFilter: ['hidden'] });
+    signal.addEventListener('abort', () => closed.disconnect(), { once: true });
+    team.querySelector('.open-feed').click();
+  }, { signal });
+  window.addEventListener('clew:pins', event => {
+    if (event.detail === topicId) void readSummary().catch(() => {});
+  }, { signal });
+  const cancel = afterPaint(window, () => {
+    if (!current()) return;
+    void readSummary().then(() => {
+      if (current() && saved && rail.getBoundingClientRect().width) return open();
+    }).catch(() => {}); // The rail can retry on demand.
+  });
+  signal.addEventListener('abort', cancel, { once: true });
 }
 
 function leave() {
