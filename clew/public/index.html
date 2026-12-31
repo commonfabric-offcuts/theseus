@@ -44,6 +44,7 @@
       <div id="topic-path"></div>
       <button id="retry-topics" type="button" hidden>Topic list unavailable. Retry</button>
       <h1 id="topic-title">Clew</h1>
+      <button type="button" id="open-team-cards" aria-controls="clew-team-cards" aria-expanded="false" hidden>Team</button>
     </header>
     <section id="all-threads" hidden aria-labelledby="thread-total">
       <button type="button" id="back-to-thread">‹ Back</button>
@@ -93,6 +94,14 @@
     <div class="new-line" id="thread-end" hidden></div>
     <h2 id="new-thread-title">New thread</h2>
     <div id="reply"></div>
+    <section id="clew-team-cards" hidden aria-labelledby="clew-team-cards-title">
+      <div class="clew-team-cards-heading">
+        <p id="clew-team-cards-topic"></p>
+        <h2 id="clew-team-cards-title">Team</h2>
+        <button type="button" id="clew-team-cards-back">‹ Feed</button>
+      </div>
+      <div class="clew-team-cards-body"></div>
+    </section>
     <button id="for-you" type="button" aria-haspopup="dialog" aria-expanded="false" hidden>
       <strong>For you<span id="for-you-waiting"></span></strong>
     </button>

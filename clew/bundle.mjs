@@ -31,13 +31,16 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     const [entry] = result.output;
     const menus = result.output.find(chunk => chunk.fileName === 'menus.mjs');
     const panel = result.output.find(chunk => chunk.fileName === 'for-you.mjs');
+    const teamCards = result.output.find(chunk => chunk.fileName === 'team-cards.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 5 : 1) ||
-        entry.dynamicImports.slice().sort().join() !== (app ? 'for-you.mjs,menus.mjs,reading-room.mjs' : '') ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 6 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'for-you.mjs,menus.mjs,reading-room.mjs,team-cards.mjs' : '') ||
         (app && (!panel || panel.dynamicImports.length || panel.imports.join() !== name ||
           panel.facadeModuleId !== fileURLToPath(new URL('./src/for-you.mjs', import.meta.url)) ||
+          !teamCards || teamCards.dynamicImports.length || teamCards.imports.length ||
+          teamCards.facadeModuleId !== fileURLToPath(new URL('./src/team-cards.mjs', import.meta.url)) ||
           !reader || reader.dynamicImports.length || reader.imports.join() !== name ||
           reader.facadeModuleId !== fileURLToPath(new URL('./src/reading-room.mjs', import.meta.url)) ||
           !menus || !catalog || menus.imports.join() !== name ||

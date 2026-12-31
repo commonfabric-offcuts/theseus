@@ -1,0 +1,134 @@
+#clew-team-cards {
+  --muted: var(--read);
+  --soft: var(--peer);
+  --accent: var(--ink);
+  --accent-ink: var(--ground);
+  --surface: var(--room);
+  --panel: var(--peer);
+  --paper: var(--room);
+  --card: var(--peer);
+  --border: var(--hair);
+  color: var(--ink);
+}
+.clew-team-cards-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.clew-team-cards-heading h2 { margin: 0; font-size: 27px; font-weight: 650; line-height: 1.14; }
+.clew-team-cards-heading button {
+  min-block-size: 44px;
+  border: 0;
+  padding-inline: 8px;
+  background: transparent;
+  color: var(--read);
+}
+#clew-team-cards :focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.clew-agent-cards.topic-agents-page { margin: 0; }
+.clew-agent-cards.topic-agents-page .team-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.clew-agent-cards .team-card[data-card-look="agent"] {
+  min-width: 0;
+  padding: 15px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--peer);
+  color: var(--ink);
+}
+.clew-agent-cards .team-card :is(.agent-card-label, .agent-card-name) { color: var(--ink); }
+#clew-team-cards .agent-card-latest-message:not([hidden]) {
+  display: grid;
+  gap: 3px;
+}
+#clew-team-cards .agent-card-latest-words {
+  font: 400 15px/1.4 var(--type);
+}
+.clew-agent-cards .agent-card-where { color: var(--read); }
+#clew-team-cards :is(.team-overview, .team-back) { display: none; }
+@media (max-width: 900px) {
+  .clew-agent-cards.topic-agents-page .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .clew-team-cards-heading { margin-bottom: 12px; }
+  .clew-agent-cards.topic-agents-page .team-grid { grid-template-columns: minmax(0, 1fr); }
+  .clew-agent-cards :is(button, a) { min-block-size: 44px; }
+}
+
+#clew-team-cards-topic {
+  margin: 0;
+  flex-basis: 100%;
+  color: var(--ink);
+  font-size: clamp(27px, 3.2vw, 38px);
+  font-weight: 650;
+  letter-spacing: -.035em;
+  line-height: 1.12;
+}
+.clew-team-cards-heading { flex-wrap: wrap; }
+#clew-team-cards .agent-card-status { flex-basis: 100%; }
+#clew-team-cards .agent-card-ask-actions .ask-choice-chip {
+  padding: 4px 8px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+}
+.clew-agent-cards .agent-card-header .person-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.clew-agent-cards .agent-card-header .person-pill::before {
+  content: attr(data-initials);
+  display: inline-grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 50%;
+  background: var(--agent-tag, var(--face-t));
+  color: var(--faceInk);
+  font: 650 12px/1 var(--type);
+}
+.clew-agent-cards .agent-card-header .pill-name,
+.clew-agent-cards .agent-card-fold {
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+}
+.clew-agent-cards .agent-card-header .pill-name { font: 650 18px/1.25 var(--type); padding: 0; }
+.clew-agent-cards .agent-card-label { font: 650 14px/1.35 var(--type); text-transform: none; letter-spacing: 0; }
+.clew-agent-cards .agent-card-where,
+.clew-agent-cards .agent-card-message-meta { font: 400 13.5px/1.4 var(--type); color: var(--read); }
+.clew-agent-cards .agent-green { --agent-tag: var(--face-t); }
+.clew-agent-cards :is(.agent-blue, .agent-indigo) { --agent-tag: var(--face-b); }
+.clew-agent-cards .agent-violet { --agent-tag: var(--face-sa); }
+.clew-agent-cards :is(.agent-rose, .agent-peach) { --agent-tag: var(--face-r); }
+.clew-agent-cards .agent-cyan { --agent-tag: var(--face-t); }
+.clew-agent-cards .agent-olive { --agent-tag: var(--face-th); }
+
+#clew-team-cards .agent-card-gear {
+  inline-size: auto;
+  min-inline-size: 44px;
+  padding-inline: 6px;
+  white-space: nowrap;
+  font: 400 14px/1.25 var(--type);
+  color: var(--read);
+}
+#clew-team-cards .agent-card-disclosure {
+  color: var(--read);
+  background: transparent;
+  border-color: var(--hair);
+}
+
+@media (min-width: 1200px) {
+  #clew:has(#clew-team-cards[data-in-team]) #team-list { width: calc(100% - var(--edge)); }
+  #clew:has(#clew-team-cards[data-in-team]) :is(#thread-panel, #thread-line) { visibility: hidden; }
+}
+#team-list:has(#clew-team-cards[data-in-team]) .team-bar .team-actions [aria-current] {
+  color: var(--ink);
+  font-weight: 650;
+}

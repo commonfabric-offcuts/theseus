@@ -14,6 +14,7 @@ import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { mountWriting, writingJournal } from './new-thread.mjs';
+import { mountTeamCards } from './team-cards-load.mjs';
 
 const get = id => document.getElementById(id);
 const page = get('clew'), messages = get('messages'), reply = get('reply');
@@ -23,7 +24,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let visit, session, outline, reload, keepReply, dismissMenus, visitURL, teamCards, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -135,7 +136,7 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = forYou = topicWriter = null;
+  keepReply = forYou = topicWriter = teamCards = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = null;
@@ -250,6 +251,15 @@ async function open(timing, write, replyTo) {
     get('retry').hidden = true;
     if (!initial) return;
     offerForYou(views.topic.workspace_id, signal);
+    teamCards = mountTeamCards(page, signal, session, {
+      topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
+      openMessage(topic, message, asReply) {
+        const url = new URL('/clew/', location.href);
+        url.searchParams.set('topic', topic);
+        if (message) url.searchParams.set('message', message);
+        void navigate(url.href, { replyTo: asReply ? message : null });
+      },
+    });
     // List reads must not compete with the first message. A rapid Back
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
@@ -304,6 +314,7 @@ async function open(timing, write, replyTo) {
 function refresh() {
   if (life.signal.aborted) return;
   void outline?.refresh();
+  void teamCards?.update();
   return reload?.();
 }
 async function navigate(href, { write = false, previous, replyTo } = {}) {
@@ -311,7 +322,7 @@ async function navigate(href, { write = false, previous, replyTo } = {}) {
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (forYou && !await forYou.keep() || keepReply && !await keepReply()) {
+  if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
