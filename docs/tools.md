@@ -1215,4 +1215,11 @@ producer evidence would refuse. See [the landing invocation](landing-on-dev.md#c
 
 The config names `pipeline_outcome`, `pipeline_instance`, and one absolute `pipeline_broker` or `pipeline_profile`. A missing identity, unavailable or inconsistent pipeline read, approved piece without a freeze, or blocking waiter that the guard does not permit to pass refuses judged admission. Each check reads current records.
 
+If the pipeline revision changes between pages of Now, the guard discards
+the partial read and starts again from the first page. It waits 50 ms
+before the first retry and 100 ms before the second. A third revision
+change or any other read error stops admission. Each Now header must
+include every approved waiting piece, even when the item summaries span
+pages. Preflight explains the final attempt without waiting or reading again.
+
 For an authenticated `--train` merge already on the release branch, deploy checks classification, ancestry and the one-item constraint. The waiting-piece check applies before merge and on direct-summary deployment.
