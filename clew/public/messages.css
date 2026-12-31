@@ -235,6 +235,11 @@
   color: var(--ink);
   margin-bottom: 14px;
 }
+/* Keep the reading time fixed as the visit count grows to 999+ new. */
+.message-card .new-line span {
+  min-inline-size: 4.7em;
+  font-variant-numeric: tabular-nums;
+}
 .new-line small {
   color: var(--read);
   font-size: 14px;

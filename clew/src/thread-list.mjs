@@ -275,5 +275,13 @@ export function threadList(doc, signal, session, preview) {
       }
     }
     paint();
+    // The selected row and the divider describe the same open visit.
+    // A count can arrive after paint, without a new list or a new card.
+    const row = rows.find(item => item.id === id);
+    return count => {
+      if (rows !== items || !row || row.waiting) return;
+      row.arrivals = count + ' new';
+      if (current.parentNode && !page.hasAttribute('data-new-thread')) text(current.children[2], row.arrivals);
+    };
   };
 }

@@ -3,7 +3,7 @@
 // Record adjacency only when Core supplied a contiguous span of replies.
 export function historyGaps() {
   const previous = new Map(), pages = new Map();
-  let scope, head, tail;
+  let scope, head, tail, through;
   function connect(items, prior) {
     for (const item of items) {
       if (prior != null) previous.set(item.seq, prior);
@@ -16,6 +16,7 @@ export function historyGaps() {
       const key = JSON.stringify([thread.id, membership]);
       if (scope !== key) {
         scope = key;
+        through = thread.newest;
         previous.clear();
         pages.clear();
       }
@@ -26,6 +27,15 @@ export function historyGaps() {
       // cursor above the newest reply. It has no card to attach to yet.
       tail = cursor > thread.newest ? cursor : null;
       connect(replies.filter(item => item.seq >= (cursor ?? 0)), cursor ? null : head);
+    },
+    // Keep the old upper edge through every overlapping refresh until a
+    // contiguous page covers it. Older history stays under manual control.
+    get through() { return through; },
+    arrivals(thread, breaks) {
+      if (thread.newest <= through && !(tail > through + 1)) return [];
+      const rows = breaks.filter(gap => gap.cursor > through);
+      if (!rows.length) through = thread.newest;
+      return rows;
     },
     loaded(cursor, items, more) {
       const last = connect(items, more ? null : head);
@@ -59,21 +69,33 @@ export function historyGaps() {
 
 // A topic badge may include other threads. Only a count for this root
 // can replace the lower bound while the New range is incomplete.
-export function dividerCount(thread, preview, gaps) {
-  const { count, messages, newAt } = thread;
-  // The rail tracks live totals. Only the opening snapshot belongs to
-  // this divider, even if a new message arrives during the first fill.
+export function dividerCount(thread, preview, gaps, missing) {
+  const { count, messages, newAt, boundary } = thread;
+  // Keep a proven count while a further update invalidates only our
+  // knowledge of the new tail. Never subtract messages on read receipts.
+  function label(value, partial = false) {
+    if (boundary) {
+      boundary.high = Math.max(boundary.high ?? 0, value);
+      value = boundary.high;
+    }
+    return partial ? value + '+' : value;
+  }
+  // The opening count covers only the initial range. Add later replies
+  // independently, including any revealed by a subsequent history page.
   if (thread.boundary && !('total' in thread.boundary)) thread.boundary.total = preview?.unread;
-  const total = thread.boundary ? thread.boundary.total : preview?.unread;
-  if (Number.isSafeInteger(total) && total >= count &&
-      (preview.reply_total == null || total <= preview.reply_total + 1)) return total;
-  if (preview?.reply_total === messages.length - 1) return count;
+  const opening = thread.boundary ? thread.boundary.total : preview?.unread;
+  const later = boundary?.later?.size ?? 0;
+  const total = Number.isSafeInteger(opening) ? opening + later : null;
+  const valid = total != null && total >= count && (preview?.reply_total == null || total <= preview.reply_total + 1);
+  if (Number.isSafeInteger(missing) && missing > 0) return label((valid ? total : count) + missing);
+  if (valid && (!later || !gaps.size)) return label(total);
+  if (preview?.reply_total === messages.length - 1) return label(count);
   let started = false;
   for (const item of messages) {
     if (item.id === newAt) started = true;
-    if (started && gaps.has(item.id)) return count + '+';
+    if (started && gaps.has(item.id)) return label(count, true);
   }
-  return count;
+  return label(count);
 }
 
 // Attention previews need not be neighbours. Until the page arrives,

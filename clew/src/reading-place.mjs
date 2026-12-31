@@ -85,7 +85,7 @@ export function readingPlace(host, bootstrap, topic, signal) {
   }
   function restore(place, node = row(place?.id)) {
     if (Number.isFinite(place?.coverY) && (place.hadCover || !cover.hidden || questions.childElementCount)) {
-      bottom.style.height = adjust.style.height = '';
+      bottom.style.height = '';
       if (win.scrollY !== place.coverY) win.scrollTo({ top: place.coverY, behavior: 'instant' });
       return true;
     }

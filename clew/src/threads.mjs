@@ -105,6 +105,38 @@ function previewRows(page, reader) {
   return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader));
 }
 
+// Freeze the opening line and timestamp. Receipts cannot shrink the
+// visit's count, and later pages may contain replies first skipped by a
+// sparse opening. Count each other writer's visible message just once.
+export function visitBoundary(thread, reader, boundary) {
+  boundary ??= { through: thread.newest, ids: new Set(), later: new Set() };
+  const { through, ids, later } = boundary;
+  for (const item of thread.messages) {
+    if (item.removal || item.withheld || item.author_id === reader) continue;
+    if (item.seq > through) later.add(item.id);
+    else if (item.unread) ids.add(item.id);
+  }
+  const first = thread.messages.findIndex(item => ids.has(item.id) || later.has(item.id));
+  if (first >= 0) {
+    const item = thread.messages[first];
+    if (!boundary.newAt) {
+      boundary.newAt = item.id;
+      boundary.start = item.seq;
+      boundary.readTo = thread.messages[first - 1]?.sent_ms;
+    } else if (item.seq > through && item.seq < boundary.start) {
+      // The first live preview may have skipped the start of the run.
+      // Keep New immediately after the old reading position as it fills.
+      boundary.newAt = item.id;
+      boundary.start = item.seq;
+    }
+  }
+  thread.newAt = boundary.newAt;
+  thread.readTo = boundary.readTo;
+  thread.count = ids.size + later.size;
+  thread.boundary = boundary;
+  return boundary;
+}
+
 export function mountThreads(host, signal, session) {
   const doc = host.ownerDocument;
   const title = doc.getElementById('thread-title');
@@ -124,25 +156,11 @@ export function mountThreads(host, signal, session) {
     active = thread?.id;
     host.dataset.threadId = active ?? '';
     title.hidden = people.hidden = !thread;
-    // Keep the divider at the original message. Filling a sparse opening
-    // can reveal more of that run, even after reads have cleared its flags.
-    // Later arrivals belong to the next visit's count.
-    if (!boundary && thread?.count) {
-      boundary = { newAt: thread.newAt, readTo: thread.readTo, ids: new Set(), through: thread.newest };
-    }
-    if (boundary) {
-      for (const item of thread.messages) {
-        if (item.seq <= boundary.through && item.unread && !item.removal && !item.withheld &&
-            item.author_id !== views.reader) boundary.ids.add(item.id);
-      }
-      thread.newAt = boundary.newAt;
-      thread.readTo = boundary.readTo;
-      thread.count = boundary.ids.size;
-      thread.boundary = boundary;
-    }
-    list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
+    if (thread) boundary = visitBoundary(thread, views.reader, boundary);
+    const showCount = list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
+    thread.showCount = showCount;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
     text(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));

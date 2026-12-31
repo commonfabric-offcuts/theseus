@@ -121,10 +121,13 @@ async function check(page, name, { origin, messages }, ask) {
   await page.evaluate(() => window.scrollTo(0, 0));
   await frame();
   const lineTop = await line.evaluate(el => el.getBoundingClientRect().top);
+  const stamp = row(2).locator('.new-line small');
+  const stampLeft = await stamp.evaluate(el => el.getBoundingClientRect().left);
   const arrival = await ask('arrival');
   await page.locator('#messages [data-id="' + arrival + '"]').waitFor();
   await frame();
-  assert.equal(await line.innerText(), '6 new');
+  assert.equal(await line.innerText(), '7 new');
+  assert.equal(await stamp.evaluate(el => el.getBoundingClientRect().left), stampLeft);
   assert.equal(await row(2).evaluate(el => el.classList.contains('unread')), true);
   await badge(3);
   assert.equal(await line.evaluate(el => el.getBoundingClientRect().top), lineTop);
@@ -133,7 +136,7 @@ async function check(page, name, { origin, messages }, ask) {
   await added.scrollIntoViewIfNeeded();
   await badge(2);
   assert.deepEqual(numbers().at(-1), [10,10]);
-  assert.equal(await line.innerText(), '6 new');
+  assert.equal(await line.innerText(), '7 new');
   assert.deepEqual(await ask('unread'), [3,8]);
   await page.waitForLoadState('networkidle');
   await page.reload();
@@ -227,7 +230,7 @@ async function check(page, name, { origin, messages }, ask) {
   assert.match(await card.innerText(), /The final flower/);
   assert.deepEqual(await ask('remaining'), []);
   assert.deepEqual(numbers().at(-1), [preview.seq, preview.seq]);
-  assert.equal(await original.innerText(), '14 new');
+  assert.equal(await original.innerText(), '15 new');
   for (const { args } of reports.slice(reportStart)) {
     const covered = [...meadow, preview].filter(m => m.seq >= args.from_seq && m.seq <= args.seq);
     assert.equal(covered.length, args.seq - args.from_seq + 1);

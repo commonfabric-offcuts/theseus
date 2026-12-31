@@ -230,7 +230,10 @@ export function mountCards(host, signal, session, onRead, handlers) {
         }
         // History can distinguish a complete run from sparse previews.
         const wait = gap.wait;
-        thread.drawNew = count => drawLine(entry.line, count, thread.readTo, wait);
+        thread.drawNew = count => {
+          drawLine(entry.line, count, thread.readTo, wait);
+          thread.showCount(count);
+        };
         if (!gap.day) gap.space = 34;
         gap.wait = '';
       } else if (entry.line) {

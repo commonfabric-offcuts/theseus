@@ -27,9 +27,10 @@ export function mountFolds(host, signal, room, topicId, place, menus) {
     button.dataset.root = root;
     button.append(doc.createElement('strong'), doc.createElement('span'));
     const state = { button, expanded: false, root };
-    state.count = watchTotal({ api, bootstrap, signal, root, topicId, update(total) {
+    state.count = watchTotal({ api, bootstrap, signal, root, topicId, update(total, added) {
       state.total = total;
-      if (state.thread) draw(state);
+      state.added = added;
+      if (state.thread) place.paint(() => draw(state));
     } });
     button.addEventListener('click', async () => {
       win.clearTimeout(timer);
@@ -69,6 +70,7 @@ export function mountFolds(host, signal, room, topicId, place, menus) {
   // update nor a delayed count can replace the control under the pointer.
   function draw(state, reason = 'update', inView) {
     const { button, thread, cards, total } = state;
+    state.page.counted?.(total, state.added);
     const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id]);
     if (state.afterOpener) pins.add(state.root);
     // An arrival, read receipt or released reply target must not take a
@@ -101,7 +103,8 @@ export function mountFolds(host, signal, room, topicId, place, menus) {
       if (count == null) near.observe(button);
     }
     for (const [id, gap] of state.page.buttons) {
-      gap.hidden = total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id));
+      gap.hidden = !state.page.arriving?.has(id) &&
+        (total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id)));
     }
     let afterHidden = false, previous;
     for (const [id, card] of cards) {
@@ -178,10 +181,14 @@ export function mountFolds(host, signal, room, topicId, place, menus) {
     for (const [id, cards] of groups) {
       const state = states.get(id) ?? create(id);
       const messages = [...cards.keys()].map(key => views.messages.get(key));
-      state.thread = { id, messages, newest: Math.max(...messages.map(item => item.seq)) };
+      state.thread = { id, messages, version: views.topic.version, newest: Math.max(...messages.map(item => item.seq)) };
       state.cards = cards;
       state.page = page;
-      state.total = state.count.observe(state.thread, rows.get(id) ?? { message_cursor: null }, commit);
+      if (state.edge !== page.edge || state.newest !== state.thread.newest) state.added = null;
+      state.edge = page.edge;
+      state.newest = state.thread.newest;
+      state.total = state.count.observe(state.thread, rows.get(id), commit, page);
+      if (page.edge != null) void state.count.nearby();
       if (target && cards.has(target) && historyGroup(messages, views.reader, state.total, undefined, page).hidden.has(target)) {
         state.expanded = true;
       }

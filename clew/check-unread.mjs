@@ -226,9 +226,9 @@ async function checkPreview(browser, origin, fresh, mode, arrive, width = 390) {
       await finishHeld();
       assert.equal(await gaps.count(), 0);
       assert.equal(await row(page, 59).count(), arrival ? 0 : 1);
-      // The visit began with 8 new previews and 6 omitted replies. Reads
-      // leave that boundary intact and a later arrival belongs outside it.
-      assert.equal(await divider.textContent(), '14 new');
+      // Receipts keep the original 14. A later reply adds to that count
+      // without moving the divider.
+      assert.equal(await divider.textContent(), arrival ? '15 new' : '14 new');
       assert.equal(items.filter(item => item.unread).length, arrival ? 15 : 6);
       assert.equal(await page.locator('.message-card.unread').count(), arrival ? 15 : 14);
       assert.equal(reads.length, 2);
