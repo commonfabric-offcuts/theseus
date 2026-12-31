@@ -86,10 +86,54 @@ def verified_merge(pr, *, number, branch, base, head, tree, read_merge):
     return oid
 
 
+def save_premerge(folder, body, records, write):
+    """Retain each attempt by digest, including a first attempt that succeeds late."""
+    import hashlib
+    import json
+
+    if re.search(r'(?im)^\s*Theseus-Premerge\s*:', body):
+        raise RuntimeError('Theseus-Premerge is reserved for the verified GitHub records')
+    if set(records) != {'pr', 'run', 'verdict'} or not all(isinstance(v, dict) for v in records.values()):
+        raise RuntimeError('The deploy guard did not capture all three GitHub records')
+    data = json.dumps(records, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    target = folder / ('PREMERGE-' + digest + '.json')
+    if target.exists() or target.is_symlink():
+        if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
+            raise RuntimeError('The saved pre-merge GitHub records changed')
+    else:
+        write(target, data)
+
+    # Keep the final trailer block together, including Pipeline and Train-Item.
+    body = body.rstrip()
+    trailer = 'Theseus-Premerge: ' + digest
+    final = body.rsplit('\n\n', 1)[-1]
+    separator = '\n' if re.search(r'(?im)^(?:Pipeline|Train-Item):', final) else '\n\n'
+    generated = body + separator + trailer + '\n'
+    write(folder / 'JUDGED-MERGE-BODY.txt', generated.encode())
+    return digest
+
+
+class CaptureRefused(RuntimeError):
+    """The open PR could not be authenticated for this attempt."""
+
+
 def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, before_merge,
-               on_retry_refusal=None):
+               on_retry_refusal=None, capture=None):
     """Recover a committed merge, or retry once after a transient failure and a fresh OPEN read."""
     for attempt in range(2):
+        recovered = None
+        if capture is not None:
+            try:
+                capture()
+            except CaptureRefused:
+                if not attempt:
+                    raise
+                # The first request can commit after our OPEN read. Never retry
+                # the write after a refusal. Verify its merge and authority below.
+                recovered = read_pr()
+                if recovered.get('state') != 'MERGED':
+                    raise
         try:
             authority = before_merge(attempt + 1)
         except Exception:
@@ -100,6 +144,10 @@ def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, b
             first_authority = authority
         elif authority != first_authority:
             raise RuntimeError('The board approval changed before the merge retry')
+        elif recovered is not None:
+            verified_merge(recovered, number=number, branch=branch, base=base, head=head, tree=tree,
+                           read_merge=read_merge)
+            return recovered
         else:
             print(f'Retrying merge once for PR #{number} after the board check.', flush=True)
         failure = None

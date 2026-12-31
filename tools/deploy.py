@@ -1045,7 +1045,8 @@ def take_train(config, sha, evidence, train, known_reds, github):
     return trained
 
 
-def admit(config, candidate, *, started_landing=False, trained=None, producer=None, github=None, judgment=None):
+def admit(config, candidate, *, started_landing=False, trained=None, producer=None, github=None, judgment=None,
+          capture=None):
     """987: callable before a launcher boundary/merge or a human hosted dispatch."""
     try:
         producer = gauntlet_admission.producer_selectors(producer)
@@ -1058,7 +1059,8 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
             if 'lookahead' in trained:
                 producer['lookahead'] = trained['lookahead']
         return gauntlet_admission.admit(config, candidate, run, started_landing=started_landing,
-                                       producer=producer, github=github, judgment=judgment)
+                                       producer=producer, github=github, judgment=judgment,
+                                       capture=capture, merged_train=trained)
     except (gauntlet_admission.Refused, train_check.Refused, OSError, ValueError, TypeError, KeyError) as error:
         raise Refused(str(error))
 
