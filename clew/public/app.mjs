@@ -14087,6 +14087,38 @@ function observeReading(host, signal, { api, bootstrap }, cards, onRead) {
   return { painted, schedule };
 }
 
+// Clew has its own home, outcome summaries and thread windows. Keep ordinary
+// topics, messages and threads here. Let the full app interpret its other routes.
+function fullAppPath(url) {
+  if (!url.search || url.username || url.password || !['/', '/clew/', '/clew'].includes(url.pathname)) return null;
+  let route;
+  try { route = parseRoute(url); }
+  catch {
+    // A bad Notebook address should get the full app’s error rather than
+    // silently opening the enclosing topic. Clew-only queries stay here.
+    return url.searchParams.has('page') ? '/' + url.search : null;
+  }
+  if (route.kind === 'root' || (route.kind === 'topic' &&
+      Object.keys(route).every(key => ['kind', 'id', 'message', 'at', 'land', 'starRoot'].includes(key)))) return null;
+  // Forward only validated action fragments, never Clew's private window ticket.
+  return '/' + url.search + menuRouteHash(route);
+}
+
+function fullAppLink(link) {
+  return link.origin === link.ownerDocument.location.origin && fullAppPath(new URL(link.href));
+}
+
+// Keep native anchors and their mapped text for selections, copies and modified clicks.
+function handOffLinks(host) {
+  for (const link of host.querySelectorAll('a[href*="?"]')) {
+    const path = fullAppLink(link);
+    if (!path) continue;
+    link.href = link.origin + path;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  }
+}
+
 // Switching the Reader's To never merges two drafts. The writing is every
 // field the editor takes as writing (WRITING_FIELDS) and any image chosen for
 // it. When the place left holds writing and the other place holds none, the
@@ -14496,6 +14528,7 @@ function sections(bar, tabs, selected, remember) {
     }
     panel.setAttribute('aria-labelledby', button.id);
     panel.replaceChildren(...formatNodes(tabs[index].text, { doc }));
+    handOffLinks(panel);
     remember(tabs[index].key);
     if (!bar.parentNode.hidden) revealSection(bar.parentNode);
   }
@@ -14520,6 +14553,7 @@ function draw(surface, content, cover, credit, request, selected, remember) {
       item.append(...inlineNodes(value, { doc }));
     }
   }
+  handOffLinks(surface);
   const bar = add(surface, 'div', 'cover-bar');
   if (tabs.length) sections(bar, tabs, selected, remember);
   const source = add(bar, 'span', 'cover-source');
@@ -14744,6 +14778,7 @@ function paint(host, item, { api, bootstrap }) {
     afterDraw() {
       if (signal?.aborted) return;
       spacePassages(host);
+      if (item.body?.includes('?')) handOffLinks(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
     },
@@ -17729,7 +17764,7 @@ function mountTeamCards(page, signal, session, actions) {
       const { openTeamCards } = await import('./team-cards.mjs');
       scope.throwIfAborted();
       const opened = await openTeamCards(surface, {
-        ...session, ...actions, checkedView, signal: scope, close, backFocus: () => focus,
+        ...session, ...actions, checkedView, fullAppPath, signal: scope, close, backFocus: () => focus,
         actionCurrent: () => !page.hidden && page.dataset.topic === actions.topicId,
         openMessage(topic, id, asReply) {
           if (close()) actions.openMessage(topic, id, asReply);
@@ -17860,7 +17895,9 @@ const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFai
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
-let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
+const entry = new URL(location.href);
+const handoff = fullAppPath(entry);
+let cold = !handoff && entry.searchParams.get('topic') ? new ClewOpening('cold', visibility) : null;
 let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
@@ -18551,7 +18588,9 @@ function connectionNote(note) {
   };
 }
 const notice = connectionNote(get('connection-note'));
-connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+// Replace a pasted full-app address before Clew reads a topic or claims its draft.
+if (handoff) location.replace(handoff);
+else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: notice.reconnecting,
   signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     // The first paint or a live arrival can land while People is checking
@@ -18667,4 +18706,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { opaquePersonId as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
+export { fenceOpen as $, moved as A, toSave as B, same$1 as C, pendingReturn as D, rememberReturn as E, rails as F, threadId as G, menuRouteHash as H, dossierMenuRoute as I, dayStart as J, nextDayStart as K, spokenTime as L, imageTypes as M, fileAttachmentType as N, fileDigest as O, shownTime as P, writtenLink as Q, actorName as R, messagePreview as S, watchDays as T, initials as U, faceTone as V, actorChoice as W, sourcePosition as X, rangeOf as Y, drawWords as Z, mountReply as _, listLineParts as a, fenceEnd as a0, opaquePersonId as a1, paintActorChoice as a2, appendOutside as a3, sourceSpan as a4, atomicLinkSpan as a5, inlineSpanAt as a6, listIndentColumns as a7, hasBlockMarker as a8, parseBlocks as a9, actorId as aA, nameForId as aB, caretRangeOf as aa, cells as ab, paintEdges as ac, inheritSourceSpan as ad, markSourceDecoration as ae, drawnText as af, formatWords as ag, caretPosition as ah, rejectedPaste as ai, WRITING_FIELDS as aj, RecoveryJournal as ak, imageBarrier as al, editorKey as am, restoreEditor as an, Editor as ao, EditorSession as ap, Uploads as aq, WaitingWrites as ar, isBusy as as, SharedReadTiming as at, unconfirmed as au, timingCall as av, pngPicture as aw, shownSize as ax, afterPaint as ay, RuntimeAuthority as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, formatNodes as e, fullAppLink as f, literalHTMLNodes as g, inlineNodes as h, inlineWords as i, handOffLinks as j, checkedView as k, laterMenu as l, mountAsk as m, reloader as n, glyph as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, attemptOf as s, mayReact as t, reactionChips as u, label as v, reactionsOf as w, thumbed as x, orderOf as y, arrangeItems as z };

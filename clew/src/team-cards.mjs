@@ -17,7 +17,7 @@ function loadStyle(doc, href, signal) {
 // owns the visit, scroll position, actions and palette around those cards.
 export async function openTeamCards(host, options) {
   const { api, bootstrap, topicId, workspace, signal, checkedView, showForYou,
-    openMessage, close, backFocus, actionCurrent } = options;
+    openMessage, close, backFocus, actionCurrent, fullAppPath } = options;
   const doc = host.ownerDocument;
   const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking && actionCurrent();
   if (!/^[a-f0-9]+$/.test(bootstrap.build)) throw new Error('Team build could not be confirmed.');
@@ -188,11 +188,13 @@ export async function openTeamCards(host, options) {
   // links in Clew, and leave other destinations available beside the draft.
   cardHost.addEventListener('click', event => {
     const link = event.target.closest('a[href]');
-    if (!link) return;
+    // File tiles with a preview own their click, even though their href is a source message.
+    if (!link || link.target || link.onclick || event.defaultPrevented) return;
     const url = new URL(link.getAttribute('href'), doc.location.origin);
-    if (url.origin !== doc.location.origin || !['/', '/clew/'].includes(url.pathname)) return;
+    if (url.origin !== doc.location.origin || !['/', '/clew/', '/clew'].includes(url.pathname)) return;
     const linkedTopic = url.searchParams.get('topic'), message = url.searchParams.get('message');
-    if (linkedTopic && !url.searchParams.has('view')) {
+    const path = fullAppPath(url);
+    if (linkedTopic && !path && !url.searchParams.has('view')) {
       if (url.pathname === '/') {
         const href = new URL('/clew/', doc.location.origin);
         href.searchParams.set('topic', linkedTopic);
@@ -202,12 +204,12 @@ export async function openTeamCards(host, options) {
       if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       if (current()) openMessage(linkedTopic, message, false);
-    } else if (url.pathname === '/') {
-      link.href = url.href;
+    } else if (path || url.pathname === '/') {
+      link.href = path || url.href;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
     }
-  }, { signal });
+  }, { signal, capture: true });
   signal.addEventListener('abort', () => {
     configureAskChoices(null);
     configureCoverAnswers(null);

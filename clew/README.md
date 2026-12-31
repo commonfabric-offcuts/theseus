@@ -7,6 +7,12 @@ scripts and styles use `/b/<Clew stamp>/`. The default entry and `/api/build`
 keep the original page’s stamp. Both listeners use the same session checks and
 cache rules as the default entry.
 
+Messages, Reader, covers and pins open Notebook pages, wikis, images and
+other full-app destinations in a new tab. Pasting their address under
+`/clew/` replaces that entry with the full app before Clew opens a topic.
+The query keeps the selected revision. Ordinary topic, message and thread
+links stay in Clew.
+
 ## Build
 
 Use the pinned Rollup installation from the repository root.
@@ -246,6 +252,7 @@ node clew/check-hover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-notebook-links.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```

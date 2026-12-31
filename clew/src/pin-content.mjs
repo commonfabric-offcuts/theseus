@@ -1,3 +1,4 @@
+import { fullAppLink } from './full-app-links.mjs';
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
 import { formatNodes } from '../../web/message-format.mjs';
@@ -152,7 +153,9 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     const content = prose(doc, source.body ?? '');
     if (pin.kind === 'message') {
       const first = content.findIndex(node => node.classList?.contains('md-p'));
-      if (first >= 0 && content[first].textContent.trim() === pin.title) content.splice(first, 1);
+      // A plain pin title cannot replace a link to the full app.
+      if (first >= 0 && content[first].textContent.trim() === pin.title &&
+          ![...content[first].querySelectorAll('a')].some(fullAppLink)) content.splice(first, 1);
     }
     words.append(...content);
     nodes.push(words);

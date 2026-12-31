@@ -24,6 +24,7 @@ import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
 import { inlineWords, parseBlocks } from '../../web/message-format.mjs';
+import { fullAppPath } from './full-app-links.mjs';
 
 function shownWords(blocks) {
   return blocks.map(block => {
@@ -43,7 +44,9 @@ const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFai
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
-let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
+const entry = new URL(location.href);
+const handoff = fullAppPath(entry);
+let cold = !handoff && entry.searchParams.get('topic') ? new ClewOpening('cold', visibility) : null;
 let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
@@ -734,7 +737,9 @@ function connectionNote(note) {
   };
 }
 const notice = connectionNote(get('connection-note'));
-connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+// Replace a pasted full-app address before Clew reads a topic or claims its draft.
+if (handoff) location.replace(handoff);
+else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: notice.reconnecting,
   signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     // The first paint or a live arrival can land while People is checking

@@ -1,3 +1,4 @@
+import { handOffLinks } from './full-app-links.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { inlineNodes, inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
@@ -139,7 +140,10 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
       line.append(time);
     }
     const summary = size === 'small' && pin.excerpt ? make('div', 'pins-excerpt') : null;
-    if (summary) summary.append(...inlineNodes(pin.excerpt, { doc }));
+    if (summary) {
+      summary.append(...inlineNodes(pin.excerpt, { doc }));
+      handOffLinks(summary);
+    }
     node.append(line);
     if (summary) node.append(summary);
     details.hidden = true;
@@ -180,6 +184,7 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
         if (!piece) return;
         dispose = piece.dispose;
         details.replaceChildren(...piece.nodes);
+        handOffLinks(details);
         if (details.querySelector('iframe.html-frame')) {
           details.dataset.loadingFrame = '';
           details.prepend(feedback);

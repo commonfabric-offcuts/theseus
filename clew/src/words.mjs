@@ -1,3 +1,4 @@
+import { handOffLinks } from './full-app-links.mjs';
 import { isPictureAttachment } from '../../web/api.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
@@ -92,6 +93,7 @@ function paint(host, item, { api, bootstrap }) {
     afterDraw() {
       if (signal?.aborted) return;
       spacePassages(host);
+      if (item.body?.includes('?')) handOffLinks(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
     },
