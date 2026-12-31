@@ -59,7 +59,8 @@ class RequestError(Exception):
 
 
 class ReadTicket:
-    def __init__(self, number, read_class, arrived, deadline, disconnected, event, observation):
+    def __init__(self, number, read_class, arrived, deadline, disconnected, event, observation, view_name):
+        self.view_name = view_name
         self.observation = observation
         self.granted_at = None
         self.number, self.read_class, self.deadline = number, read_class, deadline
@@ -137,8 +138,10 @@ class ReadAdmission:
                 self.foreground = self.foreground.replace(self.clock(), None)
             else:
                 observation.ended = self.clock()
-        if state in ("full", "expired") or (state == "granted" and ticket.state == "waiting"):
-            self.waits.record(self.clock(), ticket.arrived, state != "granted")
+        if state in ("full", "expired"):
+            self.waits.record(self.clock(), ticket.arrived, (ticket.read_class, ticket.view_name))
+        elif state == "granted" and ticket.state == "waiting":
+            self.waits.record(self.clock(), ticket.arrived)
         ticket.state = state
         self._emit(state, ticket)
         ticket.event.set()
@@ -164,7 +167,8 @@ class ReadAdmission:
         if lane["active"] is None and lane["queue"]:
             self._grant(lane, lane["queue"].pop(0))
 
-    def acquire(self, read_class, request_deadline, disconnected=lambda: False, arrived=None, observation=None):
+    def acquire(self, read_class, request_deadline, disconnected=lambda: False, arrived=None, observation=None,
+                view_name="other"):
         """arrived (on this clock) starts the queue window; it defaults to now."""
         with self.lock:
             lane = self.lanes[read_class]
@@ -179,7 +183,7 @@ class ReadAdmission:
                 observation.resolve_holder()
             self.number += 1
             ticket = ReadTicket(self.number, read_class, arrived, deadline,
-                                disconnected, self.event_factory(), observation)
+                                disconnected, self.event_factory(), observation, view_name)
             self._advance(lane)
             if disconnected():
                 self._settle(ticket, "withdrawn")
@@ -836,12 +840,13 @@ class Handler(BaseHTTPRequestHandler):
     def _read_store(self, view, kind, read_class, *, capabilities, key=None, arrived=None, slot=None):
         admission = self.server.read_admission
         factory = self.server.store_factory
+        # Admission precedes Core validation. Only the bootstrap endpoint supplies its own label.
+        if key is not None and kind not in VIEWS:
+            kind = "other"
         observation = None
         if admission is not None and read_class == "foreground" and isinstance(factory, ProfileStores):
             destination = request_trace.foreground_destination(getattr(factory.profile, "db_path", None))
             if destination is not None:
-                if key is not None and kind not in VIEWS:
-                    kind = "other"
                 work = request_trace.ForegroundWork(kind, admission.clock)
                 deadline = None if arrived is None else admission.queue_deadline(read_class, self.deadline, arrived)
                 observation = request_trace.ForegroundRead(destination, work, slot, arrived, deadline)
@@ -853,7 +858,7 @@ class Handler(BaseHTTPRequestHandler):
 
         def run(begun, gone):
             return self._store_call(view, capabilities=capabilities, begun=begun, disconnected=gone,
-                                    arrived=arrived, read_class=read_class, observation=observation)
+                                    arrived=arrived, read_class=read_class, observation=observation, view_name=kind)
 
         with observation.observe() if observation is not None else nullcontext():
             if key is None:
@@ -863,7 +868,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=None,
                     disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False,
-                    observation=None):
+                    observation=None, view_name="other"):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
@@ -874,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if admission is not None:
                 ticket = admission.acquire(read_class, self.deadline, disconnected or self._read_disconnected,
-                                           arrived, observation)
+                                           arrived, observation, view_name)
             else:
                 if slot_wait is None:
                     acquired = slots.acquire(blocking=False)
