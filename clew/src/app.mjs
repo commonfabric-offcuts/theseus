@@ -6,7 +6,8 @@ import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
 import { mountCards } from './cards.mjs';
-import { mountReply, holdReply, replyTarget } from './reply.mjs';
+import { holdReply, replyTarget } from './reply.mjs';
+import { mountWriting } from './new-thread.mjs';
 
 const get = id => document.getElementById(id);
 const page = get('clew'), rail = get('outline'), messages = get('messages'), reply = get('reply');
@@ -32,6 +33,7 @@ function leave() {
   delete reply.dataset.journal;
   messages.replaceChildren();
   reply.replaceChildren();
+  get('current-thread').textContent = '';
   title.textContent = document.title = 'Clew';
 }
 
@@ -59,7 +61,7 @@ function links(items, current) {
   }));
 }
 
-async function open(timing) {
+async function open(timing, write) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -123,12 +125,22 @@ async function open(timing) {
   }
   const selection = replyTarget(bootstrap, topicId, messageId);
   const paint = mountCards(messages, signal, session);
-  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
+  let deferred;
+  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed });
+  function changed(update) {
+    // Live can see a new root before Send has a receipt. Leave the reader
+    // in place until Close or a confirmed navigation, keeping only one update.
+    if (page.hasAttribute('data-new-thread')) {
+      deferred = update;
+      return;
+    }
+    const { views, opening, initial } = update;
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
     const thread = paint(views, initial && messageId);
+    get('current-thread').textContent = thread?.title ?? '';
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
     window[inspection] = () => workingSet(views, messages.childElementCount);
@@ -142,23 +154,25 @@ async function open(timing) {
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
-    if (views.messages.size && !selection.id) {
-      reply.dataset.journal = 'read-only';
-      reply.textContent = 'No public message to reply to in this thread.';
-      timing?.report(session, signal, opening);
-      return;
-    }
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
-      views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
-      timing?.report(session, signal, opening);
-    }, error => {
-      timing?.report(session, signal, null, error);
-      if (signal.aborted) return;
-      reply.dataset.journal = 'unavailable';
-      reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
+    const priorThread = thread?.id;
+    const writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+      views, selection, commit: opening.commit }, {
+      write,
+      resume() {
+        if (deferred) changed(deferred);
+        deferred = null;
+      },
+      published(id, target) {
+        if (signal.aborted || location.href !== visitURL) return;
+        const destination = new URL(visitURL);
+        destination.searchParams.set('message', id);
+        void navigate(destination.href, { previous: target || priorThread });
+      },
     });
-  } });
+    keepReply = writer.keep;
+    writer.ready.then(() => timing?.report(session, signal, opening),
+      error => timing?.report(session, signal, null, error));
+  }
   const confirmed = () => {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || get('retry').hidden) return;
@@ -175,7 +189,7 @@ async function open(timing) {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-async function navigate(href) {
+async function navigate(href, { write = false, previous } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -189,8 +203,17 @@ async function navigate(href) {
     return;
   }
   if (life.signal.aborted || step !== navigation) return;
+  if (previous) {
+    // A plain topic URL now selects the just-published thread. Pin the
+    // reader we left so Back still returns to the previous conversation.
+    const from = new URL(visitURL);
+    if (!from.searchParams.has('message')) {
+      from.searchParams.set('message', previous);
+      history.replaceState(history.state, '', from);
+    }
+  }
   if (href) history.pushState(null, '', href);
-  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });

@@ -1,0 +1,243 @@
+// Functional checks on a disposable loopback board. No timings or speed verdict.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const [fixture, scratch, checkout = fileURLToPath(new URL('../', import.meta.url))] = process.argv.slice(2);
+const { AIM_CHROME, AIM_PLAYWRIGHT_CORE } = process.env;
+assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
+  '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
+const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
+
+async function exercise(page, origin, engine) {
+  const errors = [], reads = [], attempts = [], published = [], sizes = [];
+  page.setDefaultTimeout(9000);
+  page.on('pageerror', error => errors.push([page.url(), error.message, error.stack]));
+  page.on('request', request => {
+    if (request.url() === origin + '/api/view') reads.push(request.postDataJSON());
+  });
+  const topic = origin + '/clew/?topic=orchard';
+  const ready = id => page.locator('#clew[data-topic="' + id + '"] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+  const start = page.getByRole('button', { name: 'New thread', exact: true });
+  const box = page.getByRole('textbox', { name: 'Write a new thread' });
+  const reply = page.getByRole('textbox', { name: 'Write a reply' });
+  const send = page.locator('[data-send]'), check = page.locator('[data-check]');
+  const title = page.locator('#thread-title'), messages = page.locator('#messages');
+  const screen = async name => {
+    if (!process.env.CLEW_CAPTURE_DIR) return;
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    await page.screenshot({ path: join(process.env.CLEW_CAPTURE_DIR, engine + '-' + name + '.png') });
+  };
+  await page.goto(topic);
+  await ready('orchard');
+  await page.locator('#outline a[aria-current=page]').waitFor();
+  assert(await start.isVisible(), 'New must be offered in this topic');
+  const old = await messages.getAttribute('data-thread-id');
+  await reply.fill('A separate reply for later.');
+  reads.length = 0;
+  await start.tap();
+  await box.waitFor();
+  assert.deepEqual(reads.filter(r => r.name === 'editor_state').map(r => r.args.source_ref), [{ kind: 'topic', id: 'orchard' }]);
+  assert.deepEqual(reads.filter(r => ['topic_opening', 'topic_messages'].includes(r.name)), []);
+  assert.equal(await box.inputValue(), '');
+  assert(await send.isDisabled());
+  assert(await messages.isHidden());
+  assert.equal(page.url(), topic);
+  assert.equal(await page.locator('#writing-thread').innerText(), 'New thread writing');
+  for (const width of [1440, 1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const frame = await box.evaluate(field => {
+      const rect = field.closest('.reply-box').getBoundingClientRect();
+      if (document.activeElement !== field || rect.top < 0 || rect.bottom > innerHeight ||
+          document.documentElement.scrollWidth > innerWidth) throw Error('Draft lost focus or overflowed');
+      return [innerWidth, rect.left, rect.width, rect.height];
+    });
+    sizes.push(frame);
+    assert.equal(frame[3], width === 390 ? 144 : 132);
+    await screen('open-' + width);
+  }
+  const body = 'A new route across the river';
+  await box.fill(body);
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 180;
+    canvas.height = 96;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#f0d383';
+    context.fillRect(0, 0, 180, 96);
+    context.fillStyle = '#30667b';
+    context.fillRect(0, 50, 180, 46);
+    return canvas.toDataURL().split(',')[1];
+  });
+  await page.locator('#reply input[type=file]').setInputFiles({
+    name: 'river.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64'),
+  });
+  async function restored(status = 'Ready') {
+    await box.waitFor();
+    assert.equal(await box.inputValue(), body);
+    await page.locator('.reply-picture').filter({ hasText: 'river.png · ' + status }).waitFor();
+    await page.locator('.reply-picture img[src]').evaluate(img => img.decode());
+  }
+  await restored();
+  await page.locator('[data-close]').tap();
+  await reply.waitFor();
+  assert.equal(await reply.inputValue(), 'A separate reply for later.');
+  assert.equal(await page.locator('.reply-picture').count(), 0);
+  assert.equal(await messages.getAttribute('data-thread-id'), old);
+  await reply.press('Meta+n');
+  assert(await reply.isVisible());
+  await start.focus();
+  await start.press('Meta+n');
+  await restored();
+  await box.press('Escape');
+  await reply.waitFor();
+  await start.press('Alt+d');
+  await restored();
+  await screen('restored-390');
+
+  let refuse = true, lose = false;
+  let delayed = Promise.withResolvers(), release = Promise.withResolvers();
+  async function waitingForReceipt() {
+    const timeout = AbortSignal.timeout(9000);
+    return Promise.race([delayed.promise, new Promise((_, reject) => {
+      timeout.onabort = () => reject(Error('Core did not commit the thread'));
+    })]);
+  }
+  await page.route(origin + '/api/command', async route => {
+    const { instance_id, operation_id, kind, args } = route.request().postDataJSON();
+    if (kind === 'submission.prepare') {
+      attempts.push(args.visible_reply.source_ref);
+      if (refuse) {
+        refuse = false;
+        return route.fulfill({ json: { instance_id, operation_id, kind, recorded: true, status: 'rejected',
+          error: { code: 'INVALID_ARGUMENT', message: 'Synthetic refusal' } } });
+      }
+    }
+    if (kind !== 'message.send') return route.continue();
+    const response = await route.fetch();
+    const receipt = await response.json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+    published.push({ operation_id, id: receipt.result.message_id });
+    if (lose) return route.abort('failed');
+    delayed.resolve(receipt.result.message_id);
+    await release.promise;
+    return route.fulfill({ response });
+  });
+  await send.tap();
+  await page.getByText('Synthetic refusal').waitFor();
+  await restored();
+  await screen('refused-390');
+  assert.equal(page.url(), topic);
+  assert.deepEqual(published, []);
+  await box.press('Meta+Enter');
+  await page.getByText('Sending…').waitFor();
+  await waitingForReceipt();
+  try {
+    await restored('Attached');
+    assert(await send.isDisabled());
+    await box.press('Meta+Enter');
+    assert.equal(page.url(), topic);
+    assert(await messages.isHidden());
+    assert.equal(published.length, 1);
+    await screen('waiting-390');
+  } finally { release.resolve(); }
+  async function opened(id, text) {
+    assert(id);
+    await page.waitForURL(url => url.searchParams.get('message') === id);
+    await page.locator('#messages[data-thread-id="' + id + '"] .message-card').filter({ hasText: text }).waitFor();
+    await ready('orchard');
+    assert.equal(await title.innerText(), text);
+    assert.equal(await page.locator('#current-thread').innerText(), text);
+    assert(await box.isHidden());
+    assert.equal(await reply.inputValue(), '');
+  }
+  await opened(published[0].id, body);
+  await screen('confirmed-390');
+  await page.goBack();
+  await page.locator('#messages[data-thread-id="' + old + '"]').waitFor();
+  await ready('orchard');
+  assert.equal(await reply.inputValue(), 'A separate reply for later.');
+  await page.goForward();
+  await opened(published[0].id, body);
+  lose = true;
+  await start.tap();
+  await box.waitFor();
+  assert.equal(await box.inputValue(), '');
+  assert.equal(await page.locator('.reply-picture').count(), 0);
+  const second = 'Plan for the morning crossing';
+  await box.fill(second);
+  await send.tap();
+  await check.waitFor();
+  assert.equal(await box.inputValue(), second);
+  assert(await send.isDisabled());
+  assert.equal(published.length, 2);
+  const before = page.url();
+  await page.waitForLoadState('networkidle');
+  await page.reload();
+  await ready('orchard');
+  await start.tap();
+  await check.waitFor();
+  assert.equal(page.url(), before);
+  assert.equal(await box.inputValue(), second);
+  await check.tap();
+  await opened(published[1].id, second);
+  assert.deepEqual(attempts, Array(3).fill({ kind: 'topic', id: 'orchard' }));
+  assert.equal(published.length, 2, 'Check send must not repeat the public act');
+  assert.equal(new Set(published.map(row => row.operation_id)).size, 2);
+  // A response for a retired editor must not take over the new topic.
+  lose = false;
+  delayed = Promise.withResolvers();
+  release = Promise.withResolvers();
+  await start.tap();
+  await box.fill('One last look at the crossing');
+  await send.tap();
+  await waitingForReceipt();
+  const delivered = page.waitForResponse(response => response.url() === origin + '/api/command' &&
+    response.request().postDataJSON().operation_id === published[2].operation_id);
+  try {
+    await page.locator('#outline a[data-topic-id=trail]').tap();
+    await ready('trail');
+  } finally { release.resolve(); }
+  await delivered;
+  await reply.fill('Stay on the trail');
+  await page.waitForLoadState('networkidle');
+  assert.equal(new URL(page.url()).searchParams.get('topic'), 'trail');
+  assert.equal(await reply.inputValue(), 'Stay on the trail');
+  assert.deepEqual(errors, []);
+  return { sizes, separateReply: true, keptPicture: true, refused: true, delayed: true,
+    history: true, droppedReceipt: true, staleReceipt: true, sent: published.length };
+}
+
+for (const engine of [chromium, webkit]) {
+  const directory = await mkdtemp(join(scratch, 'new-thread-'));
+  const host = spawn('/usr/bin/python3', ['-IB', fixture, '--checkout', checkout, '--scratch', directory],
+    { stdio: ['pipe', 'pipe', 'inherit'] });
+  const exited = once(host, 'exit');
+  const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
+  let browser;
+  try {
+    const { origin, instance } = JSON.parse((await lines.next()).value);
+    assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+    assert.match(instance, /^synthetic-/);
+    browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+    const page = await browser.newPage({ colorScheme: 'dark', hasTouch: true, isMobile: true,
+      viewport: { width: 390, height: 844 } });
+    const result = await exercise(page, origin, engine.name());
+    console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), ...result }));
+  } finally {
+    await browser?.close();
+    if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');
+    const [code] = await exited;
+    assert.equal(code, 0);
+    assert.deepEqual(await readdir(directory), []);
+    await rmdir(directory);
+  }
+}

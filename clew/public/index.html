@@ -16,7 +16,15 @@
   <main id="clew">
     <header>
       <nav id="outline" aria-label="Topics"></nav>
-      <nav id="threads" aria-label="Other threads"></nav>
+      <div class="thread-actions">
+        <div class="thread-tools">
+          <span>Threads</span>
+          <button id="new-thread" type="button" aria-label="New thread" aria-keyshortcuts="Meta+N Alt+D Alt+M" hidden>New</button>
+        </div>
+        <span id="current-thread" aria-current="true"></span>
+        <span id="writing-thread">New thread <small>writing</small></span>
+        <nav id="threads" aria-label="Other threads"></nav>
+      </div>
       <button id="retry-topics" type="button" hidden>Topic list unavailable. Retry</button>
       <h1 id="topic-title">Clew</h1>
     </header>
@@ -26,6 +34,7 @@
     <div id="thread-people" hidden></div>
     <section id="messages" aria-labelledby="thread-title"></section>
     <div class="new-line" id="thread-end" hidden></div>
+    <h2 id="new-thread-title">New thread</h2>
     <div id="reply"></div>
   </main>
   <template id="reply-controls">

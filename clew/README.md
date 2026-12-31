@@ -63,7 +63,19 @@ Each selection has its own preview and Remove button, even for identical names.
 Use Check confirmation and Continue upload to recover interrupted attachments.
 Close or Escape keeps the draft. Check send looks up an interrupted submission.
 
-`src/reply.mjs` keeps one field and journal for the visit. While writing,
+## Starting a thread
+
+New beside Threads opens the topic draft and focuses the field. Outside
+an editor, Command-N or Option-D/M does the same when the browser delivers
+the shortcut. Close or Escape keeps the draft and returns to the previous
+reply. While sending, the field and pictures belong to the pending submission.
+Check send reconciles that operation after an interrupted request. Only a
+committed receipt opens the thread. Back returns to the previous reply target.
+
+## Shared writing
+
+`src/new-thread.mjs` holds one journal lease across editor switches.
+`src/reply.mjs` mounts one field at a time. While writing,
 `#reply[data-reply-target]` identifies the message that must stay readable.
 A refresh retains this message separately from the initial scroll target.
 The host stays in the document flow, including when the keyboard shrinks
@@ -109,6 +121,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -160,3 +173,9 @@ Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
 styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.
+
+
+The new-thread check exercises separate reply and topic drafts, the picture
+preview, refusal, delayed confirmation, Back and Forward, a lost receipt
+across reload and a late receipt after leaving. Set `CLEW_CAPTURE_DIR`
+for synthetic screenshots at 1440, 1280 and 390 pixels.
