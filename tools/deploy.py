@@ -962,10 +962,16 @@ def take_backup(config, destination, verify, candidate=None, *, database=None):
     if database is not None:
         copy += ("if str(p.db_path) != %r:\n"
                  "    raise ProfileError('the server profile database changed after backup admission')\n" % str(database))
+    # An older deployed checkout still owns its own backup/inspection pair.
+    if verify:
+        bounded_copy += ", **({'release_copy': True} if hasattr(recovery, 'inspect_release') else {})"
     copy += ("r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r%s)\n"
              % (str(destination), bounded_copy))
     if verify:
-        copy += "recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+        copy += ("if r.get('streamed'):\n"
+                 "    recovery.inspect_release(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+                 "else:\n"
+                 "    recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n")
     if candidate is None:
         script += copy
     else:
@@ -1005,7 +1011,11 @@ def online_backup_receipt(destination, probe):
                     and receipt['bundle_identity'] == [dest.st_dev, dest.st_ino]
                     and type(receipt['snapshot_at_ms']) is int
                     and re.fullmatch(r'[0-9a-f]{64}', receipt['bundle_digest'])):
-                return receipt
+                if receipt.get('streamed') is True:
+                    if type(receipt['pinned_at_ms']) is int and 0 <= receipt['pinned_at_ms'] <= receipt['snapshot_at_ms']:
+                        return receipt
+                elif 'streamed' not in receipt and 'pinned_at_ms' not in receipt:
+                    return receipt
         except (OSError, KeyError, ValueError, TypeError):
             pass
     raise Refused('the online backup failed or could not be confirmed; nothing was stopped')
@@ -1493,7 +1503,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                 record(evidence, "04-backup", dict(online_evidence, discarded=True))
         raise
     if online:
-        online_evidence['snapshot_to_stop_seconds'] = max(0, server_stop_ms - receipt['snapshot_at_ms']) / 1000
+        # Older SQLite writers report only copy completion. A streamed
+        # backup already excluded later writes when its read was pinned.
+        boundary_ms = receipt.get('pinned_at_ms', receipt['snapshot_at_ms'])
+        online_evidence['snapshot_to_stop_seconds'] = max(0, server_stop_ms - boundary_ms) / 1000
         record(evidence, "04-backup", online_evidence)
     old_runner_dir = run_dirs(config, "runner")[-1]
     final = (old_runner_dir / "stdout.log").read_text().splitlines()[-1:] if runner_pids else []

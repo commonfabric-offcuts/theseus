@@ -435,6 +435,7 @@ class DeployHost938Case(HostCase):
         self.assertIsNotNone(server_exits[1])
         backup = self.read_record('04-backup')
         self.assertEqual((backup['mode'], backup['fallback_reason']), ('stopped', 'DATABASE_BUSY'))
+        self.assertIsNone(backup['snapshot_to_stop_seconds'])
         self.assertEqual(list((self.instance/'backups').iterdir()), [Path(backup['path'])])
 
     def test_older_backup_source_skips_online_before_loading_newer_tools(self):
