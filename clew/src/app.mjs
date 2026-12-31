@@ -4,7 +4,7 @@ import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { mountCards } from './cards.mjs';
-import { mountReply } from './reply.mjs';
+import { mountReply, holdReply, replyTarget } from './reply.mjs';
 
 const get = id => document.getElementById(id);
 const page = get('clew'), rail = get('outline'), messages = get('messages'), reply = get('reply');
@@ -12,11 +12,12 @@ const status = get('reader-status'), title = get('topic-title');
 const retryTopics = get('retry-topics');
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
-let visit, session, reload;
+let visit, session, reload, keepReply, visitURL, navigation = 0;
 
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
+  keepReply = null;
   reload = null;
   retryTopics.hidden = true;
   retryTopics.disabled = false;
@@ -55,6 +56,7 @@ async function open() {
   leave();
   const { api, bootstrap } = session;
   visit = new AbortController();
+  visitURL = location.href;
   const { signal } = visit;
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
@@ -97,11 +99,14 @@ async function open() {
     await list();
     return;
   }
+  const selection = replyTarget(bootstrap, topicId, messageId);
   const paint = mountCards(messages);
-  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
+  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
+    const restore = !initial && holdReply(reply);
     paint(views, initial && messageId);
+    if (restore) restore();
     window[inspection] = () => workingSet(views, messages.childElementCount);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
@@ -110,8 +115,13 @@ async function open() {
     if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh }).catch(() => {
-      if (!signal.aborted) reply.dataset.journal = 'unavailable';
+    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+      views, selection, commit: opening.commit }).then(keep => {
+      if (!signal.aborted) keepReply = keep;
+    }).catch(error => {
+      if (signal.aborted) return;
+      reply.dataset.journal = 'unavailable';
+      reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
     });
   } });
   const confirmed = () => {
@@ -130,7 +140,18 @@ async function open() {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-function navigate() {
+async function navigate(href) {
+  const step = ++navigation;
+  if (keepReply && !await keepReply()) {
+    // Back and Forward have already changed the address. Keep it paired
+    // with the visible draft if the device could not retain the writing.
+    if (step === navigation && !life.signal.aborted && location.href !== visitURL) {
+      history.pushState(null, '', visitURL);
+    }
+    return;
+  }
+  if (life.signal.aborted || step !== navigation) return;
+  if (href) history.pushState(null, '', href);
   void open().catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
@@ -146,10 +167,9 @@ connect({ token: document.querySelector('meta[name="aim-next-session"]').content
     const link = event.target.closest('a[data-topic-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
-    history.pushState(null, '', link.href);
-    navigate();
+    void navigate(link.href);
   }, { signal });
-  window.addEventListener('popstate', navigate, { signal });
+  window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
   page.dataset.ready = 'true';
   navigate();

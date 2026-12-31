@@ -78,7 +78,7 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-export function reader({ api, bootstrap, live, topicId, messageId, signal, changed, read = readTopicOpening }) {
+export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
   let state;
   async function update() {
@@ -100,13 +100,18 @@ export function reader({ api, bootstrap, live, topicId, messageId, signal, chang
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
     if (state && opening.commit <= state.commit) return;
     const views = admitOpening(bootstrap, topicId, opening);
-    if (messageId && !views.messages.has(messageId)) {
-      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [messageId] },
+    // A selected reply stays in the sparse set, even when it has aged
+    // out of the preview. Only the initial deep link moves the viewport.
+    const pinned = messageId || selection?.id;
+    if (pinned && !views.messages.has(pinned)) {
+      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
         { signal }), bootstrap.instance_id);
       if (signal.aborted) return;
-      if (page.items?.length !== 1 || page.items[0].id !== messageId ||
+      if (!messageId && page.items?.length === 0) {
+        selection.remember(null);
+      } else if (page.items?.length !== 1 || page.items[0].id !== pinned ||
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
-          !views.messages.has(messageId)) throw Error('This message is unavailable.');
+          !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
     changed({ views, opening, initial });
     state = { commit: opening.commit, version: views.topic.version, ids: new Set(views.messages.keys()),

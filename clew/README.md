@@ -39,10 +39,27 @@ that import to `src/format-visit.mjs` so the original router and build watcher
 stay out of Clew. All imported Web sources stay unchanged. The build refuses
 either original entry module and the original router.
 
-`src/cards.mjs` owns the text-only message list. `src/reply.mjs` opens the
-journal for the incoming visit and closes it on abort. The future reply
-editor receives the host, session, topic, editor state, signal and refresh
-function there. Its writer survives content refreshes.
+`src/cards.mjs` owns the text-only message list.
+
+## Reply
+
+Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
+field resumes the last reply in this tab or addresses the newest available
+public message. An empty topic uses its topic draft. Tap the compact field
+to expand it. Enter inserts a line break and Command-Enter sends. Close or
+Escape keeps the draft. Use Check send to look up an interrupted submission.
+
+`src/reply.mjs` keeps one field and journal for the visit. While writing,
+`#reply[data-reply-target]` identifies the message that must stay readable.
+A refresh retains this message separately from the initial scroll target.
+The host stays in the document flow, including when the keyboard shrinks
+the visual viewport. No input or scroll event redraws the feed.
+
+`src/writer.mjs` uses the shared Editor, EditorSession, Uploads and recovery
+journal. The browser keeps the selected message ID per board, user and topic.
+Writing, attachments and operation IDs stay in their existing stores.
+Whispers and saved choices that this public field cannot display require
+the full editor.
 
 ## Middle column
 
@@ -57,7 +74,8 @@ Use the normal machine admission tool for checks. From the checkout root, run
 
 ```sh
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
-node --test clew/reader.test.mjs
+node --test clew/*.test.mjs
+node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -90,3 +108,12 @@ real keystroke. The separate timing comparison needs the opening-record build.
 The phone interaction uses a stub credential and synthetic responses. The HTTP
 tests exercise the real people listener with disposable sessions, including
 invalid and duplicate cookies, passive probes and alternating people.
+
+The reply check uses fresh placeholder boards in Chromium and WebKit.
+It tests taps, a reduced viewport, the last line of a long message, 30 keys
+around a live arrival, an edit in the same turn as a topic switch, file
+attachment and removal, a simulated refusal, and two real sends. The
+second send loses its receipt and must recover without an extra post.
+Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
+styles and capture all three widths. The reduced viewport represents
+keyboard space. Hardware keyboard tests and speed comparisons run separately.

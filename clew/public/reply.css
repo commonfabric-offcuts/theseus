@@ -1,0 +1,62 @@
+/* The reader supplies the column insets and dark palette. Keep the box in
+   normal flow so even a very long reply target remains scrollable. */
+#reply {
+  margin-block: 30px 84px;
+  min-width: 0;
+  color: var(--ink);
+  font: 400 15px/1.5 var(--type, sans-serif);
+  word-spacing: .06em;
+  overflow-anchor: none;
+  scroll-margin-bottom: 12px;
+}
+.reply-box {
+  padding: 12px 15px 8px;
+  border-radius: var(--bubble-radius, 14px);
+  background: var(--ground);
+  box-shadow: inset 0 0 0 1px var(--ownEdge);
+}
+#reply textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  font: 400 16px/24px var(--type, sans-serif);
+  word-spacing: .06em;
+  color: inherit;
+  background: transparent;
+  resize: none;
+}
+#reply textarea:focus { outline: none; }
+#reply textarea::placeholder, #reply button, .reply-to, .reply-feedback { color: var(--read); opacity: 1; }
+.reply-to, .reply-actions, .reply-feedback, .reply-files { font-size: 14px; line-height: 21px; }
+.reply-to { margin-bottom: 9px; overflow-wrap: anywhere; }
+.reply-to strong, #reply [data-send]:enabled, #reply button:enabled:hover { color: var(--ink); }
+.reply-to strong, #reply [data-send] { font-weight: 650; }
+#reply button {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  padding: 0;
+  min-height: 32px;
+}
+.reply-actions { display: flex; gap: 18px; margin-top: 8px; }
+#reply [data-send] { margin-left: auto; padding-inline: 12px; }
+#reply [data-send] span { margin-left: 6px; font-weight: 400; }
+#reply:not([data-writing]) .reply-actions,
+#reply:not([data-writing]) .reply-to,
+#reply:not([data-writing]) .reply-files { display: none; }
+#reply:not([data-writing]) .reply-box { padding-bottom: 12px; }
+#reply:not([data-writing]) textarea { height: 24px; overflow: hidden; }
+.reply-files > div { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.reply-feedback button { margin-left: 8px; text-decoration: underline; }
+.reply-feedback { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  #reply { margin-block: 38px max(86px, env(safe-area-inset-bottom)); }
+  .reply-to { margin-bottom: 17px; }
+  #reply button { min-height: 44px; }
+  #reply [data-send] span { display: none; }
+}
