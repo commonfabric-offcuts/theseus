@@ -1,4 +1,7 @@
 import { protectedMessage } from './fold-state.mjs';
+import { copyKey, onMac } from '../../web/writing-input.mjs';
+import { copyableWords } from './words.mjs';
+import { copyText } from './copy-text.mjs';
 
 // Concurrent dynamic imports can issue separate requests in WebKit.
 let readerModule;
@@ -28,6 +31,7 @@ export function choices(win, bootstrap, topicId) {
 
 export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, revealed) {
   const doc = host.ownerDocument, win = doc.defaultView;
+  const mac = onMac(win.navigator);
   const single = choices(win, bootstrap, topicId);
   const note = doc.createElement('div');
   note.className = 'fold-note';
@@ -193,6 +197,18 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     }
     click = null;
     openReader(card);
+  }, { signal });
+  doc.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
+        !copyKey(event, mac) || !lit?.isConnected || lit.closest('[hidden], [inert], [data-new-thread]') ||
+        menus.open || doc.querySelector('dialog[open]') || selectedText() ||
+        event.target.closest?.('textarea, input, select, [contenteditable], [role="textbox"]')) return;
+    const item = items?.get(lit.dataset.id);
+    if (!item || item.removal || item.withheld || item.withdrawal || item.acts?.trashed || item.stack_position?.trashed) return;
+    const text = copyableWords(wordsOf(lit), item);
+    event.preventDefault();
+    if (text === undefined) return tell('Open the full message before copying.');
+    if (typeof text === 'string' && text.trim()) void copyText(text, words => { if (!signal.aborted) tell(words); });
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||

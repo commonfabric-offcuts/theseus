@@ -4,6 +4,7 @@ import { same } from '../../web/cleanup.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { topicUpdateEnvelope, topicFieldFences } from '../../web/topic-state.mjs';
 import { arrangeItems, moved, orderOf, toSave } from '../../web/outline-order.mjs';
+import { copyText } from './copy-text.mjs';
 
 // A lost reply must not turn a second press into a second operation. Keep
 // uncertain attempts across same-page visits, scoped to this reader and pin.
@@ -57,12 +58,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       if (current()) tell(attempts.has(scope) ? 'Unconfirmed. Choose the same action to check it again.' : 'Couldn’t verify that action.');
     } finally { flights.delete(scope); }
   }
-  async function copy(text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      tell('Copied');
-    } catch { tell('Couldn’t copy. Check clipboard access.'); }
-  }
+  const copy = text => copyText(text, tell);
   const link = args => location.origin + '/clew/?' + new URLSearchParams(args);
   function message(item, key, messages, pinned) {
     const { id, topic_id, acts, stack_position: position } = item;
