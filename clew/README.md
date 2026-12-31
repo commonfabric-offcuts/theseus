@@ -343,10 +343,6 @@ The check also fails a first opening and three refreshes. On an empty page
 Retry sits above the feed and leaves no space after recovery. With messages on screen the connection note holds
 Retry clear of the writer and For you. Keyboard Retry and a successful wake
 must clear it without shifting a message by more than 0.5 px.
-draft retention. After an Ask is answered, remove and restore a ZIP without
-changing the revision. Check a full message and a long preview with a
-pending Reader reply, then repeat while editing. The receipt, full text
-and reply must survive, and removed files must stay unavailable on Escape.
 Set `CLEW_CAPTURE_DIR` for 1440px and 390px pictures of both notices.
 
 The reply check uses fresh placeholder boards in Chromium and WebKit.
@@ -356,10 +352,6 @@ previous save receipt delayed, draft growth and restoration, two pasted
 pictures with the same name, their layout and recovery after Back,
 file attachment and removal, a simulated refusal, and two real sends. The
 second send loses its receipt and must recover without an extra post.
-draft retention. After an Ask is answered, remove and restore a ZIP without
-changing the revision. Check a full message and a long preview with a
-pending Reader reply, then repeat while editing. The receipt, full text
-and reply must survive, and removed files must stay unavailable on Escape.
 Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
 styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
@@ -367,11 +359,7 @@ keyboard space. Hardware keyboard tests and speed comparisons run separately.
 
 The new-thread check exercises separate reply and topic drafts, the picture
 preview, refusal, delayed confirmation, Back and Forward, a lost receipt
-across reload and a late receipt after leaving. draft retention. After an Ask is answered, remove and restore a ZIP without
-changing the revision. Check a full message and a long preview with a
-pending Reader reply, then repeat while editing. The receipt, full text
-and reply must survive, and removed files must stay unavailable on Escape.
-Set `CLEW_CAPTURE_DIR`
+across reload and a late receipt after leaving. Set `CLEW_CAPTURE_DIR`
 for synthetic screenshots at 1440, 1280 and 390 pixels.
 
 `check-history.mjs` first loads older messages from the local Core instance.
