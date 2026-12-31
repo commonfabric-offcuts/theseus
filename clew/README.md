@@ -88,7 +88,10 @@ new messages arrive.
 Run `node clew/check-reading.mjs "$TMPDIR"` with the browser settings below.
 It starts a temporary loopback board in each engine, simulates tab visibility,
 fold attributes and a refused command, then checks unread rows through Core.
-Set `CLEW_PICTURES` to a directory to save all three widths.
+It also checks that a burst of 36 replies recovers quietly after four busy
+responses, a different error offers Retry immediately, and 120 replies
+recover through Retry after 30 seconds. Set `CLEW_PICTURES` to a directory
+to save all three widths.
 
 ## Outcomes, topics and folders
 
@@ -404,7 +407,12 @@ late page, including when both requests have the same cursor.
 Once the first card paints, a break touching an unread message can start
 one background page of up to 40 replies. An opening that interrupts it
 restarts the read from the new cursor, even if the visible replies were
-just marked read. A manual press or refusal stops automatic loading.
+just marked read. A manual press or a non-busy error stops the preview.
+A busy preview uses the shared retry schedule for up to 30 seconds, then
+returns control to Load more. When new replies leave a gap, automatic
+catch-up uses the same schedule. After 30 seconds of refusals its loading
+row offers Retry. A successful read resumes paging from the current gap.
+Manual paging uses a foreground read.
 The New line uses a thread unread total when available. With only a
 partial preview it shows a lower bound such as “48+ new” until gaps
 among the new replies close. When a gap crosses the New

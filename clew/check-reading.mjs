@@ -1,6 +1,7 @@
-// Each engine gets a disposable Core board. Simulate tab visibility, fold attributes and one refusal.
+// Each engine gets a disposable Core board. Simulate tab visibility, fold attributes and read refusals.
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
+import { installClock } from './check-refresh-clock.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -285,7 +286,8 @@ async function check(page, name, { origin, messages }, ask) {
     assert.deepEqual(args.seen_revisions, Object.fromEntries(covered.map(m => [m.id, 1])));
   }
   // Coalesce real board updates. Keep the actual history response behind
-  // the loading row, then refuse one page on the second burst.
+  // the loading row. Check short and sustained refusals as well as a
+  // non-retryable error that should show the action immediately.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => window.scrollTo(0, 0));
   await frame();
@@ -296,10 +298,11 @@ async function check(page, name, { origin, messages }, ask) {
   const start = await position();
   const visibleGap = page.locator('#messages .history-gap:visible');
   const url = origin + '/api/view';
+  await page.evaluate(installClock);
   let count = 15;
-  for (const n of [36, 120]) {
+  for (const [n, outcome] of [[36, 'short'], [36, 'error'], [120, 'sustained']]) {
     const update = Promise.withResolvers(), history = Promise.withResolvers();
-    let fail = n === 120;
+    let fail = outcome === 'error', busy = !fail, refusals = 0;
     const hold = async route => {
       const { name, args } = route.request().postDataJSON();
       await update.promise;
@@ -308,6 +311,10 @@ async function check(page, name, { origin, messages }, ask) {
         if (fail) {
           fail = false;
           return route.fulfill({ status: 400, json: { error: { code: 'VIEW_TOO_LARGE' } } });
+        }
+        if (busy) {
+          ++refusals;
+          return route.fulfill({ status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY' } } });
         }
       }
       return route.continue();
@@ -323,9 +330,38 @@ async function check(page, name, { origin, messages }, ask) {
       assert.equal(await page.locator('#current-thread strong').innerText(), held);
       assert.deepEqual(await position(), start);
       history.resolve();
-      if (n === 120) {
+      if (outcome === 'error') {
         await visibleGap.filter({ hasText: /Messages didn’t load Retry/ }).click();
         await page.evaluate(() => window.scrollTo(0, 0));
+      } else {
+        const advance = ms => page.evaluate(ms => window.refusals.advance(ms), ms);
+        const delay = async () => {
+          await page.waitForFunction(() => window.refusals.delays().length > 0);
+          const delays = await page.evaluate(() => window.refusals.delays());
+          assert.equal(delays.length, 1);
+          assert.equal(await visibleGap.last().textContent(), 'Loading messages');
+          return delays[0];
+        };
+        for (const ms of [250, 750, 1500]) {
+          assert.equal(await delay(), ms);
+          await advance(ms);
+        }
+        const next = await delay();
+        assert.equal(refusals, 4);
+        assert(next >= 3000 && next < 4000);
+        if (outcome === 'short') {
+          busy = false;
+          await advance(next);
+        } else {
+          // Still refused just before the deadline. Wake the existing
+          // delay with the gap's Retry once the warning appears.
+          await advance(29999 - 2500);
+          await delay();
+          await advance(1);
+          busy = false;
+          await visibleGap.filter({ hasText: /Messages didn’t load Retry/ }).click();
+          await page.evaluate(() => window.scrollTo(0, 0));
+        }
       }
       await cards.nth(expected.length - 1).waitFor({ state: 'attached' });
       await frame();
@@ -348,7 +384,7 @@ async function check(page, name, { origin, messages }, ask) {
     }
   }
   assert.deepEqual(visits.failures(), []);
-  console.log(JSON.stringify({ name, garden, scrolled, bursts: [36, 120], lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
+  console.log(JSON.stringify({ name, garden, scrolled, bursts: [36, 36, 120], lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
     omitted, remainingAfterPaging: [], expanded: preview.seq, otherThread: [3,8] }));
 }
 

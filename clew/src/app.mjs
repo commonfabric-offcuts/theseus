@@ -484,7 +484,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
-    failed: error => { if (denied(error)) expired(); } });
+    refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,

@@ -15361,12 +15361,20 @@ function showArrival(button, retry) {
   }
 }
 
-function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
+function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed,
+  refreshes = refreshQueue(api) }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
-  let arrival, retry = false, lastCursor, membership;
+  let arrival, retry = false, delayed = false, lastCursor, membership;
+  // A burst can leave a hole after the topic itself has refreshed. Keep
+  // one deadline through all its pages and wake only that hole on Retry.
+  const arrivalSignal = AbortSignal.any([signal]);
+  const arrivals = refreshes.owner(arrivalSignal, () => {
+    delayed = true;
+    place.paint(() => layout(paint(current)));
+  });
   const win = doc.defaultView;
   const read = async (args, options = { signal, readClass: 'foreground' }) => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
@@ -15452,6 +15460,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       if (lastCursor != null && latest.cursor >= lastCursor) retry = true;
       else void catchUp(latest);
     }
+    if (!latest || retry) {
+      arrivals.finish();
+      delayed = false;
+    }
     if (!latest && !fill && breaks.length && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
         (restart || breaks.some(touchesNew))) {
       fill = 'pending';
@@ -15478,10 +15490,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       }
       button.id = index ? '' : 'earlier';
       button.dataset.after = gap.left;
-      button.disabled = !!loading || gap === latest && !retry;
+      button.disabled = !!loading || gap === latest && !retry && !delayed;
       if (gap === latest) {
         button.setAttribute('aria-live', 'polite');
-        showArrival(button, retry);
+        showArrival(button, retry || delayed);
       } else {
         button.removeAttribute('aria-live');
         button.textContent = 'Load more messages';
@@ -15541,8 +15553,8 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       return thread;
     }, initial, target);
   }
-  const pageAt = (cursor, readClass) => read({ dossier_id: root, cursor,
-    limit: Math.min(40, bootstrap.limits.page_max) }, { signal, readClass });
+  const pageAt = (cursor, options) => read({ dossier_id: root, cursor,
+    limit: Math.min(40, bootstrap.limits.page_max) }, options);
   function admit(page, cursor) {
     const next = admitHistory(current, page, root, cursor);
     gaps.loaded(cursor, page.items, next != null);
@@ -15551,7 +15563,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     const before = epoch;
     arrival = gap;
     try {
-      const page = await pageAt(gap.cursor, 'background');
+      const page = await pageAt(gap.cursor, { ...arrivals.options, whileBusy: () => before === epoch && !signal.aborted });
       if (before !== epoch || signal.aborted) return;
       admit(page, gap.cursor);
       lastCursor = gap.cursor;
@@ -15570,8 +15582,12 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   async function fillUnread(before, cursor) {
     const active = () => !signal.aborted && before === epoch && fill === 'pending';
     if (!active()) return;
+    // This optional preview uses the same backoff. At the deadline give
+    // control back to the ordinary Load more button, as on other failures.
+    const fillRequest = new AbortController();
+    const owner = refreshes.owner(AbortSignal.any([signal, fillRequest.signal]), () => fillRequest.abort());
     try {
-      const page = await pageAt(cursor, 'background');
+      const page = await pageAt(cursor, { ...owner.options, whileBusy: active });
       if (!active()) return;
       admit(page, cursor);
       fill = 'loaded';
@@ -15579,12 +15595,15 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       if (!active()) return;
       fill = 'failed';
       failed(error);
-    }
+    } finally { fillRequest.abort(); }
     if (!signal.aborted) place.paint(() => layout(paint(current)));
   }
   async function earlier(gap, fromFold = false) {
     if (loading || signal.aborted) return;
-    if (arrival && gap === holes.at(-1)) return;
+    if (arrival && gap === holes.at(-1)) {
+      if (delayed) refreshes.retry(arrivalSignal);
+      return;
+    }
     if (retry && gap === holes.at(-1)) {
       retry = false;
       lastCursor = undefined;
@@ -15600,7 +15619,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     for (const node of buttons.values()) node.disabled = true;
     button.textContent = 'Loading messages…';
     try {
-      const page = await pageAt(gap.cursor, 'foreground');
+      const page = await pageAt(gap.cursor, { signal, readClass: 'foreground' });
       // A new opening supplies fresh gap locations and its own controls.
       if (before !== epoch) return;
       admit(page, gap.cursor);
@@ -15613,7 +15632,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     } finally {
       loading = null;
       if (!signal.aborted) for (const node of buttons.values()) {
-        node.disabled = !retry && node.hasAttribute('aria-live');
+        node.disabled = !retry && !delayed && node.hasAttribute('aria-live');
       }
     }
   }
@@ -18757,7 +18776,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
-    failed: error => { if (denied(error)) expired(); } });
+    refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,

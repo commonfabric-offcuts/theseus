@@ -1,5 +1,6 @@
 // Run with tools/clew_fixture.py and an empty scratch directory on a disposable board.
 import assert from 'node:assert/strict';
+import { installClock } from './check-refresh-clock.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -11,30 +12,6 @@ import { fileURLToPath } from 'node:url';
 const [fixture, scratch, checkout = fileURLToPath(new URL('../', import.meta.url))] = process.argv.slice(2);
 const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_CAPTURE_DIR } = process.env;
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
-
-// Advance refusal backoff and the warning threshold explicitly. Keep live
-// delivery, rendering, transport deadlines and session renewal on real time.
-function installClock() {
-  const schedule = window.setTimeout, cancel = window.clearTimeout;
-  const timers = new Map();
-  let id = 0, now = 0;
-  window.setTimeout = (fn, ms, ...args) => {
-    if (![250, 750, 1500, 30000].includes(ms) && !(ms >= 3000 && ms < 4000)) return schedule(fn, ms, ...args);
-    timers.set(--id, { at: now + Math.floor(ms), ms, run: () => fn(...args) });
-    return id;
-  };
-  window.clearTimeout = key => { if (!timers.delete(key)) cancel(key); };
-  window.refusals = {
-    delays: () => [...timers.values()].filter(row => row.ms !== 30000).map(row => row.at - now),
-    pending: () => timers.size,
-    advance(ms) {
-      now += ms;
-      for (const [key, row] of timers) {
-        if (row.at <= now && timers.delete(key)) row.run();
-      }
-    },
-  };
-}
 
 async function exercise(browser, origin, engine, width) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
