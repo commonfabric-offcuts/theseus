@@ -4002,7 +4002,7 @@ async function editWords(room, message, host, words, signal, done) {
   };
   if (!current() || message.preview) throw Error('This message is no longer available to edit.');
   const store = await messageEditStore({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id });
-  let writing, view;
+  let writing, view, mentions;
   const close = () => {
     view?.dispose();
     if (writing) {
@@ -4037,8 +4037,9 @@ async function editWords(room, message, host, words, signal, done) {
     if (!current()) throw Error('This message changed. Please reopen it.');
     const names = new Map(room.views.participants.map(person => [actorId(person), actorName(person)]));
     view = new MessageEdit({ host, writing, words, nameOf: key => names.get(key) ?? nameForId(key),
+      submit: action => mentions.whenChecked(action, () => writing.images?.uploads?.editor.localVersion),
       done: state => done(state, writing.result) });
-    mountMentions(view.field, { ...room, signal }, message);
+    mentions = mountMentions(view.field, { ...room, signal }, message);
     view.cancel.textContent = 'Cancel';
     view.cancel.title = 'Discard this edit. Escape keeps the draft.';
     const shortcut = document.createElement('span');

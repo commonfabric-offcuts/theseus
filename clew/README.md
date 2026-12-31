@@ -539,7 +539,14 @@ text. A faded edge indicates more names on that side.
 The shared composer rules determine the mention token. Clew checks
 names and handles against the outcome team as well as topic participants
 and reserves broadcast words. If the team is unavailable, suggestions
-stay closed. You can still write. Core resolves recipients on send.
+stay closed. You can still write.
+
+A selection inserts immediately. You can keep typing while Clew rechecks
+the name. If it has become ambiguous, Clew removes just the name, keeps
+the @ and your other words, and offers the updated choices. If the check
+fails, your text stays intact. Send waits for the check. Editing text or
+changing files during that wait cancels the pending send. Press Send again
+to submit the changed draft. Core resolves recipients on send.
 
 Run `node clew/check-mentions.mjs FIXTURE SCRATCH [CHECKOUT]` with the
 entry checks’ browser environment. It creates a disposable loopback board

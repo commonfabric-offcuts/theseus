@@ -17220,19 +17220,75 @@ class InlineMentions extends MentionPick {
   }
   close() {
     super.close();
-    this.snapshot = this.check = null;
+    this.snapshot = null;
   }
-  async pick(row) {
-    // Someone joining the outcome can shadow even a public handle.
-    // A later choice, edit, dismissal or repaint supersedes this check.
-    const query = this.query;
-    const check = this.check = this.readRoster();
-    const latest = await check.catch(() => null);
-    if (this.check !== check || query !== this.query || !row.isConnected) return;
-    this.check = null;
-    if (!latest) return this.close();
-    this.snapshot = latest;
+  pending = new Set();
+
+  pick(row) {
+    if (!row.isConnected || !this.query || !this.current()) return;
+    // Use the exact displayed roster for the shared picker's synchronous
+    // insertion. A slow check must never eat the next keystroke.
+    const { actorId, token } = row.dataset;
+    const { start } = this.query;
     super.pick(row);
+    const value = this.field.value;
+    if (this.query || !value.startsWith('@' + token, start)) return;
+    const choice = { start, actorId, token, value };
+    this.pending.add(choice);
+    choice.done = this.verify(choice).finally(() => this.pending.delete(choice));
+    return choice.done;
+  }
+  cancelSubmit() { this.waiting = null; }
+  track() {
+    this.cancelSubmit();
+    // A check belongs to this occurrence alone. Follow edits on either
+    // side, and retire it if the writer edits or removes the name.
+    const value = this.field.value;
+    for (const choice of this.pending) {
+      const { start, token, value: previous } = choice;
+      if (previous === value) continue;
+      const end = start + token.length + 1;
+      const moved = start + value.length - previous.length;
+      if (moved >= 0 && value.endsWith(previous.slice(start)) && this.field.selectionStart <= moved) {
+        choice.start = moved;
+      } else if (!value.startsWith(previous.slice(0, end)) || /[A-Za-z0-9_-]/.test(value[end] ?? '')) {
+        this.pending.delete(choice);
+      }
+      choice.value = value;
+    }
+  }
+  async verify(choice) {
+    const latest = await this.readRoster().catch(() => null);
+    const { field, options } = this;
+    if (options.signal.aborted || !field.isConnected || !this.pending.has(choice)) return false;
+    // A failed refresh is not evidence of a different recipient. Leave
+    // the completed name intact, as for a manually typed mention.
+    if (!latest) return true;
+    const { start, token, actorId } = choice;
+    const fresh = mentionMembers(latest.roster, options.bootstrap.actor, latest.team);
+    if (fresh.some(p => p.id === actorId && (p.id === token || p.preferName && p.name === token))) return true;
+    if (field.value !== choice.value || field.readOnly || field.disabled) return false;
+    this.pending.delete(choice);
+    field.setRangeText('', start + 1, start + token.length + 1, 'preserve');
+    if (field.ownerDocument.activeElement === field || this.waiting) {
+      this.snapshot = latest;
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(start + 1, start + 1);
+    }
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    return false;
+  }
+  async whenChecked(action, version) {
+    if (this.waiting || this.options.signal.aborted) return;
+    if (!this.pending.size) return action();
+    // Never send a different draft from the one the writer submitted.
+    const value = this.field.value, submitted = version?.();
+    const request = this.waiting = {};
+    const ok = await Promise.all([...this.pending].map(choice => choice.done));
+    if (request !== this.waiting) return;
+    this.waiting = null;
+    if (ok.every(Boolean) && !this.options.signal.aborted && this.field.value === value &&
+        submitted === version?.()) return action();
   }
   async readRoster() {
     const { api, bootstrap, signal, topicId } = this.options;
@@ -17276,7 +17332,7 @@ function mountMentions(field, options, target) {
   });
   picker.options = options;
   picker.authors = () => threadAuthors(options.messages?.(), target);
-  field.addEventListener('input', () => picker.update(), { signal });
+  field.addEventListener('input', () => { picker.track(); picker.update(); }, { signal });
   signal.addEventListener('abort', () => picker.dispose(), { once: true });
   return picker;
 }
@@ -17586,7 +17642,7 @@ async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
-  mountMentions(field, options, target);
+  const mentions = mountMentions(field, options, target);
   const recipients = find('.reply-to strong');
   if (newThread) {
     field.rows = 3;
@@ -17648,6 +17704,7 @@ async function mountReply(host, options) {
         button.setAttribute('aria-label', label + ' ' + name);
         button.onclick = async () => {
           if (signal.aborted || field.readOnly || !button.isConnected) return;
+          mentions.cancelSubmit();
           button.disabled = true;
           notice = '';
           try { await uploads[method](id); }
@@ -17698,7 +17755,8 @@ async function mountReply(host, options) {
     if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
     await submit();
   }
-  async function submit() {
+  function submit() { return mentions.whenChecked(sendDraft, () => editor.localVersion); }
+  async function sendDraft() {
     if (busy || composing || signal.aborted) return;
     const prior = pendingReply(editor);
     if (!prior && send.disabled) return;
@@ -17731,6 +17789,7 @@ async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    mentions.cancelSubmit();
     if (options.close) return void options.close();
     if (newThread) return newThread.close();
     setWriting(false);
@@ -17798,11 +17857,12 @@ async function mountReply(host, options) {
       if (!send.disabled) void submit();
     }
   });
-  add.onclick = () => picker.click();
+  add.onclick = () => { mentions.cancelSubmit(); picker.click(); };
   field.addEventListener('paste', event => {
     if (signal.aborted || field.readOnly) return;
     pasteImages(event, images => {
       selection.remember(target?.id);
+      if (images.length) mentions.cancelSubmit();
       for (const image of images) {
         void uploads.add(image && namedPastedImage(image), { pasted: true }).catch(failed);
       }
@@ -17812,6 +17872,7 @@ async function mountReply(host, options) {
     const file = picker.files[0];
     picker.value = '';
     if (!signal.aborted && file && !add.disabled) {
+      mentions.cancelSubmit();
       selection.remember(target?.id);
       void uploads.add(file, { fromFilePicker: true }).catch(failed);
     }

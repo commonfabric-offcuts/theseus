@@ -314,6 +314,7 @@ function addForm(parent, kind, preset, writes, finish, current, options) {
   if (kind === 'Link') node(form, 'p', '', 'This link will be visible across the outcome.');
   const previous = writes.pending();
   const inputs = [];
+  let mentions;
   function showFields(values = {}) {
     for (const [key, title, type] of fields[kind]) {
       const label = node(form, 'label', '', title);
@@ -326,7 +327,7 @@ function addForm(parent, kind, preset, writes, finish, current, options) {
         input.id = 'knowledge-question';
         label.htmlFor = input.id;
         form.append(input);
-        mountMentions(input, options);
+        mentions = mountMentions(input, options);
       }
       inputs.push(input);
     }
@@ -337,8 +338,11 @@ function addForm(parent, kind, preset, writes, finish, current, options) {
   const cancel = button(buttons, previous ? 'Back' : 'Cancel', () => finish());
   const status = node(form, 'p', '', previous ? 'Check the earlier change before adding another.' : '');
   status.setAttribute('role', 'status');
-  form.onsubmit = async event => {
+  form.onsubmit = event => {
     event.preventDefault();
+    return mentions ? mentions.whenChecked(save) : save();
+  };
+  async function save() {
     if (submit.disabled || !current()) return;
     const value = { ...preset }, values = {};
     for (const input of inputs) {
@@ -371,7 +375,7 @@ function addForm(parent, kind, preset, writes, finish, current, options) {
       return;
     }
     if (current()) finish(result);
-  };
+  }
   (inputs[0] ?? submit).focus({ preventScroll: true });
   return () => { if (!cancel.disabled) cancel.click(); };
 }
