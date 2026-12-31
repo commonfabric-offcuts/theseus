@@ -5,6 +5,13 @@ import { replyContext, recoverTopicReply } from './writer.mjs';
 import { completeReturn, pendingReturn } from './window-return.mjs';
 import { editorKey } from '../../web/editor.mjs';
 
+// Window listeners at the event target can run in registration order.
+// Flush and close each live writer before app teardown aborts their signals.
+const departure = new EventTarget();
+export function closeWriting() {
+  departure.dispatchEvent(new Event('pagehide'));
+}
+
 async function openAttempt(bootstrap, topicId, signal) {
   // Even a failed attempt registers pagehide. Retire its listener before Retry.
   const attempt = new AbortController();
@@ -12,10 +19,8 @@ async function openAttempt(bootstrap, topicId, signal) {
   const win = {
     get sessionStorage() { return window.sessionStorage; },
     performance,
-    // Both journal pagehide handlers must precede app teardown, which
-    // aborts this signal and removes its listeners.
-    addEventListener: (type, listener, options) => window.addEventListener(type, listener,
-      { capture: type === 'pagehide', ...options, signal: lifetime }),
+    addEventListener: (type, listener, options) => departure.addEventListener(type, listener,
+      { ...options, signal: lifetime }),
   };
   try {
     const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,

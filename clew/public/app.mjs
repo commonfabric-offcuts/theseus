@@ -17245,6 +17245,13 @@ function completeReturn(bootstrap, topic, root, writer, target) {
   try { sessionStorage.removeItem(id); } catch { /* the same writer is already open */ }
 }
 
+// Window listeners at the event target can run in registration order.
+// Flush and close each live writer before app teardown aborts their signals.
+const departure = new EventTarget();
+function closeWriting() {
+  departure.dispatchEvent(new Event('pagehide'));
+}
+
 async function openAttempt(bootstrap, topicId, signal) {
   // Even a failed attempt registers pagehide. Retire its listener before Retry.
   const attempt = new AbortController();
@@ -17252,10 +17259,8 @@ async function openAttempt(bootstrap, topicId, signal) {
   const win = {
     get sessionStorage() { return window.sessionStorage; },
     performance,
-    // Both journal pagehide handlers must precede app teardown, which
-    // aborts this signal and removes its listeners.
-    addEventListener: (type, listener, options) => window.addEventListener(type, listener,
-      { capture: type === 'pagehide', ...options, signal: lifetime }),
+    addEventListener: (type, listener, options) => departure.addEventListener(type, listener,
+      { ...options, signal: lifetime }),
   };
   try {
     const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
@@ -18296,7 +18301,10 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   void open(timing, write, replyTo, searchTarget, transfer).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
-window.addEventListener('pagehide', expired, { once: true });
+window.addEventListener('pagehide', () => {
+  closeWriting();
+  expired();
+}, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.

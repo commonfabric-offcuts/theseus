@@ -19,7 +19,7 @@ import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
-import { mountWriting, writingJournal } from './new-thread.mjs';
+import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
@@ -575,7 +575,10 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   void open(timing, write, replyTo, searchTarget, transfer).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
-window.addEventListener('pagehide', expired, { once: true });
+window.addEventListener('pagehide', () => {
+  closeWriting();
+  expired();
+}, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
