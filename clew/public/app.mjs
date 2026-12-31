@@ -17842,17 +17842,6 @@ function mountTeamCards(page, signal, session, actions) {
   return { canClose: () => view?.canClose() ?? true, keepTeamOnBack, update: () => view?.update() };
 }
 
-function shownWords(blocks) {
-  return blocks.map(block => {
-    if (block.kind === 'quote' && block.blocks) return shownWords(block.blocks);
-    if (block.kind === 'list') return block.items.map(item => inlineWords(item.words)).join(' ');
-    if (block.kind === 'table') {
-      return [block.head, ...block.rows].flatMap(row => row.cells.map(inlineWords)).join(' ');
-    }
-    return block.kind === 'code' ? block.words.text : inlineWords(block.words);
-  }).join(' ');
-}
-
 const get = id => document.getElementById(id);
 const page = get('clew'), messages = get('messages'), reply = get('reply');
 const status = get('reader-status'), title = get('topic-title');
@@ -18021,8 +18010,7 @@ function requestSearch(origin, button, { dialog, signal }) {
     if (search !== pending) return;
     if (!available()) return cancel();
     opened = module.openSearch({
-      page, ...origin, session, enter: pending.enter, inlineWords, refreshesContent,
-      readWords: source => shownWords(parseBlocks(source)),
+      page, ...origin, session, enter: pending.enter, inlineWords, parseBlocks, nameForId, refreshesContent,
       workspace: forYouWorkspace ?? outline.workspace,
       currentTopic: topic => topic === page.dataset.topic || [...get('outline').children].some(link => link.dataset.topicId === topic),
       open({ topic, message }) {

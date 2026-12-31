@@ -23,18 +23,8 @@ import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
+import { nameForId } from '../../web/actor-names.mjs';
 import { inlineWords, parseBlocks } from '../../web/message-format.mjs';
-
-function shownWords(blocks) {
-  return blocks.map(block => {
-    if (block.kind === 'quote' && block.blocks) return shownWords(block.blocks);
-    if (block.kind === 'list') return block.items.map(item => inlineWords(item.words)).join(' ');
-    if (block.kind === 'table') {
-      return [block.head, ...block.rows].flatMap(row => row.cells.map(inlineWords)).join(' ');
-    }
-    return block.kind === 'code' ? block.words.text : inlineWords(block.words);
-  }).join(' ');
-}
 
 const get = id => document.getElementById(id);
 const page = get('clew'), messages = get('messages'), reply = get('reply');
@@ -204,8 +194,7 @@ function requestSearch(origin, button, { dialog, signal }) {
     if (search !== pending) return;
     if (!available()) return cancel();
     opened = module.openSearch({
-      page, ...origin, session, enter: pending.enter, inlineWords, refreshesContent,
-      readWords: source => shownWords(parseBlocks(source)),
+      page, ...origin, session, enter: pending.enter, inlineWords, parseBlocks, nameForId, refreshesContent,
       workspace: forYouWorkspace ?? outline.workspace,
       currentTopic: topic => topic === page.dataset.topic || [...get('outline').children].some(link => link.dataset.topicId === topic),
       open({ topic, message }) {
