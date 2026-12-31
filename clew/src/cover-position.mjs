@@ -148,6 +148,7 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
   });
   listen(doc, 'keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || doc.querySelector('.clew-ask-later[open]')) return;
+    cancelClick();
     if (drop.hidden && (info.hidden || !home.contains(info))) return;
     event.preventDefault();
     if (!drop.hidden) close(true);
@@ -158,6 +159,7 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
     }
   });
   function outside(event) {
+    if (!title.contains(event.target)) cancelClick();
     if (!drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
     if (!info.hidden && home.contains(info) && !info.contains(event.target) && !title.contains(event.target)) {
       openAtHome = false;

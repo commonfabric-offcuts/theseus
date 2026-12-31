@@ -94,9 +94,11 @@ async function exercise(browser, origin, width) {
       await title.press('Shift+F10');
       await menu.waitFor();
       await page.keyboard.press('Escape');
+      assert.equal(await title.getAttribute('aria-expanded'), 'false');
       await title.click({ button: 'right' });
       await menu.waitFor();
       await page.keyboard.press('Escape');
+      assert.equal(await title.getAttribute('aria-expanded'), 'false');
       const firstLine = await title.evaluate(node => {
         const text = node.firstElementChild.firstChild, range = document.createRange();
         range.setStart(text, 0);
@@ -156,6 +158,7 @@ async function exercise(browser, origin, width) {
     await page.evaluate(() => scrollTo({ top: 450, behavior: 'instant' }));
     await held.waitFor();
     assert((await held.boundingBox()).height >= (phone ? 44 : 36));
+    await picture('held');
     await at(held);
     await page.locator('#cover-drop #thread-cover').waitFor();
     await page.keyboard.press('Escape');

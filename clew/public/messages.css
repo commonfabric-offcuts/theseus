@@ -225,6 +225,8 @@
   letter-spacing: -.018em;
   display: flex;
   align-items: center;
+  position: relative;
+  z-index: 3;
   user-select: text;
   -webkit-user-select: text;
 }

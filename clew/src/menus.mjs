@@ -100,7 +100,11 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     const node = event.target;
     const rail = node.closest(rails), card = readerCard ?? node.closest('.message-card');
     if (card && !key && !dialog) bar.show(card);
-    const anchor = dialog ? event.currentTarget : rail ?? card?.querySelector('.message-actions') ?? card;
+    // The title's expanded state belongs to the cover, even when a
+    // context-menu gesture starts on the title words.
+    const titleMenu = !key && rail?.matches('.thread-title-button') && doc.getElementById(
+      rail.id === 'thread-title' ? 'thread-more' : session.windowView ? 'window-actions' : 'held-more');
+    const anchor = dialog ? event.currentTarget : titleMenu || rail || card?.querySelector('.message-actions') || card;
     if (!anchor || anchor.closest('[hidden]')) return;
     const topic = topics.find(t => t.id === rail?.dataset.topicId);
     let fresh, pinned;
@@ -150,7 +154,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       excerpt: rail?.matches('.thread-title-button, #thread-more, #held-more, #window-actions') ? doc.getElementById('thread-title').textContent :
         rail?.textContent ?? item.body?.slice(0, 120),
       current: valid, groups, choose,
-      restoreTo: event.type === 'keydown' ? node : anchor, closed: () => { menu = null; },
+      restoreTo: event.type === 'keydown' || titleMenu ? rail ?? node : anchor, closed: () => { menu = null; },
       point: event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : null });
     // Reserve the rows immediately. Only a matching fresh projection may
     // enable a write. Never reopen a menu after Escape or navigation.
