@@ -8156,7 +8156,7 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, read = readTopicOpening }) {
+function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
   let state;
   async function update() {
@@ -8191,8 +8191,10 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
           !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
+    if (prepare) await prepare(views, initial);
+    if (signal.aborted) return;
     changed({ views, opening, initial });
-    state = { commit: opening.commit, version: views.topic.version, ids: new Set(views.messages.keys()),
+    state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
   return reloader(async () => {
@@ -10876,6 +10878,247 @@ function mountThreads(host, signal) {
   };
 }
 
+// Store an identity and a viewport coordinate, never a message body, draft
+// or an unverified response. Browser history owns one position per visit.
+function readingPlace(host, bootstrap, topic, signal) {
+  const doc = host.ownerDocument, win = doc.defaultView;
+  const address = win.location.href;
+  const scope = JSON.stringify([bootstrap.instance_id, bootstrap.actor, topic, address]);
+  const saved = win.history.state?.clew;
+  const draft = win.history.state?.clewReply;
+  const replyId = draft?.scope === scope && typeof draft.id === 'string' ? draft.id : null;
+  // A reader may scroll away from a draft. Back must restore the reply
+  // independently, even if a new reply arrived in the meantime.
+  function rememberReply(id) {
+    if (!id || win.location.href !== address || signal.aborted) return;
+    try { win.history.replaceState({ ...win.history.state, clewReply: { scope, id } }, ''); }
+    catch { /* The journal still owns the draft when history is unavailable. */ }
+  }
+  const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
+  const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
+  let anchor, timer, queued, restoring = false;
+  const row = id => id && host.querySelector('[data-id="' + win.CSS.escape(id) + '"] .message-words');
+  const visible = () => {
+    for (const card of host.children) {
+      if (card.hidden || !card.dataset.id) continue;
+      const box = card.querySelector('.message-words').getBoundingClientRect();
+      if (box.top >= win.innerHeight) break;
+      if (box.bottom > 0 && box.height > 0) return { scope, id: card.dataset.id, top: box.top };
+    }
+    return null;
+  };
+  function remember() {
+    win.clearTimeout(timer);
+    if (signal.aborted || !host.isConnected || !host.childElementCount ||
+        win.location.href !== address) return;
+    const place = visible();
+    if (place) {
+      try { win.history.replaceState({ ...win.history.state, clew: place }, ''); }
+      catch { /* WebKit can throttle history writes on long scrolls. */ }
+    }
+  }
+  function restore(place) {
+    const words = row(place?.id);
+    if (!words || !words.getClientRects().length) return false;
+    // Clearing a previously needed spacer can clamp scrollY. Read the
+    // coordinate after layout and give even a one-screen thread room.
+    bottom.style.height = adjust.style.height = '';
+    const desired = win.scrollY + words.getBoundingClientRect().top - place.top;
+    const scroll = Math.max(0, Math.ceil(desired));
+    const fraction = scroll - desired;
+    if (fraction > 0) adjust.style.height = fraction + 'px';
+    // min-height: 100dvh can hide unused space in a short thread.
+    // Measure from the spacer itself instead of the document minimum.
+    const extra = scroll + win.innerHeight - (win.scrollY + bottom.getBoundingClientRect().top);
+    if (extra > 0) bottom.style.height = (extra + 1) + 'px';
+    win.scrollTo({ top: scroll, behavior: 'instant' });
+    anchor = place;
+    return true;
+  }
+  function moved() {
+    if (queued || restoring) return;
+    queued = win.requestAnimationFrame(() => {
+      queued = null;
+      anchor = visible();
+      win.clearTimeout(timer);
+      timer = win.setTimeout(remember, 400);
+    });
+  }
+  const resize = new win.ResizeObserver(() => {
+    if (queued || !anchor || signal.aborted) return;
+    const words = row(anchor.id);
+    if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
+  });
+  function settled() {
+    resize.disconnect();
+    for (const node of [doc.querySelector('#clew > header'), doc.getElementById('thread-title'),
+      doc.getElementById('thread-people'), ...host.children]) resize.observe(node);
+    anchor = visible();
+  }
+  win.addEventListener('scroll', moved, { signal, passive: true });
+  win.addEventListener('pagehide', remember, { capture: true, signal });
+  doc.addEventListener('click', event => {
+    if (event.target.closest('a[href]')) remember();
+  }, { capture: true, signal });
+  signal.addEventListener('abort', () => {
+    win.clearTimeout(timer);
+    win.cancelAnimationFrame(queued);
+    resize.disconnect();
+    bottom.style.height = adjust.style.height = '';
+  }, { once: true });
+  return {
+    resume, visible, remember, replyId, rememberReply,
+    paint(render, initial = false, target = null) {
+      const place = initial ? resume : visible();
+      restoring = true;
+      try {
+        const result = render();
+        if (!restore(place) && initial) {
+          if (target) row(target)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+          else win.scrollTo({ top: 0, behavior: 'instant' });
+        }
+        settled();
+        return result;
+      } finally { restoring = false; }
+    },
+  };
+}
+
+// Each dossier page is sparse in topic order. Never advance the topic's
+// own cursor, or classify omitted records as seen.
+function admitHistory(views, page, root, cursor) {
+  if (page.items.some(item => item.stack_position?.root_id !== root || item.id === root || item.seq >= cursor) ||
+      page.next_cursor != null && (!Number.isSafeInteger(page.next_cursor) ||
+        page.next_cursor < 1 || page.next_cursor >= cursor || page.next_cursor !== page.items[0]?.seq)) {
+    throw Error('Unexpected thread history.');
+  }
+  // An attention preview and the ordinary page can overlap. Do not
+  // replace a short opening preview with different text at that revision.
+  const items = page.items.filter(item => !views.messages.has(item.id));
+  if (!views.messagesPage({ ...page, items }, { sparse: true, anchored: true, cursor, draw: false })) {
+    throw Error('This history is out of date.');
+  }
+  return page.next_cursor;
+}
+
+function threadHistory({ api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
+  const doc = host.ownerDocument, button = doc.getElementById('earlier');
+  const reply = doc.getElementById('reply');
+  let current, root, cursor, expanded = false, loading = false, epoch = 0;
+  const read = async (args, readClass = 'foreground') => {
+    const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
+      { signal, readClass }), bootstrap.instance_id);
+    signal.throwIfAborted();
+    return page;
+  };
+  const pins = () => {
+    const focused = doc.activeElement?.closest('.message-card')?.dataset.id;
+    const selected = doc.getSelection()?.anchorNode?.parentElement?.closest('.message-card')?.dataset.id;
+    const anchor = place.visible()?.id;
+    return { maxRuns: TOPIC_RECORD_BUDGET, anchor, pins: [anchor, selected, focused,
+      reply.dataset.replyTarget, root, messageId].filter(Boolean) };
+  };
+  async function addNamed(views, ids, readClass) {
+    const missing = [...new Set(ids.filter(id => id && !views.messages.has(id)))];
+    let limit = 50;
+    while (missing.length) {
+      const batch = missing.splice(0, limit);
+      let page;
+      try {
+        page = await read({ message_ids: batch }, readClass);
+      } catch (error) {
+        // Named reads can refuse a byte-heavy batch as a whole.
+        if (batch.length < 2 || readFailure(error).code !== 'VIEW_TOO_LARGE') throw error;
+        limit = Math.floor(batch.length / 2);
+        missing.unshift(...batch);
+        continue;
+      }
+      if (!page.items.length || new Set(page.items.map(item => item.id)).size !== page.items.length ||
+          page.items.some(item => !batch.includes(item.id)) ||
+          !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) {
+        throw Error('This message is unavailable.');
+      }
+      // Bound a byte-limited reply without reissuing the whole batch.
+      if (page.items.length < batch.length) missing.unshift(...batch.filter(id => !page.items.some(item => item.id === id)));
+    }
+  }
+  async function prepare(views, initial) {
+    views.windowOptions = pins;
+    if (initial && !messageId && !place.resume && views.newest &&
+        ![...views.messages.values()].some(item => item.seq === views.newest)) {
+      const page = await read({ direction: 'before', limit: 1 });
+      if (page.items.length !== 1 || page.items[0].seq !== views.newest ||
+          !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) {
+        throw Error('The newest message changed.');
+      }
+    }
+    const target = initial ? place.resume?.id : place.visible()?.id;
+    const ids = [target, root, reply.dataset.replyTarget, initial && !messageId && place.replyId];
+    // Confirm the held window against the new reader snapshot before
+    // painting. Never transplant old text or private fields into it.
+    const prior = current;
+    if (prior) for (const item of prior.messages.values()) {
+      if (item.stack_position?.root_id === root) ids.push(item.id);
+    }
+    await addNamed(views, ids, initial ? 'foreground' : 'background');
+    const requested = views.messages.get(target || messageId);
+    const opener = requested?.stack_position?.root_id;
+    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
+  }
+  function update(views, opening, initial) {
+    const target = initial ? place.resume?.id || messageId || place.replyId : null;
+    return place.paint(() => {
+      const thread = paint(views, target);
+      const row = opening.feed.dossiers.find(d => d.root_id === thread?.id);
+      if (initial || root !== thread?.id || !expanded) {
+        expanded = false;
+        cursor = row ? row.message_cursor : thread ? thread.newest + 1 : null;
+      }
+      current = views;
+      root = thread?.id;
+      ++epoch;
+      button.hidden = !cursor && !expanded;
+      button.disabled = !cursor || loading;
+      button.textContent = !cursor ? 'Start of thread' : 'Load earlier messages';
+      return thread;
+    }, initial, target);
+  }
+  async function earlier() {
+    if (loading || !cursor || signal.aborted) return;
+    loading = button.disabled = true;
+    button.textContent = 'Loading earlier messages…';
+    try {
+      for (;;) {
+        const before = epoch;
+        if (!cursor) return;
+        const page = await read({ dossier_id: root, cursor,
+          limit: Math.min(40, bootstrap.limits.page_max) });
+        // The opening won this race. Continue only from its current frontier.
+        if (before !== epoch) continue;
+        const next = admitHistory(current, page, root, cursor);
+        expanded = true;
+        cursor = next;
+        place.paint(() => {
+          button.textContent = cursor ? 'Load earlier messages' : 'Start of thread';
+          paint(current);
+        });
+        return;
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        button.textContent = 'Retry earlier messages';
+        failed(error);
+      }
+    } finally {
+      loading = false;
+      if (!signal.aborted) button.disabled = !cursor;
+    }
+  }
+  button.addEventListener('click', earlier, { signal });
+  signal.addEventListener('abort', () => { button.hidden = true; }, { once: true });
+  return { prepare, update, earlier };
+}
+
 const lineText = line => (line ?? '').replace(/\r$/, '');
 
 // A card's images (item 321): each line of its words, outside a fenced block, that holds only one of the page's
@@ -11229,7 +11472,6 @@ function mountCards(host, signal, session) {
       before = entry.card.nextElementSibling;
       previous = item;
     }
-    if (target) cards.get(target)?.words.scrollIntoView({ block: 'center' });
     return thread;
   };
 }
@@ -11719,6 +11961,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
+history.scrollRestoration = 'manual';
 let visit, session, reload, keepReply, visitURL, navigation = 0;
 
 function leave() {
@@ -11824,14 +12067,17 @@ async function open(timing) {
     await list();
     return;
   }
-  const selection = replyTarget(bootstrap, topicId, messageId);
+  const place = readingPlace(messages, bootstrap, topicId, signal);
+  const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
+  const paging = threadHistory({ api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
+    failed: error => { if (denied(error)) expired(); } });
+  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
-    const thread = paint(views, initial && messageId);
+    const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
     window[inspection] = () => workingSet(views, messages.childElementCount);
@@ -11851,6 +12097,7 @@ async function open(timing) {
       timing?.report(session, signal, opening);
       return;
     }
+    if (!messageId) place.rememberReply(selection.id);
     void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       views, selection, commit: opening.commit }).then(keep => {
       if (!signal.aborted) keepReply = keep;

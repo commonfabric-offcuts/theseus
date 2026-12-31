@@ -223,6 +223,7 @@
 }
 #threads a:hover, #threads a:focus-visible { color: var(--ink); }
 #thread-title {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 20px;
   line-height: 25px;
@@ -282,4 +283,28 @@
 }
 @media (max-width: 760px) {
   #threads a { padding-block: 11.5px; }
+}
+
+/* The visit holds the actual reading line across layout and history changes. */
+html { overflow-anchor: none; }
+#earlier {
+  display: block;
+  width: 100%;
+  min-height: 44.5px;
+  padding: 10px 0;
+  border: 1px solid var(--hair);
+  border-inline: 0;
+  text-align: start;
+  background: none;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 22.5px;
+}
+#earlier:enabled:hover { background: var(--hover); }
+#earlier:disabled { color: var(--read); }
+
+/* Reserve the one-line rail until its independent read completes. */
+#outline { min-height: 27px; }
+@media (max-width: 760px) {
+  #outline { min-height: 45px; }
 }

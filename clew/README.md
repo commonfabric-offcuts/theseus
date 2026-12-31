@@ -160,3 +160,10 @@ Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
 styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.
+
+`check-history.mjs` first loads older messages from the local Core instance.
+It then gives the isolated reader a five-message thread and
+a 379-message thread. It follows the dossier's own older cursor and tests
+the 300-record ceiling, arrival while reading, a late header, Back and
+reload. History stores a scoped message ID and its viewport coordinate,
+plus the reply ID for an unaddressed visit. The draft store owns the words.

@@ -5,6 +5,8 @@ import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
+import { readingPlace } from './reading-place.mjs';
+import { threadHistory } from './history.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, holdReply, replyTarget } from './reply.mjs';
 
@@ -16,6 +18,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
+history.scrollRestoration = 'manual';
 let visit, session, reload, keepReply, visitURL, navigation = 0;
 
 function leave() {
@@ -121,14 +124,17 @@ async function open(timing) {
     await list();
     return;
   }
-  const selection = replyTarget(bootstrap, topicId, messageId);
+  const place = readingPlace(messages, bootstrap, topicId, signal);
+  const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
+  const paging = threadHistory({ api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
+    failed: error => { if (denied(error)) expired(); } });
+  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
-    const thread = paint(views, initial && messageId);
+    const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
     window[inspection] = () => workingSet(views, messages.childElementCount);
@@ -148,6 +154,7 @@ async function open(timing) {
       timing?.report(session, signal, opening);
       return;
     }
+    if (!messageId) place.rememberReply(selection.id);
     void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       views, selection, commit: opening.commit }).then(keep => {
       if (!signal.aborted) keepReply = keep;

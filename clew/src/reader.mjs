@@ -78,7 +78,7 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, read = readTopicOpening }) {
+export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
   let state;
   async function update() {
@@ -113,8 +113,10 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
           !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
+    if (prepare) await prepare(views, initial);
+    if (signal.aborted) return;
     changed({ views, opening, initial });
-    state = { commit: opening.commit, version: views.topic.version, ids: new Set(views.messages.keys()),
+    state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
   return reloader(async () => {

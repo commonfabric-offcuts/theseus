@@ -207,7 +207,6 @@ export function mountCards(host, signal, session) {
       before = entry.card.nextElementSibling;
       previous = item;
     }
-    if (target) cards.get(target)?.words.scrollIntoView({ block: 'center' });
     return thread;
   };
 }

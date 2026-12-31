@@ -1,5 +1,6 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
+import { checkHistory } from './check-history.mjs';
 import { checkThreads } from './check-threads.mjs';
 import { checkWords } from './check-words.mjs';
 import { checkMessages } from './check-messages.mjs';
@@ -507,7 +508,13 @@ try {
       const refusals = await checkRefusal(browser, origin, clew.stamp);
       const reader = await exercise(browser, origin, probe, nextBody, clew.stamp);
       nextBody = reader.nextBody;
-      console.log(JSON.stringify({ reader, refusals, style, messages, threads, words, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
+      const history = await checkHistory(browser, origin, async () => {
+        host.stdin.write('orchard\n');
+        const added = JSON.parse((await lines.next()).value);
+        assert.equal(added.body, nextBody);
+        nextBody = added.nextBody;
+      });
+      console.log(JSON.stringify({ reader, history, refusals, style, messages, threads, words, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
     } finally {
       await browser.close();
     }
