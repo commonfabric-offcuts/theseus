@@ -95,6 +95,19 @@ test('ten rejected topics across all three lists share one 2 s batch despite new
   assert.deepEqual(f.announcements, []);
 });
 
+test('2127 a recovered row cannot return its original failed promise to a late opening refresh', async t => {
+  const f = fixture(t);
+  f.rail.openingStarReads = new WeakMap();
+  await f.tick();
+  assert.ok(f.rows().every(row => row.error?.kind === 'retry'));
+  f.rail.answer = working;
+  await f.tick(2000);
+  assert.ok(f.rows().every(row => row.loaded && !row.error));
+  const checked = f.rail.starLists[0].refresh(new Set());
+  await f.tick();
+  assert.deepEqual(await checked, [true]);
+});
+
 test('three uncoded 503 responses retain the links and recover quietly on the 30 s attempt', async t => {
   const f = fixture(t);
   f.rail.answer = working;

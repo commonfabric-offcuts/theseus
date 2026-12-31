@@ -301,7 +301,13 @@ export class OutlineRail {
     Object.assign(this, { host, open, read, storage, tabStorage, sessionMarker, sessionFenced, doc });
     this.handles = null; this.filter = null; this.outcomes = new Map(); this.unlisten = null; this.started = false;
     this.pages = null; this.opened = new Opened(); this.failed = false; this.listRead = false; this.run = 0; this.badgeChoice = 0; this.watch = null; this.watched = null;
-    const reload = sidebarReloader(dirty => this.load(dirty));
+    const reload = sidebarReloader(async dirty => {
+      const handles = this.handles;
+      // Only this pass can share the opening's viewport reads. A queued
+      // full reload (including a return after a gap) needs a new baseline.
+      try { return await this.load(dirty); }
+      finally { if (handles === this.handles) this.openingStarReads = null; }
+    });
     this.reload = (dirty = null) => {
       // A real star can arrive alongside draft saves or counts. Start its own
       // authorized read now. The normal refresh still owns the change cursor.
@@ -554,6 +560,7 @@ export class OutlineRail {
     const kept = this.retainedSidebar;
     this.retainedSidebar = null;
     const resumed = kept && kept.identity === this.identity && this.sidebarChanges.resume(kept.snapshot);
+    this.openingStarReads = handles.deferOutlineStars && !resumed && !handles.outcomeChanges ? new WeakMap() : null;
     if (resumed) this.readOutcomesKey = kept.snapshot.readOutcomesKey;
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
@@ -602,7 +609,10 @@ export class OutlineRail {
     });
     this.resumeOutline = returns ? () => {
       const refresh = returns.visibility(this.doc.visibilityState === 'visible');
-      if (refresh === 'full') full = true;
+      if (refresh === 'full') {
+        handles.api?.invalidateViews?.();
+        full = true;
+      }
       if (!refresh) return;
       if (handles.outcomeChanges) handles.outcomeChanges.outlineReturn = true;
       else returnRead = changed();
@@ -955,7 +965,10 @@ export class OutlineRail {
       }
     }
     if (this.resumeOutline) this.resumeOutline();
-    else if (this.handles && this.doc.visibilityState === 'visible') this.reload();
+    else if (this.handles && this.doc.visibilityState === 'visible') {
+      this.handles.api?.invalidateViews?.();
+      this.reload();
+    }
   }
   topicChanged() {
     this.folderSelection?.resumeCompleted();
@@ -1177,10 +1190,15 @@ export class OutlineRail {
     }
     // Share a sync read begun during this pass, but follow any older read
     // (including More/visible-row sync) which may predate the changed window.
-    const pictures = wants('stars') || !dirty?.sidebar && wants('topics') ? this.imageStars.refresh(starReads, dirty?.pictureTopics) : [];
-    const stars = [...(wants('stars') || !dirty?.sidebar && wants('topics') ? await this.dossiers.refresh(starReads, dirty?.starTopics) : []),
-      ...(wants('pages') || !dirty?.sidebar && wants('topics') ? await this.notebookStars.refresh(starReads, dirty?.pageTopics) : [])];
-    stars.push(...await pictures);
+    const needsStars = wants('stars') || !dirty?.sidebar && wants('topics');
+    const pictures = needsStars ? this.imageStars.refresh(starReads, dirty?.pictureTopics) : [];
+    const dossiers = needsStars ? this.dossiers.refresh(starReads, dirty?.starTopics) : [];
+    // A change during opening can require another batch. Queue the visible
+    // Notebook rows with it, keeping the usual order for individual reads.
+    if (!this.openingStarReads || !handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1'))
+      await dossiers;
+    const pages = wants('pages') || !dirty?.sidebar && wants('topics') ? this.notebookStars.refresh(starReads, dirty?.pageTopics) : [];
+    const stars = (await Promise.all([dossiers, pages, pictures])).flat();
     if (mine()) this.restoreSnapshotScroll(true);
     return !preferenceError && firstRead !== false && settled.every(read => read !== false) && stars.every(Boolean);
   }

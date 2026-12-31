@@ -214,6 +214,29 @@ test('2047 an interrupted sidebar read rejects only its own callers and the queu
   assert.equal(loads[1], null);
 });
 
+test('2127 a full reload queued during opening rechecks access to the visible stars', async t => {
+  const storage = memory();
+  storage.setItem('aim-next.outline-open.' + JSON.stringify(['fixture-902', 'reader']), JSON.stringify({ w1: true }));
+  const f = await fixture(t, { openingTiming: { trackStarWork() {} }, storage, outcomes: [item('w1')] });
+  const read = f.outline.read, sent = Promise.withResolvers(), release = Promise.withResolvers();
+  let calls = 0;
+  f.outline.read = async (name, args, lane) => {
+    if (name !== 'outline_star_pages') return read(name, args, lane);
+    if (++calls === 1) { sent.resolve(); await release.promise; }
+    const page = { instance_id: 'fixture-902', next_cursor: null, items: [] };
+    return { ...page, items: args.topic_ids.map(topic_id => calls === 1 ?
+      { topic_id, stars: page, memory_stars: page } : { topic_id, error: { code: 'FORBIDDEN' } }) };
+  };
+  const opening = f.arrive('w1', 'topic');
+  f.outline.handles.bootstrap.read_formats = { outline_star_pages: ['outline-star-pages-v1'] };
+  await sent.promise;
+  const full = f.outline.reload();
+  release.resolve();
+  await opening;
+  assert.equal(await full, false);
+  assert.equal(f.outline.dossiers.states.get('t-w1').error.kind, 'forbidden');
+});
+
 test('456 the opening star count waits for the first outline topic rows', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const opening = new TopicOpeningTiming('switch', {
