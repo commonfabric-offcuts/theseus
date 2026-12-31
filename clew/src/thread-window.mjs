@@ -1,3 +1,5 @@
+import { pendingReturn, rememberReturn } from './window-return.mjs';
+
 // Each popup has its own authenticated Clew visit. Only a journal pointer,
 // reading anchor and selection cross the boundary. Text and files stay in
 // the ordinary account-scoped journal under its exclusive writer lock.
@@ -30,23 +32,29 @@ async function keep(room, current) {
     other === room.keep && current() ? position(room, state) : null;
 }
 
-function blocked(host, ticket, signal) {
-  const note = document.createElement('div'), link = document.createElement('a');
+function windowNote(host, signal, ...parts) {
+  const note = document.createElement('div');
   note.className = 'window-note';
   note.setAttribute('role', 'alert');
-  link.href = address(ticket);
-  link.target = '_blank';
-  link.rel = 'noopener';
-  link.textContent = 'Open in a tab';
   const close = document.createElement('button');
   close.textContent = '×';
   close.setAttribute('aria-label', 'Dismiss');
   close.onclick = () => note.remove();
-  link.onclick = () => setTimeout(() => note.remove(), 0);
-  note.append('Your browser blocked the window', link, close);
+  note.append(...parts, close);
   host.querySelector('.window-note')?.remove();
   host.append(note);
   signal.addEventListener('abort', () => note.remove(), { once: true });
+  return note;
+}
+
+function blocked(host, ticket, signal) {
+  const link = document.createElement('a');
+  link.href = address(ticket);
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'Open in a tab';
+  const note = windowNote(host, signal, 'Your browser blocked the window', link);
+  link.onclick = () => setTimeout(() => note.remove(), 0);
   link.focus({ preventScroll: true });
 }
 
@@ -73,6 +81,7 @@ export function threadWindows(session, life, navigate) {
   function check() {
     for (const [id, entry] of opened) {
       if (!entry.child.closed) continue;
+      rememberReturn(session.bootstrap, entry.ticket);
       forget(id, entry);
       changed();
       if (entry.sent) void navigate(new URL(address(entry.ticket), location.href).href, { transfer: entry.ticket });
@@ -87,6 +96,7 @@ export function threadWindows(session, life, navigate) {
     if (!child || child.closed) return blocked(host, ticket, room.signal);
     child.opener = null;
     const active = document.getElementById('messages').dataset.threadId === root;
+    if (!active && item.id === root) Object.assign(ticket, pendingReturn(session.bootstrap, topic, root));
     const token = crypto.randomUUID(), channel = new BroadcastChannel(prefix + token);
     const entry = { child, ticket, channel };
     opened.set(id, entry);
@@ -105,8 +115,11 @@ export function threadWindows(session, life, navigate) {
       if (!current() || child.closed || child.location.href !== 'about:blank') return;
       channel.onmessage = ({ data }) => {
         if (data?.account !== ticket.account || data.root !== root || data.topic !== topic) return;
+        const moved = data.writer !== entry.ticket.writer || data.target !== entry.ticket.target;
         entry.ticket = data;
+        if (!data.returning && moved) rememberReturn(session.bootstrap, data);
         if (data.returning && !life.aborted) {
+          if (!rememberReturn(session.bootstrap, data)) return channel.postMessage('blocked');
           window.focus();
           channel.postMessage('received');
         }
@@ -170,6 +183,7 @@ export function windowView(session, life, navigate) {
     page.addEventListener('input', selection, { signal });
     back.addEventListener('click', async () => {
       if (!current() || back.disabled) return;
+      page.querySelector('.window-note')?.remove();
       back.disabled = true;
       const saved = await keep(room, current);
       if (!saved || !current()) { back.disabled = false; return; }
@@ -187,13 +201,16 @@ export function windowView(session, life, navigate) {
         void navigate(undefined, { transfer: ticket });
       }, 800);
       channel.onmessage = ({ data }) => {
-        if (data !== 'received' || signal.aborted) return;
+        if (signal.aborted || !['received', 'blocked'].includes(data)) return;
         clearTimeout(fallback);
-        window.close();
+        if (data === 'received') return window.close();
+        page.inert = false;
+        back.disabled = false;
+        windowNote(page, signal, 'Couldn’t return the draft. Keep this window open and try again.');
       };
       publish(saved, true);
     }, { signal });
-    room.primary.then(() => { if (!signal.aborted) schedule(); });
+    room.primary.then(() => { if (!signal.aborted) update(); });
   }
   return { ticket, bind };
 }

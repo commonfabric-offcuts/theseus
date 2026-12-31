@@ -13,6 +13,7 @@ import { mountFolds } from './folds.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
+import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal } from './new-thread.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
@@ -515,7 +516,12 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       window.open(link.href, '_blank', 'noopener');
       return;
     }
-    void navigate(link.href);
+    // Only a thread row resumes a refused return. An explicit message
+    // link or Reply still addresses the exact message that was chosen.
+    const transfer = link.dataset.threadId && pendingReturn(session.bootstrap, page.dataset.topic, link.dataset.threadId);
+    const destination = new URL(link.href);
+    if (transfer) destination.searchParams.set('message', transfer.target);
+    void navigate(destination.href, { transfer });
   }, { signal });
   window.addEventListener('popstate', () => {
     // The thread list has its own history entry within a visit. No new

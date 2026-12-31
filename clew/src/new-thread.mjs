@@ -2,6 +2,7 @@ import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
 import { mountReply } from './reply.mjs';
 import { replyContext, recoverTopicReply } from './writer.mjs';
+import { completeReturn, pendingReturn } from './window-return.mjs';
 import { editorKey } from '../../web/editor.mjs';
 
 async function openAttempt(bootstrap, topicId, signal) {
@@ -188,7 +189,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       journal = leases.get(root);
       if (!journal) {
         journal = await writingJournal(options, topicId, root, !create && messages().get(target),
-          signal, !create && options.transfer?.writer);
+          signal, !create && (options.transfer?.writer || root && pendingReturn(bootstrap, topicId, root)?.writer));
         if (!signal.aborted) leases.set(root, journal);
       }
       if (signal.aborted) return;
@@ -205,6 +206,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
       });
+      if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
       const transfer = options.transfer;
       if (!signal.aborted && !create && transfer?.caret && keep?.target.id === transfer.target) {
         keep.field.setSelectionRange(...transfer.caret);

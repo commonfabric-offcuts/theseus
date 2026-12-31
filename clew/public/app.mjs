@@ -16393,6 +16393,44 @@ async function mountReply(host, options) {
   return Object.assign(keepReply, { target, journal, field, editor, host, save });
 }
 
+// A thread can come home while the opener is unable to leave another
+// draft. Keep the journal pointer until that exact editor takes it back.
+// Never put text, attachment data or credentials in the return record.
+const key = ({ instance_id, actor }, topic, root) =>
+  'clew-window-return:' + JSON.stringify([instance_id, actor, topic, root]);
+const local = new Map();
+
+function rememberReturn(bootstrap, { topic, root, writer, target }) {
+  if (!writer) return true;
+  const id = key(bootstrap, topic, root);
+  const value = JSON.stringify({ writer, target });
+  // Native close cannot be vetoed. Keep a tab-local fallback if storage
+  // fills up, but never acknowledge Bring back on that fallback alone.
+  local.set(id, value);
+  try {
+    sessionStorage.setItem(id, value);
+    return sessionStorage.getItem(id) === value;
+  } catch { return false; }
+}
+
+function pendingReturn(bootstrap, topic, root) {
+  const id = key(bootstrap, topic, root);
+  try {
+    const record = JSON.parse(local.get(id) ?? sessionStorage.getItem(id));
+    if (/^[0-9a-f-]{36}$/.test(record?.writer ?? '') && typeof record.target === 'string' && record.target) {
+      return { topic, root, writer: record.writer, target: record.target };
+    }
+  } catch { /* no usable pointer in this tab */ }
+}
+
+function completeReturn(bootstrap, topic, root, writer, target) {
+  const pending = pendingReturn(bootstrap, topic, root);
+  if (!pending || pending.writer !== writer || pending.target !== target) return;
+  const id = key(bootstrap, topic, root);
+  local.delete(id);
+  try { sessionStorage.removeItem(id); } catch { /* the same writer is already open */ }
+}
+
 async function openAttempt(bootstrap, topicId, signal) {
   // Even a failed attempt registers pagehide. Retire its listener before Retry.
   const attempt = new AbortController();
@@ -16577,7 +16615,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       journal = leases.get(root);
       if (!journal) {
         journal = await writingJournal(options, topicId, root, !create && messages().get(target),
-          signal, !create && options.transfer?.writer);
+          signal, !create && (options.transfer?.writer || root && pendingReturn(bootstrap, topicId, root)?.writer));
         if (!signal.aborted) leases.set(root, journal);
       }
       if (signal.aborted) return;
@@ -16594,6 +16632,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
       });
+      if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
       const transfer = options.transfer;
       if (!signal.aborted && !create && transfer?.caret && keep?.target.id === transfer.target) {
         keep.field.setSelectionRange(...transfer.caret);
@@ -17178,7 +17217,12 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       window.open(link.href, '_blank', 'noopener');
       return;
     }
-    void navigate(link.href);
+    // Only a thread row resumes a refused return. An explicit message
+    // link or Reply still addresses the exact message that was chosen.
+    const transfer = link.dataset.threadId && pendingReturn(session.bootstrap, page.dataset.topic, link.dataset.threadId);
+    const destination = new URL(link.href);
+    if (transfer) destination.searchParams.set('message', transfer.target);
+    void navigate(destination.href, { transfer });
   }, { signal });
   window.addEventListener('popstate', () => {
     // The thread list has its own history entry within a visit. No new
@@ -17242,4 +17286,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { editorKey as $, drawWords as A, mountReply as B, fenceOpen as C, fenceEnd as D, opaquePersonId as E, paintActorChoice as F, appendOutside as G, sourceSpan as H, atomicLinkSpan as I, inlineSpanAt as J, listIndentColumns as K, hasBlockMarker as L, parseBlocks as M, caretRangeOf as N, cells as O, paintEdges as P, inheritSourceSpan as Q, markSourceDecoration as R, drawnText as S, formatWords as T, caretPosition as U, literalTextAt as V, imageTypes as W, rejectedPaste as X, WRITING_FIELDS as Y, RecoveryJournal as Z, imageBarrier as _, listLineParts as a, restoreEditor as a0, Editor as a1, EditorSession as a2, Uploads as a3, WaitingWrites as a4, isBusy as a5, SharedReadTiming as a6, unconfirmed as a7, timingCall as a8, pngPicture as a9, shownSize as aa, shownTime as ab, afterPaint as ac, RuntimeAuthority as ad, actorId as ae, actorName as af, nameForId as ag, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };
+export { RecoveryJournal as $, initials as A, faceTone as B, drawWords as C, mountReply as D, fenceOpen as E, fenceEnd as F, opaquePersonId as G, paintActorChoice as H, appendOutside as I, sourceSpan as J, atomicLinkSpan as K, inlineSpanAt as L, listIndentColumns as M, hasBlockMarker as N, parseBlocks as O, caretRangeOf as P, cells as Q, paintEdges as R, inheritSourceSpan as S, markSourceDecoration as T, drawnText as U, formatWords as V, caretPosition as W, literalTextAt as X, imageTypes as Y, rejectedPaste as Z, WRITING_FIELDS as _, listLineParts as a, imageBarrier as a0, editorKey as a1, restoreEditor as a2, Editor as a3, EditorSession as a4, Uploads as a5, WaitingWrites as a6, isBusy as a7, SharedReadTiming as a8, unconfirmed as a9, timingCall as aa, pngPicture as ab, shownSize as ac, shownTime as ad, afterPaint as ae, RuntimeAuthority as af, actorId as ag, actorName as ah, nameForId as ai, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rememberReturn as n, orderOf as o, pendingReturn as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, rails as u, threadId as v, menuRouteHash as w, dossierMenuRoute as x, sourcePosition as y, rangeOf as z };

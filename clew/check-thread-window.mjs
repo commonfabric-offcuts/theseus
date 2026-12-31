@@ -84,6 +84,139 @@ async function delayedChild(browser, origin) {
   } finally { gate.resolve(); await context.close(); }
 }
 
+// Open an unvisited row directly in a window. The opener cannot leave
+// while its own file is only in memory. A later visit must still find the
+// popup's file even though no draft.save ever reached the server.
+async function refusedReturn(browser, origin, native, quota = false) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  context.setDefaultTimeout(7000);
+  const page = await context.newPage();
+  const ready = p => p.locator('#reply[data-journal=ready] textarea');
+  const writer = (p, id) => p.evaluate(root => {
+    const key = Object.keys(sessionStorage).find(k => k.startsWith('aim-next-return-writing:') &&
+      JSON.parse(k.slice(k.indexOf(':') + 1))[2]?.[1] === root);
+    return key && sessionStorage.getItem(key);
+  }, id);
+  const upload = (p, name) => p.locator('#reply input[type=file]').setInputFiles({
+    name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+  const body = 'Keep this unvisited reply and file.';
+  const sent = [];
+  try {
+    await context.route(origin + '/api/command', async route => {
+      const command = route.request().postDataJSON();
+      if (['submission.prepare', 'message.post', 'message.send'].includes(command.kind)) sent.push(command.kind);
+      if (command.kind === 'draft.save' || sent.length) return route.abort('failed');
+      return route.continue();
+    });
+    await page.goto(origin + '/clew/?topic=orchard');
+    await ready(page).waitFor();
+    const root = await page.locator('#messages').getAttribute('data-thread-id');
+    await ready(page).focus();
+    const initialTarget = await page.locator('#reply').getAttribute('data-reply-target');
+    assert(initialTarget);
+    await page.goto(origin + '/clew/?topic=orchard&message=' + initialTarget);
+    await ready(page).waitFor();
+    const first = await writer(page, root);
+    const id = await page.locator('#threads a:not([data-thread-id="' + root + '"])').first().getAttribute('data-thread-id');
+    const row = page.locator('#threads a[data-thread-id="' + id + '"]');
+    assert(first && !await writer(page, id));
+    await row.press('Shift+F10');
+    const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
+    if (quota) await child.setViewportSize({ width: 480, height: 640 });
+    const saved = child.waitForEvent('requestfailed', req => {
+      if (req.url() !== origin + '/api/command') return false;
+      const command = req.postDataJSON();
+      return command.kind === 'draft.save' && command.args.body === body && command.args.attachments?.length;
+    });
+    await ready(child).fill(body);
+    const target = await child.locator('#reply').getAttribute('data-reply-target');
+    const second = await writer(child, id);
+    assert(target && second && first !== second);
+    await upload(child, 'window.txt');
+    await child.getByText('window.txt · Ready', { exact: true }).waitFor();
+    await saved;
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, ...args) {
+        if (value?.kind === 'upload-bytes-v1') {
+          IDBObjectStore.prototype.put = put;
+          throw new DOMException('Full', 'QuotaExceededError');
+        }
+        return put.call(this, value, ...args);
+      };
+    });
+    await ready(page).fill('Keep the opener.');
+    const openerTarget = await page.locator('#reply').getAttribute('data-reply-target');
+    await upload(page, 'parent.txt');
+    await page.getByText(/Bytes not saved on this device/).first().waitFor();
+    if (quota) {
+      await page.evaluate(() => {
+        const set = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key.startsWith('clew-window-return:')) {
+            Storage.prototype.setItem = set;
+            throw new DOMException('Full', 'QuotaExceededError');
+          }
+          return set.call(this, key, value);
+        };
+      });
+      const messages = child.locator('#messages');
+      const back = child.locator('#bring-back');
+      await child.bringToFront();
+      await child.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const before = await messages.boundingBox();
+      await back.click();
+      const note = child.locator('.window-note[role=alert]');
+      await note.waitFor();
+      assert.match(await note.textContent(), /Couldn’t return the draft/);
+      assert(await back.isEnabled());
+      assert.equal(await ready(child).inputValue(), body);
+      assert.deepEqual(await messages.boundingBox(), before);
+      const box = await note.boundingBox();
+      const action = await back.boundingBox();
+      assert(box.y >= action.y + action.height && box.y + box.height <= (await ready(child).boundingBox()).y);
+      assert(box.x >= 0 && box.x + box.width <= 480 && box.y + box.height <= 640);
+      if (CLEW_PICTURES) await child.screenshot({
+        path: join(CLEW_PICTURES, browser.browserType().name() + '-storage.png') });
+      await note.getByRole('button', { name: 'Dismiss' }).click();
+      await note.waitFor({ state: 'detached' });
+    }
+    assert(await row.evaluate(link => link.hasAttribute('data-away')));
+    if (native) await child.close();
+    else await child.locator('#bring-back').click();
+    // A failed autosave can replace the transient navigation warning.
+    // Wait for the opener to process the close, then check the actual draft.
+    await page.locator('#threads a[data-thread-id="' + id + '"]:not([data-away])').waitFor();
+    assert(child.isClosed());
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), root);
+    await page.getByText(/Bytes not saved on this device/).first().waitFor();
+    assert.equal(await ready(page).inputValue(), 'Keep the opener.');
+    assert.equal(await writer(page, root), first);
+    assert.equal(await page.locator('#reply').getAttribute('data-reply-target'), openerTarget);
+    await page.getByRole('button', { name: 'Retry device save parent.txt' }).click();
+    await page.getByText('parent.txt · Ready', { exact: true }).waitFor();
+    const drafts = [];
+    for (const [link, thread, owner, recipient, text, name] of [
+      [row, id, second, target, body, 'window.txt'],
+      [null, root, first, openerTarget, 'Keep the opener.', 'parent.txt'],
+      [row, id, second, target, body, 'window.txt'],
+    ]) {
+      if (link) await link.click();
+      else await page.goBack();
+      await page.locator('#messages[data-thread-id="' + thread + '"]').waitFor();
+      await ready(page).waitFor();
+      const draft = { writer: await writer(page, thread), body: await ready(page).inputValue(),
+        target: await page.locator('#reply').getAttribute('data-reply-target') };
+      assert.deepEqual(draft, { writer: owner, body: text, target: recipient });
+      await page.getByText(name + ' · Ready', { exact: true }).waitFor();
+      assert.equal(await page.locator('#reply .reply-files button').count(), 1);
+      drafts.push({ ...draft, thread, name });
+    }
+    assert.deepEqual(sent, []);
+    console.log(JSON.stringify({ engine: browser.browserType().name(), native, quota, drafts, sends: sent.length }));
+  } finally { await context.close(); }
+}
+
 // A sibling's local text and file must survive whether it was first drafted
 // before the pop-out or while the other thread was in its window.
 async function siblingFile(browser, origin, before) {
@@ -563,6 +696,10 @@ try {
         const { origin, instance, builds } = JSON.parse((await lines.next()).value);
         assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
         assert.match(instance, /^synthetic-/);
+        // Run before check() stores its own attachment on this same server.
+        await refusedReturn(browser, origin, false);
+        await refusedReturn(browser, origin, true);
+        await refusedReturn(browser, origin, false, true);
         const result = await check(browser, origin, width);
         await delayedChild(browser, origin);
         await siblingFile(browser, origin, false);
