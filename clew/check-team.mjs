@@ -36,6 +36,22 @@ async function exercise(engine, browser, width) {
   const writer = find('#inline-writing-body');
   const ready = () => find('#clew[data-topic=orchard]:not([data-new-thread]) #reply[data-journal=ready]').waitFor({ state: 'attached' });
   const loaded = () => row('owner').locator('.team-ask').waitFor();
+  const checkControls = async adding => {
+    if (phone) return;
+    const controls = await sheet.locator('.team-actions > *, [data-more]').evaluateAll(nodes =>
+      nodes.filter(node => node.getClientRects().length).map(node => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        const at = document.elementFromPoint(x + width / 2, y + height / 2);
+        return [node.textContent, at === node || node.contains(at)];
+      }));
+    for (const label of ['List', 'Cards', adding ? 'Close' : 'Add', 'Message', 'More'])
+      assert(controls.some(([name]) => name === label), label + ' missing');
+    assert.deepEqual(controls.filter(([, hit]) => !hit), [], 'covered controls on Team');
+    // Inert content can still paint above the page even when a press goes through.
+    assert.equal(await find('#thread-title').evaluate(el => getComputedStyle(el, '::after').visibility), 'hidden');
+    assert.deepEqual(await find('#thread-line, #messages, #thread-head, #reply').evaluateAll(els =>
+      els.filter(el => getComputedStyle(el).visibility !== 'hidden').map(el => el.id)), []);
+  };
   const open = async () => { await press(entry); await loaded(); };
   const hidden = () => sheet.waitFor({ state: 'hidden' });
   const errors = [], requests = [], writes = [], assets = [];
@@ -94,6 +110,7 @@ async function exercise(engine, browser, width) {
     const forYou = find('#for-you');
     await forYou.waitFor();
     await capture('team');
+    await checkControls(false);
     assert.deepEqual(await layout(), feedLayout);
     assert.equal(await find('.topic-tabs [aria-current]').textContent(), 'Team');
     if (!phone) {
@@ -104,6 +121,16 @@ async function exercise(engine, browser, width) {
         const title = document.getElementById('team-topic-title').getBoundingClientRect();
         return Math.abs(tip.x - title.x + 10) < 1 && Math.abs(tip.y - title.y - title.height / 2) < 1;
       });
+    }
+    if (!phone) {
+      await button('Feed').focus();
+      for (let i = 0; i < 16; ++i) {
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => !!document.activeElement.closest('[inert]')), false);
+      }
+      await button('Feed').focus();
+      assert.equal(await page.evaluate(() => document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }))), true);
     }
     await page.keyboard.press('Alt+d');
     assert.equal(await find('#clew[data-new-thread]').count(), 0);
@@ -116,6 +143,7 @@ async function exercise(engine, browser, width) {
     await hidden();
     assert.equal(await writer.inputValue(), prior);
     assert.equal(await find('#messages').evaluate(el => el.inert), false);
+    assert.equal(await find('#thread-title').evaluate(el => getComputedStyle(el, '::after').visibility), 'visible');
     await page.goForward();
     await loaded();
     for (const actor of ['visitor','mate']) {
@@ -126,7 +154,10 @@ async function exercise(engine, browser, width) {
       assert.equal(await choices.locator('button .message-face').count(), 2);
       assert.equal(await choices.locator('button .team-name').count(), 2);
       assert.equal(await sheet.locator('input').evaluate(el => getComputedStyle(el).outlineStyle), 'none');
-      if (actor === 'visitor') await capture('add');
+      if (actor === 'visitor') {
+        await capture('add');
+        await checkControls(true);
+      }
       await sheet.locator('input').fill(actor.slice(0, 3));
       assert.equal(await choices.locator('button').count(), 1);
       await press(choices.locator('button'));
@@ -183,7 +214,7 @@ async function exercise(engine, browser, width) {
     assert.deepEqual(JSON.parse((await lines.next()).value),
       { body: 'Leave the north wall clear.', addressees: ['worker'], intent: 'tell', whisper: false, reply_to: null });
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ engine: engine.name(), width, lazy: true, addUndo: 2, back: true, drafts: 2, latest: true, publicTell: true, forYou: true }));
+    console.log(JSON.stringify({ engine: engine.name(), width, hitTest: !phone, lazy: true, addUndo: 2, back: true, drafts: 2, latest: true, publicTell: true, forYou: true }));
   } catch (error) {
     console.error({ errors, assets, reads: requests.map(r => r.name), writes: writes.map(r => r.args),
       team: (await sheet.allTextContents()).join('').slice(0, 500), status: await find('#reader-status').textContent() });
@@ -201,6 +232,6 @@ async function exercise(engine, browser, width) {
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
   try {
-    for (const width of [1440,1280,390]) await exercise(engine, browser, width);
+    for (const width of [1440,1280,1200,390]) await exercise(engine, browser, width);
   } finally { await browser.close(); }
 }

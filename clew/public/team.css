@@ -1,6 +1,9 @@
 .show-team { overflow: hidden; }
 .show-team #topic-connector { z-index: 3; }
-.show-team :is(#topic-title, #topic-path, #held, #thread-line, #phone-nav) { visibility: hidden; }
+/* Inert controls still paint, including the Feed title's raised menu.
+   Hide the covered column without changing its layout or scroll position. */
+.show-team #clew > [inert]:not(#team-list),
+.show-team :is(#topic-title, #topic-path, #thread-line) { visibility: hidden; }
 .show-team #clew > .held-header { background: transparent; pointer-events: none; }
 .show-team :is(#thread-panel, #topic-panel) { pointer-events: auto; }
 #team-list {
