@@ -51,7 +51,7 @@ async function pages(read, view, args, signal, add) {
   } while (cursor != null);
 }
 
-function openSearch({ page, opener, selection, scroll, session, workspace, currentTopic, inlineWords, readWords, refreshesContent, open, closed, enter }) {
+function openSearch({ page, opener, selection, scroll, session, workspace, currentTopic, inlineWords, parseBlocks, refreshesContent, open, closed, enter }) {
   const doc = page.ownerDocument, win = doc.defaultView;
   const read = (name, args, signal) => session.api.view(name, args, { signal });
   const make = (tag, cls, text) => {
@@ -122,8 +122,35 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
   }, { root: dialog });
   signal.addEventListener('abort', () => { stopWatching?.(); onScreen.disconnect(); }, { once: true });
 
+  // A clipped index snippet can start inside a quote, without its ">".
+  // Decide from the message prefix, using the same block boundaries as the reader.
+  const previews = new WeakMap();
+  function blockWords(block) {
+    if (block.kind === 'list') return block.items.map(item => inlineWords(item.words)).join(' ');
+    if (block.kind === 'table') {
+      return [block.head, ...block.rows].flatMap(row => row.cells.map(inlineWords)).join(' ');
+    }
+    return block.kind === 'code' ? block.words.text : inlineWords(block.words);
+  }
+  function preview(item) {
+    if (previews.has(item)) return previews.get(item);
+    const raw = item.body ?? (item.words || item.excerpt || item.filename || '');
+    const blocks = item.body != null || /^ {0,3}>/m.test(raw) ? parseBlocks(raw) : null;
+    const own = blocks?.filter(block => block.kind !== 'quote');
+    const quoted = own?.length !== blocks?.length;
+    const result = {
+      text: compact(own ? own.map(blockWords).join(' ') : inlineWords(raw)),
+      quoted,
+      // A link destination, for example, can match Core but has no visible label match.
+      ownSource: quoted ? own.map(block => raw.slice(block.start, block.end)).join('\n') : raw,
+    };
+    previews.set(item, result);
+    return result;
+  }
+
   function putMatch(node, context, fallback) {
     if (!context) { node.textContent = fallback; return; }
+    node.classList.add('clew-search-matched');
     const before = singleSpace(context.before).trimStart().replace(/^… /, '…');
     node.replaceChildren(before, make('strong', 'clew-search-match', singleSpace(context.match)),
       singleSpace(context.after).trimEnd());
@@ -155,7 +182,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
         { signal: guard, readClass: 'background' }).then(source => {
         if (guard.aborted || generation !== excerptGeneration || source.source_ref?.id !== item.message ||
             source.instance_id !== session.bootstrap.instance_id || source.withheld || source.removal) return;
-        const context = matchingContext(compact(readWords(source.body ?? '')), match);
+        const context = matchingContext(preview(source).text, match);
         const name = source.dossier?.name?.text;
         revisions.set(item.message, source.revision);
         if (excerpts.size >= 80) excerpts.delete(excerpts.keys().next().value);
@@ -218,21 +245,22 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     list.append(node);
     if (!selected) pick(entry);
   }
-  function showExcerpt(item, entry, text) {
+  function showExcerpt(item, entry, { text, quoted }) {
     const { node, excerpt } = entry;
-    const context = matchingContext(text, pattern) ?? indexed.get(item.message_id);
+    const context = matchingContext(text, pattern) ?? (!quoted && indexed.get(item.message_id));
     if (context) {
       stopExcerpt(node);
       putMatch(excerpt.words, context, text);
-    } else if (item.matches && item.truncated && !needsExcerpt.has(node) && !attempted.has(node)) {
+    } else if (!quoted && item.matches && item.truncated && !needsExcerpt.has(node) && !attempted.has(node)) {
       needsExcerpt.set(node, excerpt);
       onScreen.observe(node);
     }
   }
   function addMessage(item, heading) {
     if (!item.message_id || !item.topic_id || item.withheld || item.removal) return;
-    const raw = item.words || item.excerpt || item.filename || '';
-    const excerpt = compact(raw.trimStart().startsWith('>') ? readWords(raw) : inlineWords(raw));
+    const excerpt = preview(item);
+    if (query && excerpt.quoted && !item.truncated && !pattern.test(excerpt.text) && !matches(excerpt.ownSource, query) &&
+        (item.matches || matches(item.words || item.excerpt, query))) return;
     const existing = rows.get(item.message_id);
     if (existing) {
       if (item.matches && !existing.excerpt.words.querySelector('.clew-search-match')) {
@@ -246,7 +274,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     const byline = make('span', 'clew-search-byline');
     const stamp = item.sent_ms == null ? '' : time.format(item.sent_ms);
     const root = today.get(item.dossier_id) ?? recent?.find(row => row.message_id === item.dossier_id);
-    const opening = compact(inlineWords(root?.words ?? excerpt));
+    const opening = root ? preview(root).text : excerpt.text;
     const dossier = compact(item.dossier_title).replace(/…$/, '').trimEnd();
     const title = make('span', '', dossier && item.dossier_title !== 'Dossier' &&
       !opening.startsWith(dossier) ? item.dossier_title : item.topic_title);
@@ -259,15 +287,16 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     }
     const bubble = make('span', 'clew-search-bubble');
     if (query && item.truncated) bubble.classList.add('clew-search-context');
-    const words = make('span', 'clew-search-excerpt', excerpt);
+    const words = make('span', 'clew-search-excerpt', excerpt.text ||
+      (query && item.truncated ? 'Matches further down' : 'Open message'));
     bubble.append(words);
     row.append(byline, bubble);
     append(item.message_id, { topic: item.topic_id, message: item.message_id }, row, heading);
     const entry = rows.get(item.message_id);
-    entry.excerpt = { message: item.message_id, words, title };
+    entry.excerpt = { message: item.message_id, words, title, preview: excerpt };
     showExcerpt(item, entry, excerpt);
   }
-  function addNames(answer) {
+  function addNames(answer, found, deferred) {
     const uncertainAccounts = [];
     for (const group of answer.groups) for (const hit of group.results) {
       const address = new URLSearchParams(hit.url?.split('?')[1]);
@@ -286,13 +315,13 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
       }
       line.append(label);
       if (thread) {
+        const messageHit = hit.match?.field === 'message';
+        const entry = messageHit ? rows.get(message) : null;
         const text = compact(inlineWords(hit.excerpt));
-        const context = matchingContext(text, pattern, 10);
-        const messageContext = hit.match?.field === 'message' && matchingContext(text, pattern);
+        const messageContext = messageHit && matchingContext(text, pattern);
         if (messageContext) {
           indexed.set(message, messageContext);
-          const entry = rows.get(message);
-          if (entry && !entry.excerpt.words.querySelector('.clew-search-match')) {
+          if (entry && !entry.excerpt.preview.quoted && !entry.excerpt.words.querySelector('.clew-search-match')) {
             stopExcerpt(entry.node);
             putMatch(entry.excerpt.words, messageContext, entry.excerpt.words.textContent);
           }
@@ -304,7 +333,18 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
           match: letters.slice(hit.match.start, hit.match.end).join(''),
           after: letters.slice(hit.match.end).join(''),
         } : null;
-        putMatch(excerpt, context ?? indexedMatch, text);
+        const showThread = () => {
+          const item = found.get(message) ?? today.get(message);
+          const known = item ? preview(item) : entry?.excerpt.preview;
+          if (messageHit && (known?.quoted || /^ {0,3}>/m.test(hit.excerpt))) {
+            const own = known?.text || '';
+            putMatch(excerpt, matchingContext(own, pattern, 10), item?.truncated ? own || 'Matches further down' : '');
+          } else putMatch(excerpt, matchingContext(text, pattern, 10) ?? indexedMatch, text);
+        };
+        // The thread stays navigable while we check a clipped reply against
+        // the daily results already in flight. No additional read is needed.
+        if (messageHit && message !== hit.id && !entry && !today.has(message) && !found.has(message)) deferred.push(showThread);
+        else showThread();
         line.append(excerpt);
       }
       row.append(line);
@@ -415,12 +455,14 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     running.add('lookup');
     render();
     timer = win.setTimeout(() => fetchPart('lookup', async guard => {
+      const found = new Map(), deferred = [];
       await Promise.allSettled([
         pages(read, 'jump_today', { ...day, search: needle }, guard, items => {
           for (const item of items) {
             if (!item.matches) continue;
             if (person === 'you' && item.direction !== 'sent') continue;
             if (person && person !== 'you' && !item.agents?.some(agent => agent.id === person)) continue;
+            found.set(item.message_id, item);
             addMessage(item, 'Messages');
           }
         }),
@@ -428,7 +470,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
           query: needle, everywhere: true, kinds: ['topic', 'dossier'], limit: 24,
         }, guard).then(answer => {
           if (guard.aborted) return;
-          void labelOtherWorkspaces(addNames(answer), needle, guard);
+          void labelOtherWorkspaces(addNames(answer, found, deferred), needle, guard);
           if (answer.partial) throw new Error('Partial search');
         }).finally(() => {
           if (guard.aborted) return;
@@ -436,6 +478,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
           loadVisibleExcerpts();
         }),
       ]).then(results => {
+        if (!guard.aborted) for (const show of deferred) show();
         if (results.some(result => result.status === 'rejected')) throw new Error('Search was incomplete');
       });
     }, guard), 120);

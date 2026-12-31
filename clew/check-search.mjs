@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { watchPage } from './check-page-errors.mjs';
 
 const [fixture, scratch, pictures] = process.argv.slice(2);
 const { AIM_CHROME, AIM_PLAYWRIGHT_CORE } = process.env;
@@ -93,6 +94,9 @@ async function run(browser, data, width) {
     const matchedThread = result('dossier:' + peer);
     await matchedThread.locator('strong.clew-search-match').getByText('Needleburrow', { exact: true }).waitFor();
     await result(peer).locator('strong.clew-search-match').getByText('Needleburrow', { exact: true }).waitFor();
+    const reason = result(data.reason).locator('.clew-search-excerpt');
+    assert.match(await reason.textContent(), /^The cider press/);
+    assert.equal(await reason.locator('strong').count(), 0);
     assert.equal((await result(peer).boundingBox()).y, peerTop);
     assert(sourceReads.length >= 1 && sourceReads.length <= 2);
     assert(sourceReads.every(([, readClass]) => readClass === 'background'));
@@ -196,6 +200,129 @@ async function run(browser, data, width) {
   }
 }
 
+async function checkQuotes(browser, { origin, quotes }, width, colorScheme) {
+  const phone = width === 390, engine = browser.browserType().name();
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, colorScheme });
+  page.setDefaultTimeout(8000);
+  const dialog = page.getByRole('dialog', { name: 'Search' }), field = dialog.getByRole('combobox');
+  const row = id => dialog.locator('[data-key="' + id + '"]');
+  const words = id => row(id).locator('.clew-search-excerpt');
+  const settled = () => dialog.locator('.clew-search-status:empty').waitFor({ state: 'attached' });
+  const shot = async name => {
+    if (pictures) await page.screenshot({ path: join(pictures, [engine, width, colorScheme, name].join('-') + '.png') });
+  };
+  const visits = watchPage(page), samples = [];
+  try {
+    await visits.goto(origin + '/clew/?topic=harbor');
+    await page.locator('.message-card').first().waitFor();
+    for (const indexFirst of [true, false]) {
+      // Hold the real daily page too. Otherwise its cached preview can
+      // precede both search responses, missing the index-first path.
+      const held = Promise.withResolvers(), late = quotes.late;
+      const intercept = async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (indexFirst ? name === 'jump_today' && !args.recent : name === 'search' && args.everywhere) await held.promise;
+        await route.continue();
+      };
+      await page.route(origin + '/api/view', intercept);
+      if (phone) await page.locator('#clew-search').tap();
+      else await page.keyboard.press('Meta+k');
+      const response = page.waitForResponse(r => r.url() === origin + '/api/view' &&
+        r.request().postDataJSON().name === 'search' && r.request().postDataJSON().args.everywhere);
+      await field.fill('seafoam');
+      const thread = row('dossier:' + late.original);
+      try {
+        await (indexFirst ? thread : row(late.reply)).waitFor();
+        assert.equal(await (indexFirst ? row(late.reply) : thread).count(), 0);
+      } finally { held.resolve(); }
+      const index = await (await response).json();
+      const hit = index.groups.flatMap(group => group.results).find(item => item.id === late.original);
+      assert.equal(hit.match.message_id, late.reply);
+      assert.match(hit.excerpt, /seafoam beside the lighthouse/);
+      assert.doesNotMatch(hit.excerpt, />/, 'the index cut off the quote marker');
+      await settled();
+      await page.unroute(origin + '/api/view', intercept);
+      assert.match(await words(late.reply).textContent(), /^Bring the binoculars/);
+      assert.equal(await words(late.reply).locator('strong').count(), 0);
+      assert.doesNotMatch(await thread.textContent(), /lighthouse/);
+      assert.equal(await words(late.original).locator('strong').textContent(), 'seafoam');
+      if (indexFirst) await shot('late');
+      await field.fill('starfish');
+      await settled();
+      assert.equal(await words(quotes.cut.reply).textContent(), 'Matches further down');
+      assert.match(await row(quotes.cut.reply).locator('.clew-search-byline').textContent(), /worker.*\d/);
+      if (indexFirst) await shot('cut');
+      await field.fill('sandpipers');
+      await settled();
+      assert.equal(await row(quotes.only.reply).count(), 0, 'no quote-only reply, even when starred');
+      assert.equal(await words(quotes.only.original).locator('strong').textContent(), 'sandpipers');
+      await field.fill('driftwood');
+      await settled();
+      const answer = quotes.visible.reply;
+      assert.equal(await words(answer).textContent(), 'The morning tide left driftwood on the sand.');
+      assert.equal(await words(answer).locator('strong').textContent(), 'driftwood');
+      const targets = [words(answer), words(quotes.visible.original),
+        row('dossier:' + quotes.visible.original).locator('.clew-search-name-excerpt')];
+      for (let i = 0; i < targets.length; i++) {
+        for (const target of targets) samples.push(await target.evaluate(measureContrast));
+        if (i === 1 && indexFirst) await shot('matches');
+        if (i < targets.length - 1) await field.press('ArrowDown');
+      }
+      for (let i = 0; i < targets.length; i++) {
+        assert.equal(samples.slice(-9).filter((s, j) => j % 3 === i && s.selected).length, 1);
+      }
+      await field.fill('seafoam');
+      await settled();
+      if (phone) await row(late.reply).tap();
+      else {
+        for (let step = 0; step < 3 && await row(late.reply).getAttribute('aria-selected') !== 'true'; step++) {
+          await field.press('ArrowDown');
+        }
+        assert.equal(await row(late.reply).getAttribute('aria-selected'), 'true');
+        await field.press('Enter');
+      }
+      await page.locator('#messages [data-id="' + late.reply + '"].lit').waitFor();
+      await visits.goBack();
+      await page.locator('#inline-writing-body').waitFor();
+    }
+    assert.deepEqual(visits.failures(), []);
+    console.log(JSON.stringify({ engine, width, colorScheme, indexFirstAndLast: true, samples }));
+  } finally { await page.close(); }
+}
+
+function measureContrast(words) {
+  const mark = words.querySelector('.clew-search-match'), style = getComputedStyle(mark);
+  const canvas = document.createElement('canvas').getContext('2d');
+  function rgb(color) {
+    canvas.clearRect(0, 0, 1, 1);
+    canvas.fillStyle = color;
+    canvas.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
+    if (a !== 255) throw Error('Expected opaque color: ' + color);
+    return [r, g, b];
+  }
+  function luminance(color) {
+    const [r, g, b] = rgb(color).map(value => value / 255).map(value =>
+      value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+    return .2126 * r + .7152 * g + .0722 * b;
+  }
+  function contrast(foreground, background) {
+    const a = luminance(foreground), b = luminance(background);
+    const ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    if (ratio < 4.5) throw Error('Insufficient contrast: ' + ratio);
+    return +ratio.toFixed(2);
+  }
+  const patch = rgb(style.backgroundColor);
+  if (Math.max(...patch) - Math.min(...patch) > 12 || +style.fontWeight < 700) throw Error('Expected a bold match on a neutral patch');
+  const around = getComputedStyle(words).color;
+  if (String(rgb(around)) !== String(rgb(style.getPropertyValue('--read'))) ||
+      String(rgb(style.color)) !== String(rgb(style.getPropertyValue('--ink')))) throw Error('Unexpected text colors');
+  const row = words.closest('[role=option]');
+  const surface = words.closest('.clew-search-bubble, .clew-search-sheet');
+  return { selected: row.getAttribute('aria-selected') === 'true',
+    match: contrast(style.color, style.backgroundColor), surrounding: contrast(around, getComputedStyle(surface).backgroundColor) };
+}
+
 async function checkNarrowShortcuts(browser, origin, width) {
   for (const [tab, panel] of [['.open-team', '#team-list'], ['[data-knowledge]', '#knowledge']]) {
     const page = await browser.newPage({ viewport: { width, height: 844 } });
@@ -230,7 +357,10 @@ try {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
-      for (const width of [1440, 390]) await run(browser, data, width);
+      for (const width of [1440, 390]) {
+        await run(browser, data, width);
+        for (const scheme of ['dark', 'light']) await checkQuotes(browser, data, width, scheme);
+      }
       for (const width of [390, 1024]) await checkNarrowShortcuts(browser, data.origin, width);
     }
     finally { await browser.close(); }

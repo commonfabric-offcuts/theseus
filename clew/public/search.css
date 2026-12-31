@@ -129,7 +129,13 @@
   border-color: var(--ownEdge);
 }
 .clew-search-context .clew-search-excerpt { height: 2.7em; }
-.clew-search-match { color: var(--ink); font-weight: 700; }
+.clew-search-matched { color: var(--read); }
+.clew-search-match {
+  color: var(--ink);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--ink) 31%, var(--room));
+  border-radius: 3px;
+}
 .clew-search-name { margin-block-end: 0; border-radius: 5px; }
 .clew-search-name-line {
   display: flex;
