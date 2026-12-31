@@ -1303,3 +1303,82 @@ test('2046 a later reader send resets the boundary and ignores a prior sparse co
   assert.equal(f.more(), null);
   assert.equal(drawn(f.list, 'm8'), true);
 });
+
+test('2057 a reply changes the adjoining card edges only in its own dossier', () => {
+  const incoming = message(5, 'm1');
+  const options = {};
+  const f = fixture([message(1), message(2, 'm1'), message(3), message(4, 'm3'), incoming], [], {}, options);
+  const added = f.cards.get(incoming.id);
+  added.remove();
+  f.messages.delete(incoming.id);
+  f.draw();
+
+  const edges = id => {
+    const { stackOverlap, stackCovered } = f.cards.get(id).dataset;
+    return [stackOverlap, stackCovered];
+  };
+  assert.deepEqual(edges('m4'), ['true', 'false']);
+  assert.deepEqual(edges('m3'), ['false', 'true']);
+  const writes = [];
+  for (const id of ['m3', 'm4']) {
+    const card = f.cards.get(id);
+    card.dataset = new Proxy(card.dataset, {
+      set(data, key, value) {
+        if (['stackOverlap', 'stackCovered'].includes(key)) writes.push([id, key, value]);
+        return Reflect.set(data, key, value);
+      },
+    });
+  }
+  f.list.append(added);
+  f.messages.set(incoming.id, incoming);
+  options.arrivals = new Set([incoming.id]);
+  f.draw();
+  assert.deepEqual(f.state.stacks.map(stack => stack.id), ['m1', 'm3']);
+  assert.deepEqual(edges('m2'), ['true', 'true']);
+  assert.deepEqual(edges('m5'), ['true', 'false']);
+  assert.deepEqual(writes, [], 'never clear and restore the edges of unchanged cards');
+});
+
+test('2057 detached replies and a local send share one arrangement without treating history as a new send', async () => {
+  const { StackFeed } = await import('../web/stack-feed.mjs');
+  const past = message(2, 'm1', { author_id: 'reader' });
+  const remote = message(3, 'm1'), local = message(4, 'm1', { author_id: 'reader' });
+  const options = {}, deals = [];
+  const f = fixture([message(1), past, remote, local], [], {}, options);
+  for (const item of [remote, local]) {
+    f.cards.get(item.id).remove();
+    f.messages.delete(item.id);
+  }
+  const feed = {
+    viewer: 'reader', newestSeen: null, state: f.state,
+    arrange: StackFeed.prototype.arrange,
+    messages: () => f.messages,
+    quietDossierChanges: () => null,
+    paintArrangement(reading, detachedEntries, arrivals) {
+      if (arrivals?.has(local.id)) assert.ok(this.state.kept.has(local.id));
+      Object.assign(options, { reading, detachedEntries, arrivals });
+      f.draw();
+    },
+    deal(item) {
+      assert.ok(f.list.contains(f.cards.get(item.id)));
+      deals.push(item.id);
+    },
+  };
+  const draw = (entries, arrivals) => StackFeed.prototype.arrived.call(feed, [...f.messages.values()], null, entries, arrivals);
+  draw(null, null);
+  assert.deepEqual(deals, []);
+  for (const item of [remote, local]) f.messages.set(item.id, item);
+  f.list.append(f.cards.get(local.id));
+  draw([f.cards.get(remote.id)], new Set([remote.id, local.id]));
+  assert.deepEqual(deals, [local.id]);
+  assert.equal(feed.newestSeen, local.seq);
+  const section = f.state.sections.get('m1');
+  assert.ok(section.contains(f.cards.get(remote.id)));
+  assert.ok(section.contains(f.cards.get(local.id)));
+  feed.arrange();
+  assert.equal(options.detachedEntries, undefined);
+  assert.equal(options.arrivals, undefined);
+  draw(null, null);
+  assert.deepEqual(deals, [local.id]);
+  assert.ok(section.contains(f.cards.get(remote.id)));
+});

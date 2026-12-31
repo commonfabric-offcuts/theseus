@@ -148,7 +148,7 @@ export function makeAgentSetup(page, row, doc, entry = { row }) {
 
 export function openInlineAgentSetup(host, page, row, options) {
   const setup = new TeamInlineSetup({ host, page, row, colors: page.agentColors, ...options });
-  setup.loading = setup.load();
+  setup.loading = setup.load(options?.initialSetup);
   return setup;
 }
 
@@ -234,6 +234,7 @@ export class TeamCardViews {
     const mode = JSON.stringify([page.workspace, page.topicAgents?.topicId, row.kind, row.seat_state === 'ended',
       Boolean(row.retired), Boolean(page.send)]);
     if (!entry || entry.mode !== mode) {
+      if (entry?.setup) page.topicAgents?.setupHistory?.card(actor, false);
       entry = this.mount(page, row, name);
       entry.mode = mode;
       this.mounts.set(actor, entry);
@@ -316,11 +317,13 @@ export class TeamCardViews {
       entry.waitHost.hidden = true;
     }
     if (row.kind !== 'person' && page.send) {
-      const gear = page.button(row, 'more', '⚙', () => {
+      const gear = page.button(row, 'more', '⚙', () => entry.openSetup(), 'agent-card-gear');
+      entry.openSetup = initialSetup => {
         if (entry.setup && !entry.setup.closed) return;
         const host = element(doc, 'section', 'team-inline-setup');
         host.id = `agent-card-setup-${row.actor_id}`;
         const finish = () => {
+          page.topicAgents?.setupHistory?.card(actor, false);
           this.retiring.delete(row.actor_id);
           card.removeAttribute('data-inline-agent-setup');
           card.removeAttribute('data-retiring-agent');
@@ -334,14 +337,16 @@ export class TeamCardViews {
         gear.setAttribute('aria-expanded', 'true');
         card.append(host);
         entry.setup = openInlineAgentSetup(host, page, entry.row, {
-          allowColor: row.actor_id !== this.reader, close: finish,
+          allowColor: row.actor_id !== this.reader, close: finish, initialSetup,
           retainRetirement: retained => {
             card.toggleAttribute('data-retiring-agent', retained);
             if (retained) this.retiring.set(row.actor_id, card);
             else this.retiring.delete(row.actor_id);
           },
         });
-      }, 'agent-card-gear');
+        page.topicAgents?.setupHistory?.card(actor, true);
+        return entry.setup;
+      };
       gear.setAttribute('aria-label', `Setup for ${name}`);
       gear.setAttribute('aria-expanded', 'false');
       gear.setAttribute('aria-controls', `agent-card-setup-${row.actor_id}`);
@@ -468,6 +473,7 @@ export class TeamCardViews {
       else {
         // An open editor cannot outlive its editing permissions.
         setup.closed = true;
+        page.topicAgents?.setupHistory?.card(actor, false);
         setup.host.remove();
         card.removeAttribute('data-inline-agent-setup');
         buttons.get('more').setAttribute('aria-expanded', 'false');
@@ -709,6 +715,7 @@ export class TeamCardViews {
     }
     for (const [actor, mount] of this.mounts) {
       if (!grid.contains(mount.card)) {
+        mount.setup?.page.topicAgents?.setupHistory?.card(actor, false);
         this.mounts.delete(actor);
         this.retiring.delete(actor);
       }

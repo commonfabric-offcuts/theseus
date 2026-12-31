@@ -49,10 +49,11 @@ export function notebookMenuItems(page,{rail=false,say=rail?null:page.more}={}) 
     const canWrite=()=>page.writing===w&&!page.readOnly&&!w.readOnly&&!w.reading&&!w.deleted&&!w.closed&&!w.actionPending&&!w.actionRunning;
     const canWriteCards=()=>canWrite()&&page.mode==='cards'&&page.menuCurrent?.()!==false;
     const extras=position=>page.menuExtras?.(position)??[];
+    const drafted=page.drafted();
     const items=[
       ...(!rail && page.pagePinItems ? page.pagePinItems(page.item, page.ownerScope(), page.wikiPageId) : []),
       {key:'star',place:'mark',label:state.starred?'Unstar':'Star',glyph:state.starred?'starred':'star',checked:Boolean(state.starred),act:()=>page.pageAction('memory.star',{starred:!state.starred})},
-      {key:'draft',place:'mark',label:'Private draft',glyph:'lock',checked:page.drafted(),disabled:!canWrite(),act:()=>{if(canWrite())page.markDraft(!page.drafted());}},
+      {key:'draft',place:'mark',label:'Private draft',glyph:'lock',checked:drafted,description:drafted?DRAFT.on:DRAFT.off,disabled:!canWrite(),act:()=>{if(canWrite())page.markDraft(!page.drafted());}},
       {key:'copy',place:'mark',label:'Copy link',glyph:'link',act:()=>page.copyLink()},
       ...(page.copyWordsItem?[page.copyWordsItem({say})]:[]),
       {key:'text',place:'view',label:'Text',glyph:'text',checked:page.mode==='text',act:()=>page.switchView('text')},

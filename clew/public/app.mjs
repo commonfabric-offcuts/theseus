@@ -2462,14 +2462,27 @@ function oldestUnreadOf(answer) {
   return { value, at };
 }
 
-structuredClone;
+// A caller may replace only its own waiting write at the tail of a queue.
+// An ordinary queue entry is a barrier, even when it writes a full snapshot.
+class WaitingWrites {
+  #waiting = new WeakMap();
 
-const same = (a, b) => {
-  if (a === b) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && same(a[key], b[key]));
-};
+  push(tail, enqueue, write, owner) {
+    if (!owner) return enqueue(write);
+    const waiting = this.#waiting.get(tail);
+    if (waiting?.owner === owner) {
+      waiting.write = write;
+      return tail;
+    }
+    const job = { owner, write };
+    const done = enqueue(() => {
+      this.#waiting.delete(done);
+      return job.write();
+    });
+    this.#waiting.set(done, job);
+    return done;
+  }
+}
 
 const containsBytes = (value, seen = new Set()) => {
   if (value instanceof Blob || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return true;
@@ -2514,14 +2527,6 @@ function interruptedReply(saved) {
   });
 }
 
-function extendsText(previous, next) {
-  const { body, caret } = next.draft;
-  return previous.format === 1 && !previous.authorityRecovery && !previous.conflict &&
-    previous.localVersion > previous.ackVersion && next.localVersion === previous.localVersion + 1 &&
-    previous.draft.body && body.length > previous.draft.body.length && body.startsWith(previous.draft.body) &&
-    same(next, { ...previous, localVersion: next.localVersion, draft: { ...previous.draft, body, caret } });
-}
-
 // Unacknowledged browser work, never a replacement for AIM's canonical store.
 class RecoveryJournal {
   constructor(backend, writerId) {
@@ -2529,7 +2534,7 @@ class RecoveryJournal {
     this.backend = backend;
     this.writerId = writerId;
     this.queues = new Map();
-    this.queuedTyping = new WeakMap();
+    this.waitingWrites = new WaitingWrites();
   }
   id(editorKey) { return JSON.stringify([editorKey, this.writerId]); }
   row(snapshot) {
@@ -2546,35 +2551,25 @@ class RecoveryJournal {
     next.then(() => { if (this.queues.get(editorKey) === next) this.queues.delete(editorKey); }, () => { if (this.queues.get(editorKey) === next) this.queues.delete(editorKey); });
     return next;
   }
-  save(snapshot, alreadyAcknowledged = () => false, timing, typing) {
-    // While disk is busy, consecutive extensions of the same reply can
-    // share one waiting write. Never replace an in-flight write or cross
-    // a ticket, receipt, read or any other queued operation. Each caller
-    // waits for the strict transaction that includes its text.
+  save(snapshot, alreadyAcknowledged = () => false, timing, replaceable, guard) {
     const row = this.row(snapshot);
-    const tail = this.queues.get(snapshot.key);
-    const pending = typing && this.queuedTyping.get(tail);
-    if (pending && pending.owner === typing && extendsText(pending.row.snapshot, snapshot)) {
-      pending.row = row;
-      pending.acknowledged = alreadyAcknowledged;
-      return tail;
-    }
-    const job = { row, owner: typing, acknowledged: alreadyAcknowledged };
-    const saved = this.enqueue(snapshot.key, async () => {
-      if (typing) this.queuedTyping.delete(saved);
-      if (job.acknowledged()) return null;
-      await this.put(job.row, undefined, timing); return job.row.stamp;
-    }, timing);
-    if (typing) this.queuedTyping.set(saved, job);
-    return saved;
+    return this.queueWrite(snapshot.key, async () => {
+      if (guard && !guard()) throw Error('This editor was replaced.');
+      if (alreadyAcknowledged()) return null;
+      await this.put(row, guard, timing);
+      return row.stamp;
+    }, timing, replaceable);
   }
-  saveLatest(key, snapshot, guard = () => true, acknowledged = () => false, timing) {
-    return this.enqueue(key, async () => {
+  saveLatest(key, snapshot, guard = () => true, acknowledged = () => false, timing, replaceable) {
+    return this.queueWrite(key, async () => {
       if (!guard()) throw Error('This image editor was replaced.');
       if (acknowledged()) return null;
       const row = this.row(snapshot());
       await this.put(row, guard, timing); return row.stamp;
-    }, timing);
+    }, timing, replaceable);
+  }
+  queueWrite(key, write, timing, replaceable) {
+    return this.waitingWrites.push(this.queues.get(key), run => this.enqueue(key, run, timing), write, replaceable);
   }
   transition(key, snapshot, mutate, guard = () => true, timing) {
     return this.enqueue(key, async () => {
@@ -3336,6 +3331,8 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
   };
   return journal;
 }
+
+structuredClone;
 
 structuredClone;
 
@@ -6217,7 +6214,7 @@ function hasBlockMarker(text, next) {
   return Boolean(fenceOpen(text, next) || HEADING.test(text) || RULE.test(text) || ITEM.test(text) || QUOTE.test(text));
 }
 const startsBlock = (lines, i, images = null) => hasBlockMarker(lines[i].text, lines[i + 1]?.text) ||
-  tableStart(lines, i) || boxStart(lines, i) || looseStart(lines, i) || Boolean(images?.of(lines[i].text));
+  tableStart(lines, i) || boxStart(lines, i) || looseStart(lines, i) || Boolean(images?.of(lines[i].text, lines[i].start));
 
 // A heading's words, without its marks or a closing run of #s.
 function headingWords(line, opening) {
@@ -6269,7 +6266,7 @@ function blocksOf(m, partial, depth, meter, images = null, quotePrefixes = null)
       blocks.push({ kind: 'code', fenced: true, html: end >= 0 && fence.lang.toLowerCase() === 'html', complete: !partial, lang: payloadAt !== null ? '' : fence.lang, ...span(i, Math.min(j, n - 1)), words: m.slice(from, to) });
       i = j + 1; continue;
     }
-    const image = images?.of(line.text);
+    const image = images?.of(line.text, line.start);
     if (image) { blocks.push({ kind: 'image', image, ...span(i, i) }); i++; continue; }
     if (boxStart(lines, i)) {
       // A table a terminal drew, kept as drawn: monospace, without the indent it was pasted with.
