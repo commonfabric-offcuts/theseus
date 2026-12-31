@@ -118,3 +118,23 @@
 #new-thread-title { margin: 0; font-size: 20px; line-height: 25px; letter-spacing: -.018em; font-weight: 600; }
 #clew[data-new-thread] #reply { margin-top: 32px; }
 #clew[data-new-thread] textarea { min-height: 72px; }
+
+.reply-alternate { font-size: 15px; line-height: 1.5; color: var(--read); margin-bottom: 10px; }
+.reply-alternate button { margin-inline-end: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.reply-alternate [data-show-other] { margin-inline-start: 4px; }
+.reply-alternate [data-other-card] { border: 1px solid var(--ownEdge); border-radius: 8px; padding: 12px 14px 4px; }
+.reply-alternate [data-other-text] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 25vh;
+  color: var(--ink);
+  user-select: text;
+}
+@media (max-width: 760px) {
+  .reply-alternate { font-size: 16px; }
+  :is(#reply, .room-writer, .for-you-write) :is(.reply-alternate, .reply-feedback) button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

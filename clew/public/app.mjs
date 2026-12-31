@@ -16937,6 +16937,10 @@ async function restoreReply(context, state, journal, signal) {
     throw Error('The recovered writing belongs to another reply.');
   }
   const editor = snapshot ? restoreEditor(context, initial, snapshot) : new Editor(context, initial);
+  // Text-only journals also retain copies verified before a peer draft was cleared.
+  if (Array.isArray(snapshot?.clewCopies) && snapshot.clewCopies.every(body => typeof body === 'string')) {
+    editor.journalExtras = { ...editor.journalExtras, clewCopies: snapshot.clewCopies };
+  }
   const pending = pendingReply(editor);
   if (pending && (pending.topicId !== topicId || !same$1(pending.sourceRef, sourceRef) ||
       pending.snapshot?.whisper || pending.snapshot?.intent === 'ask')) {
@@ -16968,18 +16972,18 @@ function pendingReply(editor) {
 
 // Exactly one session owns the editor's operations. A missing public receipt
 // must be looked up. Only the store may decide whether an act can continue.
-async function checkReply(session, item) {
+async function checkReply(session, item, beforeResume = () => true) {
   const attempt = session.heldAttempt(item);
   // Only a definite local hold or refusal can skip receipt lookup.
   const result = attempt && attempt.dispatched !== false ? await session.reconcile(item, { background: true }) : 'resume';
-  if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item) {
+  if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item && await beforeResume()) {
     await session.resumeHeld(item);
   }
   return item;
 }
 
 async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
-  signal, changed, published, schedule, cancelSave, commit }) {
+  signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
   const state = !target && opening ? opening : await api.view('editor_state', {
     source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
@@ -16987,7 +16991,7 @@ async function openWriter({ bootstrap, topicId, target, api, editor: opening, jo
   signal.throwIfAborted();
   const { editor, snapshot } = await restoreReply(context, state, journal, signal);
   signal.throwIfAborted();
-  editor.observedReplyCommit = () => commit;
+  editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;
   const runtime = new RuntimeAuthority({ api, authority, instanceId: bootstrap.instance_id });
@@ -16997,6 +17001,330 @@ async function openWriter({ bootstrap, topicId, target, api, editor: opening, jo
     get disposed() { return signal.aborted; }, changed, schedule, cancelSave });
   session.uploads.importRetained();
   return session;
+}
+
+const validLists = draft => ['quotes', 'addressees', 'attachments'].every(k => Array.isArray(draft[k]));
+const emptyReply = draft => draft === null || Boolean(draft && draft.body === '' && validLists(draft) &&
+  !holdsWriting(draft) && !draft.whisper && !draft.intent && !draft.mention_exclusions?.length);
+
+const sameSlot = (a, b) => b ? a.id === b.id && a.generation === b.generation && a.revision === b.revision : a.revision === 0;
+
+// Only public text can be kept as a second copy. Never import its audience,
+// attachments, quoted material, or destination into the active composer.
+function publicText(draft, ref) {
+  return draft && typeof draft.body === 'string' && draft.body && validLists(draft) &&
+    !draft.attachments.length && !draft.quotes.length && !draft.whisper &&
+    [null, undefined, 'tell', 'reply_default'].includes(draft.intent) && !draft.exchange_id &&
+    !draft.wiki_subject && !draft.opening && !draft.pencil_destination &&
+    (!draft.reply_to || ref.kind === 'message' && draft.reply_to === ref.id) ? draft.body : null;
+}
+
+async function keepCopy(session, body) {
+  const e = session.editor;
+  const prior = e.journalExtras?.clewCopies ?? [];
+  const copies = [body, ...prior.filter(text => text !== body)];
+  e.journalExtras = { ...e.journalExtras, clewCopies: copies };
+  try {
+    await session.persist();
+    const row = await session.journal.own(e.key);
+    if (row?.writerId === session.journal.writerId && row.editorKey === e.key &&
+        same$1(row.snapshot?.clewCopies, copies)) return true;
+  } catch { /* The exact backup must be readable before Send. */ }
+  e.journalExtras.clewCopies = prior;
+  return false;
+}
+
+const sameWriting = (draft, sent) => draft.body === sent.body &&
+  same$1(draft.attachments.map(a => a.id), sent.attachments.map(a => a.id));
+
+async function snapshot(read, session, item) {
+  const e = session.editor;
+  const { authority_id, authority_epoch } = session.authority;
+  if (!item.id || !item.send_operation_id || !same$1(item.source_ref, e.sourceRef) ||
+      item.topic_id !== e.context.topicId) return null;
+  const sent = await read('submission', { submission_id: item.id });
+  return sent.instance_id === e.context.instanceId && sent.id === item.id &&
+    typeof sent.body === 'string' && Array.isArray(sent.attachments) && sent.attachments.every(a => a?.id) &&
+    same$1(sent.authority, { authority_id, authority_epoch }) && sent.send_operation_id === item.send_operation_id &&
+    same$1(sent.source_ref, e.sourceRef) && sent.topic_id === e.context.topicId ? sent : null;
+}
+
+// A tab can miss several complete sends. Compare the whole interval from
+// its original cycle, or leave its writing untouched. A partial page can
+// never authorize a rebind, even when the last publication looks distinct.
+async function interveningSends(read, session, remote, cursor, through, args) {
+  const e = session.editor;
+  const page = await read('submissions', { ...args, cursor });
+  if (page.instance_id !== e.context.instanceId || page.reply_through !== through || page.through !== through ||
+      !Array.isArray(page.items) || !page.items.length || page.items.length > args.limit) return null;
+  if (page.next_cursor != null) return 'limit';
+  const topic = e.sourceRef.kind === 'topic', history = [];
+  let before = cursor;
+  for (const [index, item] of page.items.entries()) {
+    // Message metadata identifies the predecessor. Topic metadata also
+    // gives this submission's own sequence. Other editors may have gaps
+    // in the global sequence, so never increment a cursor by hand.
+    const after = index + 1 < page.items.length ? page.items[index + 1].reply_through : through;
+    if (item.reply_through !== before || !Number.isSafeInteger(after) || after <= before || after > through ||
+        topic && item.seq !== after || item.send_status !== 'committed') return null;
+    const sent = await snapshot(read, session, item);
+    const receipt = sent?.send_receipt;
+    if (!sent || receipt?.instance_id !== sent.instance_id || receipt.status !== 'committed' ||
+        receipt.kind !== 'message.send' || receipt.operation_id !== item.send_operation_id ||
+        receipt.result?.submission_id !== sent.id || !receipt.result.message_id) return null;
+    if (topic && receipt.result.next_draft?.reply_through !== after) return null;
+    history.push(sent);
+    before = after;
+  }
+  const last = history.at(-1), successor = last.send_receipt.result.next_draft;
+  if (!remote || remote.id !== (topic ? successor.id : last.draft_id) ||
+      remote.generation === last.draft_generation || !(remote.revision > last.draft_revision) ||
+      topic && remote.generation !== successor.generation) return null;
+  return history;
+}
+
+// The browser lock spans the scoped read AND the operation, including
+// publication for topic drafts. Other profiles/devices do not share it.
+function replyDraft(session, signal, report, confirmLoss, locks = navigator.locks) {
+  const e = session.editor;
+  const args = { topic_id: e.context.topicId, source_ref: e.sourceRef, limit: 20 };
+  async function lock(work, waiting) {
+    // A stalled tab cannot keep a second field locked forever. Only the
+    // wait for ownership can expire. Never interrupt a dispatched send.
+    const timeout = AbortSignal.timeout(15000);
+    const queued = AbortSignal.any([signal, timeout]);
+    const hint = waiting && setTimeout(() => waiting(true), 5000);
+    let acquired = false;
+    try {
+      return await locks.request('clew-reply:' + e.key, { signal: queued }, () => {
+        acquired = true;
+        clearTimeout(hint);
+        waiting?.(false);
+        return work();
+      });
+    } catch (error) {
+      if (acquired || signal.aborted || !timeout.aborted) throw error;
+      report({ reason: 'sending', notSent: Boolean(waiting) && !pendingReply(e) });
+    } finally { clearTimeout(hint); }
+  }
+
+  async function ready(send, pending) {
+    const stop = (reason, body) => {
+      report({ reason, body, notSent: send && !pending && reason !== 'sent' });
+      return false;
+    };
+    const local = pending?.snapshot ?? e.draft;
+    // All reads for a Send share one deadline, including the history.
+    // The first quiet retry is later than the normal recovery deadline.
+    const limit = new Deadline(send ? 15000 : session.runtime.readTimeoutMs, 'Couldn’t check the saved draft.');
+    const current = AbortSignal.any([signal, limit.signal]);
+    const read = (name, params) => {
+      current.throwIfAborted();
+      return limit.bound(session.api.view(name, params, {
+        signal: current, whileBusy: send ? () => !current.aborted : undefined,
+      }));
+    };
+    let state, prior;
+    try {
+      const save = session.unsettledSave();
+      if (save?.dispatched) {
+        const receipt = await read('operation', { operation_id: save.envelope.operation_id });
+        signal.throwIfAborted();
+        if (receipt.recorded) await session.apply(save, receipt);
+      }
+      state = await read('editor_state', { ...args, unsent: true });
+      const page = state?.submissions, remote = state?.draft;
+      if (state?.error || !session.validPrivateState(state) || !same$1(state.destination, { topic_id: args.topic_id }) ||
+          page?.instance_id !== e.context.instanceId || !Array.isArray(page.items) ||
+          !Number.isSafeInteger(page.reply_through) || !(page.reply_through >= local.reply_through) ||
+          remote !== null && (!remote?.id || !remote.generation || !Number.isSafeInteger(remote.revision))) return stop('read');
+      // Unsent is oldest first, including rejected attempts. Only a complete
+      // list from this same draft read can rule out a later interrupted send.
+      if (page.next_cursor === undefined) return stop('read');
+      if (page.next_cursor !== null || page.items.length > args.limit) return stop('limit');
+      const unresolved = [];
+      for (const held of page.items) {
+        if (held.send_status === 'rejected') continue;
+        if (held.send_status !== 'unknown') return stop('read');
+        if (pending && held.id === pending.id && held.send_operation_id === pending.sendOperationId) continue;
+        // Message preparation already advanced the cycle. A freshly opened
+        // reply can send distinct writing without resolving the other tab’s
+        // operation. A topic draft, in contrast, is reserved until publication.
+        if (e.sourceRef.kind !== 'message' || page.reply_through !== local.reply_through ||
+            !sameSlot(local, remote)) return stop('sending');
+        const frozen = await snapshot(read, session, held);
+        if (!frozen || frozen.send_receipt !== null ||
+            frozen.draft_id !== remote?.id || frozen.draft_generation === remote.generation ||
+            !(remote.revision > frozen.draft_revision)) return stop('sending');
+        unresolved.push(frozen);
+      }
+      // Typing during a later lookup can match an earlier snapshot.
+      if (unresolved.some(sent => sameWriting(local, sent))) return stop('sending');
+      if (page.reply_through !== local.reply_through) {
+        if (pending) return stop('sending');
+        prior = await interveningSends(read, session, remote, local.reply_through, page.reply_through, args);
+        if (prior === 'limit') return stop('limit');
+        if (!prior) return stop('read');
+      }
+    } catch { return stop('read'); }
+    if (signal.aborted || session.recovery || e.sendConflict || pendingReply(e) !== pending) return false;
+    const remote = state.draft, through = state.submissions.reply_through;
+    if (prior?.some(sent => sameWriting(local, sent))) return stop('sent');
+    if (!sameSlot(local, remote) || prior || e.conflict) {
+      if (!emptyReply(remote)) {
+        const body = publicText(remote, e.sourceRef);
+        if (!body || !send) return stop('occupied', body);
+        if (!await keepCopy(session, body) && (signal.aborted || !confirmLoss())) return stop('occupied', body);
+        // A distinct visible send may follow a confirmed peer publication.
+        // It never takes the occupied draft id, revision or generation.
+        if (prior) local.reply_through = through;
+      } else {
+        if (pending || !send && !e.dirty || session.unsettledSave() || !remote && local.revision !== 0 ||
+            remote && !prior && local.revision && (remote.id !== local.id || remote.revision < local.revision)) return stop('read');
+        if (remote) e.bindDraftIdentity(remote);
+        local.reply_through = through;
+        if (e.replyEdit) e.replyEdit.through = through;
+        e.conflict = null;
+      }
+    }
+    if (signal.aborted) return false;
+    report(null);
+    return true;
+  }
+
+  return {
+    save: (explicit = false) => lock(async () => {
+      if (session.recovery || e.sendConflict || pendingReply(e) || !(explicit || e.dirty || session.unsettledSave())) return;
+      if (!await ready(false) || !(e.dirty || session.unsettledSave())) return;
+      await session.save();
+      // One fresh check after a recorded refusal. Never spin on a bad read.
+      if (e.conflict && !e.sendConflict && !signal.aborted && await ready(false)) {
+        await session.save();
+        if (e.conflict && !e.sendConflict) report({ reason: 'read' });
+      }
+    }),
+    send: (prior, waiting) => lock(async () => {
+      if (prior) return checkReply(session, prior, () => prior.status === 'prepared' && e.sourceRef.kind === 'message' ||
+        ready(true, prior));
+      if (await ready(true)) return session.send();
+    }, waiting),
+    recover: () => lock(async () => {
+      const review = session.recovery;
+      if (review?.phase !== 'ready' || !emptyReply(review.remote) || pendingReply(e)) return session.retryAuthority();
+      await session.resumePrivate(review, e.localVersion);
+    }),
+  };
+}
+
+function draftNotice(session, { signal, live }, find, changed, failed, schedule) {
+  const e = session.editor, panel = find('.reply-alternate'), label = find('[data-other-label]');
+  const show = find('[data-show-other]'), card = find('[data-other-card]'), copy = find('[data-copy-other]');
+  const again = find('[data-check-draft]'), recover = find('[data-recover-draft]'), own = find('[data-copy-own]');
+  const body = find('[data-other-text]'), count = find('[data-next-copy]');
+  let issue, checking = false, index = 0, nextRead = 0, retry;
+  const guard = replyDraft(session, signal, next => {
+    if (next?.body !== issue?.body) index = 0;
+    clearTimeout(retry);
+    retry = null;
+    nextRead = next ? performance.now() + 4000 : 0;
+    issue = next && { ...next, notSent: next.notSent || issue?.notSent && next.reason !== 'sent' };
+    changed();
+  }, () => window.confirm('Couldn’t keep the other draft on this device. Sending will erase it. Send anyway?'));
+
+  function paint(busy) {
+    // Ordinary typing needs no notice and no changes to the controls.
+    const locked = Boolean(session.recovery || e.sendConflict);
+    if (!issue && !locked && !e.journalExtras?.clewCopies?.length &&
+        panel.hidden && recover.hidden && own.hidden) return;
+    const stored = e.journalExtras?.clewCopies ?? [];
+    const other = issue?.reason === 'occupied';
+    const texts = other ? issue.body ? [issue.body, ...stored.filter(item => item !== issue.body)] : [] : stored;
+    const message = {
+      occupied: issue?.body ? 'You have another draft here.' : 'You have another draft here that can’t be shown.',
+      limit: 'Too many messages to check. Copy your words into a new tab.',
+      read: 'Couldn’t check the saved draft.',
+      sending: 'Another send is still being checked.',
+      sent: 'These words were already sent. Edit them to send something new.',
+    }[issue?.reason];
+    const kept = e.journalError ? '' : ' Yours is saved on this device.';
+    const prefix = issue?.notSent && !busy ? 'Not sent yet. ' : '';
+    const line = locked ? '' : message ? prefix + message + (e.dirty ? kept : '') :
+      texts.length ? 'You have another draft here, on this device.' : '';
+    panel.hidden = !line;
+    if (label.textContent !== line) label.textContent = line;
+    if (index >= texts.length) index = 0;
+    const text = locked ? '' : texts[index] ?? '';
+    if (body.textContent !== text) {
+      body.textContent = text;
+      copy.textContent = 'Copy';
+    }
+    if (!text) card.hidden = true;
+    show.hidden = !text || !card.hidden;
+    count.hidden = texts.length < 2;
+    again.hidden = !issue || issue.reason === 'sent';
+    again.disabled = busy || checking;
+    recover.hidden = !session.recovery;
+    recover.disabled = checking || session.recovery?.phase === 'loading';
+    recover.textContent = !pendingReply(e) && session.recovery?.phase === 'ready' && emptyReply(session.recovery.remote)
+      ? 'Resume writing' : 'Check session';
+    own.hidden = !locked && issue?.reason !== 'limit' || !find('textarea').value;
+    if (session.recovery) {
+      if (pendingReply(e)) return 'Your session changed while sending. Your words are kept. Check the send in the full editor.';
+      if (session.recovery.phase === 'ready' && !emptyReply(session.recovery.remote)) {
+        return 'Your session changed. Another draft is saved. Copy your words before opening the full editor.';
+      }
+      return 'Your session changed. Your writing is kept. ' +
+        (recover.textContent === 'Resume writing' && !recover.hidden ? 'Resume writing to save it.' : 'Check your session before continuing.');
+    }
+  }
+
+  function toggle(open) {
+    card.hidden = !open;
+    show.hidden = open;
+    (open ? copy : show).focus();
+  }
+  show.onclick = () => toggle(true);
+  find('[data-close-other]').onclick = () => toggle(false);
+  count.onclick = () => { index++; changed(); };
+  async function copyText(button, text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = 'Copied';
+    } catch { failed(Error('Couldn’t copy. Select the words and copy them manually.')); }
+  }
+  copy.onclick = () => copyText(copy, body.textContent);
+  own.onclick = () => copyText(own, find('textarea').value);
+  async function check(action) {
+    if (checking || signal.aborted) return;
+    checking = true;
+    changed();
+    try { await action(); } catch (error) { failed(error); }
+    finally { checking = false; changed(); }
+  }
+  again.onclick = () => check(() => guard.save(true));
+  recover.onclick = () => check(guard.recover);
+  // Only a paused writer needs a follow-up read. Coalesce live updates
+  // and always recheck on returning to this tab.
+  function recheck() {
+    if (issue && !document.hidden && !checking && !['sent', 'limit'].includes(issue.reason) && !retry) {
+      retry = setTimeout(() => {
+        retry = null;
+        if (issue && !document.hidden) schedule();
+      }, Math.max(0, nextRead - performance.now()));
+    }
+  }
+  signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
+  const off = live?.listen(event => {
+    if (event.kind === 'commit' || event.state === 'live') recheck();
+  });
+  if (off) signal.addEventListener('abort', off, { once: true });
+  document.addEventListener('visibilitychange', recheck, { signal });
+  window.addEventListener('online', recheck, { signal });
+  async function save() {
+    if (issue && issue.reason !== 'sent' && performance.now() < nextRead) return recheck();
+    return guard.save();
+  }
+  return { ...guard, paint, save };
 }
 
 // A selection keeps its picture while the upload status and buttons change.
@@ -17099,7 +17427,7 @@ async function mountReply(host, options) {
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
-  let session, timer, busy = false, composing = false, notice = '';
+  let session, timer, busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
     cancelSave();
@@ -17107,8 +17435,8 @@ async function mountReply(host, options) {
   }
   function save() {
     cancelSave();
-    if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.conflict) return;
-    void session.save().catch(failed).finally(changed);
+    if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.sendConflict || session.recovery) return;
+    void drafts.save().catch(failed).finally(changed);
   }
   signal.addEventListener('abort', () => {
     cancelSave();
@@ -17120,15 +17448,33 @@ async function mountReply(host, options) {
     if (signal.aborted) return;
     if (newThread) {
       const id = item.receipt.result.message_id;
-      if (typeof id === 'string' && id) newThread.published(id);
+      if (id && editor.journalExtras?.clewCopies?.length) {
+        notice = 'Sent.';
+        const link = find('[data-view-sent]');
+        link.hidden = false;
+        link.onclick = () => newThread.published(id);
+        void refresh();
+      } else if (typeof id === 'string' && id) newThread.published(id);
       else notice = 'Sent. Reload to find the thread.';
       return;
     }
     selection.remember(null);
     notice = 'Sent.';
+    // These surfaces normally close immediately. Keep the saved copy
+    // within reach until the writer dismisses the card or leaves.
+    const copied = editor.journalExtras?.clewCopies?.length;
+    if (copied && host.classList.contains('for-you-write')) {
+      find('.reply-box').hidden = true;
+      const done = find('[data-view-sent]');
+      done.textContent = 'Done';
+      done.hidden = false;
+      done.onclick = () => options.confirmed(item.receipt.result);
+      done.focus();
+      return;
+    }
     options.confirmed?.(item.receipt.result);
     const follow = !host.closest('dialog') && host.hasAttribute('data-writing');
-    host.dispatchEvent(new Event('clew-sent'));
+    if (!copied) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
     void Promise.resolve(refresh()).then(() => {
@@ -17170,6 +17516,7 @@ async function mountReply(host, options) {
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
   const recipients = find('.reply-to strong');
+  const drafts = draftNotice(session, options, find, changed, failed, schedule);
   if (newThread) {
     field.rows = 3;
     field.placeholder = 'Start with what you want…';
@@ -17247,17 +17594,23 @@ async function mountReply(host, options) {
   }
   function changed() {
     if (signal.aborted) return;
-    const pending = pendingReply(editor), locked = Boolean(busy || pending || editor.conflict || session.recovery);
+    const pending = pendingReply(editor), locked = Boolean(busy || pending || editor.sendConflict || session.recovery);
     const disabled = locked || composing || !written(editor.draft) || Boolean(uploads.pending());
-    const hideCheck = busy || !pending || Boolean(session.recovery);
+    const waiting = busy && options.api.peopleChecking;
+    const hideCheck = !waiting && (busy || !pending || Boolean(session.recovery));
+    check.disabled = busy;
+    text(check, waiting ? 'Checking session…' : 'Check send');
     if (field.readOnly !== locked) field.readOnly = add.disabled = locked;
     if (send.disabled !== disabled) send.disabled = disabled;
     if (check.hidden !== hideCheck) check.hidden = hideCheck;
     const names = [...editor.draft.addressees, ...editor.offeredAddressees]
       .map(id => id === newThread?.recipient?.id ? newThread.recipient.label : nameForId(id));
     text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
-    text(status, session.recovery || editor.conflict ? 'This draft changed. Review it in the full editor.' :
+    const recovery = drafts.paint(busy);
+    text(status, recovery ? recovery :
+      editor.sendConflict ? 'This draft needs review. Copy your words before opening the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
+      busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
       session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
     if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
@@ -17294,12 +17647,13 @@ async function mountReply(host, options) {
         await options.beforeSubmit();
         signal.throwIfAborted();
       }
-      const item = prior ? await checkReply(session, prior) : await session.send();
+      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
+      if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
     } catch (error) { failed(error); }
     finally {
-      busy = false;
+      busy = waitingForTab = false;
       if (!signal.aborted) {
         showWriting();
         if (editor.dirty && !pendingReply(editor)) schedule();
