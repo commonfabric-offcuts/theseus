@@ -24,7 +24,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map();
-  let current, source, root, loading, epoch = 0;
+  let current, source, root, loading, holes = [], epoch = 0;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
       { signal, readClass }), bootstrap.instance_id);
@@ -87,6 +87,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   }
   function layout(thread, target) {
     const rows = thread ? gaps.breaks(thread.messages) : [];
+    holes = rows;
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const keep = new Set();
     for (const [index, gap] of rows.entries()) {
@@ -154,5 +155,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       if (!signal.aborted) for (const node of buttons.values()) node.disabled = false;
     }
   }
-  return { prepare, update };
+  return {
+    prepare, update,
+    gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
+    load: gap => earlier(gap, true),
+    get sparse() { return holes.length !== 0; },
+  };
 }

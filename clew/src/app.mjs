@@ -128,14 +128,18 @@ async function open(timing) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const fold = mountFolds(messages, signal, session, topicId, place);
+  const room = { api, bootstrap, topicId, refresh, signal, place };
+  const fold = mountFolds(messages, signal, room, topicId, place);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
+  room.paging = paging;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
+    room.views = views;
+    room.commit = opening.commit;
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
@@ -157,10 +161,11 @@ async function open(timing) {
       return;
     }
     if (!messageId) place.rememberReply(selection.id);
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+    room.primary = mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
+      if (!signal.aborted) keepReply = async () => (!room.keep || await room.keep()) && keep();
       timing?.report(session, signal, opening);
+      return keep;
     }, error => {
       timing?.report(session, signal, null, error);
       if (signal.aborted) return;

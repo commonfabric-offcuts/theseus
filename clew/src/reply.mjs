@@ -3,7 +3,7 @@ import { keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
 import { imageTypes } from '../../web/upload-state.mjs';
-import { checkReply, openWriter, pendingReply } from './writer.mjs';
+import { checkReply, openWriter, pendingReply, visibleQuote } from './writer.mjs';
 
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
@@ -45,7 +45,7 @@ function replyPictures(uploads, signal) {
 // Only compensate a refresh while writing in view. Someone scrolling back
 // through the source should stay where they are, even with the keyboard up.
 export function holdReply(host) {
-  if (!host.contains(document.activeElement)) return;
+  if (!host.contains(document.activeElement) || host.closest('dialog')) return;
   const box = host.querySelector('textarea');
   const { top, bottom } = box.getBoundingClientRect();
   const viewport = window.visualViewport, offset = viewport?.offsetTop ?? 0;
@@ -58,6 +58,10 @@ export function holdReply(host) {
 
 function revealBox(host, field) {
   if (document.activeElement !== field) return;
+  if (host.closest('dialog')) {
+    field.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return;
+  }
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
   const rect = host.querySelector('.reply-box').getBoundingClientRect();
@@ -118,9 +122,9 @@ export async function mountReply(host, options) {
     performance,
     addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
   };
-  const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+  const journal = options.journal ?? await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
     topicId, person: Boolean(bootstrap.person), win });
-  if (signal.aborted) return journal.close();
+  if (signal.aborted) return options.journal ? undefined : journal.close();
   let session, timer, busy = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -139,14 +143,15 @@ export async function mountReply(host, options) {
     // Only local writes own the lease. Holding it for a network receipt
     // makes Back open a different writer and miss this tab's latest edit.
     // EditorSession checks registered() before accepting a late receipt.
-    Promise.allSettled(journal.queues.values()).then(() => journal.close());
+    if (!options.journal) Promise.allSettled(journal.queues.values()).then(() => journal.close());
   }, { once: true });
-  try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
+  try { if (!options.journal) journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
 
   function published() {
     if (signal.aborted) return;
     selection.remember(null);
     notice = 'Sent.';
+    host.dispatchEvent(new Event('clew-sent'));
     void refresh();
   }
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
@@ -157,6 +162,7 @@ export async function mountReply(host, options) {
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   const recipients = find('.reply-to strong');
+  if (options.journal) field.id = 'reader-writing-body';
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   // Older phone browsers lack content-sized form controls. Keep the page
   // as the scroller there too, without measuring on modern browsers.
@@ -311,7 +317,10 @@ export async function mountReply(host, options) {
     if (signal.aborted || field.readOnly) return;
     notice = '';
     selection.remember(target?.id);
-    editor.edit({ body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } });
+    const patch = { body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } };
+    if (editor.draft.quotes.length) patch.quotes = editor.draft.quotes.filter(quote =>
+      visibleQuote(quote, editor.context.sourceRef, field.value));
+    editor.edit(patch);
     void session.persist(undefined, true).catch(failed);
     schedule();
     changed();
@@ -355,7 +364,7 @@ export async function mountReply(host, options) {
   // The journal can replace queued typing while this visit owns the
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
-  return async function keepReply() {
+  async function keepReply() {
     try {
       if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -372,5 +381,6 @@ export async function mountReply(host, options) {
       failed(error);
       return false;
     }
-  };
+  }
+  return Object.assign(keepReply, { target, journal, field, editor, host, save });
 }

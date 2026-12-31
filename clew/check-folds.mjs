@@ -133,7 +133,7 @@ export async function checkFolds(browser, origin) {
         await writer.press('Escape');
         await page.locator('#reply[data-writing]').waitFor({ state: 'detached' });
         await card(8).locator('.message-actions').press('Enter');
-        await page.locator('.fold-menu button').waitFor();
+        await page.locator('.fold-menu button').first().waitFor();
         await idle(19, true);
         await page.keyboard.press('Escape');
         await words(8).dblclick();
@@ -173,7 +173,7 @@ export async function checkFolds(browser, origin) {
         const control = card(n).locator('.message-actions');
         await control.focus();
         await control.press('Enter');
-        await page.locator('.fold-menu button').click();
+        await page.locator('.fold-menu button').first().click();
       };
       await menu(16);
       await menu(17);

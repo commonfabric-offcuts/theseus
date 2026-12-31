@@ -10654,6 +10654,37 @@ function mark(host, added) {
   return host;
 }
 
+// The drawn words that show the characters from to `to` of the text a host
+// drew, as a Range: from the first drawn character at or after from, to the
+// end of the last before to; null when none of them is drawn. sourcePosition
+// read backwards, so a range made here selects back to the same characters.
+function rangeOf(host, from, to, { includeDelimiters = true } = {}) {
+  const position = (node, offset, end) => sourcePosition(node, offset, end, includeDelimiters);
+  const doc = host.ownerDocument, walker = doc.createTreeWalker(host, 4);
+  let start = null, end = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const a = position(node, 0), b = position(node, node.data.length, true);
+    if (a === null || b === null || b <= a) continue;
+    if (!start && b > from) start = [node, offsetAt(node, from, false, position)];
+    if (a < to) end = [node, offsetAt(node, to, true, position)];
+  }
+  if (!start || !end) return null;
+  const range = doc.createRange();
+  range.setStart(...start); range.setEnd(...end);
+  return range.collapsed ? null : range;
+}
+// In a text node: the first offset at or after the character at (a start),
+// or the last offset whose boundary is at or before it (an end).
+function offsetAt(node, at, end, position) {
+  let lo = 0, hi = node.data.length;
+  if (!end) {
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (position(node, mid) >= at) hi = mid; else lo = mid + 1; }
+    return lo;
+  }
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (position(node, mid, true) <= at) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+
 const LIMIT = 200;
 const EMPHASIS = /\*\*|__|~~|`/g;
 
@@ -11446,7 +11477,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map();
-  let current, source, root, loading, epoch = 0;
+  let current, source, root, loading, holes = [], epoch = 0;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
       { signal, readClass }), bootstrap.instance_id);
@@ -11509,6 +11540,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   }
   function layout(thread, target) {
     const rows = thread ? gaps.breaks(thread.messages) : [];
+    holes = rows;
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const keep = new Set();
     for (const [index, gap] of rows.entries()) {
@@ -11576,7 +11608,12 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       if (!signal.aborted) for (const node of buttons.values()) node.disabled = false;
     }
   }
-  return { prepare, update };
+  return {
+    prepare, update,
+    gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
+    load: gap => earlier(gap, true),
+    get sparse() { return holes.length !== 0; },
+  };
 }
 
 // Older history is independent of a single message's manual fold.
@@ -11653,6 +11690,15 @@ function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
   };
 }
 
+// Concurrent dynamic imports can issue separate requests in WebKit.
+let readerModule;
+function loadReader() {
+  return readerModule ??= import('./reading-room.mjs').catch(error => {
+    readerModule = undefined;
+    throw error;
+  });
+}
+
 // Keep decisions within this reader's tab, never the words. A topic
 // refresh or a visit to another thread must not undo a manual choice.
 function choices(win, bootstrap, topicId) {
@@ -11670,25 +11716,26 @@ function choices(win, bootstrap, topicId) {
   };
 }
 
-function mountSingleFolds(host, signal, bootstrap, topicId) {
+function mountSingleFolds(host, signal, bootstrap, topicId, room) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
   const menu = doc.createElement('div'), action = doc.createElement('button');
-  const note = doc.createElement('div'), reader = doc.createElement('dialog');
+  const note = doc.createElement('div');
   menu.className = 'fold-menu';
   menu.hidden = true;
   action.type = 'button';
-  menu.append(action);
+  const read = doc.createElement('button');
+  read.type = 'button';
+  read.textContent = 'Read';
+  read.onclick = () => {
+    const card = selected;
+    hide();
+    void openReader(card);
+  };
+  menu.append(action, read);
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
-  reader.className = 'fold-reader';
-  reader.setAttribute('aria-label', 'Reader');
-  const close = doc.createElement('button'), body = doc.createElement('div');
-  close.type = 'button';
-  close.textContent = 'Close';
-  body.className = 'message-words';
-  reader.append(close, body);
-  doc.body.append(note, menu, reader);
+  doc.body.append(note, menu);
   let items, target, reading, lit, hovered, selected, click, scrollTimer, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
@@ -11773,12 +11820,49 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     menu.style.top = Math.max(8, Math.min(win.innerHeight - menu.offsetHeight - 8, rect.bottom)) + 'px';
     action.focus({ preventScroll: true });
   }
-  function openReader(card) {
-    reading = { card, first: wordsOf(card).firstChild };
-    const copy = wordsOf(card).cloneNode(true);
-    for (const node of copy.querySelectorAll('button, .inline-code-badge')) node.remove();
-    body.replaceChildren(...copy.childNodes);
-    reader.showModal();
+  // The menu and double-click share this path. Escape must also work
+  // while the first import is in flight. Each open owns its own dialog.
+  async function openReader(card) {
+    if (signal.aborted || !card?.isConnected || reading?.dialog.open) return;
+    // The close event can arrive after a second gesture. Retire the
+    // previous writer now, before mounting any new reply.
+    reading?.stop(false);
+    const item = items.get(card.dataset.id);
+    if (!item || item.removal || item.withheld) return;
+    const dialog = doc.createElement('dialog'), controller = new AbortController();
+    const place = room.place.visible();
+    const visit = reading = { dialog, card, controller, first: wordsOf(card).firstChild };
+    const stop = visit.stop = (returnFocus = true) => {
+      const current = visit === reading;
+      if (current) reading = null;
+      controller.abort();
+      dialog.remove();
+      if (current && returnFocus && !signal.aborted && card.isConnected &&
+          (doc.activeElement === doc.body || card.contains(doc.activeElement))) {
+        (card.querySelector('.message-actions') || card).focus({ preventScroll: true });
+        if (place) room.place.paint(() => {}, false, null, place);
+      }
+    };
+    dialog.className = 'fold-reader';
+    dialog.setAttribute('aria-label', 'Opening message');
+    dialog.textContent = 'Opening…';
+    dialog.addEventListener('close', () => stop(), { once: true });
+    // Keep both the loading state and the open draft under the People
+    // session cover, including while the Reader module is in flight.
+    host.closest('#clew').append(dialog);
+    dialog.showModal();
+    try {
+      const { showReader } = await loadReader();
+      if (!dialog.open || reading !== visit || signal.aborted) return;
+      await showReader(dialog, room, host, item, controller.signal, id => {
+        visit.card = host.querySelector('.message-card[data-id="' + win.CSS.escape(id) + '"]');
+        visit.first = wordsOf(visit.card).firstChild;
+      });
+    } catch {
+      if (reading === visit && !signal.aborted) tell('Couldn’t open Reader. Please try again.');
+      dialog.close();
+      stop();
+    }
   }
   action.addEventListener('click', () => {
     const card = selected;
@@ -11788,8 +11872,6 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
       card.querySelector('.message-actions')?.focus({ preventScroll: true });
     }
   }, { signal });
-  close.addEventListener('click', () => reader.close(), { signal });
-  reader.addEventListener('close', () => { reading = null; body.replaceChildren(); }, { signal });
   doc.addEventListener('pointerdown', event => {
     if (!menu.contains(event.target)) hide();
     touch = event.pointerType === 'touch';
@@ -11829,7 +11911,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
       hide();
     }
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || reader.open || selected ||
+        event.repeat || event.key.toLowerCase() !== 'x' || reading?.dialog.open || selected ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -11838,7 +11920,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     }
   }, { signal });
   function busy() {
-    return selectedText() || selected || reader.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+    return selectedText() || selected || reading?.dialog.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   win.addEventListener('scroll', () => {
     win.clearTimeout(scrollTimer);
@@ -11852,10 +11934,11 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
   }, { passive: true, signal });
   signal.addEventListener('abort', () => {
     for (const id of [scrollTimer, noteTimer]) win.clearTimeout(id);
-    reader.close();
+    reading?.controller.abort();
+    reading?.dialog.close();
     menu.remove();
     note.remove();
-    reader.remove();
+    reading?.dialog.remove();
   }, { once: true });
   return {
     busy,
@@ -11865,9 +11948,9 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
       if (selected && (!selected.isConnected || selected.hidden ||
           items.get(selected.dataset.id)?.removal || items.get(selected.dataset.id)?.withheld)) hide();
       if (reading && (!reading.card.isConnected || wordsOf(reading.card).firstChild !== reading.first)) {
-        body.replaceChildren();
-        reader.close();
-      }
+        reading.controller.abort();
+        reading.dialog.close();
+      } else room.navigate?.();
       for (const card of cards) {
         const item = items.get(card.dataset.id);
         if (!item || item.removal || item.withheld) {
@@ -11895,9 +11978,10 @@ const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
-function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
+function mountFolds(host, signal, room, topicId, place) {
+  const { api, bootstrap } = room;
   const doc = host.ownerDocument, win = doc.defaultView;
-  const single = mountSingleFolds(host, signal, bootstrap, topicId);
+  const single = mountSingleFolds(host, signal, bootstrap, topicId, room);
   const reply = doc.getElementById('reply'), states = new Map();
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
@@ -12107,11 +12191,22 @@ async function restoreReply(context, state, journal) {
   }
   const draft = editor.draft;
   if (draft.whisper || draft.intent === 'ask' || draft.pencil_destination || draft.wiki_subject ||
-      draft.quotes.length || draft.exchange_id || draft.reply_to && draft.reply_to !== sourceRef.id ||
+      draft.quotes.some(quote => !visibleQuote(quote, sourceRef, draft.body)) ||
+      draft.exchange_id || draft.reply_to && draft.reply_to !== sourceRef.id ||
       draft.source_ref && !same$1(draft.source_ref, sourceRef) || editor.uploadOpaque) {
     throw Error('This draft needs the full editor. Your writing is kept.');
   }
   return { editor, snapshot };
+}
+
+// Reader can restore only citations visible in this very reply, never a
+// private or unrelated source's metadata hidden behind the text field.
+function visibleQuote(quote, ref, body) {
+  const source = quote?.source;
+  return ref.kind === 'message' && source?.kind === 'message' && source.id === ref.id &&
+    Number.isSafeInteger(source.revision) && source.revision > 0 && !quote.withheld &&
+    typeof quote.excerpt === 'string' && !!quote.excerpt.trim() &&
+    ('\n' + body + '\n').includes('\n' + quote.excerpt.split('\n').map(line => '> ' + line).join('\n') + '\n');
 }
 
 function pendingReply(editor) {
@@ -12189,7 +12284,7 @@ function replyPictures(uploads, signal) {
 // Only compensate a refresh while writing in view. Someone scrolling back
 // through the source should stay where they are, even with the keyboard up.
 function holdReply(host) {
-  if (!host.contains(document.activeElement)) return;
+  if (!host.contains(document.activeElement) || host.closest('dialog')) return;
   const box = host.querySelector('textarea');
   const { top, bottom } = box.getBoundingClientRect();
   const viewport = window.visualViewport, offset = viewport?.offsetTop ?? 0;
@@ -12202,6 +12297,10 @@ function holdReply(host) {
 
 function revealBox(host, field) {
   if (document.activeElement !== field) return;
+  if (host.closest('dialog')) {
+    field.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return;
+  }
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
   const rect = host.querySelector('.reply-box').getBoundingClientRect();
@@ -12262,9 +12361,9 @@ async function mountReply(host, options) {
     performance,
     addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
   };
-  const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+  const journal = options.journal ?? await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
     topicId, person: Boolean(bootstrap.person), win });
-  if (signal.aborted) return journal.close();
+  if (signal.aborted) return options.journal ? undefined : journal.close();
   let session, timer, busy = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -12283,14 +12382,15 @@ async function mountReply(host, options) {
     // Only local writes own the lease. Holding it for a network receipt
     // makes Back open a different writer and miss this tab's latest edit.
     // EditorSession checks registered() before accepting a late receipt.
-    Promise.allSettled(journal.queues.values()).then(() => journal.close());
+    if (!options.journal) Promise.allSettled(journal.queues.values()).then(() => journal.close());
   }, { once: true });
-  try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
+  try { if (!options.journal) journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
 
   function published() {
     if (signal.aborted) return;
     selection.remember(null);
     notice = 'Sent.';
+    host.dispatchEvent(new Event('clew-sent'));
     void refresh();
   }
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
@@ -12301,6 +12401,7 @@ async function mountReply(host, options) {
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   const recipients = find('.reply-to strong');
+  if (options.journal) field.id = 'reader-writing-body';
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   // Older phone browsers lack content-sized form controls. Keep the page
   // as the scroller there too, without measuring on modern browsers.
@@ -12455,7 +12556,10 @@ async function mountReply(host, options) {
     if (signal.aborted || field.readOnly) return;
     notice = '';
     selection.remember(target?.id);
-    editor.edit({ body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } });
+    const patch = { body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } };
+    if (editor.draft.quotes.length) patch.quotes = editor.draft.quotes.filter(quote =>
+      visibleQuote(quote, editor.context.sourceRef, field.value));
+    editor.edit(patch);
     void session.persist(undefined, true).catch(failed);
     schedule();
     changed();
@@ -12499,7 +12603,7 @@ async function mountReply(host, options) {
   // The journal can replace queued typing while this visit owns the
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
-  return async function keepReply() {
+  async function keepReply() {
     try {
       if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -12516,7 +12620,8 @@ async function mountReply(host, options) {
       failed(error);
       return false;
     }
-  };
+  }
+  return Object.assign(keepReply, { target, journal, field, editor, host, save });
 }
 
 const get = id => document.getElementById(id);
@@ -12636,14 +12741,18 @@ async function open(timing) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const fold = mountFolds(messages, signal, session, topicId, place);
+  const room = { api, bootstrap, topicId, refresh, signal, place };
+  const fold = mountFolds(messages, signal, room, topicId, place);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
+  room.paging = paging;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
+    room.views = views;
+    room.commit = opening.commit;
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
@@ -12665,10 +12774,11 @@ async function open(timing) {
       return;
     }
     if (!messageId) place.rememberReply(selection.id);
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+    room.primary = mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
+      if (!signal.aborted) keepReply = async () => (!room.keep || await room.keep()) && keep();
       timing?.report(session, signal, opening);
+      return keep;
     }, error => {
       timing?.report(session, signal, null, error);
       if (signal.aborted) return;
@@ -12730,3 +12840,5 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   page.dataset.ready = 'true';
   navigate();
 }).catch(expired);
+
+export { checkedView as c, drawWords as d, faceTone as f, initials as i, mountReply as m, rangeOf as r, sourcePosition as s };
