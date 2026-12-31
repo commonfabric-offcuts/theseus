@@ -408,7 +408,7 @@
   background: var(--room);
   padding: 0 var(--end) max(96px, env(safe-area-inset-bottom)) var(--start);
 }
-#team-list:has(> .clew-team-heading) { padding-block-start: 0; }
+.show-team #team-list { padding-block-start: 0; }
 #team-list > .clew-team-heading,
 #clew-team-cards[data-over-feed] > .clew-team-cards-heading {
   position: sticky;

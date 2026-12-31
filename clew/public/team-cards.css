@@ -31,6 +31,10 @@
   outline-offset: 3px;
 }
 .clew-agent-cards.topic-agents-page { margin: 0; }
+.clew-agent-cards .agent-wheelhouse-axis-hours [data-now] {
+  white-space: nowrap;
+  justify-self: center;
+}
 .clew-agent-cards.topic-agents-page .team-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: start;
