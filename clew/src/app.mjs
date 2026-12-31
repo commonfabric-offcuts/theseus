@@ -5,6 +5,7 @@ import { ClewOpening, observeVisibility } from './opening.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
+import { waitingCount } from './waiting-count.mjs';
 import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
@@ -47,7 +48,7 @@ let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('
 let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
-let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed;
 const forYouButton = get('for-you'), retry = get('retry');
 
 function forYouArrivals(counts, sequence) {
@@ -59,22 +60,21 @@ function forYouArrivals(counts, sequence) {
   return arrivalsChanged;
 }
 
-function showWaitingCount(count) {
-  if (!Number.isSafeInteger(count) || count < 0) return;
-  countRead?.abort();
+const waiting = waitingCount(life.signal, async options => {
+  const value = await session.api.view('for_you', {}, options);
+  return checkedView(value, session.bootstrap.instance_id).count;
+}, count => {
   forYouButton.toggleAttribute('data-waiting', count > 0);
   get('for-you-waiting').textContent = count > 0 ? ' ' + count : '';
+});
+
+function readWaitingCount(readClass = 'background') {
+  if (countsStarted && !session.api.peopleChecking) void waiting.refresh(readClass);
 }
 
-function readWaitingCount() {
-  if (!countsStarted || session.api.peopleChecking) return;
-  countRead?.abort();
-  const request = countRead = new AbortController();
-  const signal = AbortSignal.any([life.signal, request.signal]);
-  void session.api.view('for_you', {}, { signal, readClass: 'background', whileBusy: () => !signal.aborted })
-    .then(value => {
-      if (!signal.aborted) showWaitingCount(checkedView(value, session.bootstrap.instance_id).count);
-    }).catch(() => {});
+function answeredForYou() {
+  readWaitingCount('foreground');
+  return refreshSaved();
 }
 
 function offerForYou(workspace, signal) {
@@ -102,7 +102,7 @@ async function openForYou() {
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount,
+      panelRead: waiting.panelRead, answered: answeredForYou,
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -145,7 +145,8 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
     }
     signal.throwIfAborted();
     const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
-      messages: () => new Map([[target.id, target]]), journal: lease.journal, refresh,
+      messages: () => new Map([[target.id, target]]), journal: lease.journal,
+      refresh: result => result?.answered_ask?.id === target.id ? answeredForYou() : refreshSaved(),
       confirmed: published, close, beforeSubmit, commit: item.commit_seq });
     signal.throwIfAborted();
     signal.addEventListener('abort', release, { once: true });
@@ -477,9 +478,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
-    signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
+    signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
   });
-  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+  const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
@@ -487,7 +488,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
-    selection, signal, changed, preview(views, opening) {
+    selection, signal, changed, confirmed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -568,7 +569,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     }
     if (!messageId) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh: refreshSaved,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {
@@ -591,21 +592,25 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
       timing?.report(session, signal, opening);
     }, error => timing?.report(session, signal, null, error));
   }
-  const confirmed = () => {
+  function confirmed() {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || !notice.topicFailed) return;
     notice.clear();
     status.textContent = messages.childElementCount ? '' : 'Nothing here yet';
-  };
-  reload = () => read().then(confirmed, failed);
+  }
+  reload = direct => (direct ? read.foreground() : read()).catch(failed);
   await reload();
 }
 
-function refresh() {
+function refreshSaved() {
+  return refresh(true);
+}
+
+function refresh(direct = false) {
   if (life.signal.aborted) return;
   void outline?.refresh();
   void teamCards?.update();
-  return reload?.();
+  return reload?.(direct === true);
 }
 async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
@@ -800,7 +805,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refresh, { signal });
+  retry.addEventListener('click', refreshSaved, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {

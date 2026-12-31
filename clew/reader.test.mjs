@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { directArrival } from './src/history.mjs';
+import { directArrival, threadHistory } from './src/history.mjs';
 import { admitOpening, reader, workingSet } from './src/reader.mjs';
 import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
 
@@ -91,8 +91,9 @@ test('load a missing linked message by ID and cancel when leaving during the sec
     const extra = { messageId: 'id-2', api: { view(name, args, { signal }) {
       assert.equal(name, 'topic_messages');
       assert.deepEqual(args, { topic_id: 'a', message_ids: ['id-2'] });
-      assert.equal(signal, controller.signal);
+      assert.equal(signal.aborted, false);
       if (leave) controller.abort();
+      assert.equal(signal.aborted, leave);
       return { ...opening().feed, items: [message(2)], next_cursor: null };
     } } };
     const { refresh, painted, controller } = setup(async () => opening(), extra);
@@ -120,7 +121,7 @@ test('ten unrelated commits advance both windows together, then one local reply 
   const api = { view(name, { windows, limit }, { readClass, signal }) {
     assert.equal(name, 'changes');
     assert.equal(readClass, 'background');
-    assert.equal(signal, controller.signal);
+    assert.equal(signal.aborted, false);
     assert.equal(limit, 50);
     assert.deepEqual(windows.map(w => w.cursor.after_seq), [seq, seq]);
     assert.equal(windows[1].delivery_topics, true);
@@ -308,4 +309,127 @@ test('a sparse opening keeps all six attention previews between the root and las
   Object.assign(data.feed, { items, newest_seq: 300 });
   const views = admitOpening(bootstrap, 'a', data);
   assert.deepEqual([...views.messages.keys()], items.map(m => m.id));
+});
+
+test('a save overtakes a blocked change window and discards the old queued pass, result and error', async () => {
+  for (const fail of [false, true]) {
+    const gate = Promise.withResolvers(), started = Promise.withResolvers();
+    const reads = [], windows = [];
+    let confirmed = 0;
+    const api = { view(name, { cursor }, options) {
+      assert.equal(name, 'changes');
+      windows.push([options.readClass, cursor.after_seq]);
+      if (windows.length > 1) return changes(cursor);
+      started.resolve(options.signal);
+      return gate.promise;
+    } };
+    const { refresh, painted } = setup(async (_api, _b, _t, options) => {
+      reads.push(options.readClass);
+      return opening(reads.length === 1 ? 4 : 6);
+    }, { api, confirmed: () => confirmed++ });
+    await refresh();
+    const passive = refresh();
+    const signal = await started.promise;
+    assert.equal(refresh(), passive);
+    await refresh.foreground();
+    assert.ok(signal.aborted);
+    assert.deepEqual(painted.map(p => p.opening.commit), [4, 6]);
+    if (fail) gate.reject(Error('stale'));
+    else gate.resolve(changes(cursor('topic', 4), [key('topic', 'a', 5)]));
+    await passive;
+    assert.equal(confirmed, 2);
+    assert.deepEqual(reads, ['foreground', 'foreground']);
+    assert.deepEqual(windows, [['background', 4]]);
+    await refresh();
+    assert.deepEqual(windows.slice(1), [['background', 6], ['background', 6]]);
+  }
+});
+
+test('a late background opening cannot preview, prepare or paint after a save', async () => {
+  const gate = Promise.withResolvers(), started = Promise.withResolvers();
+  let commit = 4;
+  const seen = [];
+  const api = { view: (_n, { cursor }) => changes(cursor, [key('topic', 'a', 5)]) };
+  const { refresh, painted } = setup((_api, _b, _t, { readClass }) => {
+    if (readClass === 'foreground') return opening(commit++);
+    started.resolve();
+    return gate.promise;
+  }, { api, preview(_views, value) { seen.push(value.commit); },
+    prepare(_views, _initial, options) { seen.push(options.readClass); } });
+  await refresh();
+  const old = refresh();
+  await started.promise;
+  await refresh.foreground();
+  gate.resolve(opening(9));
+  await old;
+  assert.deepEqual(seen, ['foreground', 5, 'foreground']);
+  assert.deepEqual(painted.map(p => p.opening.commit), [4, 5]);
+});
+
+test('a newer save supersedes pending preparation and later arrivals follow only the new cursors', async () => {
+  const gate = Promise.withResolvers(), preparing = Promise.withResolvers();
+  const reads = [], windows = [];
+  const api = { view(name, { cursor }, { readClass }) {
+    assert.equal(name, 'changes');
+    windows.push([readClass, cursor.after_seq]);
+    return changes(cursor, [key('topic', 'a', cursor.after_seq + 1)]);
+  } };
+  const { refresh, painted } = setup((_api, _b, _t, { readClass }) => {
+    reads.push(readClass);
+    return opening(3 + reads.length);
+  }, { api, async prepare(_views, _initial, { signal }) {
+    if (reads.length === 2) { preparing.resolve(signal); await gate.promise; }
+  } });
+  await refresh();
+  const old = refresh.foreground();
+  const signal = await preparing.promise;
+  const saved = refresh.foreground();
+  const arrival = refresh();
+  await saved;
+  assert.ok(signal.aborted);
+  gate.resolve();
+  await Promise.all([old, arrival]);
+  assert.deepEqual(painted.map(p => p.opening.commit), [4, 6, 7]);
+  assert.deepEqual(windows, [['background', 6]]);
+  assert.deepEqual(reads, ['foreground', 'foreground', 'foreground', 'background']);
+});
+
+test('pinned replies, held cards and missing roots are rechecked in the class of their opening', async () => {
+  const named = [], selected = {}, reply = { dataset: {} };
+  const api = { view(name, args, { readClass }) {
+    if (name === 'changes') return changes(args.cursor, [key('topic', 'a', args.cursor.after_seq + 1)]);
+    assert.equal(name, 'topic_messages');
+    named.push([readClass, ...args.message_ids]);
+    const items = args.message_ids.map(id => ({ ...message(Number(id.slice(3))),
+      body: readClass, stack_position: { root_id: 'id-2' } }));
+    return { ...opening().feed, next_cursor: null, items };
+  } };
+  const { prepare } = threadHistory({ api, bootstrap, topicId: 'a',
+    place: { visible: () => ({ id: 'id-3' }) },
+    host: { ownerDocument: { getElementById: () => reply } } });
+  let commit = 4;
+  const { refresh, painted } = setup(() => opening(commit++), { api, selection: selected, prepare });
+  await refresh();
+  selected.id = 'id-3';
+  await refresh();
+  await refresh.foreground();
+  selected.id = null;
+  await refresh.foreground();
+  assert.deepEqual(named, ['background', 'foreground', 'foreground'].flatMap(kind =>
+    [[kind, 'id-3'], [kind, 'id-2']]));
+  assert.deepEqual(painted.slice(1).map(p => p.views.messages.get('id-3').body),
+    ['background', 'foreground', 'foreground']);
+});
+
+test('Retry goes directly to the opening even at the same commit and reports current errors', async () => {
+  let attempts = 0, confirmations = 0;
+  const { refresh, painted } = setup(() => {
+    if (++attempts === 2) throw Error('current failure');
+    return opening();
+  }, { confirmed() { confirmations++; } });
+  await refresh();
+  await assert.rejects(refresh.foreground(), /current failure/);
+  await refresh.foreground();
+  assert.equal(painted.length, 1);
+  assert.equal(confirmations, 2);
 });

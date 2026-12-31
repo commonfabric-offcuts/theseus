@@ -297,7 +297,8 @@ export async function showReader(dialog, room, host, first, signal, track) {
     notice('');
     if (live?.revision > item.revision && !live.preview) showRevision(live);
     else if (result && result.revision > item.revision) showRevision({ ...item, ...result });
-    if (state === 'saved' || state === 'discarded') void room.refresh();
+    if (state === 'saved') void room.refreshSaved();
+    else if (state === 'discarded') void room.refresh();
     navigation();
     meta.querySelector('.room-more').focus({ preventScroll: true });
   }
@@ -463,7 +464,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
       } else {
         const host = node('div', 'room-writer');
         slot.replaceChildren(host);
-        const other = await mountReply(host, { ...room, signal: current, journal: primary.journal,
+        const other = await mountReply(host, { ...room, refresh: room.refreshSaved, signal: current, journal: primary.journal,
           selection: { id: target.id, remember() {} } });
         if (!same() || current.aborted) return;
         writer = other;

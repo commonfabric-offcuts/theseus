@@ -85,15 +85,15 @@ function excerptWords(words = '') {
   }).filter(Boolean).slice(0, 3).join(' ');
 }
 
-export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount }) {
+export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, panelRead, answered }) {
   await Promise.all([style('./for-you.css'), style('./ask.css')]);
   visit.throwIfAborted();
   if (!usable()) return;
   const { api, bootstrap } = session;
   const life = new AbortController();
   const signal = AbortSignal.any([visit, life.signal]);
-  const read = async (name, args, requestSignal = signal) => {
-    const page = await api.view(name, args, { signal: requestSignal, readClass: 'foreground' });
+  const read = async (name, args, requestSignal = signal, readClass = 'foreground') => {
+    const page = await api.view(name, args, { signal: requestSignal, readClass });
     requestSignal.throwIfAborted();
     if (page?.error) throw Object.assign(Error('Couldn’t confirm this view.'), { details: page });
     if (page?.instance_id !== bootstrap.instance_id) throw Error('Couldn’t confirm this view.');
@@ -329,7 +329,12 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         canChoose: goAhead && !wait.go_ahead_changed || options.length > 0, canWrite: !goAhead, canSnooze: Boolean(wait.ask_id), snoozeWithoutChoices: true };
       mountAsk(body, { ask, api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
         signal: entry.signal, openReply: (_, done) => write(row, entry, done),
-        settled: () => remove(row, entry),
+        settled(result) {
+          remove(row, entry);
+          // The writer owns the refresh for written answers, including
+          // the case where a saved copy stays open until Done.
+          if (!result.answered_ask && result.until_ms === undefined) answered();
+        },
         refreshAsk: () => void load(true) });
     } else if (row.kind === 'ready') {
       element(node, 'h4', '', row.headline);
@@ -413,11 +418,12 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     updateGroups();
   }
 
-  async function load(replace) {
+  async function load(replace, readClass = 'foreground') {
+    const updateWaitCount = panelRead();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
-    const page = (name, args) => read(name, args, requestSignal);
+    const page = (name, args) => read(name, args, requestSignal, readClass);
     const wait = replace ? null : cursors.wait;
     const delivery = replace ? null : cursors.delivery;
     panel.setAttribute('aria-busy', 'true');
@@ -527,7 +533,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     keep: () => !signal.aborted && reply ? reply.keep() : Promise.resolve(true),
     refresh: () => {
       if (!overlay.open || signal.aborted) return false;
-      void load(true);
+      void load(true, 'background');
       return !scope;
     },
     conceal: () => {

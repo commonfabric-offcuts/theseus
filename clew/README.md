@@ -395,6 +395,15 @@ The tab stores up to 300 manual fold choices per reader and topic by
 message ID. The message text stays in the existing reader.
 
 
+Run `node clew/check-foreground.mjs "$FIXTURE" "$SCRATCH" "$CHECKOUT"`
+on a disposable board. Send, saved edits, Ask answers and Retry go straight
+to a foreground topic opening. It also confirms any older cards still in
+view. Passive arrivals follow the two change cursors in the background.
+The check refuses background reads for ten seconds, releases an older
+snapshot last, and races a written answer against the For you count in
+both orders. Each case runs in Chromium and WebKit at 390 and 1440 px.
+Append case names such as `history`, `local` or `live-first` to run a subset.
+
 Run `check-unread.mjs` with the same fixture and scratch arguments as
 `check-reply.mjs`. It checks a send after six messages, a refresh marking
 eight read, and sparse openings with 14 and 60 unread messages. The send

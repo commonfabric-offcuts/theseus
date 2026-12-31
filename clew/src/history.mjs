@@ -58,10 +58,11 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   let current, source, root, loading, holes = [], epoch = 0, fill;
   let arrival, retry = false, lastCursor, membership;
   const win = doc.defaultView;
-  const read = async (args, readClass = 'foreground') => {
+  const read = async (args, options) => {
+    options.signal.throwIfAborted();
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
-      { signal, readClass }), bootstrap.instance_id);
-    signal.throwIfAborted();
+      options), bootstrap.instance_id);
+    options.signal.throwIfAborted();
     return page;
   };
   const pins = () => {
@@ -71,14 +72,14 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     return { maxRuns: TOPIC_RECORD_BUDGET, anchor, pins: [anchor, selected, focused,
       reply.dataset.replyTarget, root, messageId, loading?.left, loading?.right].filter(Boolean) };
   };
-  async function addNamed(views, ids, readClass) {
+  async function addNamed(views, ids, options) {
     const missing = [...new Set(ids.filter(id => id && !views.messages.has(id)))];
     let limit = 50;
     while (missing.length) {
       const batch = missing.splice(0, limit);
       let page;
       try {
-        page = await read({ message_ids: batch }, readClass);
+        page = await read({ message_ids: batch }, options);
       } catch (error) {
         // Named reads can refuse a byte-heavy batch as a whole.
         if (batch.length < 2 || readFailure(error).code !== 'VIEW_TOO_LARGE') throw error;
@@ -95,11 +96,11 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       if (page.items.length < batch.length) missing.unshift(...batch.filter(id => !page.items.some(item => item.id === id)));
     }
   }
-  async function prepare(views, initial) {
+  async function prepare(views, initial, options = { signal, readClass: initial ? 'foreground' : 'background' }) {
     views.windowOptions = pins;
     if (initial && !messageId && !place.resume && views.newest &&
         ![...views.messages.values()].some(item => item.seq === views.newest)) {
-      const page = await read({ direction: 'before', limit: 1 });
+      const page = await read({ direction: 'before', limit: 1 }, options);
       if (page.items.length !== 1 || page.items[0].seq !== views.newest ||
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) {
         throw Error('The newest message changed.');
@@ -116,10 +117,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
-    await addNamed(views, ids, initial ? 'foreground' : 'background');
+    await addNamed(views, ids, options);
     const requested = views.messages.get(target || messageId);
     const opener = requested?.stack_position?.root_id;
-    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
+    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
   }
   function touchesNew({ left, right }) {
     return [left, right].some(id => {
@@ -232,7 +233,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     }, initial, target);
   }
   const pageAt = (cursor, readClass) => read({ dossier_id: root, cursor,
-    limit: Math.min(40, bootstrap.limits.page_max) }, readClass);
+    limit: Math.min(40, bootstrap.limits.page_max) }, { signal, readClass });
   function admit(page, cursor) {
     const next = admitHistory(current, page, root, cursor);
     gaps.loaded(cursor, page.items, next != null);
