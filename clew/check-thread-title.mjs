@@ -52,8 +52,10 @@ async function exercise(browser, origin, width) {
       }
       for (const item of json.feed.items) {
         const root = item.stack_position?.root_id ?? item.id;
+        const stands = 'Six orchard gates are ready.' + (CLEW_COMBINED && !phone
+          ? '\n\nCheck the east wall before unloading. Keep the carts behind the fence until the grounds are clear. The west path is still too soft for the trucks.' : '');
         const cover = withCover ? { root_id: root, by: item.author_id, at_ms: item.sent_ms,
-          revision: 1, stands: 'Six orchard gates are ready.' } : null;
+          revision: 1, stands } : null;
         if (!withCover) item.sent_ms = yesterday.getTime();
         const title = { name: { text: short ? shortWords : words }, name_revision: 1, cover,
           cover_revision: Number(withCover) };
@@ -118,8 +120,13 @@ async function exercise(browser, origin, width) {
     assert.notEqual(await title.evaluate(node => node === document.activeElement), true);
     await page.keyboard.press('Escape');
     await info.waitFor({ state: 'hidden' });
-    await draft.fill('');
-    await draft.blur();
+    // Escape already closes the composer and preserves its draft. Let
+    // any outstanding viewport adjustment settle before returning to the title.
+    await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      scrollTo({ top: 0, behavior: 'instant' });
+    });
+    await title.waitFor();
     await at(titleMenu);
     const menu = page.getByRole('menu');
     await menu.waitFor();
@@ -186,6 +193,9 @@ async function exercise(browser, origin, width) {
       await page.getByRole('textbox', { name: 'Thread title' }).waitFor();
       await picture('rename');
       await page.keyboard.press('Escape');
+      assert(await info.isVisible(), 'Canceling rename keeps the info card open');
+      await at(title);
+      await info.waitFor({ state: 'hidden' });
     }
     await at(page.locator('#close-thread'));
     await page.locator('#all-threads').waitFor();
@@ -201,6 +211,19 @@ async function exercise(browser, origin, width) {
     await cover.getByText('Six orchard gates are ready.').waitFor();
     await open();
     await cover.getByText('Six orchard gates are ready.').waitFor();
+    if (CLEW_COMBINED && !phone) {
+      await page.evaluate(() => scrollTo({ top: 36, behavior: 'instant' }));
+      const top = await page.evaluate(() => scrollY);
+      assert(top > 0, 'Measure the long cover from a scrolled reading position');
+      const coverTop = (await cover.boundingBox()).y;
+      await title.dblclick({ position: { x: 18, y: 15 } });
+      await page.getByRole('textbox', { name: 'Thread title' }).waitFor();
+      assert(await cover.isVisible(), 'Double-click restores the open cover');
+      assert.equal(await page.evaluate(() => scrollY), top);
+      await picture('open-cover-rename');
+      await page.keyboard.press('Escape');
+      assert(Math.abs((await cover.boundingBox()).y - coverTop) < 1);
+    }
     await at(title);
     await cover.waitFor({ state: 'hidden' });
     async function scrollToHeld() {
@@ -232,6 +255,8 @@ async function exercise(browser, origin, width) {
     if (phone) {
       assert(await page.locator('#held-close-thread').isHidden());
       assert((await held.boundingBox()).height <= 45, 'The phone held title stays on one line');
+      assert(await page.locator('.held-topic').evaluate(node => node.scrollWidth <= node.clientWidth),
+        'The short topic name stays readable before the shortened thread title');
       await at(page.locator('.held-back').filter({ hasText: 'orchard' }));
       await page.locator('#topic-panel').waitFor();
       await at(page.locator('#topic-panel .panel-back'));

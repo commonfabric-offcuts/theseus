@@ -196,6 +196,7 @@ button:enabled, a[href] { cursor: pointer; }
 }
 .held-line .held-back {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   min-width: 44px;
