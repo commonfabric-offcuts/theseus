@@ -1,6 +1,6 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
-import { checkStyle } from './check-style.mjs';
+import { checkControls, checkStyle } from './check-style.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -97,6 +97,7 @@ async function signIn(browser, origin, stamp) {
     });
     await page.goto(origin + '/clew/');
     await page.locator('#passkey-action:enabled').waitFor();
+    await checkControls(page, ['#passkey-action'], '#passkey-error');
     await page.route(url => url.pathname === '/clew/' && url.search === link.slice(1),
       route => route.fulfill({ contentType: 'text/html', body: template.replaceAll('__THESEUS_BUILD__', stamp) }),
       { times: 1 });
