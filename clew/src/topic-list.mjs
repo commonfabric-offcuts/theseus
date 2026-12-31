@@ -69,7 +69,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
-    const background = refreshes.options(signal, error => {
+    const { options: background, finish } = refreshes.owner(signal, error => {
       busy(true, true);
       failed(error);
     });
@@ -229,6 +229,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
       } catch (error) {
         if (!signal.aborted) failed(error);
       } finally {
+        finish();
         if (!signal.aborted) busy(false);
       }
     });

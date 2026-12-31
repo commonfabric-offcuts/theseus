@@ -46,6 +46,14 @@ reply, whisper, edit to a displayed message or a request to resync requires
 a new opening. Reader changes retire the live
 connection, visible records and journal. A switch retires the visit.
 
+Once a topic or list is visible, its refresh reads share one retry schedule
+per tab. When the server is busy, the last confirmed content stays in place.
+After 30 seconds of refusals the usual warning appears. Retry wakes the
+pending read. An automatic or manual refresh clears the warning even if
+the commit has not changed. A topic switch retires only the topic read
+when the outcome stays the same. Leaving the outcome retires its list too.
+First openings and session reconnection keep their separate failure handling.
+
 The code-copy formatter imports two navigation hooks. Rollup resolves just
 that import to `src/format-visit.mjs` so the original router and build watcher
 stay out of Clew. All imported Web sources stay unchanged. The build refuses
@@ -266,6 +274,7 @@ node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-hover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-quiet-refresh.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
@@ -336,6 +345,14 @@ Retry sits above the feed and leaves no space after recovery. With messages on s
 Retry clear of the writer and For you. Keyboard Retry and a successful wake
 must clear it without shifting a message by more than 0.5 px.
 Set `CLEW_CAPTURE_DIR` for 1440px and 390px pictures of both notices.
+
+The quiet refresh check advances the retry delays on a disposable board.
+It refuses topic and list reads separately and together, queues arrivals,
+checks the warning at 30 seconds and exercises Retry, navigation and page
+closure. It runs in Chromium and WebKit at 1440 and 390 px. To capture the
+quiet, warning and recovered states at 1280 and 390 px, set
+`CLEW_CAPTURE_DIR` to an existing directory. For a pre-fix comparison set
+`CLEW_CONTROL=1` and pass the control checkout after the scratch directory.
 
 The reply check uses fresh placeholder boards in Chromium and WebKit.
 It tests taps, a reduced viewport, the last line of a long message, 30 keys

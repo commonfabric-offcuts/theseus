@@ -83,7 +83,7 @@ function followOpening(api, bootstrap, live, topicId, options) {
 // more pass. Neither an old response nor its error can paint a later visit.
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview,
   refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
-  const background = refreshes.options(signal, warn);
+  const { options: background, finish } = refreshes.owner(signal, warn);
   const follow = followOpening(api, bootstrap, live, topicId, background);
   let state;
   async function update() {
@@ -116,7 +116,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     const pinned = messageId || selection?.id;
     if (pinned && !views.messages.has(pinned)) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
-        { signal }), bootstrap.instance_id);
+        initial ? { signal } : background), bootstrap.instance_id);
       if (signal.aborted) return;
       if (!messageId && page.items?.length === 0) {
         selection.remember(null);
@@ -124,7 +124,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
           !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
-    if (prepare) await prepare(views, initial);
+    if (prepare) await prepare(views, initial, initial ? undefined : background);
     if (signal.aborted) return;
     changed({ views, opening, initial });
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
@@ -137,7 +137,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
       // owner. Only retry once, after the same reader has been confirmed.
       if (!error.renewal || !await error.renewal || signal.aborted) throw error;
       await update();
-    }
+    } finally { finish(); }
     if (!signal.aborted) confirmed?.();
   });
 }

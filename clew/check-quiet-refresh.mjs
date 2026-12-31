@@ -64,6 +64,8 @@ async function exercise(browser, origin, engine, width) {
     for (const button of Object.values(buttons)) assert(await button.isHidden());
   };
   let first = 'topic', block;
+  const cold = { topic: 0, list: 0 };
+  const busy = { status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY', message: 'Busy' } } };
   page.on('pageerror', error => errors.push(error.message));
   await page.route(origin + '/api/view', route => {
     const { name, args } = route.request().postDataJSON();
@@ -71,11 +73,12 @@ async function exercise(browser, origin, engine, width) {
     const side = name === 'changes' && (args.project ? 'list' : scopes.includes('topic') ? 'topic' : null);
     if (first === 'topic' && name === 'topic_opening' ||
         first === 'list' && name === 'changes' && scopes.includes('workspace')) {
-      return route.fulfill({ status: 400, json: { error: { code: 'INVALID_ARGUMENT', message: 'First load' } } });
+      cold[first]++;
+      return route.fulfill(busy);
     }
     if (side && (side === block || block === 'both')) {
       refused.push(side);
-      return route.fulfill({ status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY', message: 'Busy' } } });
+      return route.fulfill(busy);
     }
     if (side) { accepted.push(side); successes.set(route.request(), side); }
     return route.continue();
@@ -89,6 +92,7 @@ async function exercise(browser, origin, engine, width) {
     await buttons.topic.click();
     await buttons.list.waitFor();
     assert.equal(await note.textContent(), words.list + 'Retry');
+    assert.deepEqual(cold, { topic: 4, list: 4 }, 'first load still stops after the bounded retries');
     first = null;
     await buttons.list.click();
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });

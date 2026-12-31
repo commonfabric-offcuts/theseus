@@ -2690,7 +2690,7 @@ function refreshQueue(api) {
       if (!pending.delete(turn)) continue; // navigation during dispatch
       if (isBusy(answer)) {
         pending.add(turn);
-        turn.timer ??= setTimeout(() => turn.warn(answer), 30000);
+        turn.refused(answer);
         sleeping = true;
         return answer;
       }
@@ -2713,11 +2713,10 @@ function refreshQueue(api) {
       if (pending.size) void run();
     }
   }
-  function enqueue(dispatch, signal, warn) {
+  function enqueue(dispatch, signal, refused) {
     return new Promise((resolve, reject) => {
       signal.throwIfAborted();
-      const turn = { dispatch, signal, warn, finish(failed, value) {
-        clearTimeout(turn.timer);
+      const turn = { dispatch, signal, refused, finish(failed, value) {
         signal.removeEventListener('abort', cancel);
         if (failed) reject(value);
         else resolve(value);
@@ -2733,14 +2732,26 @@ function refreshQueue(api) {
     });
   }
   return {
-    options(signal, warn) {
+    owner(signal, warn) {
+      // One deadline spans all the reads needed to confirm this refresh,
+      // including continuations, a fresh opening and held messages.
+      let timer;
+      function refused(answer) {
+        timer ??= setTimeout(() => warn(answer), 30000);
+      }
+      function finish() {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      signal.addEventListener('abort', finish, { once: true });
       // Only the shared loop owns the delay. Dispatch still goes through
       // the API's session check, background admission and transport bound.
-      return { signal, readClass: 'background', quietBusy: true, retryBusy: false,
-        whileBusy: () => !signal.aborted, readTurn: dispatch => enqueue(dispatch, signal, warn) };
+      const options = { signal, readClass: 'background', quietBusy: true, retryBusy: false,
+        whileBusy: () => !signal.aborted, readTurn: dispatch => enqueue(dispatch, signal, refused) };
+      return { options, finish };
     },
     retry(signal) {
-      const turn = [...pending].find(row => row.signal === signal && row.timer != null);
+      const turn = [...pending].find(row => row.signal === signal);
       if (!turn) return false;
       if (sleeping) {
         // Wake the same work, without cancelling any active transport.
@@ -2887,7 +2898,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
-    const background = refreshes.options(signal, error => {
+    const { options: background, finish } = refreshes.owner(signal, error => {
       busy(true, true);
       failed(error);
     });
@@ -3047,6 +3058,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       } catch (error) {
         if (!signal.aborted) failed(error);
       } finally {
+        finish();
         if (!signal.aborted) busy(false);
       }
     });
@@ -10061,7 +10073,7 @@ function followOpening(api, bootstrap, live, topicId, options) {
 // more pass. Neither an old response nor its error can paint a later visit.
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview,
   refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
-  const background = refreshes.options(signal, warn);
+  const { options: background, finish } = refreshes.owner(signal, warn);
   const follow = followOpening(api, bootstrap, live, topicId, background);
   let state;
   async function update() {
@@ -10094,7 +10106,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
     const pinned = messageId || selection?.id;
     if (pinned && !views.messages.has(pinned)) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
-        { signal }), bootstrap.instance_id);
+        initial ? { signal } : background), bootstrap.instance_id);
       if (signal.aborted) return;
       if (!messageId && page.items?.length === 0) {
         selection.remember(null);
@@ -10102,7 +10114,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
           !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
-    if (prepare) await prepare(views, initial);
+    if (prepare) await prepare(views, initial, initial ? undefined : background);
     if (signal.aborted) return;
     changed({ views, opening, initial });
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
@@ -10115,7 +10127,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
       // owner. Only retry once, after the same reader has been confirmed.
       if (!error.renewal || !await error.renewal || signal.aborted) throw error;
       await update();
-    }
+    } finally { finish(); }
     if (!signal.aborted) confirmed?.();
   });
 }
@@ -15356,9 +15368,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   let current, source, root, loading, holes = [], epoch = 0, fill;
   let arrival, retry = false, lastCursor, membership;
   const win = doc.defaultView;
-  const read = async (args, readClass = 'foreground') => {
+  const read = async (args, options = { signal, readClass: 'foreground' }) => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
-      { signal, readClass }), bootstrap.instance_id);
+      options), bootstrap.instance_id);
     signal.throwIfAborted();
     return page;
   };
@@ -15369,14 +15381,14 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     return { maxRuns: TOPIC_RECORD_BUDGET, anchor, pins: [anchor, selected, focused,
       reply.dataset.replyTarget, root, messageId, loading?.left, loading?.right].filter(Boolean) };
   };
-  async function addNamed(views, ids, readClass) {
+  async function addNamed(views, ids, options) {
     const missing = [...new Set(ids.filter(id => id && !views.messages.has(id)))];
     let limit = 50;
     while (missing.length) {
       const batch = missing.splice(0, limit);
       let page;
       try {
-        page = await read({ message_ids: batch }, readClass);
+        page = await read({ message_ids: batch }, options);
       } catch (error) {
         // Named reads can refuse a byte-heavy batch as a whole.
         if (batch.length < 2 || readFailure(error).code !== 'VIEW_TOO_LARGE') throw error;
@@ -15393,7 +15405,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       if (page.items.length < batch.length) missing.unshift(...batch.filter(id => !page.items.some(item => item.id === id)));
     }
   }
-  async function prepare(views, initial) {
+  async function prepare(views, initial, options) {
     views.windowOptions = pins;
     if (initial && !messageId && !place.resume && views.newest &&
         ![...views.messages.values()].some(item => item.seq === views.newest)) {
@@ -15414,10 +15426,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
-    await addNamed(views, ids, initial ? 'foreground' : 'background');
+    await addNamed(views, ids, options);
     const requested = views.messages.get(target || messageId);
     const opener = requested?.stack_position?.root_id;
-    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
+    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
   }
   function touchesNew({ left, right }) {
     return [left, right].some(id => {
@@ -15530,7 +15542,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     }, initial, target);
   }
   const pageAt = (cursor, readClass) => read({ dossier_id: root, cursor,
-    limit: Math.min(40, bootstrap.limits.page_max) }, readClass);
+    limit: Math.min(40, bootstrap.limits.page_max) }, { signal, readClass });
   function admit(page, cursor) {
     const next = admitHistory(current, page, root, cursor);
     gaps.loaded(cursor, page.items, next != null);

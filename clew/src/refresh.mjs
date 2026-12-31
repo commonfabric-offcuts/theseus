@@ -15,7 +15,7 @@ export function refreshQueue(api) {
       if (!pending.delete(turn)) continue; // navigation during dispatch
       if (isBusy(answer)) {
         pending.add(turn);
-        turn.timer ??= setTimeout(() => turn.warn(answer), 30000);
+        turn.refused(answer);
         sleeping = true;
         return answer;
       }
@@ -38,11 +38,10 @@ export function refreshQueue(api) {
       if (pending.size) void run();
     }
   }
-  function enqueue(dispatch, signal, warn) {
+  function enqueue(dispatch, signal, refused) {
     return new Promise((resolve, reject) => {
       signal.throwIfAborted();
-      const turn = { dispatch, signal, warn, finish(failed, value) {
-        clearTimeout(turn.timer);
+      const turn = { dispatch, signal, refused, finish(failed, value) {
         signal.removeEventListener('abort', cancel);
         if (failed) reject(value);
         else resolve(value);
@@ -58,14 +57,26 @@ export function refreshQueue(api) {
     });
   }
   return {
-    options(signal, warn) {
+    owner(signal, warn) {
+      // One deadline spans all the reads needed to confirm this refresh,
+      // including continuations, a fresh opening and held messages.
+      let timer;
+      function refused(answer) {
+        timer ??= setTimeout(() => warn(answer), 30000);
+      }
+      function finish() {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      signal.addEventListener('abort', finish, { once: true });
       // Only the shared loop owns the delay. Dispatch still goes through
       // the API's session check, background admission and transport bound.
-      return { signal, readClass: 'background', quietBusy: true, retryBusy: false,
-        whileBusy: () => !signal.aborted, readTurn: dispatch => enqueue(dispatch, signal, warn) };
+      const options = { signal, readClass: 'background', quietBusy: true, retryBusy: false,
+        whileBusy: () => !signal.aborted, readTurn: dispatch => enqueue(dispatch, signal, refused) };
+      return { options, finish };
     },
     retry(signal) {
-      const turn = [...pending].find(row => row.signal === signal && row.timer != null);
+      const turn = [...pending].find(row => row.signal === signal);
       if (!turn) return false;
       if (sleeping) {
         // Wake the same work, without cancelling any active transport.

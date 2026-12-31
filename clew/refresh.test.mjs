@@ -13,12 +13,12 @@ test('both owners share one retry clock and rotate after each refused dispatch',
   const topic = new AbortController(), list = new AbortController();
   const calls = [], warnings = [];
   let available = false;
-  const one = queue.options(topic.signal, () => warnings.push('topic')).readTurn(() => {
+  const one = queue.owner(topic.signal, () => warnings.push('topic')).options.readTurn(async () => {
     calls.push('topic');
     if (!available) throw refused;
     return 1;
   });
-  const two = queue.options(list.signal, () => warnings.push('list')).readTurn(() => {
+  const two = queue.owner(list.signal, () => warnings.push('list')).options.readTurn(() => {
     calls.push('list');
     return available ? 2 : busy;
   });
@@ -50,9 +50,9 @@ test('retirement cancels queued work and sleeping retries without a late warning
   const queue = refreshQueue(new Api('fixture'));
   const topic = new AbortController(), list = new AbortController();
   const calls = [];
-  const topicRead = queue.options(topic.signal, assert.fail);
+  const topicRead = queue.owner(topic.signal, assert.fail).options;
   const first = topicRead.readTurn(() => { calls.push('topic'); throw refused; });
-  const second = queue.options(list.signal, assert.fail).readTurn(() => calls.push('list'));
+  const second = queue.owner(list.signal, assert.fail).options.readTurn(() => calls.push('list'));
   await settle();
   list.abort();
   topic.abort();
@@ -69,8 +69,8 @@ test('a non-busy failure and a cancelled transport never retire a different visi
   const queue = refreshQueue(new Api('fixture'));
   const previous = new AbortController(), current = new AbortController();
   const transport = Promise.withResolvers();
-  const old = queue.options(previous.signal, assert.fail).readTurn(() => transport.promise);
-  const read = queue.options(current.signal, assert.fail);
+  const old = queue.owner(previous.signal, assert.fail).options.readTurn(() => transport.promise);
+  const read = queue.owner(current.signal, assert.fail).options;
   const denial = Object.assign(Error('Denied'), { code: 'FORBIDDEN' });
   const next = read.readTurn(() => { throw denial; });
   previous.abort();
