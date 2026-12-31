@@ -4987,8 +4987,121 @@ function readingOptions(win, { instance_id, actor }) {
 
 // The spaces both copies agree on (JavaScript's \s and Python's differ).
 const SPACE$1 = ' \\t\\n\\r\\f\\v\\u00a0';
+const LEAD = new RegExp(`[${SPACE$1}]*`, 'y');
+const WORD = new RegExp(`@([A-Za-z0-9_.\\-]+)(?=[${SPACE$1},:;!?]|$)[${SPACE$1},:;]*`, 'y');
+
+function namesOf(members) {
+  const byId = new Map(), byName = new Map();
+  for (const { id, name } of members) {
+    if (!byId.has(id.toLowerCase())) byId.set(id.toLowerCase(), id);
+    if (name) byName.set(name.toLowerCase(), new Set([...byName.get(name.toLowerCase()) ?? [], id]));
+  }
+  return { byId, byName };
+}
+
+function resolvedName(key, byId, byName) {
+  const shared = byName.get(key);
+  return byId.get(key) ?? (shared?.size === 1 ? [...shared][0] : undefined);
+}
+
+// members: [{ id, name? }]. Return the leading addressees once each, in order.
+// A composer can also report the first leading mention that has no recipient.
+function leadingNames(body, members, report, onMention, ignoreBroadcast = false) {
+  LEAD.lastIndex = 0; LEAD.exec(body);
+  let at = LEAD.lastIndex;
+  if (body?.[at] !== '@') {
+    return [];
+  }
+  const { byId, byName } = namesOf(members);
+  const named = [];
+  for (;;) {
+    WORD.lastIndex = at;
+    const word = WORD.exec(body);
+    if (!word) break;
+    const key = word[1].replace(/\.+$/, '').toLowerCase(); byName.get(key);
+    if (ignoreBroadcast && BROADCAST_NAMES.has(key)) {
+      at = WORD.lastIndex;
+      continue;
+    }
+    const member = resolvedName(key, byId, byName);
+    if (member === undefined) {
+      break;
+    }
+    if (!named.includes(member)) {
+      named.push(member);
+    }
+    at = WORD.lastIndex;
+  }
+  return named;
+}
+
+const QUOTE$1 = /^ {0,3}>/u;
+const BLANK = new RegExp(`^[${SPACE$1}]*$`, 'u');
 const PROSE_NAME = new RegExp(`(?<![\\p{L}\\p{N}_.@/=\\\\-])@([A-Za-z0-9_.-]+)(?=[${SPACE$1},:;!?)\\]}>*]|$)`, 'gu');
 const BROADCAST_NAMES = new Set(['everyone', 'all', 'here']);
+const broadcastName = token => BROADCAST_NAMES.has(token.toLowerCase());
+
+function escaped(prose, at) {
+  let before = at;
+  while (before > 0 && prose[before - 1] === '\\') before--;
+  return (at - before) % 2 === 1;
+}
+
+function* outsideCode(prose) {
+  const runs = [...prose.matchAll(/`+/gu)];
+  const nextRun = new Map(), closesAt = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i], length = run[0].length;
+    closesAt.set(run.index, nextRun.get(length));
+    nextRun.set(length, run);
+  }
+  let start = 0;
+  for (const run of runs) {
+    if (run.index < start || escaped(prose, run.index)) continue;
+    const close = closesAt.get(run.index);
+    if (close) {
+      yield prose.slice(start, run.index);
+      start = close.index + close[0].length;
+    }
+  }
+  yield prose.slice(start);
+}
+
+function* proseParts(body) {
+  let fence = null;
+  const lines = [];
+  const source = body.split(/\r\n|[\r\n]/u);
+  for (const [index, line] of source.entries()) {
+    if (fence !== null) {
+      if (fenceEnd(line, fence) >= 0) fence = null;
+      continue;
+    }
+    const marker = fenceOpen(line, source[index + 1]);
+    if (marker) {
+      fence = marker.end >= 0 ? null : marker;
+    } else if (!QUOTE$1.test(line) && !BLANK.test(line)) {
+      lines.push(line);
+      continue;
+    }
+    if (lines.length) {
+      yield* outsideCode(lines.join('\n'));
+      lines.length = 0;
+    }
+  }
+  if (lines.length) yield* outsideCode(lines.join('\n'));
+}
+
+function* proseTokens(body) {
+  for (const text of proseParts(body)) {
+    for (const word of text.matchAll(PROSE_NAME)) yield word[1].replace(/\.+$/u, '');
+  }
+}
+
+function broadcasts(body) {
+  if (!body?.includes('@')) return false;
+  for (const token of proseTokens(body)) if (BROADCAST_NAMES.has(token.toLowerCase())) return true;
+  return false;
+}
 
 // Exact source ranges for the displayed aliases. Block/inline code and
 // quotes stay literal in the message renderer.
@@ -5036,6 +5149,230 @@ function appendOutside(node, person) {
   mark.dataset.owner = owner;
   if (previous) previous.replaceWith(mark);
   else node.append(mark);
+}
+
+function markSeatEnded(node, ended, description = '') {
+  if (ended) node.setAttribute('data-seat-ended', '');
+  else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');
+  const words = ended ? 'Seat ended' : description;
+  if (words) node.setAttribute('aria-description', words);
+  else node.removeAttribute('aria-description');
+}
+
+function markMentionSeat(row, ended) {
+  markSeatEnded(row, ended);
+}
+
+// Completion changes only writing. Core still owns leading-@ addressing.
+function mentionQuery(value, start, end = start) {
+  if (start !== end) return null;
+  const match = /(?:^|[\s([{,:;!?])@([A-Za-z0-9_.-]*)$/.exec(value.slice(0, start));
+  if (!match) return null;
+  return { start: start - match[1].length - 1,
+    end: start + (value.slice(start).match(/^[A-Za-z0-9_.-]*/)?.[0].length ?? 0), filter: match[1].toLowerCase() };
+}
+function mentionChoices(members, filter) {
+  const unique = new Map();
+  for (const person of members) if (person.enabled !== false && !unique.has(person.id)) unique.set(person.id, person);
+  const prefix = filter.toLowerCase();
+  return [...unique.values()].filter(({id, name}) => id.toLowerCase().startsWith(prefix) || name?.toLowerCase().startsWith(prefix))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function mentionToken({ id, name, preferName }, members, allowOpaqueId, reserveBroadcast) {
+  const fallback = !allowOpaqueId && opaquePersonId(id) || reserveBroadcast && broadcastName(id) ? null : id;
+  if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.') ||
+      !allowOpaqueId && opaquePersonId(name) || reserveBroadcast && broadcastName(name)) return fallback;
+  const enabled = members.filter(person => person.enabled !== false);
+  const key = name.toLowerCase();
+  // Shared names must be chosen in To when there is no public handle.
+  if (enabled.some(other => other.id !== id && (other.id.toLowerCase() === key || other.name?.toLowerCase() === key))) return fallback;
+  return leadingNames(`@${name}`, enabled)[0] === id ? name : fallback;
+}
+
+class MentionPick {
+  constructor({field, members, admits, insert, broadcast, allowOpaqueId = false, onQueryChange}) {
+    Object.assign(this, {field, members, admits, insert, broadcast, allowOpaqueId, onQueryChange});
+    this.active = 0; this.query = null; this.list = null; this.listeners = [];
+    const on = (type, handler, capture = false) => {
+      field.addEventListener(type, handler, capture); this.listeners.push([type, handler, capture]);
+    };
+    on('click', () => this.update());
+    // Composers also need to restore the warning when the caret moves
+    // without a click or keyup. Leave standalone pickers alone.
+    if (onQueryChange) on('selectionchange', () => {
+      if (this.open && (field.selectionStart !== field.selectionEnd ||
+          field.selectionStart !== this.query.start + 1 + this.query.filter.length)) this.update();
+    });
+    on('keyup', event => { if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) this.update(); });
+    on('blur', event => { if (!this.list?.contains(event.relatedTarget)) this.close(); });
+    on('compositionstart', () => { this.composing = true; this.close(); });
+    on('compositionend', () => { this.composing = false; this.update(); });
+    // Take completion keys/Escape before the surface can send, indent or close.
+    on('keydown', event => this.key(event), true);
+  }
+  get open() { return Boolean(this.query && this.list && !this.list.hidden); }
+  current() {
+    return !this.composing && this.admits() && !this.field.disabled
+      ? mentionQuery(this.field.value, this.field.selectionStart, this.field.selectionEnd) : null;
+  }
+  update(selectedId) {
+    const query = this.current();
+    if (!query) { this.close(); return; }
+    if (!this.query || this.query.start !== query.start || this.query.filter !== query.filter) {
+      this.active = 0;
+      this.chosenByArrow = false;
+      selectedId = undefined;
+    }
+    this.query = query;
+    this.paint(selectedId);
+  }
+  refresh() {
+    // An empty query result can become a match when the team arrives.
+    // Blur, Escape and composition dismiss the query, even while hidden.
+    if (!this.query) return;
+    if (this.open) this.update(this.list.children[this.active]?.dataset.actorId);
+    else if (this.field.ownerDocument.activeElement === this.field) this.update();
+  }
+  ensureList() {
+    if (this.list) return;
+    this.doc = this.field.ownerDocument;
+    this.list = this.doc.createElement('div'); this.list.className = 'mention-pick';
+    this.list.id = `${this.field.id}-mentions`; this.list.setAttribute('role', 'listbox');
+    this.list.setAttribute('aria-label', 'People to mention');
+    // Keep mouse focus in the field. Touch must retain its native click.
+    this.list.addEventListener('mousedown', event => event.preventDefault());
+    this.field.after(this.list);
+  }
+  broadcastMatch(query) {
+    const choice = this.broadcast?.();
+    if (!choice || !['everyone', 'all', 'here'].some(token => token.startsWith(query.filter))) return null;
+    const value = this.field.value;
+    const before = value.slice(0, query.start).replaceAll('@', 'a');
+    const after = value.slice(query.end).replaceAll('@', 'a');
+    return broadcasts(`${before}@everyone${after}`) ? choice : null;
+  }
+  paint(selectedId) {
+    const members = this.members();
+    const choices = mentionChoices(members, this.query.filter)
+      .map(person => ({ person, token: mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) })).filter(({ token }) => token);
+    const broadcast = this.broadcastMatch(this.query);
+    if (!choices.length && !broadcast) {
+      if (selectedId !== undefined) this.active = -1;
+      this.hide();
+      return;
+    }
+    this.ensureList();
+    if (broadcast) choices.push({ person: { id: '' }, token: 'everyone' });
+    const selected = choices.findIndex(({ person }) => person.id === selectedId);
+    // Never transfer a lost highlight to a different recipient on refresh.
+    this.active = selectedId !== undefined ? selected : Math.min(this.active, choices.length - 1);
+    if (broadcast && choices.length === 1 && !this.query.filter && !this.chosenByArrow) this.active = -1;
+    const rows = choices.map(({ person, token }, index) => {
+      const row = this.doc.createElement('button'); row.type = 'button'; row.tabIndex = -1;
+      row.dataset.actorId = person.id;
+      row.id = `${this.list.id}-${index}`; row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(index === this.active));
+      row.dataset.token = token;
+      if (!person.id) {
+        row.append('@everyone');
+        if (Number.isInteger(broadcast.count)) {
+          const detail = this.doc.createElement('span');
+          detail.className = 'mention-broadcast-note';
+          detail.textContent = `all ${broadcast.count} in this topic, this once`;
+          row.append(detail);
+        }
+        row.onclick = () => this.pick(row);
+        return row;
+      }
+      const detail = person.choiceLabel || opaquePersonId(person.id) ? '' : token === person.id ? person.name : person.id;
+      const label = person.choiceLabel?.() ?? token;
+      row.dataset.label = label;
+      paintActorChoice(row, person.id, `@${label}${detail && detail !== token ? ' · ' + detail : ''}`);
+      appendOutside(row, person);
+      markMentionSeat(row, person.seat_ended);
+      row.onclick = () => this.pick(row); return row;
+    });
+    this.list.replaceChildren(...rows); this.list.hidden = false;
+    this.field.setAttribute('aria-controls', this.list.id); this.field.setAttribute('aria-expanded', 'true');
+    this.field.setAttribute('aria-autocomplete', 'list');
+    if (this.active >= 0) this.field.setAttribute('aria-activedescendant', `${this.list.id}-${this.active}`);
+    else this.field.removeAttribute('aria-activedescendant');
+    this.onQueryChange?.();
+    rows[this.active]?.scrollIntoView?.({block:'nearest'});
+  }
+  close() {
+    this.query = null;
+    this.hide();
+  }
+  hide() {
+    this.chosenByArrow = false;
+    if (!this.list) return;
+    if (!this.list.hidden) this.list.hidden = true;
+    if (this.list.children.length) this.list.replaceChildren();
+    this.onQueryChange?.();
+    if (this.field.getAttribute('aria-controls') === this.list.id) {
+      for (const attribute of ['aria-controls','aria-activedescendant','aria-autocomplete']) this.field.removeAttribute(attribute);
+      this.field.setAttribute('aria-expanded', 'false');
+    }
+  }
+  replace(start, end, text) {
+    this.close();
+    this.field.focus({preventScroll:true});
+    // Keep the caret at the query for Undo in a rendered field.
+    if (this.field.applyRangeEdit) this.field.applyRangeEdit(text, start, end);
+    else {
+      this.field.setSelectionRange(start, end);
+      this.insert(text);
+    }
+    this.close();
+  }
+  pick(row) {
+    const query = this.current();
+    if (!query || !this.query || query.start !== this.query.start) { this.close(); return; }
+    const members = this.members();
+    const { actorId, token, label } = row.dataset;
+    if (!actorId) {
+      if (!this.broadcastMatch(query)) { this.paint(); return; }
+      const tail = this.field.value.slice(0, query.start) + this.field.value.slice(query.end);
+      const body = broadcasts(tail) ? tail : tail ? '@everyone\n\n' + tail : '@everyone ';
+      this.replace(0, this.field.value.length, body);
+      return;
+    }
+    const person = mentionChoices(members, query.filter).find(person => person.id === actorId);
+    if (!person || mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) !== token || (person.choiceLabel?.() ?? token) !== label) {
+      this.field.focus({preventScroll:true});
+      this.query = query;
+      this.paint(actorId);
+      return;
+    }
+    const tail = this.field.value.slice(query.end);
+    const text = `@${token}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
+    this.replace(query.start, query.end, text);
+  }
+  key(event) {
+    if (!this.open && event.key === 'Escape') this.close();
+    if (!this.open || event.defaultPrevented || event.isComposing || this.composing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+    if (!this.current()) { this.close(); return false; }
+    if (event.key === 'Escape') this.close();
+    else if (['Enter','Tab'].includes(event.key)) {
+      if (this.active < 0) { this.close(); return false; }
+      this.pick(this.list.children[this.active]);
+    }
+    else if (['ArrowDown','ArrowUp'].includes(event.key)) {
+      const count = this.list.children.length;
+      this.chosenByArrow = true;
+      this.active = this.active < 0 ? event.key === 'ArrowDown' ? 0 : count - 1 :
+        (this.active + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+      this.paint();
+    } else return false;
+    event.preventDefault(); event.stopPropagation(); return true;
+  }
+  dispose() {
+    this.close(); this.list?.remove();
+    for (const args of this.listeners) this.field.removeEventListener(...args);
+    this.listeners = [];
+  }
 }
 
 // Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
@@ -16709,6 +17046,165 @@ function mountKeys(page, signal, actions) {
   }, { signal });
 }
 
+// The topic opening is the authority for names. Thread history affects the
+// ordering only. Never manufacture a mention from an old message or byline.
+function mentionMembers(people, reader) {
+  const eligible = people.filter(person => actorId(person) !== reader && person.enabled !== false &&
+    (!person.outside || person.receiving !== false));
+  return eligible.map(person => ({
+    ...person, id: actorId(person),
+    preferName: person.kind === 'human' && !person.name_truncated,
+    choiceLabel: () => actorChoice(person, eligible),
+  }));
+}
+
+const rootOf = item => item.stack_position?.root_id ?? item.dossier?.root_id ?? item.id;
+
+function threadAuthors(messages, target) {
+  const authors = new Set();
+  if (target && messages) for (const item of messages.values()) {
+    if (rootOf(item) === rootOf(target) && !item.removal && !item.withdrawal && !item.withheld && !item.whisper) {
+      authors.add(messageWriter(item));
+    }
+  }
+  return authors;
+}
+
+function scroller(field) {
+  for (let parent = field.parentElement; parent; parent = parent.parentElement) {
+    if (/^(auto|scroll)$/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return field.ownerDocument.scrollingElement;
+}
+
+// The Knowledge panel reserves scroll padding for its sticky title. Feed
+// holds its own title above the thread as the document scrolls.
+function roomAbove(box, top) {
+  const doc = box.ownerDocument;
+  const viewport = doc.defaultView.visualViewport;
+  let edge = Math.max(viewport?.offsetTop ?? 0, box.getBoundingClientRect().top);
+  if (box === doc.scrollingElement) {
+    for (const header of doc.querySelectorAll('#clew > .held-header, #phone-nav')) {
+      if (getComputedStyle(header).position === 'sticky') edge += header.offsetHeight;
+    }
+    edge += doc.querySelector('#held .held-line')?.offsetHeight ?? 0;
+  } else edge += parseFloat(getComputedStyle(box).scrollPaddingTop) || 0;
+  return Math.max(1, Math.min(6, Math.floor((top - edge - 8) / 36)));
+}
+
+// MentionPick owns query detection, matching, unambiguous public tokens,
+// stale-row checks, composition and insertion. Only presentation differs.
+class InlineMentions extends MentionPick {
+  // A short page may have no scroll range. Supply just enough after
+  // the editor while the choices are open, even when the list shrinks.
+  holdLine(top) {
+    const { field, list } = this;
+    const box = scroller(field);
+    this.space?.remove();
+    if (!list.hidden) {
+      list.style.setProperty('--choice-rows', roomAbove(box, top));
+      field.before(list);
+    }
+    const needed = box.scrollTop + field.getBoundingClientRect().top - top;
+    if (!list.hidden && needed > box.scrollHeight - box.clientHeight) {
+      const end = field.closest('.reply-box, .knowledge-form, .room-edit');
+      this.space ??= this.doc.createElement('div');
+      this.space.setAttribute('aria-hidden', 'true');
+      end.after(this.space);
+      const start = this.space.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      const offset = box === this.doc.scrollingElement ? 0 : box.scrollTop;
+      this.space.style.height = Math.max(0, Math.ceil(needed + box.clientHeight - start - offset)) + 'px';
+    }
+    box.scrollTop = needed;
+  }
+  ensureList() {
+    super.ensureList();
+    // Let shared paint create its verified options off document. Scrolling
+    // an option into view before sorting would also move the editing line.
+    this.list.remove();
+  }
+  paint(selectedId) {
+    const before = this.field.getBoundingClientRect().top;
+    const desired = this.active;
+    super.paint(selectedId);
+    if (!this.open) return;
+    const { field, list } = this;
+    const authors = this.authors();
+    const rank = option => Number(authors.has(option.dataset.actorId));
+    const rows = [...list.children].sort((a, b) =>
+      rank(b) - rank(a) || a.dataset.label.localeCompare(b.dataset.label, undefined, { sensitivity: 'base' }));
+    this.active = selectedId === undefined ? Math.min(desired, rows.length - 1) :
+      rows.findIndex(row => row.dataset.actorId === selectedId);
+    rows.forEach((row, index) => {
+      row.setAttribute('aria-selected', String(index === this.active));
+      const face = this.doc.createElement('span');
+      face.className = 'message-face';
+      face.dataset.tone = faceTone(row.dataset.actorId);
+      face.setAttribute('aria-hidden', 'true');
+      face.textContent = initials(row.dataset.label);
+      row.prepend(face);
+    });
+    const chosen = rows[this.active];
+    if (chosen) field.setAttribute('aria-activedescendant', chosen.id);
+    else field.removeAttribute('aria-activedescendant');
+    list.replaceChildren(...rows);
+    this.holdLine(before);
+    if (!chosen) return;
+    const item = chosen.getBoundingClientRect(), area = list.getBoundingClientRect();
+    if (item.top < area.top) list.scrollTop -= area.top - item.top;
+    if (item.bottom > area.bottom) list.scrollTop += item.bottom - area.bottom;
+    if (item.left < area.left + 10) list.scrollLeft -= area.left + 10 - item.left;
+    if (item.right > area.right - 10) list.scrollLeft += item.right - area.right + 10;
+  }
+  hide() {
+    const top = this.list?.isConnected && !this.list.hidden ? this.field.getBoundingClientRect().top : null;
+    super.hide();
+    if (top !== null && this.field.isConnected) this.holdLine(top);
+    else this.space?.remove();
+  }
+  key(event) {
+    if (this.open && event.key === 'Enter' && !this.composing && !event.isComposing && event.keyCode !== 229 &&
+        (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || this.active < 0)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+    return super.key(event);
+  }
+}
+
+function mountMentions(field, options, target) {
+  const { signal, api, bootstrap, participants, topicId } = options;
+  let roster, loading;
+  const picker = new InlineMentions({
+    field, admits: () => field === field.ownerDocument.activeElement && !field.readOnly && !signal.aborted && !api.peopleChecking,
+    members() {
+      // For you can open a reply in another topic without visiting it.
+      if (!participants && !roster && !loading) {
+        loading = api.view('topic', { topic_id: topicId }, { signal }).then(answer => {
+          const header = checkedView(answer, bootstrap.instance_id);
+          if (signal.aborted || header.topic.id !== topicId) return;
+          roster = header.participants;
+          picker.refresh();
+        }).catch(() => {}).finally(() => { loading = null; });
+      }
+      return mentionMembers(participants?.() ?? roster ?? [], bootstrap.actor);
+    },
+    insert(text) {
+      if (!field.ownerDocument.execCommand('insertText', false, text)) {
+        field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    },
+    // Ask the shared picker to watch for selection changes without a keyup.
+    onQueryChange() {},
+  });
+  picker.authors = () => threadAuthors(options.messages?.(), target);
+  field.addEventListener('input', () => picker.update(), { signal });
+  signal.addEventListener('abort', () => picker.dispose(), { once: true });
+  return picker;
+}
+
 // Images while writing (item 121): the #img list that picks one of the
 // topic's recent images, the thumbnail on each image row, and whether the
 // image button can say "Paste image".
@@ -17014,6 +17510,7 @@ async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
+  mountMentions(field, options, target);
   const recipients = find('.reply-to strong');
   if (newThread) {
     field.rows = 3;
@@ -18286,7 +18783,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
-    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
+    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch, participants,
   });
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
@@ -18296,7 +18793,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
-  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+  function participants() { return room.views?.participants ?? []; }
+  const room = { ...session, topicId, refresh, signal, place, more: menus.more, participants,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
@@ -18388,7 +18886,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
-      messages: () => currentMessages, selection, commit: opening.commit }, {
+      messages: () => currentMessages, participants, selection, commit: opening.commit }, {
       write, remember: place.remember, closePanels: outline.close,
       resume() {
         if (deferred) changed(deferred);
@@ -18667,4 +19165,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { opaquePersonId as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
+export { fenceEnd as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, mountMentions as Q, messagePreview as R, watchDays as S, initials as T, faceTone as U, actorChoice as V, sourcePosition as W, rangeOf as X, drawWords as Y, mountReply as Z, fenceOpen as _, listLineParts as a, opaquePersonId as a0, paintActorChoice as a1, appendOutside as a2, markSeatEnded as a3, sourceSpan as a4, atomicLinkSpan as a5, inlineSpanAt as a6, listIndentColumns as a7, hasBlockMarker as a8, parseBlocks as a9, actorId as aA, nameForId as aB, caretRangeOf as aa, cells as ab, paintEdges as ac, inheritSourceSpan as ad, markSourceDecoration as ae, drawnText as af, formatWords as ag, caretPosition as ah, rejectedPaste as ai, WRITING_FIELDS as aj, RecoveryJournal as ak, imageBarrier as al, editorKey as am, restoreEditor as an, Editor as ao, EditorSession as ap, Uploads as aq, WaitingWrites as ar, isBusy as as, SharedReadTiming as at, unconfirmed as au, timingCall as av, pngPicture as aw, shownSize as ax, afterPaint as ay, RuntimeAuthority as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
