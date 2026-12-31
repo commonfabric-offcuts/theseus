@@ -51,15 +51,18 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     // chunk may import the shared emoji catalog, itself strictly on demand.
     const [entry] = result.output;
     const menus = result.output.find(chunk => chunk.fileName === 'menus.mjs');
+    const create = result.output.find(chunk => chunk.fileName === 'create.mjs');
     const panel = result.output.find(chunk => chunk.fileName === 'for-you.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
     const edit = result.output.find(chunk => chunk.fileName === 'room-edit.mjs');
     const search = result.output.find(chunk => chunk.fileName === 'search.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 7 : 1) ||
-        entry.dynamicImports.slice().sort().join() !== (app ? 'for-you.mjs,menus.mjs,reading-room.mjs,search.mjs' : '') ||
-        (app && (!panel || panel.dynamicImports.length || panel.imports.join() !== name ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 8 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,menus.mjs,reading-room.mjs,search.mjs' : '') ||
+        (app && (!create || create.dynamicImports.length || create.imports.length ||
+          create.facadeModuleId !== fileURLToPath(new URL('./src/create.mjs', import.meta.url)) ||
+          !panel || panel.dynamicImports.length || panel.imports.join() !== name ||
           panel.facadeModuleId !== fileURLToPath(new URL('./src/for-you.mjs', import.meta.url)) ||
           !search || search.dynamicImports.length || search.imports.length ||
           search.facadeModuleId !== fileURLToPath(new URL('./src/search.mjs', import.meta.url)) ||

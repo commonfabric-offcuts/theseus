@@ -1,3 +1,4 @@
+import { mountNewTopic } from './new-topic.mjs';
 import { mountOutcomes } from './outcomes.mjs';
 import { topicList } from './topic-list.mjs';
 
@@ -101,6 +102,8 @@ function connector(rail, signal) {
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const size = new ResizeObserver(schedule);
   for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get('overview-title')]) size.observe(node);
+  // A short list can move without resizing when the name field opens.
+  size.observe(get('topic-form'));
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
   words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
@@ -124,7 +127,7 @@ function connector(rail, signal) {
   };
 }
 
-function panels(signal) {
+function panels(signal, dismiss) {
   const page = get('clew'), narrow = matchMedia('(max-width: 1199px)');
   const phone = get('phone-nav');
   const targets = [get('topic-panel')];
@@ -133,6 +136,7 @@ function panels(signal) {
   let open;
   function close(restore = false) {
     if (!open) return;
+    dismiss();
     const trigger = open;
     open = null;
     delete page.dataset.panel;
@@ -184,9 +188,11 @@ function panels(signal) {
   return { close, reveal };
 }
 
-export function mountOutline(session, signal, expired) {
+export function mountOutline(session, signal, openTopic, expired) {
   const rail = get('outline'), retry = get('retry-topics'), more = get('more-topics');
-  const links = new Map(), join = connector(get('topic-scroll'), signal), { close, reveal } = panels(signal);
+  const links = new Map(), join = connector(get('topic-scroll'), signal);
+  const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
+  const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
   let menus, choices = [];
   const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
@@ -245,6 +251,7 @@ export function mountOutline(session, signal, expired) {
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, changes: directory.changed,
     paint(items, name, hasMore) {
+      creation.workspace(name ? list.id : null);
       const previous = new Map(choices.map(item => [key(item), item]));
       choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
         const prior = previous.get(key(item));
@@ -310,6 +317,7 @@ export function mountOutline(session, signal, expired) {
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
     select(id) {
+      creation.dismiss();
       close();
       current = id;
       if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text(get('topic-path'), '');

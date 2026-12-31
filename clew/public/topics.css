@@ -396,3 +396,46 @@
 #outline a:focus-visible, #threads a:focus-visible { outline-offset: -2px; }
 /* Let the 44px hit area share the heading's existing vertical padding. */
 #thread-heading #new-thread { margin-block: -12px; }
+
+/* Reserve the right side of the desktop brand row for Search. */
+#new-topic, #topic-form button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  color: var(--read);
+  background: transparent;
+  border: 0;
+}
+#new-topic { position: absolute; top: 8px; left: 47%; }
+#new-topic:is(:hover, :focus-visible, [aria-expanded=true]),
+#topic-form button:enabled:is(:hover, :focus-visible) { color: var(--ink); }
+#topic-form { flex: none; margin: 0 22px 6px 86px; }
+#topic-name {
+  box-sizing: border-box;
+  background: var(--room);
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--ownEdge);
+  font-size: 16px;
+}
+#topic-name:focus { outline: none; border-color: var(--ink); }
+#topic-name::placeholder { color: var(--read); }
+#topic-form div, #topic-form label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--read);
+  font-size: 14px;
+}
+#topic-form label { gap: 5px; min-height: 44px; cursor: pointer; }
+#topic-form input[type=radio] { margin: 0; accent-color: var(--ink); }
+#topic-form input:checked + span { color: var(--ink); }
+#topic-form button { margin-left: auto; }
+#topic-form button:disabled { opacity: .65; }
+#topic-form [role=status] { font-size: 14px; }
+@media (max-width: 1199px) {
+  #new-topic { top: max(4px, env(safe-area-inset-top)); left: auto; right: 10px; }
+  #topic-form { margin-inline: 76px 14px; }
+  #topic-name { min-height: 44px; }
+}

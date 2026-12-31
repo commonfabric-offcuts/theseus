@@ -330,7 +330,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
-    status.textContent = views.messages.size ? '' : 'No messages yet.';
+    status.textContent = views.messages.size ? '' : 'Nothing here yet';
     get('retry').hidden = true;
     if (!initial) return;
     offerForYou(views.topic.workspace_id, signal);
@@ -393,7 +393,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || get('retry').hidden) return;
     get('retry').hidden = true;
-    status.textContent = messages.childElementCount ? '' : 'No messages yet.';
+    status.textContent = messages.childElementCount ? '' : 'Nothing here yet';
   };
   reload = () => read().then(confirmed, failed);
   await reload();
@@ -500,7 +500,11 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     session.windowView = windowView(session, signal, navigate);
     if (!session.windowView) return expired();
   }
-  outline = mountOutline(session, signal, error => {
+  outline = mountOutline(session, signal, id => {
+    const url = new URL('/clew/', location.origin);
+    url.searchParams.set('topic', id);
+    void navigate(url.href, { write: true });
+  }, error => {
     if (!denied(error)) return false;
     expired();
     return true;
@@ -536,7 +540,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {
     if (narrow.matches) get('phone-nav').firstElementChild.after(searchButton);
-    else get('topic-panel').querySelector('.brand').after(searchButton);
+    else get('new-topic').after(searchButton);
   };
   positionSearch();
   narrow.addEventListener('change', positionSearch, { signal });

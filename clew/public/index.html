@@ -26,8 +26,18 @@
       <div id="topic-panel">
         <button type="button" class="panel-back">‹ Back</button>
         <div class="brand">Theseus</div>
+        <button id="new-topic" type="button" aria-label="New topic or folder" aria-controls="topic-form" aria-expanded="false" hidden>New</button>
         <nav id="outcomes" aria-label="Outcomes"></nav>
         <a id="outcome-name"></a>
+        <form id="topic-form" hidden>
+          <input id="topic-name" aria-label="Topic name" placeholder="Topic name" autocomplete="off" enterkeyhint="done" required>
+          <div>
+            <label><input type="radio" name="kind" value="topic" checked><span>Topic</span></label>
+            <label><input type="radio" name="kind" value="folder"><span>Folder</span></label>
+            <button type="submit">Create</button>
+          </div>
+          <span role="status"></span>
+        </form>
         <div id="topic-scroll">
           <nav id="outline" aria-label="Topics"></nav>
           <button id="more-topics" type="button" hidden>More topics</button>
