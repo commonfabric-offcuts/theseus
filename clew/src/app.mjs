@@ -163,9 +163,10 @@ connect({ token: document.querySelector('meta[name="aim-next-session"]').content
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
-  rail.addEventListener('click', event => {
-    const link = event.target.closest('a[data-topic-id]');
+  page.addEventListener('click', event => {
+    const link = event.target.closest('#outline a[data-topic-id], #messages a.message-link');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (link.origin !== location.origin || link.pathname !== '/clew/' || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
     void navigate(link.href);
   }, { signal });

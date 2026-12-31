@@ -46,14 +46,18 @@ either original entry module and the original router.
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
 field resumes the last reply in this tab or addresses the newest available
 public message. An empty topic uses its topic draft. Tap the compact field
-to expand it. Enter inserts a line break and Command-Enter sends. Close or
-Escape keeps the draft. Use Check send to look up an interrupted submission.
+to expand it. Text wraps and grows from two lines, including restored text.
+Enter inserts a line break and Command-Enter sends. Paste images or pick files.
+Use Check confirmation and Continue upload to recover interrupted attachments.
+Close or Escape keeps the draft. Check send looks up an interrupted submission.
 
 `src/reply.mjs` keeps one field and journal for the visit. While writing,
 `#reply[data-reply-target]` identifies the message that must stay readable.
 A refresh retains this message separately from the initial scroll target.
 The host stays in the document flow, including when the keyboard shrinks
-the visual viewport. No input or scroll event redraws the feed.
+the visual viewport. No input or scroll event redraws the feed. Ordinary
+topic and timestamp clicks and history navigation first keep the last edit
+locally. A retired visit releases its writer without waiting for the network.
 
 `src/writer.mjs` uses the shared Editor, EditorSession, Uploads and recovery
 journal. The browser keeps the selected message ID per board, user and topic.
@@ -111,8 +115,9 @@ invalid and duplicate cookies, passive probes and alternating people.
 
 The reply check uses fresh placeholder boards in Chromium and WebKit.
 It tests taps, a reduced viewport, the last line of a long message, 30 keys
-around a live arrival, an edit in the same turn as a topic switch, file
-attachment and removal, a simulated refusal, and two real sends. The
+around a live arrival, an edit in the same turn as a topic switch with the
+previous save receipt delayed, draft growth and restoration, image paste,
+file attachment and removal, a simulated refusal, and two real sends. The
 second send loses its receipt and must recover without an extra post.
 Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
 styles and capture all three widths. The reduced viewport represents

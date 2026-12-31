@@ -35,10 +35,23 @@ async function exercise(page, origin, post) {
   assert.equal(await page.locator('#reply').getAttribute('data-journal'), 'ready', await page.locator('#reply').textContent());
   const target = page.locator('.message-card[data-id="' + id + '"]');
   const sizes = [];
+  const lines = ['I found the blue boat.', 'It was beside the old dock.', 'The oars are still there.',
+    'I left a note on the seat.', 'The path is clear now.', 'Walk down past the orchard.',
+    'Turn left at the gate.', 'I’ll meet you by the water.'];
   for (const width of [1440, 1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => document.fonts.ready);
+    const capture = async state => {
+      if (!process.env.CLEW_CAPTURE_DIR) return;
+      const engine = page.context().browser().browserType().name();
+      await page.screenshot({ path: join(process.env.CLEW_CAPTURE_DIR, [engine, width, state].join('-') + '.png') });
+    };
+    await box.scrollIntoViewIfNeeded();
     await frame();
+    const panel = page.locator('.reply-box');
+    assert.equal(await panel.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.equal((await panel.boundingBox()).height, 48);
+    await capture('rest');
     await box.tap();
     await frame();
     assert.equal(await page.locator('#reply').getAttribute('data-reply-target'), id);
@@ -65,15 +78,34 @@ async function exercise(page, origin, post) {
       assert.equal(style.ink, 'rgb(243, 244, 241)');
       assert.equal(style.ground, 'rgb(11, 14, 15)');
     }
-    if (process.env.CLEW_CAPTURE_DIR) {
-      assert(style.column, 'Capture with the shared column styles');
-      const engine = page.context().browser().browserType().name();
-      await page.screenshot({ path: join(process.env.CLEW_CAPTURE_DIR, engine + '-' + width + '.png') });
-    }
+    assert.equal(await page.locator('.reply-to').evaluate(el => getComputedStyle(el).fontSize), '13.5px');
+    const ring = await panel.evaluate(el => getComputedStyle(el).boxShadow);
+    assert(ring.includes(style.ink) && ring.includes('1.5px'), ring);
+    await box.fill(lines[0]);
+    await frame();
+    const sendStyle = await page.locator('[data-send]').evaluate(el => {
+      const css = getComputedStyle(el);
+      return [css.backgroundColor, css.color, css.borderRadius];
+    });
+    assert.deepEqual(sendStyle, [style.ink, style.ground, '5px']);
+    assert.equal((await box.boundingBox()).height, 48);
+    await capture('one');
+    await box.fill(lines.join('\n'));
+    await panel.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
+    await frame();
+    assert.equal((await box.boundingBox()).height, 8 * 24);
+    assert.deepEqual(await box.evaluate(el => [el.scrollTop, el.scrollHeight - el.clientHeight]), [0, 0]);
+    await capture('eight');
+    await box.fill('words '.repeat(90));
+    assert(await box.evaluate(el => el.clientHeight > 48 && el.scrollHeight === el.clientHeight));
+    await box.fill('');
+    await frame();
+    assert.equal((await box.boundingBox()).height, 48);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     assert(await onScreen());
     sizes.push([width, rect.x, rect.width, rect.height]);
     await page.locator('[data-close]').tap();
+    await page.locator('#reply:not([data-writing])').waitFor({ state: 'attached' });
     assert.equal(await page.locator('#reply').getAttribute('data-reply-target'), null);
     assert.equal((await page.locator('.reply-box').boundingBox()).height, 48);
   }
@@ -92,6 +124,15 @@ async function exercise(page, origin, post) {
   });
   assert(visible.height > visible.viewport && visible.bottom <= visible.viewport + 1 &&
     visible.bottom > 0 && visible.clipped <= 1 && visible.focused, JSON.stringify(visible));
+  await box.tap();
+  await box.fill(lines.concat(lines).join('\n'));
+  await box.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
+  await box.press('Enter');
+  await box.press('a');
+  await frame();
+  const lastLine = await box.evaluate(el => [el.getBoundingClientRect().bottom, innerHeight, el.scrollTop]);
+  assert(lastLine[0] >= 24 && lastLine[0] <= lastLine[1] + 1 && lastLine[2] === 0, JSON.stringify(lastLine));
+  await box.fill('');
   await box.tap();
   await frame();
   await box.evaluate(el => { window.originalField = el; });
@@ -117,6 +158,22 @@ async function exercise(page, origin, post) {
   assert.equal(await box.inputValue(), letters);
   await page.locator('[data-close]').tap();
   await box.tap();
+  // Commit one save but keep its receipt in flight until this tab has
+  // returned. The server knows only the prefix, the local writer owns '!'.
+  const committed = Promise.withResolvers(), release = Promise.withResolvers(), delivered = Promise.withResolvers();
+  const prefix = letters + '\n'.repeat(7) + 'Boat';
+  const delaySave = async route => {
+    const { kind, args } = route.request().postDataJSON();
+    if (kind !== 'draft.save' || args.body !== prefix) return route.continue();
+    const response = await route.fetch();
+    committed.resolve((await response.json()).status);
+    await release.promise;
+    delivered.resolve(route.fulfill({ response }));
+  };
+  await page.route(origin + '/api/command', delaySave);
+  await box.fill(prefix);
+  const limit = setTimeout(() => committed.reject(Error('Missing delayed save')), 8000);
+  assert.equal(await committed.promise.finally(() => clearTimeout(limit)), 'committed');
   // Switch in the same task as a final edit. An ordinary Playwright click
   // waits for stable layout and can hide a pending journal transaction.
   await box.evaluate(el => {
@@ -129,7 +186,30 @@ async function exercise(page, origin, post) {
   assert.equal(await page.locator('#reply').getAttribute('data-reply-target'), null);
   await page.goBack();
   await page.locator('#clew[data-topic=orchard] #reply[data-journal=ready]').waitFor({ state: 'attached' });
-  assert.equal(await box.inputValue(), letters + '!');
+  const restored = await box.inputValue();
+  release.resolve();
+  await delivered.promise;
+  await page.unroute(origin + '/api/command', delaySave);
+  assert.equal(restored, prefix + '!', 'Back lost an edit while waiting for the previous save receipt');
+  assert.equal((await box.boundingBox()).height, 8 * 24, 'restored draft grows before focus');
+  // The column alone has no timestamps yet. Use the message row's link
+  // contract and prove the page handles it without replacing the document.
+  await page.locator('#outline a[aria-current=page]').waitFor();
+  await page.evaluate(message => {
+    const link = document.createElement('a');
+    link.className = 'message-link';
+    link.href = '/clew/?' + new URLSearchParams({ topic: 'orchard', message });
+    document.querySelector('#messages').append(link);
+    window.beforeTimestamp = document;
+    link.click();
+  }, arrival.id);
+  await page.waitForURL(url => url.searchParams.get('message') === arrival.id);
+  await page.locator('#clew[data-topic=orchard] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+  assert(await page.evaluate(() => window.beforeTimestamp === document));
+  assert.equal(await box.inputValue(), '');
+  await page.goBack();
+  await page.locator('#clew[data-topic=orchard] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+  assert.equal(await box.inputValue(), prefix + '!');
   await box.tap();
   await box.fill(letters);
   await box.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
@@ -142,6 +222,28 @@ async function exercise(page, origin, post) {
     name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment') });
   await page.getByText('field.txt · Ready', { exact: false }).last().waitFor();
   await page.getByRole('button', { name: 'Remove field.txt' }).click();
+  await page.locator('.reply-files:empty').waitFor({ state: 'attached' });
+  const paste = type => box.evaluate((el, type) => {
+    const event = new Event('paste', { cancelable: true, bubbles: true });
+    const data = new DataTransfer();
+    data.setData('text/plain', 'Clipboard text');
+    if (type !== 'text') {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 2;
+      const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), ch => ch.charCodeAt(0));
+      data.items.add(new File(type === 'empty' ? [] : [bytes], 'boat.png', { type: 'image/png' }));
+    }
+    Object.defineProperty(event, 'clipboardData', { value: data });
+    return el.dispatchEvent(event);
+  }, type);
+  assert(await paste('text'), 'text paste stays native');
+  assert.equal(await paste('empty'), false);
+  assert(await page.locator('[data-send]').isDisabled());
+  await page.getByRole('button', { name: 'Remove failed paste' }).click();
+  assert.equal(await paste('picture'), false);
+  await page.getByText('boat.png · Ready', { exact: false }).last().waitFor();
+  assert.equal(await box.inputValue(), letters + '\n');
+  await page.getByRole('button', { name: 'Remove boat.png' }).click();
   await page.locator('.reply-files:empty').waitFor({ state: 'attached' });
   let reject = true;
   await page.route(origin + '/api/command', async route => {
@@ -185,7 +287,7 @@ async function exercise(page, origin, post) {
   assert.equal(new Set(sent).size, 2);
   assert.deepEqual(errors, []);
   return { sizes, typed: letters.length, shift, recovered: true, longTarget: true, uploads: true,
-    rejected: true, droppedReceipt: true, sent: sent.length };
+    growAndRestore: true, lastLine, delayedSave: true, pastedImage: true, rejected: true, droppedReceipt: true, sent: sent.length };
 }
 
 for (const engine of [chromium, webkit]) {

@@ -1,5 +1,6 @@
 import { openJournal } from '../../web/journal.mjs';
 import { keyAction, written } from '../../web/editor.mjs';
+import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { checkReply, openWriter, pendingReply } from './writer.mjs';
 
 // Only compensate a refresh while writing in view. Someone scrolling back
@@ -21,10 +22,27 @@ function revealBox(host, field) {
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
   const rect = host.querySelector('.reply-box').getBoundingClientRect();
-  const end = rect.height < height ? rect.bottom : field.getBoundingClientRect().bottom;
-  const clearance = height >= 600 ? 120 : 8;
+  let { top: start, bottom: end } = rect;
+  const clearance = height >= 600 && rect.height + 120 < height ? 120 : 8;
+  if (rect.height + 2 * clearance >= height) {
+    // A long draft can span several screens. Follow the line being edited,
+    // not the end of the draft. Only measure a prefix for a non-final caret.
+    const area = field.getBoundingClientRect();
+    end = area.bottom;
+    if (field.selectionEnd !== field.value.length) {
+      const prefix = field.cloneNode();
+      prefix.removeAttribute('id');
+      prefix.style.cssText = 'position: fixed; visibility: hidden; min-height: 0; height: 0; field-sizing: fixed';
+      prefix.style.width = area.width + 'px';
+      prefix.value = field.value.slice(0, field.selectionEnd);
+      field.after(prefix);
+      end = area.top + prefix.scrollHeight;
+      prefix.remove();
+    }
+    start = end - parseFloat(getComputedStyle(field).lineHeight);
+  }
   if (end > top + height - clearance) window.scrollBy(0, end - top - height + clearance);
-  else if (rect.top < top) window.scrollBy(0, rect.top - top - 8);
+  else if (start < top) window.scrollBy(0, start - top - 8);
 }
 
 export function replyTarget(bootstrap, topicId, messageId) {
@@ -64,7 +82,7 @@ export async function mountReply(host, options) {
   const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
     topicId, person: Boolean(bootstrap.person), win });
   if (signal.aborted) return journal.close();
-  let session, timer, currentSave, busy = false, composing = false, notice = '';
+  let session, timer, busy = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
     cancelSave();
@@ -73,15 +91,16 @@ export async function mountReply(host, options) {
   function save() {
     cancelSave();
     if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.conflict) return;
-    currentSave = session.save().catch(failed).finally(changed);
+    void session.save().catch(failed).finally(changed);
   }
   signal.addEventListener('abort', () => {
     cancelSave();
     for (const upload of session?.uploads.aborters.values() ?? []) upload.abort();
     setWriting(false);
-    // Allow strict local writes already queued by the last keystroke to
-    // finish. Never dispatch another operation for a retired visit.
-    Promise.allSettled([currentSave, session?.queue, ...journal.queues.values()]).then(() => journal.close());
+    // Only local writes own the lease. Holding it for a network receipt
+    // makes Back open a different writer and miss this tab's latest edit.
+    // EditorSession checks registered() before accepting a late receipt.
+    Promise.allSettled(journal.queues.values()).then(() => journal.close());
   }, { once: true });
   try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
 
@@ -100,22 +119,45 @@ export async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   const recipients = find('.reply-to strong');
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+  // Older phone browsers lack content-sized form controls. Keep the page
+  // as the scroller there too, without measuring on modern browsers.
+  let fitText;
+  if (!CSS.supports('field-sizing: content')) {
+    fitText = () => {
+      field.style.height = '0px';
+      field.style.height = field.scrollHeight + 'px';
+    };
+    field.addEventListener('input', fitText);
+    window.addEventListener('resize', fitText, { signal });
+    document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
+  }
   let fileState;
   function showFiles() {
-    const rows = uploads.current().map(entry => [entry.selection_id, entry.file?.name ??
-      entry.ready_descriptor?.name ?? 'File', uploads.status(entry.selection_id)]);
-    const next = JSON.stringify(rows);
+    const rows = imageChoices(uploads, !field.readOnly);
+    const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));
     if (next === fileState) return;
     fileState = next;
-    files.replaceChildren(...rows.map(([id, name, state]) => {
+    files.replaceChildren(...rows.map(({ id, text, actions, needsAttention, rejected }) => {
       const row = document.createElement('div');
-      row.append(name + ' · ' + state);
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.textContent = 'Remove';
-      remove.setAttribute('aria-label', 'Remove ' + name);
-      remove.onclick = () => { if (!busy) void uploads.remove(id).catch(failed); };
-      row.append(remove);
+      row.append(text);
+      const name = rejected ? 'failed paste' : text.slice(0, text.lastIndexOf(' · '));
+      for (const { method, label } of actions) {
+        if (!needsAttention && method !== 'remove') continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.disabled = field.readOnly;
+        button.setAttribute('aria-label', label + ' ' + name);
+        button.onclick = async () => {
+          if (signal.aborted || field.readOnly || !button.isConnected) return;
+          button.disabled = true;
+          notice = '';
+          try { await uploads[method](id); }
+          catch (error) { failed(error); }
+          finally { button.disabled = field.readOnly; changed(); }
+        };
+        row.append(button);
+      }
       return row;
     }));
   }
@@ -137,12 +179,13 @@ export async function mountReply(host, options) {
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
       session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
-    if (editor.uploadState || files.childElementCount) showFiles();
+    if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
   }
   function showWriting() {
     const draft = pendingReply(editor)?.snapshot ?? editor.draft;
     if (field.value !== draft.body) {
       field.value = draft.body;
+      fitText?.();
       if (draft.caret) field.setSelectionRange(draft.caret.start, draft.caret.end);
     }
     changed();
@@ -180,8 +223,25 @@ export async function mountReply(host, options) {
   field.addEventListener('focus', () => {
     if (signal.aborted) return;
     setWriting(true);
+    fitText?.();
     requestAnimationFrame(() => revealBox(host, field));
   });
+  // Native content sizing follows wrapping and restored text without
+  // measuring every keystroke. Only follow actual changes in line count.
+  let previousHeight;
+  const growth = new ResizeObserver(([entry]) => {
+    const height = entry.contentRect.height;
+    // WebKit can retain the old document offset after deleting many lines,
+    // then move the controls between touchend and click when focus changes.
+    if (height < previousHeight && document.activeElement === field) {
+      const end = document.documentElement.scrollHeight - document.documentElement.clientHeight;
+      if (scrollY > end) window.scrollTo(0, end);
+    }
+    if (previousHeight !== undefined && previousHeight !== height) revealBox(host, field);
+    previousHeight = height;
+  });
+  growth.observe(field);
+  signal.addEventListener('abort', () => growth.disconnect(), { once: true });
   // Shrinking browser chrome during a scroll is not a request to jump
   // back to the field. Only follow a keyboard covering a visible editor.
   const viewport = window.visualViewport;
@@ -213,6 +273,15 @@ export async function mountReply(host, options) {
     }
   });
   add.onclick = () => picker.click();
+  field.addEventListener('paste', event => {
+    if (signal.aborted || field.readOnly) return;
+    pasteImages(event, images => {
+      selection.remember(target?.id);
+      for (const image of images) {
+        void uploads.add(image && namedPastedImage(image), { pasted: true }).catch(failed);
+      }
+    });
+  });
   picker.onchange = () => {
     const file = picker.files[0];
     picker.value = '';
