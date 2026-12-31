@@ -271,7 +271,7 @@ export function hasBlockMarker(text, next) {
   return Boolean(fenceOpen(text, next) || HEADING.test(text) || RULE.test(text) || ITEM.test(text) || QUOTE.test(text));
 }
 const startsBlock = (lines, i, images = null) => hasBlockMarker(lines[i].text, lines[i + 1]?.text) ||
-  tableStart(lines, i) || boxStart(lines, i) || looseStart(lines, i) || Boolean(images?.of(lines[i].text));
+  tableStart(lines, i) || boxStart(lines, i) || looseStart(lines, i) || Boolean(images?.of(lines[i].text, lines[i].start));
 
 // A heading's words, without its marks or a closing run of #s.
 function headingWords(line, opening) {
@@ -323,7 +323,7 @@ function blocksOf(m, partial, depth, meter, images = null, quotePrefixes = null)
       blocks.push({ kind: 'code', fenced: true, html: end >= 0 && fence.lang.toLowerCase() === 'html', complete: !partial || j < n - 1, lang: payloadAt !== null ? '' : fence.lang, ...span(i, Math.min(j, n - 1)), words: m.slice(from, to) });
       i = j + 1; continue;
     }
-    const image = images?.of(line.text);
+    const image = images?.of(line.text, line.start);
     if (image) { blocks.push({ kind: 'image', image, ...span(i, i) }); i++; continue; }
     if (boxStart(lines, i)) {
       // A table a terminal drew, kept as drawn: monospace, without the indent it was pasted with.
@@ -1387,12 +1387,15 @@ function basisMark(presentation, doc) {
   decorate(mark); return mark;
 }
 
-export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false, askBlock } = {}) {
-  const basis = replyBasisPresentation(text, { replyBasis, agentReply });
-  const parsed = basis?.headingEnd ? blocksOf(Mapped.of(String(text)).slice(basis.headingEnd), partial, 0, meter) : parseBlocks(text, { partial, meter });
+export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false, askBlock, notebook = false, images = null } = {}) {
+  const basis = notebook ? null : replyBasisPresentation(text, { replyBasis, agentReply });
+  const words = Mapped.of(String(text ?? ''), notebook);
+  const parsed = blocksOf(basis?.headingEnd ? words.slice(basis.headingEnd) : words, partial, 0, meter, images);
   const blocks = displayBlocks(parsed, displayRules, { partial, meter });
-  if (!blocks.length) return wordNodes(String(text ?? ''), { doc, partial });
+  if (!blocks.length) return notebook ? [] : wordNodes(String(text ?? ''), { doc, partial });
   const nodes = blocks.map((block, n) => {
+    if (block.kind === 'image')
+      return el(doc, 'span', 'md-block md-image', [images.node(block.image, doc)], { start: block.start, end: block.end });
     if (askBlock && block.kind === 'paragraph' && block.start < askBlock.end && block.end > askBlock.start)
       block = { ...block, askQuestion: askBlock };
     return blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges);
@@ -1714,13 +1717,17 @@ export function formatWords(host, text, options = {}) {
   const keepParagraphBreaks = options.preservePlainBreaks === true;
   if (keepParagraphBreaks) {
     // The two block lines already provide the first newline. Give the
-    // remaining blank rows their written height without flattening paragraphs.
+    // remaining blank rows actual line boxes, like the editable blank rows.
     for (let index = 1; index < nodes.length; index++) {
       const previous = nodes[index - 1], next = nodes[index];
       if (!previous.classList?.contains('md-p') || !next.classList?.contains('md-p')) continue;
       const between = text.slice(SOURCE.get(previous).end, SOURCE.get(next).start);
       const blankRows = between.split('\n').length - 2;
-      if (blankRows > 0 && !between.trim()) next.style.setProperty('margin-block-start', `${blankRows}lh`);
+      if (blankRows > 0 && !between.trim()) {
+        const blankLines = ' ' + '\\A  '.repeat(blankRows - 1);
+        next.style.setProperty('--deck-blank-lines', '"' + blankLines + '"');
+        next.style.setProperty('--deck-blank-margin', blankRows + 'lh');
+      }
     }
   }
   const chat = host.parentElement?.dataset?.chatBubble && host.classList.contains('message-preview');

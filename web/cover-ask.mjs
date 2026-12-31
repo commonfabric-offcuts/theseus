@@ -524,8 +524,9 @@ export class CoverAsks {
   save(entry) {
     const editor = entry.editor;
     const snapshot = () => entry.session?.snapshot() ?? editor.snapshot();
-    const put = editor.uploadState ? this.journal.saveLatest(entry.key, snapshot, () => entry.editor === editor)
-      : this.journal.save(snapshot());
+    const current = () => entry.editor === editor;
+    const put = editor.uploadState ? this.journal.saveLatest(entry.key, snapshot, current, undefined, undefined, editor)
+      : this.journal.save(snapshot(), undefined, undefined, editor, current);
     const saving = put.then(stamp => {
       entry.stamp = stamp;
       if (entry.saving === saving) { entry.notice = ''; entry.saveFailed = false; }

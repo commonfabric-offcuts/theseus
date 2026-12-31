@@ -855,7 +855,8 @@
 /* Keep the badge's 44px hit area below the title controls. The details can
    use the space under the chevron when the tools leave a narrow tab. */
 @media (pointer:coarse){
-  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action),
+  #feed-wheelhouse[data-fixed-feed-summary] ~ #messages .reply-stack[data-stack-new-room]:not([data-compact=true],[data-unframed=true]){
     --stack-tab-h:calc(var(--stack-name-lh) + .7rem + 44px);--stack-tab-pad:.4rem .4rem 0}
   .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){
     flex-basis:44px;align-items:center;margin-top:.3rem}
@@ -882,7 +883,8 @@
     & .stack-tab-details>.stack-meta>.stack-count{
       box-sizing:border-box;min-width:44px;min-height:44px;padding-block:calc((44px - var(--stack-meta-lh)) / 2)}
   }
-  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action),
+  #feed-wheelhouse[data-fixed-feed-summary] ~ #messages .reply-stack[data-stack-new-room]:not([data-compact=true],[data-unframed=true]){
     --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-details-height,var(--stack-meta-lh)) + 44px + var(--stack-tools-row,0px))}
   .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-details-height,var(--stack-meta-lh))}
   .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
@@ -2400,9 +2402,9 @@ a.cover-wait-source:hover{text-decoration:underline}
   font:inherit; font-size:.8rem; line-height:1; white-space:nowrap; border:0; border-radius:0; color:inherit; background:none;
 }
 .message-card-tools>[data-card-tool=pop]{font-size:1rem}
-.message-card-tools>button:first-child,.message-card-tools>[hidden]+button{border-start-start-radius:inherit;border-end-start-radius:inherit}
+.message-card-tools>button:first-child,.message-card-tools>button:nth-child(1 of :where(:not([hidden]))){border-start-start-radius:inherit;border-end-start-radius:inherit}
 .message-card-tools>button:last-child,.message-card-tools>button:has(+[hidden]){border-start-end-radius:inherit;border-end-end-radius:inherit}
-.message-card-tools>button:not([hidden])+button{border-inline-start:1px solid color-mix(in srgb,var(--muted) 30%,transparent)}
+.message-card-tools>button:nth-child(2 of :where(:not([hidden]))){border-inline-start:1px solid color-mix(in srgb,var(--muted) 30%,transparent)}
 .message-card-tools>button:hover{background:var(--row-hover);color:var(--ink)}
 .message-card-tools>button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;z-index:1}
 .message-card-tools+.message-card-reply{margin-inline-start:0}
@@ -2439,12 +2441,12 @@ body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end
 [data-touch-card-tools] .message-card-tools>[data-card-tool=pop],
 [data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=full]{border-radius:inherit}
-[data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+[data-touch-card-tools] .message-reactions:not(:has(>.message-card-tools>[data-card-tool=full]:not([hidden])))>.message-card-tools+.message-card-reply{margin-inline-start:auto}
 @media(max-width:760px),(hover:none),(pointer:coarse){
   .message-card-tools>[data-card-tool=pop]{display:none}
   .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
   .message-card-tools>[data-card-tool=full]{border-radius:inherit}
-  .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+  .message-reactions:not(:has(>.message-card-tools>[data-card-tool=full]:not([hidden])))>.message-card-tools+.message-card-reply{margin-inline-start:auto}
   .message-reactions:has(>.message-card-tools>[data-card-tool=full]:not([hidden]))>.reaction-count[data-thumb-few]{
     max-inline-size:32%;
   }
@@ -3290,7 +3292,7 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 }
 .image-window footer>button{min-width:1.65rem;font-size:1rem}
 .image-window-percent{min-width:4.5em;border-inline:0}
-.image-window-sizes button+button{border-inline-start:0}
+footer>.image-window-sizes>button:where(:not(:first-child)){border-inline-start:0}
 .image-window footer button:enabled:hover{background:#253132}
 .image-window footer button[aria-pressed=true]:enabled{background:#e8eded;color:#000}
 .image-window footer button:disabled{opacity:.5}
@@ -3429,11 +3431,6 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 [data-answer-status=uncertain] { color:var(--warn); }
 
 .for-you-answer-count { color: var(--muted); font-weight: 500; }
-.for-you-chip[data-answer-only] { background: var(--panel); }
-.topic-header-wait[data-answer-only]:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--soft); }
-.for-you-chip[data-answer-only][aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--line); }
-.for-you-chip[data-answer-only] :is(.for-you-chip-mark, .for-you-chip-count, .for-you-chip-label),
-.topic-header-wait[data-answer-only] .topic-header-wait-mark { display: none; }
 .for-you-answers { margin-block-start: .55rem; }
 .for-you-answer {
   position: relative;
@@ -3470,7 +3467,7 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
   margin-block-start: var(--stack-tab-h);
 }
 #messages[data-notices-page] > :is(.topic-window-gaps, .topic-dossier-gap, .stack-controls, .moved-dossiers, .one-dossier-caught-up),
-main:has(#messages[data-notices-page]) .new-above,
+main > #messages[data-notices-page] ~ .new-above,
 #messages[data-notices-page] > .reply-stack[data-notice-card] > :is(.stack-frame-head, .dossier-cover, .stack-placed-line),
 #messages[data-notices-page] > .reply-stack[data-notice-card]::after { display: none; }
 #messages[data-notices-page] > .reply-stack[data-notice-card] {
@@ -3569,10 +3566,10 @@ main:has(#messages[data-notices-page]) .new-above,
 
 /* Sticky positioning can precede the observer setting data-pinned. Keep
    the desktop tabs opaque during that frame, just as the phone tabs are. */
-#main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+#main > .topic-header-bar:not([data-phone], [data-pinned]):has(~ .topic-pins:not([hidden])) {
   background-color: var(--look-bench, var(--panel));
 }
-:root[data-look=paper] #main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+:root[data-look=paper] #main > .topic-header-bar:not([data-phone], [data-pinned]):has(~ .topic-pins:not([hidden])) {
   background-color: var(--look-floor);
 }
 :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
@@ -3592,14 +3589,16 @@ main:has(#messages[data-notices-page]) .new-above,
   min-block-size: var(--restored-pin-height, auto);
 }
 #topic-pins:not([hidden]) + .topic-pins-space,
-body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins-space { display: none; }
+body:is([data-topic-agents], [data-topic-knowledge]) .topic-pins-space,
+.topic-pins-space:has(~ #messages[hidden]) { display: none; }
 :root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
   --pin-ground: var(--look-floor);
   --pin-fill: color-mix(in srgb, var(--pin-ground) 93%, #6b6250);
   box-shadow: inset 0 2px 4px rgb(60 50 30 / .18), inset 0 1px 1px rgb(60 50 30 / .14), inset 0 -1px 0 rgb(255 255 255 / .9);
 }
 .topic-pins[hidden],
-body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins {
+body:is([data-topic-agents], [data-topic-knowledge]) .topic-pins,
+.topic-pins:has(~ #messages[hidden]) {
   display: none;
 }
 .topic-pins-lead { position: absolute; top: 2.35rem; display: flex; color: var(--muted); }

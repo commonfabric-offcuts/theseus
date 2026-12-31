@@ -40,6 +40,93 @@ const SIZES = { laptop: { width: 1280, height: 900, deviceScaleFactor: 1, mobile
   w320: { width: 320, height: 640, deviceScaleFactor: 2, mobile: true }, w375: { width: 375, height: 812, deviceScaleFactor: 2, mobile: true } };
 const COMBOS = [['laptop', 'light'], ['laptop', 'dark'], ['phone', 'light'], ['phone', 'dark']];
 
+function observePhoneReader(topic, source, holdReply) {
+  const fetchLive = window.fetch.bind(window);
+  const gates = { summary: Promise.withResolvers(), reply: Promise.withResolvers() };
+  const waiting = { summary: false, reply: false };
+  let tapped = false, sampling = true, aimed = false, failedSummary = false, summaryReads = 0;
+  const returned = { reply: false };
+  const box = () => {
+    const card = document.querySelector('#messages .message-card[data-id="' + source + '"]');
+    const words = card?.querySelector(':scope > .message-preview');
+    const rect = words?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return null;
+    const stack = (card.closest('.reply-stack') ?? card).getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + Math.min(12, rect.height / 2),
+      wordTop: rect.top, stackTop: stack.top, scrollY: window.scrollY,
+      over: (x, y) => words.contains(document.elementFromPoint(x, y)), owns: target => words.contains(target) };
+  };
+  const frames = [], touches = [], clicks = [];
+  let missingFrames = 0;
+  const sample = () => {
+    if (!sampling) return;
+    const at = box();
+    if (at) {
+      const panels = Object.fromEntries(['topic-pins', 'feed-wheelhouse', 'topic-target'].map(id => {
+        const rect = document.getElementById(id)?.getBoundingClientRect();
+        return [id, rect ? { top: rect.top, height: rect.height } : null];
+      }));
+      frames.push({ aimed, words: at.wordTop, stack: at.stackTop, scrollY: at.scrollY, panels });
+    } else if (frames.length) missingFrames++;
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+  window.addEventListener('touchstart', event => {
+    tapped = true;
+    const { clientX, clientY } = event.changedTouches[0];
+    const at = box();
+    touches.push({ time: performance.now(), words: Boolean(at?.owns(event.target)),
+      hit: Boolean(at?.over(clientX, clientY)) });
+  }, { capture: true, passive: true });
+  window.addEventListener('click', event => {
+    if (event.detail === 0) return;
+    const at = box();
+    clicks.push({ words: Boolean(at?.owns(event.target)), hit: Boolean(at?.over(event.clientX, event.clientY)),
+      ask: Boolean(event.target.closest?.('.cover-ask, [id^="cover-ask-field"]')) });
+  }, true);
+  window.fetch = async (input, init) => {
+    let payload;
+    try { payload = JSON.parse(init?.body ?? 'null'); } catch {}
+    const gate = payload?.name === 'topic_pulse' && payload.args?.topic_id === topic ? 'summary' :
+      holdReply && tapped && payload?.name === 'editor_state' && payload.args?.source_ref?.id === source ? 'reply' : null;
+    const result = await fetchLive(input, init);
+    if (gate) {
+      if (gate === 'summary') summaryReads++;
+      waiting[gate] = true;
+      const action = await gates[gate].promise;
+      if (gate === 'summary' && action === 'fail' && !failedSummary) {
+        failedSummary = true;
+        return new Response(JSON.stringify({ error: { code: 'FIXTURE_UNAVAILABLE', message: 'Summary read failed' } }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (gate === 'reply') returned.reply = true;
+    }
+    return result;
+  };
+  window.phoneReaderProbe = {
+    waiting, returned, summaryReads: () => summaryReads, release: (name, action) => gates[name].resolve(action),
+    aim: () => {
+      const at = box();
+      if (!at?.over(at.x, at.y)) return null;
+      aimed = true;
+      return { x: at.x, y: at.y, top: at.stackTop, scrollY: at.scrollY };
+    },
+    pointBeforeSecondTap: async (x, y, gap) => {
+      if (gap !== null) {
+        const first = touches[0];
+        if (!first) throw new Error('the first native touch must arrive before timing the second');
+        // Start the interval when the browser receives the touch. Timing the
+        // driver's first command includes time spent delivering that command.
+        const remaining = first.time + gap - performance.now();
+        if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+      }
+      const at = box();
+      return at?.over(x, y) ? { top: at.stackTop, scrollY: at.scrollY } : null;
+    },
+    finish: () => { sampling = false; return { frames, touches, clicks, missingFrames }; },
+  };
+}
+
 export async function railChecks({ check, page, until, control, view, facts, shot, observations, evidencePath }) {
   await arrowPartsChecks({check, page, until, control, facts, shot, observations});
   await item715Checks({check, page, until, control, view, facts, shot, observations, evidencePath});
@@ -1808,6 +1895,186 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.deepEqual(p.errors, []); await p.close();
     }
   });
+
+  for (const [size, unread] of [['w375', false], ['w375', true], ['phone', false], ['phone', true]]) {
+    for (const [name, gap, offset, holdReply] of [
+      ['fast', 48, 0, true], ['another word', 150, 12, true], ['after reply', null, 0, false], ['no touch', null, 0, false],
+      [unread ? 'paged summary' : 'counted summary', 48, 0, true],
+      ...(size === 'phone' ? [['retry summary', null, 0, false], ['retry after touch', 48, 0, true],
+        ['superseded', 48, 0, true], ['return to pending reply', 48, 0, true]] : []),
+      ...(size === 'phone' && !unread ? [['copy inline code', 48, 0, true]] : []),
+    ]) {
+      const width = SIZES[size].width;
+      const route = unread ? 'unread' : 'fresh';
+      await check('rail 2034 Reader second tap at ' + width + ' ' + route + ', ' + name, async () => {
+        const topic = ['phone-reader', width, route, name.replace(/ /g, '-')].join('-');
+        await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Phone Reader', participants: [facts.agent] }] });
+        const content = 'The quiet bridge crosses a bright field. The trail and its milestones stay where they were.';
+        const copyInlineCode = name === 'copy inline code';
+        const codeWords = 'bridge-code';
+        const { result } = await seedMessage(control, { method: 'agent_message', operation_id: topic + '-message',
+          topic_id: topic, source: 'topic', body: copyInlineCode ? content + ' Copy `' + codeWords + '`.' : content, read: !unread });
+        const id = result.message_id;
+        const quietRoots = name === 'paged summary' ? 41 : name === 'counted summary' ? 2 : 0;
+        for (let i = 0; i < quietRoots; i++) {
+          const posted = await seedMessage(control, { method: 'agent_message', operation_id: topic + '-quiet-' + i,
+            topic_id: topic, sender: 'person', whole_topic: true, body: 'Quiet trail report ' + (i + 1), read: !unread });
+          assert.equal(posted.status, 'committed', JSON.stringify(posted.error));
+        }
+        const returns = name === 'return to pending reply';
+        const other = name === 'superseded' || returns ? await seedMessage(control, {
+          method: 'agent_message', operation_id: topic + '-other', topic_id: topic, source: 'topic',
+          body: 'A different message keeps its reply.', read: !unread,
+        }) : null;
+        const beforeOpen = await view('topic_messages', { topic_id: topic, direction: 'before', limit: 10 });
+        assert.ok(Array.isArray(beforeOpen.items), 'the fixture topic is readable');
+        assert.equal(beforeOpen.oldest_unread?.id ?? null, unread ? id : null, 'the requested entry has the intended unread state');
+        const select = '#messages .message-card[data-id="' + id + '"]';
+        const p = await page(topic, null, true, { url: facts.origin + '/?topic=' + topic + (unread ? '&at=unread' : ''),
+          beforeNavigate: async q => {
+            await q.send('Emulation.setDeviceMetricsOverride', SIZES[size]);
+            await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+            await q.send('Page.addScriptToEvaluateOnNewDocument', {
+              source: '(' + observePhoneReader + ')(' + [topic, id, holdReply].map(value => JSON.stringify(value)).join(',') + ')',
+            });
+          },
+        });
+        const trace = { name: 'phone Reader 2034', width, route, case: name };
+        observations.push(trace);
+        const tapAt = async (x, y) => {
+          await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        try {
+          await until(() => p.evaluate('phoneReaderProbe.waiting.summary'), 'the deferred summary is waiting');
+          assert.ok(await p.evaluate('!document.querySelector("#feed-wheelhouse .wheelhouse")'), 'the summary is still held');
+          const taps = name !== 'no touch' && name !== 'retry summary';
+          if (taps) {
+            if (!unread) {
+              // A fresh Feed can put the first card below the fold. Bring it
+              // into view before choosing the point, never between the taps.
+              await until(() => p.evaluate('Boolean(document.querySelector(' +
+                JSON.stringify(select + ' > .message-preview') + ')?.getClientRects().length)'), 'the fresh message is drawn');
+              await p.evaluate('document.querySelector(' + JSON.stringify(select) + ').scrollIntoView({block:"center", behavior:"instant"})');
+            }
+            const point = await until(() => p.evaluate('phoneReaderProbe.aim()'), 'the intended message is under the first point');
+            if (copyInlineCode) await p.evaluate(`(() => {
+              window.phoneReaderCopies = [];
+              navigator.clipboard.writeText = async text => { window.phoneReaderCopies.push(text); };
+            })()`);
+            await tapAt(point.x, point.y);
+            if (copyInlineCode) {
+              await until(() => p.evaluate('phoneReaderProbe.waiting.reply'), 'the prose tap holds the reply read');
+              await tap(p, select + ' .message-preview .inline-code-click');
+              await until(() => p.evaluate('phoneReaderCopies.length > 0'), 'the code tap copies');
+              assert.deepEqual(await p.evaluate('phoneReaderCopies'), [codeWords]);
+              await p.evaluate('phoneReaderProbe.release("reply")');
+              await until(() => p.evaluate('phoneReaderProbe.returned.reply'), 'the pending reply read returned');
+              await p.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+              const composer = select + ' .card-reply-composer:not([hidden])';
+              assert.equal(await p.evaluate('Boolean(document.querySelector(' + JSON.stringify(composer) + '))'),
+                false, 'the code tap cancels the pending reply without mounting a composer');
+              assert.equal(await readerOpen(p), false, 'the code tap does not open Reader');
+              Object.assign(trace, await p.evaluate('phoneReaderProbe.finish()'));
+              assert.deepEqual(p.errors, []);
+              return;
+            }
+            if (gap === null) {
+              const field = JSON.stringify(select + ' .card-reply-composer:not([hidden]) textarea');
+              await until(() => p.evaluate(`(() => {
+                const rect = document.querySelector(${field})?.getBoundingClientRect();
+                return Boolean(rect?.height && rect.bottom > 0 && rect.top < visualViewport.height);
+              })()`), 'the first reply field is visible');
+            }
+            const same = await p.evaluate(`phoneReaderProbe.pointBeforeSecondTap(${point.x}, ${point.y}, ${gap})`);
+            assert.ok(same && Math.abs(same.top - point.top) <= 1 && Math.abs(same.scrollY - point.scrollY) <= 1,
+              'the first point still hits the same words at the same stack position');
+            if (!returns) await tapAt(point.x + offset, point.y);
+            if (holdReply) {
+              await until(() => p.evaluate('phoneReaderProbe.waiting.reply'), 'the tapped message reply read is held');
+              assert.equal(await readerOpen(p), false, 'the second tap is waiting for the reply');
+              if (other) {
+                const target = '#messages .message-card[data-id="' + other.result.message_id + '"]';
+                const editor = 'document.activeElement?.closest(' + JSON.stringify(target + ' .card-reply-composer') + ') != null';
+                await p.evaluate('document.querySelector(' + JSON.stringify(target) + ').scrollIntoView({block:"center"})');
+                await tap(p, target + ' > .message-preview');
+                await until(() => p.evaluate(editor), 'the newer card reply owns focus');
+                if (returns) {
+                  await p.evaluate('document.querySelector(' + JSON.stringify(select) + ').scrollIntoView({block:"center"})');
+                  const next = await until(() => p.evaluate('phoneReaderProbe.aim()'), 'the reader can return to the first card');
+                  await tapAt(next.x, next.y);
+                  await tapAt(next.x, next.y);
+                  await p.evaluate('phoneReaderProbe.release("reply")');
+                  await until(() => readerOpen(p), 'the current tap pair opens Reader using the pending read');
+                  assert.ok(await p.evaluate('document.getElementById("reader").textContent.includes(' +
+                    JSON.stringify(content) + ')'), 'Reader returns to the original message');
+                  Object.assign(trace, await p.evaluate('phoneReaderProbe.finish()'));
+                  assert.deepEqual(p.errors, []);
+                  return;
+                }
+                await p.evaluate('phoneReaderProbe.release("reply")');
+                await until(() => p.evaluate('phoneReaderProbe.returned.reply'), 'the old reply read returned');
+                await p.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+                assert.equal(await p.evaluate(editor), true, 'the late reply leaves focus on the newer card');
+                assert.equal(await readerOpen(p), false, 'the retired tap pair does not take over the Reader');
+                Object.assign(trace, await p.evaluate('phoneReaderProbe.finish()'));
+                assert.deepEqual(p.errors, []);
+                return;
+              }
+              await p.evaluate('phoneReaderProbe.release("reply")');
+            }
+            await until(() => readerOpen(p), 'the second tap opens it in the Reader');
+            assert.ok(await p.evaluate('document.getElementById("reader").textContent.includes(' +
+              JSON.stringify(content) + ')'), 'the Reader opens the exact fixture message');
+          }
+          if (name.startsWith('retry')) {
+            if (taps) {
+              await p.key('Escape');
+              await until(async () => !(await readerOpen(p)), 'the Reader closes before retrying the summary');
+            }
+            await p.evaluate('phoneReaderProbe.release("summary", "fail")');
+            const retry = '#feed-wheelhouse > button';
+            await until(() => p.evaluate('Boolean(document.querySelector(' + JSON.stringify(retry) + '))'), 'the summary retry is offered');
+            const reads = await p.evaluate('phoneReaderProbe.summaryReads()');
+            await p.evaluate('document.querySelector(' + JSON.stringify(retry) + ').click()');
+            await until(() => p.evaluate('phoneReaderProbe.summaryReads() > ' + reads), 'the retry requests a fresh summary');
+          } else await p.evaluate('phoneReaderProbe.release("summary")');
+          await until(() => p.evaluate('Boolean(document.querySelector("#feed-wheelhouse .wheelhouse")) && ' +
+            '!document.querySelector("#feed-wheelhouse .wh-upcoming[hidden]")'), 'the Feed summary and schedule have settled');
+          if (quietRoots)
+            assert.match(await p.evaluate('document.querySelector("#feed-wheelhouse .wh-more")?.textContent ?? ""'),
+              /^\d+ more in Dossiers ›$/, 'the delayed summary includes the counted Dossiers button');
+          await p.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+          Object.assign(trace, await p.evaluate('phoneReaderProbe.finish()'));
+          assert.ok(trace.frames.length >= 2, 'the trace covers both paints');
+          assert.equal(trace.missingFrames, 0, 'the target never disappeared after its first paint');
+          const first = trace.frames[0];
+          const stable = (one, two) => Math.abs(one - two) <= 1;
+          assert.ok(trace.frames.every(frame => stable(frame.words + frame.scrollY, first.words + first.scrollY) &&
+            stable(frame.stack + frame.scrollY, first.stack + first.scrollY)),
+            'document positions stayed within 1 px from first paint through settlement');
+          const landed = unread ? Math.max(0, trace.frames.findIndex(frame => frame.scrollY > 0)) : 0;
+          const viewed = taps ? trace.frames.filter(frame => frame.aimed) : trace.frames.slice(landed);
+          const start = viewed[0];
+          assert.ok(viewed.length > 0 && viewed.every(frame => stable(frame.words, start.words) &&
+            stable(frame.stack, start.stack) && stable(frame.scrollY, start.scrollY)), 'viewport positions stayed within 1 px');
+          const expected = taps ? 2 : 0;
+          assert.equal(trace.touches.length, expected);
+          assert.equal(trace.clicks.length, expected);
+          assert.ok(trace.touches.every(event => event.words && event.hit) &&
+            trace.clicks.every(event => event.words && event.hit && !event.ask));
+          if (gap !== null) {
+            const actual = trace.touches[1].time - trace.touches[0].time;
+            assert.ok(actual >= gap - 20 && actual <= gap + 45, 'actual tap gap ' + actual + ' ms');
+          }
+          assert.deepEqual(p.errors, []);
+        } finally {
+          await p.evaluate('(phoneReaderProbe.release("summary"), phoneReaderProbe.release("reply"))').catch(() => {});
+          await p.close();
+        }
+      });
+    }
+  }
 
   await check('rail after moves in place the window and the document hear what a fresh load of the same place hears, after the same acts', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-heard-o', title: 'Hearing outcome', topic: { id: 'rail-heard-t', title: 'Hearing topic' } });
