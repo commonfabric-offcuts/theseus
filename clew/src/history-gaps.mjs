@@ -56,3 +56,21 @@ export function historyGaps() {
     },
   };
 }
+
+// Attention previews need not be neighbours. Until the page arrives,
+// don't imply that each adjacent pair of unread previews has a hole.
+// A single backwards cursor then covers the whole remaining preview run.
+// Never connect those items as neighbours without a confirming page.
+export function unreadBreaks(rows, messages, reader, status) {
+  const fresh = id => {
+    const item = messages.get(id);
+    return item?.unread && !item.removal && item.author_id !== reader;
+  };
+  const paired = row => row && fresh(row.left) && fresh(row.right);
+  return rows.filter((row, i) => {
+    if (!paired(row)) return true;
+    if (status === 'pending') return false;
+    const next = rows[i + 1];
+    return status !== 'loaded' || next?.left !== row.right || !paired(next);
+  });
+}

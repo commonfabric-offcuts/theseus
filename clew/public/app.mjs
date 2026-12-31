@@ -8089,8 +8089,11 @@ function admitOpening(bootstrap, topicId, opening) {
   if (!page || opening.header.topic.id !== topicId || page.topic_id !== topicId ||
       !Number.isSafeInteger(page.newest_seq) || page.newest_seq < 0 ||
       page.items.some(item => item.seq > page.newest_seq)) throw Error('Invalid topic opening.');
+  // The opening can already contain more than eight separate runs
+  // (opener, six attention previews and two recent replies). Use the
+  // same 300-record ceiling as subsequent sparse thread pages.
   const views = new TopicViews({ instanceId: bootstrap.instance_id, reader: bootstrap.actor,
-    topicId, window: () => ({}) });
+    topicId, window: () => ({ maxRuns: TOPIC_RECORD_BUDGET }) });
   if (!views.messagesPage({ ...page, next_cursor: null }, { initial: true, sparse: true, draw: false })) {
     throw Error('Could not admit this topic.');
   }
@@ -11425,6 +11428,24 @@ function historyGaps() {
   };
 }
 
+// Attention previews need not be neighbours. Until the page arrives,
+// don't imply that each adjacent pair of unread previews has a hole.
+// A single backwards cursor then covers the whole remaining preview run.
+// Never connect those items as neighbours without a confirming page.
+function unreadBreaks(rows, messages, reader, status) {
+  const fresh = id => {
+    const item = messages.get(id);
+    return item?.unread && !item.removal && item.author_id !== reader;
+  };
+  const paired = row => row && fresh(row.left) && fresh(row.right);
+  return rows.filter((row, i) => {
+    if (!paired(row)) return true;
+    if (status === 'pending') return false;
+    const next = rows[i + 1];
+    return status !== 'loaded' || next?.left !== row.right || !paired(next);
+  });
+}
+
 // Each dossier page is sparse in topic order. Never advance the topic's
 // own cursor, or classify omitted records as seen.
 function admitHistory(views, page, root, cursor) {
@@ -11446,7 +11467,8 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map();
-  let current, source, root, loading, epoch = 0;
+  let current, source, root, loading, epoch = 0, fill;
+  const win = doc.defaultView;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
       { signal, readClass }), bootstrap.instance_id);
@@ -11508,7 +11530,22 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
   }
   function layout(thread, target) {
-    const rows = thread ? gaps.breaks(thread.messages) : [];
+    const breaks = thread ? gaps.breaks(thread.messages) : [];
+    const preview = source.rows.get(root);
+    if (!fill && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
+        breaks.some(row => [row.left, row.right].some(id => {
+          const item = current.messages.get(id);
+          return item?.unread && !item.removal && item.author_id !== current.reader;
+        }))) {
+      fill = 'pending';
+      const before = epoch;
+      // Let both frames of the first-card measurement finish. This
+      // optional read never gates the writer or an explicit page request.
+      win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+        win.setTimeout(() => fillUnread(before, preview.message_cursor), 0);
+      }));
+    }
+    const rows = unreadBreaks(breaks, current.messages, current.reader, fill);
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const keep = new Set();
     for (const [index, gap] of rows.entries()) {
@@ -11533,7 +11570,8 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, open: () => rows.length && earlier(rows[0], true) });
+    fold(current, source, target, { buttons, gaps: new Set(breaks.map(row => row.left)),
+      newAt: thread?.newAt, open: () => rows.length && earlier(rows[0], true) });
   }
   function update(views, opening, initial) {
     const target = initial ? place.resume?.id || messageId || place.replyId : null;
@@ -11547,24 +11585,48 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
         ({ root_id, message_cursor, reply_total }) => [root_id, { message_cursor, reply_total }])) };
       root = thread?.id;
       ++epoch;
+      if (fill === 'pending') fill = 'superseded';
       if (thread) gaps.opening(thread, row, views.membershipRevision);
       layout(thread, target);
       return thread;
     }, initial, target);
   }
+  const pageAt = (cursor, readClass) => read({ dossier_id: root, cursor,
+    limit: Math.min(40, bootstrap.limits.page_max) }, readClass);
+  function admit(page, cursor) {
+    const next = admitHistory(current, page, root, cursor);
+    gaps.loaded(cursor, page.items, next != null);
+  }
+  async function fillUnread(before, cursor) {
+    const active = () => !signal.aborted && before === epoch && fill === 'pending';
+    if (!active()) return;
+    try {
+      const page = await pageAt(cursor, 'background');
+      if (!active()) return;
+      admit(page, cursor);
+      fill = 'loaded';
+    } catch (error) {
+      if (!active()) return;
+      fill = 'failed';
+      failed(error);
+    }
+    if (!signal.aborted) place.paint(() => layout(paint(current)));
+  }
   async function earlier(gap, fromFold = false) {
     if (loading || signal.aborted) return;
     const before = epoch, button = buttons.get(gap.left);
+    if (fill === 'pending') {
+      fill = 'superseded';
+      place.paint(() => layout(paint(current)));
+    }
     loading = gap;
     for (const node of buttons.values()) node.disabled = true;
     button.textContent = 'Loading messages…';
     try {
-      const page = await read({ dossier_id: root, cursor: gap.cursor,
-        limit: Math.min(40, bootstrap.limits.page_max) });
+      const page = await pageAt(gap.cursor, 'foreground');
       // A new opening supplies fresh gap locations and its own controls.
       if (before !== epoch) return;
-      const next = admitHistory(current, page, root, gap.cursor);
-      gaps.loaded(gap.cursor, page.items, next != null);
+      admit(page, gap.cursor);
       place.paint(() => layout(paint(current)), false, null, fromFold ? null : undefined);
     } catch (error) {
       if (!signal.aborted && before === epoch) {
@@ -11586,16 +11648,31 @@ function protectedMessage(item, reader) {
     item.unread && item.author_id !== reader);
 }
 
-function historyGroup(items, reader, total, pinned = new Set()) {
-  const firstNew = items.findIndex(item => item.unread && item.author_id !== reader && !item.removal);
+function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps } = {}) {
+  const firstNew = items.findIndex(item => item.id === newAt ||
+    item.unread && item.author_id !== reader && !item.removal);
   const keepFrom = Math.max(0, (firstNew < 0 ? items.length : firstNew) - 3);
   const hidden = new Set();
   for (const item of items.slice(0, keepFrom)) {
     if (!protectedMessage(item, reader) && !pinned.has(item.id)) hidden.add(item.id);
   }
-  const count = total == null ? null : Math.max(total - items.length, 0) + hidden.size;
-  if (count !== null && count < 4) return { count: 0, hidden: new Set() };
-  return { count, hidden };
+  // The total covers the entire thread. If breaks straddle New, the
+  // opening cannot tell how many of the missing records precede it.
+  const afterNew = new Set();
+  let earlierGap = false;
+  if (gaps) for (let i = 0; i < items.length; ++i) {
+    const { id } = items[i];
+    if (!gaps.has(id)) continue;
+    if (firstNew >= 0 && i >= firstNew) afterNew.add(id);
+    else earlierGap = true;
+  }
+  let count = total == null ? null : Math.max(total - items.length, 0) + hidden.size;
+  if (total == null || total > items.length) {
+    if (firstNew >= 0 && !gaps) count = null;
+    else if (afterNew.size) count = earlierGap ? null : hidden.size;
+  }
+  if (count !== null && count < 4) return { count: 0, hidden: new Set(), afterNew };
+  return { count, hidden, afterNew };
 }
 
 function foldLabel(count, expanded) {
@@ -11689,11 +11766,11 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
   body.className = 'message-words';
   reader.append(close, body);
   doc.body.append(note, menu, reader);
-  let items, target, reading, lit, hovered, selected, click, scrollTimer, noteTimer, touch;
+  let items, target, reading, lit, hovered, selected, click, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
-  const old = new WeakMap();
+  const old = new WeakMap(), seen = new WeakSet();
   const tell = message => {
     win.clearTimeout(noteTimer);
     note.textContent = message;
@@ -11710,7 +11787,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     card.querySelector('.message-actions')?.setAttribute('aria-label',
       lines ? 'Message menu, folded' : 'Message menu');
   }
-  function apply(card, item, idle = false) {
+  function apply(card, item, allowFold) {
     if (!item) return;
     const words = wordsOf(card);
     const manual = single.get(item.id);
@@ -11719,6 +11796,9 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
       return;
     }
     if (manual === false) return setLines(card, 0);
+    // The card can become read or lose a pin during an update. Leave
+    // its full text in place until it is off screen and scrolling stops.
+    if (!allowFold && !card.dataset.foldLines) return;
     if (manual || item.acts?.folded) {
       if (card.dataset.foldLines) return;
       setLines(card, words.scrollHeight > 69 ? 2 : words.scrollHeight > 45 ? 1 : 0);
@@ -11730,7 +11810,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     }
     // Keep the first paragraph and omit its preceding quote. Leave the
     // original source nodes in place for expansion and text selection.
-    if (old.get(card) === words.firstChild && !idle && card.dataset.foldLines === 'intro') return;
+    if (old.get(card) === words.firstChild && card.dataset.foldLines === 'intro') return;
     old.set(card, words.firstChild);
     let after = false;
     for (const span of words.children) {
@@ -11840,18 +11920,8 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
   function busy() {
     return selectedText() || selected || reader.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
-  win.addEventListener('scroll', () => {
-    win.clearTimeout(scrollTimer);
-    scrollTimer = win.setTimeout(() => {
-      if (busy()) return;
-      for (const card of host.querySelectorAll('.message-card:not([hidden])')) {
-        const rect = card.getBoundingClientRect();
-        if (rect.bottom < 0 || rect.top > win.innerHeight) apply(card, items.get(card.dataset.id), true);
-      }
-    }, 250);
-  }, { passive: true, signal });
   signal.addEventListener('abort', () => {
-    for (const id of [scrollTimer, noteTimer]) win.clearTimeout(id);
+    win.clearTimeout(noteTimer);
     reader.close();
     menu.remove();
     note.remove();
@@ -11859,7 +11929,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
   }, { once: true });
   return {
     busy,
-    update(messages, active, cards) {
+    update(messages, active, cards, inView) {
       items = messages;
       target = active;
       if (selected && (!selected.isConnected || selected.hidden ||
@@ -11885,7 +11955,8 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
           words.before(bubble);
           bubble.append(words, button);
         }
-        apply(card, item);
+        apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)));
+        if (!card.hidden) seen.add(card);
       }
     },
   };
@@ -11920,7 +11991,7 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
     } });
     button.addEventListener('click', () => {
       state.expanded = !state.expanded;
-      draw(state);
+      draw(state, 'press');
       place.settled();
       if (state.expanded && !state.hidden.size) void state.page.open();
     });
@@ -11945,10 +12016,16 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
 
   // The same row always precedes the revealed cards. Neither a live
   // update nor a delayed count can replace the control under the pointer.
-  function draw(state) {
+  function draw(state, reason = 'update', inView) {
     const { button, thread, cards, total } = state;
     const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id]);
-    const { count, hidden } = historyGroup(thread.messages, views.reader, total, pins);
+    // An arrival, read receipt or released reply target must not take a
+    // card away. Only an explicit close or an idle scroll can retire it.
+    if (!state.expanded && reason !== 'press' && state.shown) {
+      for (const id of state.shown) if (!inView || inView.has(id)) pins.add(id);
+    }
+    const { count, hidden, afterNew } = historyGroup(thread.messages, views.reader, total, pins, state.page);
+    state.shown = new Set();
     state.hidden = hidden;
     if (count === 0) {
       near.unobserve(button);
@@ -11962,19 +12039,22 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
       text(button.lastChild, range(state));
       if (count == null) near.observe(button);
     }
-    for (const gap of state.page.buttons.values()) gap.hidden = total === cards.size || (count !== 0 && !state.expanded);
+    for (const [id, gap] of state.page.buttons) {
+      gap.hidden = total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id));
+    }
     let afterHidden = false, previous;
     for (const [id, card] of cards) {
       const hide = !state.expanded && hidden.has(id);
       if (card.hidden !== hide) card.hidden = hide;
       if (!hide) {
+        state.shown.add(id);
         const afterGap = card.previousElementSibling?.matches('.history-gap:not([hidden])');
         restoreByline(card, afterHidden || afterGap, previous);
         previous = views.messages.get(id);
       }
       afterHidden = hide;
     }
-    single.update(views.messages, reply.dataset.replyTarget, cards.values());
+    single.update(views.messages, reply.dataset.replyTarget, cards.values(), inView);
   }
 
   // Refold only on reaching the cover or the end from inside history.
@@ -11984,20 +12064,26 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
     timer = win.setTimeout(() => {
       if (single.busy()) return;
       for (const state of states.values()) {
-        if (!state.thread || !state.expanded) continue;
+        if (!state.thread) continue;
         const { cards, hidden, button } = state;
-        const inside = [...hidden].some(id => {
+        const inView = new Set();
+        for (const id of state.shown) {
           const box = cards.get(id).getBoundingClientRect();
-          return box.bottom > 0 && box.top < win.innerHeight;
-        });
-        if (inside) continue;
+          if (box.bottom > 0 && box.top < win.innerHeight) inView.add(id);
+        }
         const last = cards.get(state.thread.messages.at(-1).id);
         const atEnd = last.getBoundingClientRect().bottom <= win.innerHeight;
-        if (!atEnd && button.getBoundingClientRect().top < 0) continue;
+        const close = state.expanded && (atEnd || button.getBoundingClientRect().top >= 0) &&
+          ![...hidden].some(id => inView.has(id));
+        if (!close) {
+          // Off-screen paragraphs can shorten even inside open history.
+          if (inView.size !== state.shown.size) place.paint(() => draw(state, 'idle', inView));
+          continue;
+        }
         const pin = atEnd ? { id: last.dataset.id,
           top: last.querySelector('.message-words').getBoundingClientRect().top } : null;
         state.expanded = false;
-        place.paint(() => draw(state), false, null, pin);
+        place.paint(() => draw(state, 'idle', inView), false, null, pin);
       }
     }, 250);
   }, { signal, passive: true });
@@ -12024,7 +12110,7 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
     for (const state of states.values()) if (!groups.has(state.root)) {
       near.unobserve(state.button);
       state.button.remove();
-      state.thread = state.cards = null;
+      state.thread = state.cards = state.shown = null;
     }
     const { rows, commit } = opening;
     for (const [id, cards] of groups) {
@@ -12034,7 +12120,7 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
       state.cards = cards;
       state.page = page;
       state.total = state.count.observe(state.thread, rows.get(id) ?? { message_cursor: null }, commit);
-      if (target && cards.has(target) && historyGroup(messages, views.reader, state.total).hidden.has(target)) {
+      if (target && cards.has(target) && historyGroup(messages, views.reader, state.total, undefined, page).hidden.has(target)) {
         state.expanded = true;
       }
       draw(state);

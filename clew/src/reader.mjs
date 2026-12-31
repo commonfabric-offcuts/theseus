@@ -11,8 +11,11 @@ export function admitOpening(bootstrap, topicId, opening) {
   if (!page || opening.header.topic.id !== topicId || page.topic_id !== topicId ||
       !Number.isSafeInteger(page.newest_seq) || page.newest_seq < 0 ||
       page.items.some(item => item.seq > page.newest_seq)) throw Error('Invalid topic opening.');
+  // The opening can already contain more than eight separate runs
+  // (opener, six attention previews and two recent replies). Use the
+  // same 300-record ceiling as subsequent sparse thread pages.
   const views = new TopicViews({ instanceId: bootstrap.instance_id, reader: bootstrap.actor,
-    topicId, window: () => ({}) });
+    topicId, window: () => ({ maxRuns: TOPIC_RECORD_BUDGET }) });
   if (!views.messagesPage({ ...page, next_cursor: null }, { initial: true, sparse: true, draw: false })) {
     throw Error('Could not admit this topic.');
   }

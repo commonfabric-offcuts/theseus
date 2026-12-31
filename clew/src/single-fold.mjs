@@ -36,11 +36,11 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
   body.className = 'message-words';
   reader.append(close, body);
   doc.body.append(note, menu, reader);
-  let items, target, reading, lit, hovered, selected, click, scrollTimer, noteTimer, touch;
+  let items, target, reading, lit, hovered, selected, click, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
-  const old = new WeakMap();
+  const old = new WeakMap(), seen = new WeakSet();
   const tell = message => {
     win.clearTimeout(noteTimer);
     note.textContent = message;
@@ -57,7 +57,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     card.querySelector('.message-actions')?.setAttribute('aria-label',
       lines ? 'Message menu, folded' : 'Message menu');
   }
-  function apply(card, item, idle = false) {
+  function apply(card, item, allowFold) {
     if (!item) return;
     const words = wordsOf(card);
     const manual = single.get(item.id);
@@ -66,6 +66,9 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
       return;
     }
     if (manual === false) return setLines(card, 0);
+    // The card can become read or lose a pin during an update. Leave
+    // its full text in place until it is off screen and scrolling stops.
+    if (!allowFold && !card.dataset.foldLines) return;
     if (manual || item.acts?.folded) {
       if (card.dataset.foldLines) return;
       setLines(card, words.scrollHeight > 69 ? 2 : words.scrollHeight > 45 ? 1 : 0);
@@ -77,7 +80,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     }
     // Keep the first paragraph and omit its preceding quote. Leave the
     // original source nodes in place for expansion and text selection.
-    if (old.get(card) === words.firstChild && !idle && card.dataset.foldLines === 'intro') return;
+    if (old.get(card) === words.firstChild && card.dataset.foldLines === 'intro') return;
     old.set(card, words.firstChild);
     let after = false;
     for (const span of words.children) {
@@ -187,18 +190,8 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
   function busy() {
     return selectedText() || selected || reader.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
-  win.addEventListener('scroll', () => {
-    win.clearTimeout(scrollTimer);
-    scrollTimer = win.setTimeout(() => {
-      if (busy()) return;
-      for (const card of host.querySelectorAll('.message-card:not([hidden])')) {
-        const rect = card.getBoundingClientRect();
-        if (rect.bottom < 0 || rect.top > win.innerHeight) apply(card, items.get(card.dataset.id), true);
-      }
-    }, 250);
-  }, { passive: true, signal });
   signal.addEventListener('abort', () => {
-    for (const id of [scrollTimer, noteTimer]) win.clearTimeout(id);
+    win.clearTimeout(noteTimer);
     reader.close();
     menu.remove();
     note.remove();
@@ -206,7 +199,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
   }, { once: true });
   return {
     busy,
-    update(messages, active, cards) {
+    update(messages, active, cards, inView) {
       items = messages;
       target = active;
       if (selected && (!selected.isConnected || selected.hidden ||
@@ -232,7 +225,8 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
           words.before(bubble);
           bubble.append(words, button);
         }
-        apply(card, item);
+        apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)));
+        if (!card.hidden) seen.add(card);
       }
     },
   };

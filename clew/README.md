@@ -168,7 +168,7 @@ the 300-record ceiling, arrival while reading, a late header, Back and
 reload. History stores a scoped message ID and its viewport coordinate,
 plus the reply ID for an unaddressed visit. The draft store owns the words.
 
-Every gap between loaded replies has a “Load more messages” control.
+Every confirmed gap between loaded replies has a “Load more messages” control.
 Clew tracks adjacency from the dossier's contiguous replies, since global
 sequence numbers also include other topics. Numeric page boundaries allow
 the backwards-only dossier cursor to refill an evicted page on the way
@@ -181,3 +181,17 @@ checks the day, count, reading position, keyboard, taps, Reader and writer.
 `check-history.mjs` also traverses gaps inside the expanded history.
 The tab stores up to 300 manual fold choices per reader and topic by
 message ID. The message text stays in the existing reader.
+
+Run `check-unread.mjs` with the same fixture and scratch arguments as
+`check-reply.mjs`. It checks a send after six messages, a refresh marking
+eight read, and sparse openings with 14 and 60 unread messages. The send
+uses the disposable board. The read transition uses a synthetic opening.
+The test also holds the background request until a manual page finishes
+and checks that the late response leaves the reader’s page alone.
+
+Once the first card paints, a break touching an unread message can start
+one background page of up to 40 replies. When a gap crosses the New
+divider and another follows it, the label says “Earlier messages” until
+the number before New is known. On a refused page, the manual controls
+remain available. Updates leave previously shown messages open until
+they are off screen and scrolling has stopped for 250 ms.

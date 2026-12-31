@@ -150,7 +150,13 @@ export async function checkFolds(browser, origin) {
       await page.evaluate(key => { document.getElementById('reply').dataset.replyTarget = key; }, id(3));
       await card(3).waitFor();
       assert.equal(await row.locator('strong').textContent(), '11 earlier messages');
+      await words(3).evaluate(node => node.scrollIntoView({ block: 'center' }));
+      await frames();
       await page.evaluate(() => { delete document.getElementById('reply').dataset.replyTarget; });
+      await page.waitForTimeout(350);
+      assert(await card(3).isVisible(), 'Releasing a reply target hid a visible message');
+      await row.click();
+      await row.click();
       await card(3).waitFor({ state: 'hidden' });
       if (phone) {
         await words(18).tap();

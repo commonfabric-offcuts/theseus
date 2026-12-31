@@ -16,7 +16,8 @@ test('the history row needs at least four hidden messages and keeps three before
   const group = historyGroup(rows, 'reader', 12, new Set(['a4']));
   assert.deepEqual([...group.hidden], ['a0', 'a2', 'a5', 'a6']);
   assert.equal(group.count, 4);
-  assert.equal(historyGroup(rows, 'reader', 20, new Set(['a4'])).count, 12);
+  assert.equal(historyGroup(rows, 'reader', 20, new Set(['a4'])).count, null);
+  assert.equal(historyGroup(rows, 'reader', 20, new Set(['a4']), { gaps: new Set(['a0']) }).count, 12);
   assert.equal(foldLabel(12, false), '12 earlier messages');
   assert.equal(foldLabel(12, true), 'Fold 12 earlier messages');
   assert.equal(foldLabel(5412, false), '5,412 earlier messages');
@@ -62,4 +63,15 @@ test('a single count after first paint includes a newer live reply exactly once'
     await watch.nearby();
     assert.equal(calls, 1);
   }
+});
+
+test('a sparse opening never adds omissions after New to earlier history', () => {
+  const preview = [items[0], ...items.slice(1, 9).map(m => ({ ...m, unread: true }))];
+  const both = { newAt: 'a1', gaps: new Set(['a0', 'a6']) };
+  assert.equal(historyGroup(preview, 'reader', 100, new Set(), both).count, null);
+  assert.equal(historyGroup(preview, 'reader', 100, new Set(), { ...both, gaps: new Set(['a6']) }).count, 0);
+  assert.equal(historyGroup(preview, 'reader', 100, new Set(), { ...both, gaps: new Set(['a0']) }).count, 91);
+  // The visit's divider can remain in place as some of the newest cards become read.
+  const partial = items.map((row, i) => ({ ...row, unread: i >= 11 }));
+  assert.equal(historyGroup(partial, 'reader', 12, new Set(), { newAt: 'a8', gaps: new Set() }).count, 5);
 });

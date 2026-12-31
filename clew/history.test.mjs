@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { historyGaps } from './src/history-gaps.mjs';
+import { historyGaps, unreadBreaks } from './src/history-gaps.mjs';
 import { admitHistory } from './src/history.mjs';
 
 const message = seq => ({ id: 'm' + seq, seq, stack_position: { root_id: 'm1' } });
@@ -58,4 +58,18 @@ test('a completely clipped preview has one trailing gap and no phantom end marke
   assert.deepEqual(gaps.breaks([root]), [{ left: root.id, right: undefined, cursor: 94 }]);
   gaps.loaded(94, [message(93)], false);
   assert.deepEqual(gaps.breaks([root, message(93)]), []);
+});
+
+test('a backwards page covers a run of unread previews without joining unrelated gaps', () => {
+  const messages = [1, 4, 9, 11, 80, 90, 101, 120].map(message);
+  const held = new Map(messages.map(m => [m.id, { ...m, author_id: 'writer', unread: m.seq > 1 }]));
+  const link = (a, b) => ({ left: 'm' + a, right: 'm' + b, cursor: b });
+  const rows = [link(1, 4), link(4, 9), link(9, 11), link(11, 80), link(101, 120)];
+  const active = status => unreadBreaks(rows, held, 'reader', status);
+  assert.deepEqual(active('pending'), [rows[0]]);
+  assert.deepEqual(active('failed'), rows);
+  assert.deepEqual(active('loaded'), [rows[0], rows[3], rows[4]]);
+  held.get('m9').author_id = 'reader';
+  assert.deepEqual(active('pending'), rows.slice(0, 3));
+  assert.deepEqual(active('loaded'), rows);
 });
