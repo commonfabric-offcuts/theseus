@@ -2501,13 +2501,13 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     if (focused?.isConnected && nav.contains(focused) && document.activeElement !== focused)
       focused.focus({ preventScroll: true });
     const choice = rows?.find(row => row.id === selected);
-    text$4(name, choice?.title ?? '');
-    if (choice?.conversation_id) {
-      name.href = '/clew/?' + new URLSearchParams({ topic: choice.conversation_id });
-      name.dataset.topicId = choice.conversation_id;
+    text$4(name.firstChild, choice?.title ?? '');
+    if (choice) {
+      name.href = '/clew/?' + new URLSearchParams({ outcome: choice.id });
+      name.dataset.workspaceId = choice.id;
     } else {
       name.removeAttribute('href');
-      delete name.dataset.topicId;
+      delete name.dataset.workspaceId;
     }
     moved();
   }
@@ -2618,6 +2618,10 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   return {
     clear, select,
     async first() { await load(); return rows?.[0]; },
+    async lookup(id) {
+      if (!rows || needList) await load();
+      return rows?.find(row => row.id === id);
+    },
     changed(keys) {
       const kinds = new Set(keys.map(key => key.resource_kind));
       needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||
@@ -2754,7 +2758,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first,
+function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -2776,9 +2780,22 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
     }
     const info = async () => {
-      const { workspace: found } = await read('workspace', { workspace_id: workspace });
+      // The directory already loads outcome names and conversation IDs.
+      // Reuse it on opening so the pinned row costs no extra request.
+      const listed = !checkpoints && await lookup?.(workspace);
+      signal.throwIfAborted();
+      const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
       if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
-      return found.title;
+      // Conversation is separate from the ordinary open list. Keep Build
+      // topics and folder ordering in the unfiltered level pages.
+      let conversation;
+      if (found.conversation_id) {
+        const page = await read('workspace_topics', { workspace_id: workspace, build: false, limit: 1 });
+        conversation = page.conversation_topic;
+        if (!valid(conversation, workspace) || conversation.kind !== 'conversation' ||
+            conversation.id !== found.conversation_id) throw Error('Invalid conversation.');
+      }
+      return { title: found.title, conversation };
     };
     const pages = async (id, previous) => {
       const rows = new Map(previous?.rows);
@@ -2801,6 +2818,11 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       const { folders: rows = [], selected: home } = page.root;
       return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
         levels: new Map([[null, page]]) };
+    }
+    async function initial() {
+      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+      if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
+      return { ...loaded, title };
     }
     async function expand(next, id = null) {
       for (const row of next.tree.get(id)) {
@@ -2826,13 +2848,12 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         const answer = await read('changes', { windows, limit });
         const baseline = windows.map(({ scope }, i) =>
           scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        const [title, loaded] = await Promise.all([info(), roots()]);
-        next = { ...loaded, title };
+        next = await initial();
         saved = baseline;
       } else {
         let cursors = checkpoints;
         const finished = [];
-        let title = snapshot.title, renamed = false;
+        let renamed = false;
         while (cursors.length) {
           const windows = cursors.map(cursor => ({ scope: cursor.scope, cursor }));
           // Core needs a workspace to project private delivery/mark rows.
@@ -2855,9 +2876,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
           renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
           if (next) next = patch(next, answer, keys);
         }
-        if (renamed) title = await info();
-        if (!next) next = { ...await roots(), title };
-        else if (next.title !== title) next = { ...next, title };
+        if (!next || renamed) next = await initial();
         saved = finished;
       }
       const requestedMore = more;
@@ -2879,7 +2898,13 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       if (!painted || next !== snapshot) {
         painted = true;
         snapshot = next;
-        paint(outlineRows(next.tree, next.levels, folders), next.title, !!next.levels.get(null).next);
+        const items = outlineRows(next.tree, next.levels, folders);
+        const conversation = items.find(row => row.kind === 'conversation');
+        if (conversation) {
+          items.splice(items.indexOf(conversation), 1);
+          items.unshift({ ...conversation, title: 'Conversation' });
+        }
+        paint(items, next.title, !!next.levels.get(null).next);
       }
     }
     const refresh = reloader(async () => {
@@ -2900,6 +2925,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       }
     });
     return { controller, refresh, get id() { return workspace; },
+      get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
         let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
@@ -2940,6 +2966,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
+    get names() { return current?.names; },
   };
 }
 
@@ -3005,20 +3032,21 @@ function connector(rail, signal) {
   const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
   let current, frame;
   function topicPath() {
+    const summary = current === get$1('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
     const target = get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
-        start.bottom > outcome.getBoundingClientRect().bottom || y < box.top || y > box.bottom || head.bottom < 0) return;
+        start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
     const end = current.firstChild.getBoundingClientRect().right + 9;
     const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + 23) +
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + (summary ? -9 : 23)) +
       ' ' + route(end, y, box.right - 11, top, head.left - 10);
   }
   function threadPath() {
     const box = panel.getBoundingClientRect();
-    if (!box.width || !get$1('all-threads').hidden) return;
+    if (!box.width || !get$1('all-threads').hidden || get$1('clew').dataset.summary) return;
     const composing = panel.closest('[data-new-thread]');
     const clip = composing ? box : get$1('threads').getBoundingClientRect();
     const from = firstLine$1(composing ? draft : held.hidden ? name : heldTitle);
@@ -3121,7 +3149,7 @@ function panels(signal, dismiss) {
     if (row.closest('#thread-panel') && (narrow.matches || page.hasAttribute('data-cover-side'))) {
       if (row.closest('[inert]')) return;
       close();
-      if (get$1('all-threads').hidden) phone.querySelector('[aria-controls=all-threads]').click();
+      if (get$1('all-threads').hidden) phone.querySelector('[aria-controls=all-threads], [aria-controls=summary-latest]').click();
       return;
     }
     if (!narrow.matches) return;
@@ -3140,21 +3168,31 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [];
+  let menus, choices = [], summary;
+  function paintCounts() {
+    const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
+    for (const button of rail.querySelectorAll('button[data-folder]')) {
+      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
+      text$3(button.lastChild, count ? String(count) : '');
+      button.classList.toggle('fresh', !!count);
+    }
+  }
   const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
     JSON.stringify([row.parentFolder, row.id]);
   const directory = mountOutcomes(session, signal, id => {
     pending = null;
     pointing = false;
     void list.show(id);
-  }, () => join(selected), expired);
+  }, () => mark(current), expired);
   function breadcrumb() {
     const path = list.path(current);
     text$3(get$1('topic-path'), path);
     if (!get$1('all-threads').hidden) text$3(get$1('overview-path'), path);
   }
   function mark(id) {
-    const link = id && [...links.values()].find(node => node.dataset.topicId === id);
+    const name = get$1('outcome-name'), summary = get$1('clew').dataset.summary;
+    const link = id ? [...links.values()].find(node => node.dataset.topicId === id) :
+      summary && name.dataset.workspaceId === summary ? name : null;
     if (selected !== link) {
       selected?.removeAttribute('aria-current');
       selected = link;
@@ -3195,7 +3233,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     if (button.dataset.more) void list.more(button.dataset.more);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
-    first: directory.first, changes: directory.changed,
+    first: directory.first, lookup: directory.lookup, changes: directory.changed,
     paint(items, name, hasMore) {
       creation.workspace(name ? list.id : null);
       const previous = new Map(choices.map(item => [key(item), item]));
@@ -3225,7 +3263,8 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
         if (item.folder) {
           link.dataset.folder = item.folder.id;
           link.setAttribute('aria-expanded', String(item.expanded));
-          text$3(link, item.folder.name);
+          if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
+          text$3(link.firstChild, item.folder.name);
         } else if (item.more) {
           link.dataset.more = item.more;
           text$3(link, 'More topics');
@@ -3233,15 +3272,16 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       }
       if (name) {
         directory.select(list.id);
-        text$3(get$1('outcome-name'), name);
+        text$3(get$1('outcome-name').firstChild, name);
         if (!current || reading === list.id) breadcrumb();
       }
+      paintCounts();
       more.hidden = !hasMore;
       if (pointing && !rail.matches(':hover')) pointing = false;
       pending = pointing ? items : null;
       if (!pointing) order(items);
       mark(current);
-      if (!current) {
+      if (!current && !get$1('clew').dataset.summary) {
         text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
         get$1('messages').removeAttribute('aria-busy');
       }
@@ -3257,17 +3297,26 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   more.addEventListener('click', () => list.more(), { signal });
   return {
     get workspace() { return list.id; },
+    summaryCounts(id, collect) {
+      summary = collect ? { id, collect } : null;
+      paintCounts();
+    },
     bindMenus(next, visit) {
       menus = next;
       menus.topics(choices);
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
-    select(id) {
+    select(id, summary) {
       creation.dismiss();
       close();
       current = id;
       if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text$3(get$1('topic-path'), '');
       mark(id);
+      if (summary) {
+        reading = summary;
+        directory.select(summary);
+        return list.show(summary);
+      }
       if (selected) {
         text$3(get$1('topic-title'), selected.title);
         document.title = selected.title + ' · Clew';
@@ -15993,8 +16042,8 @@ function teamPage(page, signal, session, actions) {
 // focus. Links keep their native Return and the page's guarded click path.
 const topics = '#outline a[data-topic-id]';
 const card = '#messages > .message-card[data-id]';
-const messages$1 = card + ', #messages > button.history-gap, #messages > button.stack-run';
-const threads = '#threads a[data-thread-id], #day-list a[data-thread-id]';
+const messages$1 = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a';
+const threads = '#threads a[data-thread-id], #day-list a[data-thread-id], #latest a';
 const columns = [topics, messages$1, threads];
 
 function shown(node) {
@@ -17386,6 +17435,7 @@ function leave() {
   delete page.dataset.topic;
   delete page.dataset.away;
   get('show-window').hidden = true;
+  delete page.dataset.summary;
   delete reply.dataset.journal;
   messages.replaceChildren();
   notice.clear();
@@ -17426,7 +17476,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
-  outline.select(topicId);
+  const summary = !topicId && query.get('outcome');
+  if (summary) page.dataset.summary = summary;
+  outline.select(topicId, summary);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -17453,7 +17505,20 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  if (!topicId) { offerForYou(null, signal); menus.start(); return; }
+  if (!topicId) {
+    offerForYou(summary || null, signal);
+    menus.start();
+    if (!summary) return;
+    const start = async () => {
+      const { mountSummary } = await import('./summary.mjs');
+      if (signal.aborted) return;
+      reload = mountSummary(session, summary, signal, failed, outline.summaryCounts, notice.clear);
+      return reload();
+    };
+    let loading;
+    reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
+    return reload();
+  }
   const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
@@ -17614,7 +17679,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = 'Couldn’t refresh this topic.';
+  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
@@ -17649,13 +17714,13 @@ function connectionNote(note) {
     const next = waiting ? 'reconnecting' : floating ? button : null;
     retry.hidden = !topicFailed || (floating && waiting);
     topics.hidden = !listFailed || (floating && (waiting || topicFailed));
-    if (!floating && topicFailed) status.textContent = failure;
+    if (!floating && topicFailed) status.textContent = failure();
     if (showing === next) return;
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
     if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
-    else if (next === retry) note.replaceChildren(failure, retry);
+    else if (next === retry) note.replaceChildren(failure(), retry);
     else if (next === topics) note.replaceChildren(topics);
     else {
       note.replaceChildren();
@@ -17704,7 +17769,7 @@ function connectionNote(note) {
 const notice = connectionNote(get('connection-note'));
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: notice.reconnecting,
-  signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => {
+  signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     page.hidden = hidden || !get('load-error').hidden;
     if (search?.conceal) search.conceal(page.hidden);
     else if (page.hidden) closeSearch();
@@ -17733,10 +17798,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
-        !(link.dataset.person && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
+        !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
     if (link.dataset.threadId && session.windows?.focus(page.dataset.topic, link.dataset.threadId)) return;
     if (session.windowView) {
@@ -17813,4 +17878,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { listIndentColumns as $, pendingReturn as A, rememberReturn as B, rails as C, threadId as D, menuRouteHash as E, dossierMenuRoute as F, dayStart as G, messagePreview as H, actorName as I, watchDays as J, shownTime as K, spokenTime as L, initials as M, faceTone as N, actorChoice as O, sourcePosition as P, rangeOf as Q, drawWords as R, mountReply as S, fenceOpen as T, fenceEnd as U, opaquePersonId as V, paintActorChoice as W, appendOutside as X, sourceSpan as Y, atomicLinkSpan as Z, inlineSpanAt as _, listLineParts as a, hasBlockMarker as a0, parseBlocks as a1, caretRangeOf as a2, cells as a3, paintEdges as a4, inheritSourceSpan as a5, markSourceDecoration as a6, drawnText as a7, formatWords as a8, caretPosition as a9, imageTypes as aa, rejectedPaste as ab, WRITING_FIELDS as ac, RecoveryJournal as ad, imageBarrier as ae, editorKey as af, restoreEditor as ag, Editor as ah, EditorSession as ai, Uploads as aj, WaitingWrites as ak, isBusy as al, SharedReadTiming as am, unconfirmed as an, timingCall as ao, pngPicture as ap, shownSize as aq, afterPaint as ar, RuntimeAuthority as as, actorId as at, nameForId as au, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, glyph as j, attemptOf as k, laterMenu as l, mountAsk as m, mayReact as n, reactionChips as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, label as s, reactionsOf as t, thumbed as u, orderOf as v, arrangeItems as w, moved as x, toSave as y, same$1 as z };
+export { inlineSpanAt as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, messagePreview as I, actorName as J, watchDays as K, shownTime as L, spokenTime as M, initials as N, faceTone as O, actorChoice as P, sourcePosition as Q, rangeOf as R, drawWords as S, mountReply as T, fenceOpen as U, fenceEnd as V, opaquePersonId as W, paintActorChoice as X, appendOutside as Y, sourceSpan as Z, atomicLinkSpan as _, listLineParts as a, listIndentColumns as a0, hasBlockMarker as a1, parseBlocks as a2, caretRangeOf as a3, cells as a4, paintEdges as a5, inheritSourceSpan as a6, markSourceDecoration as a7, drawnText as a8, formatWords as a9, caretPosition as aa, imageTypes as ab, rejectedPaste as ac, WRITING_FIELDS as ad, RecoveryJournal as ae, imageBarrier as af, editorKey as ag, restoreEditor as ah, Editor as ai, EditorSession as aj, Uploads as ak, WaitingWrites as al, isBusy as am, SharedReadTiming as an, unconfirmed as ao, timingCall as ap, pngPicture as aq, shownSize as ar, afterPaint as as, RuntimeAuthority as at, actorId as au, nameForId as av, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };

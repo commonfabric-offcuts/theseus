@@ -58,13 +58,13 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
     if (focused?.isConnected && nav.contains(focused) && document.activeElement !== focused)
       focused.focus({ preventScroll: true });
     const choice = rows?.find(row => row.id === selected);
-    text(name, choice?.title ?? '');
-    if (choice?.conversation_id) {
-      name.href = '/clew/?' + new URLSearchParams({ topic: choice.conversation_id });
-      name.dataset.topicId = choice.conversation_id;
+    text(name.firstChild, choice?.title ?? '');
+    if (choice) {
+      name.href = '/clew/?' + new URLSearchParams({ outcome: choice.id });
+      name.dataset.workspaceId = choice.id;
     } else {
       name.removeAttribute('href');
-      delete name.dataset.topicId;
+      delete name.dataset.workspaceId;
     }
     moved();
   }
@@ -175,6 +175,10 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   return {
     clear, select,
     async first() { await load(); return rows?.[0]; },
+    async lookup(id) {
+      if (!rows || needList) await load();
+      return rows?.find(row => row.id === id);
+    },
     changed(keys) {
       const kinds = new Set(keys.map(key => key.resource_kind));
       needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||

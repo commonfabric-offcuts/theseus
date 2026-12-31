@@ -59,7 +59,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first,
+export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -81,9 +81,22 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
     }
     const info = async () => {
-      const { workspace: found } = await read('workspace', { workspace_id: workspace });
+      // The directory already loads outcome names and conversation IDs.
+      // Reuse it on opening so the pinned row costs no extra request.
+      const listed = !checkpoints && await lookup?.(workspace);
+      signal.throwIfAborted();
+      const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
       if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
-      return found.title;
+      // Conversation is separate from the ordinary open list. Keep Build
+      // topics and folder ordering in the unfiltered level pages.
+      let conversation;
+      if (found.conversation_id) {
+        const page = await read('workspace_topics', { workspace_id: workspace, build: false, limit: 1 });
+        conversation = page.conversation_topic;
+        if (!valid(conversation, workspace) || conversation.kind !== 'conversation' ||
+            conversation.id !== found.conversation_id) throw Error('Invalid conversation.');
+      }
+      return { title: found.title, conversation };
     };
     const pages = async (id, previous) => {
       const rows = new Map(previous?.rows);
@@ -106,6 +119,11 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       const { folders: rows = [], selected: home } = page.root;
       return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
         levels: new Map([[null, page]]) };
+    }
+    async function initial() {
+      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+      if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
+      return { ...loaded, title };
     }
     async function expand(next, id = null) {
       for (const row of next.tree.get(id)) {
@@ -131,13 +149,12 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         const answer = await read('changes', { windows, limit });
         const baseline = windows.map(({ scope }, i) =>
           scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        const [title, loaded] = await Promise.all([info(), roots()]);
-        next = { ...loaded, title };
+        next = await initial();
         saved = baseline;
       } else {
         let cursors = checkpoints;
         const finished = [];
-        let title = snapshot.title, renamed = false;
+        let renamed = false;
         while (cursors.length) {
           const windows = cursors.map(cursor => ({ scope: cursor.scope, cursor }));
           // Core needs a workspace to project private delivery/mark rows.
@@ -160,9 +177,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
           renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
           if (next) next = patch(next, answer, keys);
         }
-        if (renamed) title = await info();
-        if (!next) next = { ...await roots(), title };
-        else if (next.title !== title) next = { ...next, title };
+        if (!next || renamed) next = await initial();
         saved = finished;
       }
       const requestedMore = more;
@@ -184,7 +199,13 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       if (!painted || next !== snapshot) {
         painted = true;
         snapshot = next;
-        paint(outlineRows(next.tree, next.levels, folders), next.title, !!next.levels.get(null).next);
+        const items = outlineRows(next.tree, next.levels, folders);
+        const conversation = items.find(row => row.kind === 'conversation');
+        if (conversation) {
+          items.splice(items.indexOf(conversation), 1);
+          items.unshift({ ...conversation, title: 'Conversation' });
+        }
+        paint(items, next.title, !!next.levels.get(null).next);
       }
     }
     const refresh = reloader(async () => {
@@ -205,6 +226,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       }
     });
     return { controller, refresh, get id() { return workspace; },
+      get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
         let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
@@ -245,5 +267,6 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
+    get names() { return current?.names; },
   };
 }

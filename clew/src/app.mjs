@@ -315,6 +315,7 @@ function leave() {
   delete page.dataset.topic;
   delete page.dataset.away;
   get('show-window').hidden = true;
+  delete page.dataset.summary;
   delete reply.dataset.journal;
   messages.replaceChildren();
   notice.clear();
@@ -355,7 +356,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
-  outline.select(topicId);
+  const summary = !topicId && query.get('outcome');
+  if (summary) page.dataset.summary = summary;
+  outline.select(topicId, summary);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -382,7 +385,20 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  if (!topicId) { offerForYou(null, signal); menus.start(); return; }
+  if (!topicId) {
+    offerForYou(summary || null, signal);
+    menus.start();
+    if (!summary) return;
+    const start = async () => {
+      const { mountSummary } = await import('./summary.mjs');
+      if (signal.aborted) return;
+      reload = mountSummary(session, summary, signal, failed, outline.summaryCounts, notice.clear);
+      return reload();
+    };
+    let loading;
+    reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
+    return reload();
+  }
   const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
@@ -543,7 +559,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = 'Couldn’t refresh this topic.';
+  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
@@ -578,13 +594,13 @@ function connectionNote(note) {
     const next = waiting ? 'reconnecting' : floating ? button : null;
     retry.hidden = !topicFailed || (floating && waiting);
     topics.hidden = !listFailed || (floating && (waiting || topicFailed));
-    if (!floating && topicFailed) status.textContent = failure;
+    if (!floating && topicFailed) status.textContent = failure();
     if (showing === next) return;
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
     if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
-    else if (next === retry) note.replaceChildren(failure, retry);
+    else if (next === retry) note.replaceChildren(failure(), retry);
     else if (next === topics) note.replaceChildren(topics);
     else {
       note.replaceChildren();
@@ -633,7 +649,7 @@ function connectionNote(note) {
 const notice = connectionNote(get('connection-note'));
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: notice.reconnecting,
-  signal: life.signal, refresh, reading: () => outline?.refresh(), expired, cover: hidden => {
+  signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     page.hidden = hidden || !get('load-error').hidden;
     if (search?.conceal) search.conceal(page.hidden);
     else if (page.hidden) closeSearch();
@@ -662,10 +678,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
-        !(link.dataset.person && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
+        !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
     if (link.dataset.threadId && session.windows?.focus(page.dataset.topic, link.dataset.threadId)) return;
     if (session.windowView) {

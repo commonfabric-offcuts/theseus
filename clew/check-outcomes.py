@@ -47,7 +47,7 @@ def prepare(board):
     first = board.post("orchard", "Water the oak", addressees=["reader"])
     board.post("orchard", "The soil is drying out.", first, ["reader"])
     lemon = board.post("orchard", "Where will we plant the lemon tree before the opening of the new garden?")
-    return dict(garden=garden, next=next_id, nested=nested, retired=retired,
+    return dict(conversation=board.view("workspace", target)["workspace"]["conversation_id"], garden=garden, next=next_id, nested=nested, retired=retired,
                 water=first, lemon=lemon, east=other["conversation_id"])
 
 

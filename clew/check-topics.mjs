@@ -59,14 +59,19 @@ async function exercise(browser, origin, width, post) {
     assert.equal(result.operation_id, response.request().postDataJSON().operation_id);
     await frame();
   };
-  const lists = () => reads.filter(name => name === 'workspace_topics').length;
+  const lists = () => {
+    const levels = reads.filter(name => name === 'workspace_topics').length;
+    assert.equal(reads.filter(name => name === 'conversation').length, levels,
+      'Expected one pinned Conversation read per outline load');
+    return levels;
+  };
   const current = page.locator('#outline a[aria-current=page]');
   const blocked = Promise.withResolvers(), release = Promise.withResolvers();
   let hold = true;
   try {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
-      reads.push(name);
+      reads.push(name === 'workspace_topics' && args.build === false ? 'conversation' : name);
       if (hold && name === 'topic_opening' && args.topic_id === 'trail') {
         hold = false;
         const response = await route.fetch();
@@ -80,6 +85,8 @@ async function exercise(browser, origin, width, post) {
     await confirm('orchard', () => page.goto(origin + '/clew/?topic=orchard'));
     await current.waitFor({ state: 'attached' });
     assert.equal(lists(), 1);
+    const pinned = await page.locator('#outline > a[data-conversation]:first-child').getAttribute('data-topic-id');
+    assert(pinned);
     const original = await link('orchard').elementHandle();
     const first = await page.locator('.message-card').first().getAttribute('data-id');
     const trailTitle = await link('trail').evaluate(node => node.title || node.textContent);
@@ -141,7 +148,11 @@ async function exercise(browser, origin, width, post) {
       const line = words.find(word => word.getBoundingClientRect().bottom > 0 && word.getBoundingClientRect().height > 0);
       return { id: line.closest('.message-card').dataset.id, top: line.getBoundingClientRect().top };
     });
-    if (!phone) await page.locator('#thread-line[d]').waitFor({ state: 'detached' });
+    if (!phone) {
+      // The pinned title keeps the line in its own layer as the page scrolls.
+      await page.locator('#held-connector #thread-line[d]').waitFor({ state: 'attached' });
+      assert.equal(await page.locator('#topic-connector #thread-line').count(), 0);
+    }
     const place = await visible();
     const top = await page.evaluate(() => scrollY);
     assert(top > 0);
@@ -240,7 +251,8 @@ async function exercise(browser, origin, width, post) {
       const beforeOrder = await order();
       const completed = page.waitForResponse(response => response.url() === origin + '/api/view' &&
         response.request().postDataJSON().name === 'workspace_topics');
-      const { ids } = await post('order');
+      const saved = await post('order');
+      const ids = [pinned, ...saved.ids];
       await (await completed).finished();
       await frame();
       assert.notDeepEqual(ids, beforeOrder);

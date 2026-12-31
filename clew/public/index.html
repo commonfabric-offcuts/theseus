@@ -28,7 +28,7 @@
         <div class="brand">Theseus</div>
         <button id="new-topic" type="button" aria-label="New topic or folder" aria-controls="topic-form" aria-expanded="false" hidden>New</button>
         <nav id="outcomes" aria-label="Outcomes"></nav>
-        <a id="outcome-name"></a>
+        <a id="outcome-name"><span></span></a>
         <form id="topic-form" hidden>
           <input id="topic-name" aria-label="Topic name" placeholder="Topic name" autocomplete="off" enterkeyhint="done" required>
           <div>
@@ -58,6 +58,7 @@
         <span id="writing-thread">New thread <small>writing</small></span>
         <div id="current-thread" aria-current="page"></div>
         <nav id="threads" aria-label="Threads"></nav>
+        <nav id="latest" hidden aria-labelledby="latest-title"></nav>
       </div>
       <svg id="topic-connector" aria-hidden="true"><path id="topic-line"></path><path id="thread-line"></path></svg>
       <div id="topic-path"></div>
@@ -65,6 +66,7 @@
       <h1 id="topic-title">Clew</h1>
       <button type="button" id="open-pins" data-pins="large" aria-haspopup="dialog" hidden>Pinned</button>
     </header>
+    <section id="summary" hidden aria-labelledby="topic-title"></section>
     <div id="topic-views">
       <div class="topic-summary"></div>
       <nav class="topic-tabs" aria-label="Topic views">

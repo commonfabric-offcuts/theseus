@@ -1,12 +1,3 @@
-#pins-rail {
-  flex: 0 1 auto;
-  min-height: 44px;
-  max-height: 48%;
-  margin-block-end: 16px;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
 .pins-bar, .pins-item-bar, .pins-actions {
   display: flex;
   align-items: baseline;
@@ -136,9 +127,7 @@
 
 #clew[data-pins-gallery] :is(#thread-panel, #thread-line) { display: none; }
 .pins-gallery[open] #for-you { display: flex; }
-#pins-rail { padding-inline: 10px; }
 #pins-rail button:focus-visible { outline-offset: -2px; }
-#pins-rail [data-pins="small"] { padding-inline: 6px; margin-inline-start: -6px; }
 #pins-rail .pins-card + .pins-card { margin-block-start: 8px; }
 #pins-rail .pins-piece-name { color: var(--ink); }
 .pins-switches { display: flex; gap: 6px 16px; flex-wrap: wrap; padding-block: 0 6px; }
