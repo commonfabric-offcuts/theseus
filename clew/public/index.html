@@ -66,6 +66,7 @@
       <span id="topics-failure" hidden>Couldn’t refresh your topics.<button id="retry-topics" type="button">Retry</button></span>
       <h1 id="topic-title">Clew</h1>
       <button type="button" id="open-pins" data-pins="large" aria-haspopup="dialog" hidden>Pinned</button>
+      <button type="button" id="open-team-cards" aria-controls="clew-team-cards" aria-expanded="false" hidden>Team</button>
     </header>
     <section id="summary" hidden aria-labelledby="topic-title"></section>
     <div id="topic-views">
@@ -129,6 +130,14 @@
     <div class="new-line" id="thread-end" hidden></div>
     <h2 id="new-thread-title">New thread</h2>
     <div id="reply"></div>
+    <section id="clew-team-cards" hidden aria-labelledby="clew-team-cards-title">
+      <div class="clew-team-cards-heading">
+        <p id="clew-team-cards-topic"></p>
+        <h2 id="clew-team-cards-title">Team</h2>
+        <button type="button" id="clew-team-cards-back">‹ Feed</button>
+      </div>
+      <div class="clew-team-cards-body"></div>
+    </section>
     <button id="for-you" type="button" aria-haspopup="dialog" aria-expanded="false" hidden>
       <strong>For you<span id="for-you-waiting"></span></strong>
     </button>

@@ -569,3 +569,54 @@
 }
 #you:hover { color: var(--ink); }
 #you[aria-expanded=true] { background: var(--ink) padding-box; color: var(--ground); }
+
+#open-team-cards {
+  min-height: 44px;
+  border: 0;
+  padding: 0 8px;
+  margin-inline-start: -8px;
+  background: transparent;
+  color: var(--read);
+}
+#open-team-cards:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+#clew.clew-cards-open > [inert],
+#clew.clew-cards-open > header > [inert] { visibility: hidden; }
+#clew.clew-cards-open #for-you:not([hidden]) { display: flex; }
+#clew-team-cards[data-over-feed] {
+  position: fixed;
+  z-index: 4;
+  inset: 0 0 0 var(--edge);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--room);
+  padding: 0 var(--end) max(96px, env(safe-area-inset-bottom)) var(--start);
+}
+.show-team #team-list { padding-block-start: 0; }
+#team-list > .clew-team-heading,
+#clew-team-cards[data-over-feed] > .clew-team-cards-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  max-height: 45dvh;
+  overflow-y: auto;
+  background: var(--room);
+  padding: 20px var(--end) 6px var(--start);
+  margin-inline: calc(-1 * var(--start)) calc(-1 * var(--end));
+}
+#team-list > .clew-team-heading { margin-block-end: -6px; }
+#clew-team-cards[data-in-team] > .clew-team-cards-heading,
+#team-list > [data-clew-cards-covered] { display: none; }
+@media (max-width: 1199px) {
+  #clew-team-cards[data-over-feed] { inset-inline: 0; }
+}
+@media (max-width: 760px) {
+  #clew-team-cards[data-over-feed] {
+    padding-inline: 14px;
+  }
+  #team-list > .clew-team-heading { padding-block-start: max(4px, env(safe-area-inset-top)); }
+  #clew-team-cards[data-over-feed] > .clew-team-cards-heading {
+    padding: max(12px, env(safe-area-inset-top)) 14px 6px;
+    margin-inline: -14px;
+  }
+}

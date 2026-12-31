@@ -1,0 +1,222 @@
+function loadStyle(doc, href, signal) {
+  return new Promise((resolve, reject) => {
+    const link = doc.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    link.onload = resolve;
+    link.onerror = () => reject(new Error('Team card styles could not open.'));
+    signal.addEventListener('abort', () => {
+      link.remove();
+      reject(signal.reason);
+    }, { once: true });
+    doc.head.append(link);
+  });
+}
+
+// Load today's renderer at the build confirmed by the current reader. Clew
+// owns the visit, scroll position, actions and palette around those cards.
+export async function openTeamCards(host, options) {
+  const { api, bootstrap, topicId, workspace, signal, checkedView, showForYou,
+    openMessage, close, backFocus, actionCurrent } = options;
+  const doc = host.ownerDocument;
+  const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking && actionCurrent();
+  if (!/^[a-f0-9]+$/.test(bootstrap.build)) throw new Error('Team build could not be confirmed.');
+  const base = '/b/' + bootstrap.build + '/';
+  const [{ TeamPage }, { TeamCardViews, cardActivity, cardDuration }, { routeHref }, { AskChoices, configureAskChoices },
+    { Reactions }, { configureCoverAnswers }, { stateLabel, waitsOn }, { timeNode }] = await Promise.all([
+    import(base + 'team-page.mjs'),
+    import(base + 'team-agent-cards.js'),
+    import(base + 'topic-navigation.mjs'),
+    import(base + 'ask-choice-controls.mjs'),
+    import(base + 'reactions.mjs'),
+    import(base + 'cover-answers.mjs'),
+    import(base + 'topic-state.mjs'),
+    import(base + 'times.mjs'),
+    loadStyle(doc, base + 'team-page.css', signal),
+    loadStyle(doc, new URL('./team-cards.css', import.meta.url), signal),
+  ]);
+  signal.throwIfAborted();
+  if (!current()) throw new Error('Team is no longer open.');
+
+  const request = async (name, args, readClass) => {
+    signal.throwIfAborted();
+    const result = checkedView(await api.view(name, args, { signal, readClass }), bootstrap.instance_id);
+    signal.throwIfAborted();
+    if (!current()) throw new Error('Team is no longer open.');
+    return result;
+  };
+  async function read(name, args) {
+    if (name !== 'workspace_team') return request(name, args, 'foreground');
+    const [header, answer] = await Promise.all([
+      request('topic', { topic_id: topicId }, 'foreground'),
+      request(name, { ...args, topic_id: topicId }, 'foreground'),
+    ]);
+    if (header.topic.id !== topicId || answer.topic_id !== topicId ||
+        header.topic.workspace_id !== workspace || answer.workspace_id !== workspace)
+      throw new Error('Team topic could not be confirmed.');
+    const participants = new Set(header.participants.map(person => person.actor_id));
+    return { ...answer, items: answer.items.filter(row => row.kind !== 'person' && participants.has(row.actor_id)) };
+  }
+  function send(kind, target, args, expected = {}, operation_id = crypto.randomUUID()) {
+    signal.throwIfAborted();
+    if (!current()) throw new Error('Team is no longer open.');
+    const { authority_id, authority_epoch } = bootstrap.authority;
+    return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id, kind, target,
+      expected: { ...expected, authority: { authority_id, authority_epoch } }, args });
+  }
+  // The shared Ask control takes its pencil from today's New message
+  // button. Clew's shorter New control has words, so mount the same drawing
+  // as a hidden source only while the cards are here.
+  const pencilSource = doc.createElement('span');
+  pencilSource.id = 'new-message';
+  pencilSource.hidden = true;
+  pencilSource.innerHTML = '<svg data-pencil-glyph viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4"/></svg>';
+  const cardHost = doc.createElement('div');
+  cardHost.className = 'clew-agent-cards topic-agents-page';
+  host.replaceChildren(pencilSource, cardHost);
+  function openOriginal(target) {
+    if (current()) doc.defaultView.open('/' + routeHref(target), '_blank', 'noopener,noreferrer');
+  }
+  class ClewCardViews extends TeamCardViews {
+    register(page, row, entry) {
+      const card = super.register(page, row, entry);
+      const action = entry.buttons.get('coordinator');
+      if (action && action.parentNode !== card) card.append(action);
+      entry.status.classList.toggle('clew-card-wrote', cardActivity(row).label === 'Last wrote');
+      return card;
+    }
+
+    paintLastWrote(view, now) {
+      const { row, where, activity } = view;
+      const last = row.last_recorded_act?.recorded_ms;
+      const prefix = view.locationLink ? ', wrote ' : 'Wrote ';
+      const wrote = Number.isFinite(last)
+        ? prefix + (now - last < 60_000 ? 'just now' : cardDuration(last, now) + ' ago')
+        : '';
+      if (activity.textContent !== wrote) activity.textContent = wrote;
+      if (!view.platform) {
+        view.platform = doc.createElement('span');
+        view.platform.className = 'clew-card-platform';
+        where.append(view.platform);
+      }
+      const platform = row.kind === 'mac' ? "On Tony’s Mac" : 'Hosted';
+      if (view.platform.textContent !== platform) view.platform.textContent = platform;
+    }
+
+    paintTopics(view, value) {
+      const revision = view.revision;
+      super.paintTopics(view, value);
+      if (view.revision === revision || !value) return;
+      for (const [index, item] of value.topics.entries()) {
+        const row = view.topics.children[index];
+        const link = row.querySelector('.agent-card-topic-link');
+        if (!link || link.querySelector('.clew-card-topic-state')) continue;
+        const status = doc.createElement('span');
+        status.className = 'clew-card-topic-state';
+        if (waitsOn(item).length || item.state && item.state !== 'active') {
+          status.textContent = stateLabel(item, this.reader);
+        } else if (item.work?.waits) status.textContent = 'Waiting on someone';
+        const preview = link.querySelector('.agent-card-topic-preview');
+        preview.before(status);
+        const seen = item.work?.seen_ms;
+        if (!preview.querySelector('time') && Number.isFinite(seen)) preview.append(timeNode(seen, doc));
+      }
+    }
+  }
+  const cards = new ClewCardViews({
+    host: cardHost, workspace, reader: bootstrap.actor,
+    read: (name, args) => request(name, args, 'background'),
+    openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, doc),
+    readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source, { signal })).blob,
+    messageActions: {
+      topicId, current, openForYou: showForYou,
+      reply: item => openMessage(item.topic_id, item.message_id, true),
+      ask: actor => openOriginal({ kind: 'conversation', id: workspace, act: 'agent-ask', choice: actor }),
+    },
+    wheelhouse: true,
+  });
+  const page = new TeamPage({
+    host: cardHost, workspace, read, send, bootstrap, cards, current, backHost: cardHost,
+    reload: () => update(),
+    topicAgents: {
+      topicId, back: close, backFocus,
+      openAgent: (row, { waiting } = {}) => openOriginal({
+        kind: 'conversation', id: workspace, member: row.actor_id, ...(waiting && { wait: waiting }),
+      }),
+    },
+    add: (actor_id, workspace_revision, operation) => send('workspace.member_set',
+      { workspace_id: workspace }, { actor_id, present: true }, { workspace_revision }, operation),
+  });
+  // Keep the cards first, with the same team's activity and output controls
+  // after them. Setup, queue and card disclosures still belong to Team.
+  cardHost.append(cards.wheelhouse.root);
+  if (page.coordinator?.notice) page.grid.after(page.coordinator.notice, page.coordinator.empty);
+
+  const authority = () => bootstrap.authority;
+  const refresh = () => { void update(); };
+  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id,
+    human: bootstrap.actor_kind === 'human', authority, current, refresh });
+  const reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor,
+    doc, authority, current, recorded: refresh, resolved: refresh });
+  configureAskChoices(() => choices);
+  configureCoverAnswers(() => ({ reactions, changed: refresh }));
+
+  let loading = false, waiting = false;
+  async function update() {
+    if (!current()) return;
+    if (loading) { waiting = true; return; }
+    loading = true;
+    try {
+      if (await page.load()) {
+        for (const { card, name, view, buttons, header, status } of cards.mounts.values()) {
+          if (header.lastElementChild !== status && !status.contains(doc.activeElement)) header.append(status);
+          const latest = card.querySelector('.agent-card-messages');
+          if (latest && view?.where?.nextElementSibling !== latest) view?.where?.after(latest);
+          const setup = buttons.get('more');
+          if (setup?.textContent === '⚙') setup.textContent = 'Setup';
+          const pill = card.querySelector('.agent-card-header .person-pill');
+          if (pill) pill.dataset.initials = name.trim().split(/\s+/u).slice(0, 2)
+            .map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
+        }
+      }
+    } finally {
+      loading = false;
+      if (waiting) { waiting = false; void update(); }
+    }
+  }
+  // Shared cards emit links relative to today's page. Keep ordinary topic
+  // links in Clew, and leave other destinations available beside the draft.
+  cardHost.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link) return;
+    const url = new URL(link.getAttribute('href'), doc.location.origin);
+    if (url.origin !== doc.location.origin || !['/', '/clew/'].includes(url.pathname)) return;
+    const linkedTopic = url.searchParams.get('topic'), message = url.searchParams.get('message');
+    if (linkedTopic && !url.searchParams.has('view')) {
+      if (url.pathname === '/') {
+        const href = new URL('/clew/', doc.location.origin);
+        href.searchParams.set('topic', linkedTopic);
+        if (message) href.searchParams.set('message', message);
+        link.href = href.href;
+      }
+      if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      if (current()) openMessage(linkedTopic, message, false);
+    } else if (url.pathname === '/') {
+      link.href = url.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+  }, { signal });
+  signal.addEventListener('abort', () => {
+    configureAskChoices(null);
+    configureCoverAnswers(null);
+    page.stopFilterResize();
+    page.sheet.close();
+    cards.dispose();
+    pencilSource.remove();
+    cardHost.remove();
+  }, { once: true });
+  void update();
+  return { update, canClose: () => cards.prepareToLeave() };
+}

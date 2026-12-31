@@ -17342,6 +17342,209 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   };
 }
 
+function fitHeldHeader(scroller, header) {
+  const size = new ResizeObserver(() => { scroller.style.scrollPaddingTop = header.offsetHeight + 'px'; });
+  size.observe(header);
+  return () => {
+    size.disconnect();
+    scroller.style.removeProperty('scroll-padding-top');
+  };
+}
+
+function holdTeamHeader(team, signal) {
+  let header, release;
+  // The released Team list builds its heading on open. Hold those same nodes
+  // so List, Cards and the phone buttons keep their existing actions.
+  const watch = new MutationObserver(() => {
+    if (header && !team.contains(header)) {
+      release();
+      header = release = null;
+    }
+    const tabs = team.querySelector(':scope > .topic-tabs');
+    if (!tabs || header) return;
+    const parts = [...team.children].filter(node =>
+      node.matches('.team-phone, .team-path, #team-topic-title, .topic-summary, .topic-tabs'));
+    header = team.ownerDocument.createElement('header');
+    header.className = 'clew-team-heading';
+    parts[0].before(header);
+    header.append(...parts);
+    release = fitHeldHeader(team, header);
+  });
+  watch.observe(team, { childList: true });
+  signal.addEventListener('abort', () => {
+    watch.disconnect();
+    release?.();
+  }, { once: true });
+}
+
+// This controller never opens a read. The view and today's renderer are
+// imported after an explicit Cards action, under the current topic visit.
+function mountTeamCards(page, signal, session, actions) {
+  const doc = page.ownerDocument;
+  const trigger = doc.getElementById('open-team-cards');
+  const host = doc.getElementById('clew-team-cards');
+  const heading = doc.getElementById('clew-team-cards-title');
+  const back = doc.getElementById('clew-team-cards-back');
+  const title = doc.getElementById('clew-team-cards-topic');
+  const linkInTeam = 'a[href*="view=agents"]';
+  const surface = host.querySelector('.clew-team-cards-body');
+  const teamList = doc.getElementById('team-list');
+  if (teamList) holdTeamHeader(teamList, signal);
+  let active, view, returnFocus, undock;
+
+  function hide(restore = true) {
+    if (!active) return;
+    active.abort();
+    active = view = null;
+    trigger.setAttribute('aria-expanded', 'false');
+    host.hidden = true;
+    surface.replaceChildren();
+    undock?.();
+    undock = null;
+    if (restore && !signal.aborted) returnFocus?.focus({ preventScroll: true });
+    returnFocus = null;
+  }
+
+  function close() {
+    if (view?.canClose() === false) return false;
+    hide();
+    return true;
+  }
+
+  async function show(opener, team) {
+    if (active || signal.aborted || session.api.peopleChecking || !page.dataset.topic) return;
+    actions.dismissMenus();
+    active = new AbortController();
+    returnFocus = opener;
+    trigger.setAttribute('aria-expanded', 'true');
+    const scope = active.signal;
+    heading.textContent = 'Team cards';
+    title.textContent = doc.getElementById('topic-title').textContent;
+    const focus = team ? dockInTeam(team, opener, scope) : dockOverFeed();
+    const status = doc.createElement('p');
+    status.setAttribute('role', 'status');
+    status.textContent = 'Opening cards…';
+    surface.replaceChildren(status);
+    host.hidden = false;
+    host.scrollTop = 0;
+    focus.focus({ preventScroll: true });
+    try {
+      const { openTeamCards } = await import('./team-cards.mjs');
+      scope.throwIfAborted();
+      const opened = await openTeamCards(surface, {
+        ...session, ...actions, checkedView, signal: scope, close, backFocus: () => focus,
+        actionCurrent: () => !page.hidden && page.dataset.topic === actions.topicId,
+        openMessage(topic, id, asReply) {
+          if (close()) actions.openMessage(topic, id, asReply);
+        },
+      });
+      if (!scope.aborted) view = opened;
+    } catch {
+      if (scope.aborted) return;
+      status.textContent = 'Couldn’t open Team cards.';
+      const retry = doc.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Retry';
+      retry.onclick = () => { hide(false); void show(opener, team); };
+      surface.replaceChildren(status, retry);
+    }
+  }
+
+  function dockOverFeed() {
+    host.dataset.overFeed = '';
+    page.classList.add('clew-cards-open');
+    const header = trigger.closest('header');
+    const release = fitHeldHeader(host, host.querySelector('.clew-team-cards-heading'));
+    const covered = [...page.children].filter(node => node !== host && node !== header && node.id !== 'for-you')
+      .concat([...header.children].filter(node => node.id !== 'topic-panel'))
+      .filter(node => !node.inert);
+    for (const node of covered) node.inert = true;
+    undock = () => {
+      release();
+      for (const node of covered) node.inert = false;
+      delete host.dataset.overFeed;
+      page.classList.remove('clew-cards-open');
+    };
+    return back;
+  }
+
+  function dockInTeam(team, opener, scope) {
+    const bar = opener.closest('.team-bar');
+    const list = opener.previousElementSibling;
+    const chooseList = doc.createElement('button');
+    chooseList.type = 'button';
+    chooseList.textContent = list.textContent;
+    chooseList.addEventListener('click', close, { signal: scope });
+    list.replaceWith(chooseList);
+    opener.setAttribute('aria-current', 'page');
+    host.dataset.inTeam = '';
+    const scroll = team.scrollTop;
+    const wasInert = host.inert;
+    host.inert = false;
+    const covered = [...team.children].slice([...team.children].indexOf(bar) + 1);
+    for (const node of covered) node.dataset.clewCardsCovered = '';
+    bar.after(host);
+    team.scrollTop = 0;
+    const keep = new MutationObserver(() => {
+      if (!team.contains(host) || team.hidden) hide(false);
+    });
+    keep.observe(team, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+    team.addEventListener('click', event => {
+      if (event.target.closest('button[aria-controls="team-picker"], .open-feed, .team-phone button') && !close()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, { signal: scope, capture: true });
+    undock = () => {
+      keep.disconnect();
+      opener.removeAttribute('aria-current');
+      chooseList.replaceWith(list);
+      for (const node of covered) delete node.dataset.clewCardsCovered;
+      delete host.dataset.inTeam;
+      page.insertBefore(host, doc.getElementById('for-you'));
+      if (!team.hidden) {
+        host.inert = wasInert;
+        team.scrollTop = scroll;
+      }
+    };
+    return chooseList;
+  }
+
+  trigger.hidden = Boolean(doc.querySelector('#topic-views .open-team'));
+  trigger.addEventListener('click', () => show(trigger), { signal });
+  back.addEventListener('click', close, { signal });
+  page.addEventListener('click', event => {
+    const link = event.target.closest(linkInTeam);
+    const team = link?.closest('#team-list');
+    if (!team || event.defaultPrevented || event.button ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const target = new URL(link.href);
+    if (target.origin !== doc.location.origin || target.searchParams.get('topic') !== actions.topicId) return;
+    event.preventDefault();
+    void show(link, team);
+  }, { signal });
+  doc.addEventListener('keydown', event => {
+    if (!active || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        doc.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close();
+  }, { signal, capture: true });
+  signal.addEventListener('abort', () => { hide(false); trigger.hidden = true; }, { once: true });
+
+  function keepTeamOnBack(visitURL) {
+    const history = doc.defaultView.history;
+    if (!host.hasAttribute('data-in-team') || doc.location.href !== visitURL ||
+        history.state?.clewTeam || view?.canClose() !== false) return false;
+    // Back reaches the same-address Feed entry. Return to the existing
+    // Team entry, leaving the mounted Setup and its pending write in place.
+    history.forward();
+    return true;
+  }
+
+  return { canClose: () => view?.canClose() ?? true, keepTeamOnBack, update: () => view?.update() };
+}
+
 function shownWords(blocks) {
   return blocks.map(block => {
     if (block.kind === 'quote' && block.blocks) return shownWords(block.blocks);
@@ -17361,7 +17564,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let team, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -17626,7 +17829,7 @@ function leave() {
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  team = keepReply = forYou = topicWriter = null;
+  team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -17775,6 +17978,15 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     messages.removeAttribute('aria-busy');
     if (!initial) return team?.update();
     offerForYou(views.topic.workspace_id, signal);
+    teamCards = mountTeamCards(page, signal, session, {
+      topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
+      openMessage(topic, message, asReply) {
+        const url = new URL('/clew/', location.href);
+        url.searchParams.set('topic', topic);
+        if (message) url.searchParams.set('message', message);
+        void navigate(url.href, { replyTo: asReply ? message : null });
+      },
+    });
     // List reads must not compete with the first message. A rapid Back
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
@@ -17846,6 +18058,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
 function refresh() {
   if (life.signal.aborted) return;
   void outline?.refresh();
+  void teamCards?.update();
   return reload?.();
 }
 async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed } = {}) {
@@ -17853,7 +18066,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
+  if (teamCards?.canClose() === false || forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -18022,6 +18235,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     void navigate(destination.href, { transfer });
   }, { signal });
   window.addEventListener('popstate', () => {
+    if (teamCards?.keepTeamOnBack(visitURL)) return;
     if (visit && location.href === visitURL && settings?.()) return;
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.

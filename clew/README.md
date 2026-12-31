@@ -481,6 +481,12 @@ reads start only on open. Add reads the directory only when selected.
 Message opens a public thread addressed to the selected participant.
 An existing thread draft keeps its original audience.
 
+Open Cards from Team to see the topic’s participating agents. Card scripts,
+styles and reads start on that action. Core requires outcome membership
+for the team read, even when a guest can open the topic. While Setup saves,
+Back, Feed and repeated clicks on a card’s topic link keep the editor open.
+After the save, a normal topic click checks the draft before navigating.
+
 The initial activity read uses the latest 50 topic messages or the server
 page limit, whichever is smaller. A plus marks a lower bound for today.
 Older activity extends the count one page at a time. For an outcome agent

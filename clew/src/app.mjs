@@ -19,6 +19,7 @@ import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal } from './new-thread.mjs';
+import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
 import { inlineWords, parseBlocks } from '../../web/message-format.mjs';
@@ -42,7 +43,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let team, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -307,7 +308,7 @@ function leave() {
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  team = keepReply = forYou = topicWriter = null;
+  team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -456,6 +457,15 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     messages.removeAttribute('aria-busy');
     if (!initial) return team?.update();
     offerForYou(views.topic.workspace_id, signal);
+    teamCards = mountTeamCards(page, signal, session, {
+      topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
+      openMessage(topic, message, asReply) {
+        const url = new URL('/clew/', location.href);
+        url.searchParams.set('topic', topic);
+        if (message) url.searchParams.set('message', message);
+        void navigate(url.href, { replyTo: asReply ? message : null });
+      },
+    });
     // List reads must not compete with the first message. A rapid Back
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
@@ -527,6 +537,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
 function refresh() {
   if (life.signal.aborted) return;
   void outline?.refresh();
+  void teamCards?.update();
   return reload?.();
 }
 async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed } = {}) {
@@ -534,7 +545,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
-  if (forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
+  if (teamCards?.canClose() === false || forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -703,6 +714,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     void navigate(destination.href, { transfer });
   }, { signal });
   window.addEventListener('popstate', () => {
+    if (teamCards?.keepTeamOnBack(visitURL)) return;
     if (visit && location.href === visitURL && settings?.()) return;
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.

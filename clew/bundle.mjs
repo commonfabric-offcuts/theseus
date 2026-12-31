@@ -57,14 +57,15 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     const team = result.output.find(chunk => chunk.fileName === 'team.mjs');
     const summary = result.output.find(chunk => chunk.fileName === 'summary.mjs');
     const overview = result.output.find(chunk => chunk.fileName === 'thread-overview.mjs');
+    const teamCards = result.output.find(chunk => chunk.fileName === 'team-cards.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
     const settings = result.output.find(chunk => chunk.fileName === 'settings.mjs');
     const edit = result.output.find(chunk => chunk.fileName === 'room-edit.mjs');
     const search = result.output.find(chunk => chunk.fileName === 'search.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 13 : 1) ||
-        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,menus.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs,settings.mjs,summary.mjs,team.mjs,thread-overview.mjs' : '') ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 14 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,menus.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs,settings.mjs,summary.mjs,team-cards.mjs,team.mjs,thread-overview.mjs' : '') ||
         (app && (!create || create.dynamicImports.length || create.imports.length ||
           create.facadeModuleId !== fileURLToPath(new URL('./src/create.mjs', import.meta.url)) ||
           !panel || panel.dynamicImports.length || panel.imports.join() !== name ||
@@ -77,6 +78,8 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
           pins.facadeModuleId !== fileURLToPath(new URL('./src/pinned-pieces.mjs', import.meta.url)) ||
           !team || team.dynamicImports.length || team.imports.join() !== name ||
           team.facadeModuleId !== fileURLToPath(new URL('./src/team.mjs', import.meta.url)) ||
+          !teamCards || teamCards.dynamicImports.length || teamCards.imports.length ||
+          teamCards.facadeModuleId !== fileURLToPath(new URL('./src/team-cards.mjs', import.meta.url)) ||
           !summary || summary.dynamicImports.length || summary.imports.join() !== name ||
           summary.facadeModuleId !== fileURLToPath(new URL('./src/summary.mjs', import.meta.url)) ||
           !overview || overview.imports.length || overview.dynamicImports.length ||
