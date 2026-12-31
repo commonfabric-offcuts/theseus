@@ -74,6 +74,43 @@ async function exercise(browser, width, surface, board) {
       field = panel.locator('textarea');
     }
     await field.waitFor();
+    if (surface === 'file') {
+      await field.fill('Draft');
+      await page.locator('#reply input[type=file]').setInputFiles({
+        name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment'),
+      });
+      await page.locator('#reply .reply-files').getByText('field.txt · Ready', { exact: false }).waitFor({ state: 'attached' });
+      await field.fill('@br');
+      await page.getByRole('option').filter({ hasText: 'briar' }).first().waitFor();
+      const release = Promise.withResolvers();
+      const checking = page.waitForRequest(r => r.url() === origin + '/api/view' &&
+        r.postDataJSON().name === 'workspace_members');
+      await page.route('**/api/view', async route => {
+        if (route.request().postDataJSON().name === 'workspace_members') {
+          await release.promise;
+        }
+        await route.continue();
+      });
+      const finished = page.waitForResponse(r => r.url() === origin + '/api/view' &&
+        r.request().postDataJSON().name === 'workspace_members');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('can you');
+      await page.locator('#reply [data-send]').click();
+      try {
+        await checking;
+        await page.getByRole('button', { name: 'Remove field.txt' }).click();
+        await page.locator('#reply .reply-files:empty').waitFor({ state: 'attached' });
+      } finally { release.resolve(); }
+      await (await finished).finished();
+      await frames(page);
+      await field.press('End');
+      await page.keyboard.type('?');
+      assert.equal(await field.inputValue(), '@briar can you?');
+      assert.deepEqual(posts, [], 'removing a file must cancel the waiting Send');
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({ pass: true, engine, width, surface }));
+      return;
+    }
     if (surface === 'slow') {
       await field.fill('@br');
       await page.getByRole('option').filter({ hasText: 'briar' }).first().waitFor();
@@ -243,7 +280,7 @@ try {
   for (const type of [chromium, webkit]) {
     const browser = await type.launch(type === chromium ? { executablePath: AIM_CHROME } : {});
     try {
-      for (const width of [1440, 390, 1280]) for (const surface of CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window','slow']) {
+      for (const width of [1440, 390, 1280]) for (const surface of CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window','slow','file']) {
         if (!first) host.stdin.write('fresh\n');
         first = false;
         const { value } = await lines.next();

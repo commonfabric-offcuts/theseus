@@ -184,3 +184,11 @@ for (const action of ['close', 'replace', 'undo', 'abort', 'prefix']) {
     assert.equal(field.value, { replace: '@Sam ', prefix: 'Ask @ ', close: '@ ', abort: '@Pat ', undo: '@Pat ' }[action]);
   });
 }
+
+test('changes to a non-text part of the submission cancel a delayed save', async () => {
+  const { picker } = setupPick(human, 'Pat', async () => { throw Error('offline'); });
+  let version = 1;
+  const saving = picker.whenChecked(() => assert.fail('saved different attachments'), () => version);
+  version++;
+  await saving;
+});

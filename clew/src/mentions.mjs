@@ -219,16 +219,17 @@ class InlineMentions extends MentionPick {
     field.dispatchEvent(new Event('input', { bubbles: true }));
     return false;
   }
-  async whenChecked(action) {
+  async whenChecked(action, version) {
     if (this.waiting || this.options.signal.aborted) return;
     if (!this.pending.size) return action();
     // Never send a different draft from the one the writer submitted.
-    const value = this.field.value;
+    const value = this.field.value, submitted = version?.();
     const request = this.waiting = {};
     const ok = await Promise.all([...this.pending].map(choice => choice.done));
     if (request !== this.waiting) return;
     this.waiting = null;
-    if (ok.every(Boolean) && !this.options.signal.aborted && this.field.value === value) return action();
+    if (ok.every(Boolean) && !this.options.signal.aborted && this.field.value === value &&
+        submitted === version?.()) return action();
   }
   async readRoster() {
     const { api, bootstrap, signal, topicId } = this.options;

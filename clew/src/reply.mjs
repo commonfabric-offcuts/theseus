@@ -239,6 +239,7 @@ export async function mountReply(host, options) {
         button.setAttribute('aria-label', label + ' ' + name);
         button.onclick = async () => {
           if (signal.aborted || field.readOnly || !button.isConnected) return;
+          mentions.cancelSubmit();
           button.disabled = true;
           notice = '';
           try { await uploads[method](id); }
@@ -289,7 +290,7 @@ export async function mountReply(host, options) {
     if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
     await submit();
   }
-  function submit() { return mentions.whenChecked(sendDraft); }
+  function submit() { return mentions.whenChecked(sendDraft, () => editor.localVersion); }
   async function sendDraft() {
     if (busy || composing || signal.aborted) return;
     const prior = pendingReply(editor);
@@ -391,11 +392,12 @@ export async function mountReply(host, options) {
       if (!send.disabled) void submit();
     }
   });
-  add.onclick = () => picker.click();
+  add.onclick = () => { mentions.cancelSubmit(); picker.click(); };
   field.addEventListener('paste', event => {
     if (signal.aborted || field.readOnly) return;
     pasteImages(event, images => {
       selection.remember(target?.id);
+      if (images.length) mentions.cancelSubmit();
       for (const image of images) {
         void uploads.add(image && namedPastedImage(image), { pasted: true }).catch(failed);
       }
@@ -405,6 +407,7 @@ export async function mountReply(host, options) {
     const file = picker.files[0];
     picker.value = '';
     if (!signal.aborted && file && !add.disabled) {
+      mentions.cancelSubmit();
       selection.remember(target?.id);
       void uploads.add(file, { fromFilePicker: true }).catch(failed);
     }

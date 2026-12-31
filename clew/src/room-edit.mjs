@@ -52,7 +52,8 @@ export async function editWords(room, message, host, words, signal, done) {
     if (!current()) throw Error('This message changed. Please reopen it.');
     const names = new Map(room.views.participants.map(person => [actorId(person), actorName(person)]));
     view = new MessageEdit({ host, writing, words, nameOf: key => names.get(key) ?? nameForId(key),
-      submit: action => mentions.whenChecked(action), done: state => done(state, writing.result) });
+      submit: action => mentions.whenChecked(action, () => writing.images?.uploads?.editor.localVersion),
+      done: state => done(state, writing.result) });
     mentions = mountMentions(view.field, { ...room, signal }, message);
     view.cancel.textContent = 'Cancel';
     view.cancel.title = 'Discard this edit. Escape keeps the draft.';
