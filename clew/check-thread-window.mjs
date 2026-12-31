@@ -170,9 +170,15 @@ async function refusedReturn(browser, origin, native, quota = false) {
       await note.getByRole('button', { name: 'Dismiss' }).click();
       await note.waitFor({ state: 'detached' });
     }
+    assert(await row.evaluate(link => link.hasAttribute('data-away')));
     if (native) await child.close();
     else await child.locator('#bring-back').click();
-    await page.getByText(/Wait for the file to save on this device/).first().waitFor();
+    // A failed autosave can replace the transient navigation warning.
+    // Wait for the opener to process the close, then check the actual draft.
+    await page.locator('#threads a[data-thread-id="' + id + '"]:not([data-away])').waitFor();
+    assert(child.isClosed());
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), root);
+    await page.getByText(/Bytes not saved on this device/).first().waitFor();
     assert.equal(await ready(page).inputValue(), 'Keep the opener.');
     assert.equal(await writer(page, root), first);
     assert.equal(await page.locator('#reply').getAttribute('data-reply-target'), openerTarget);
