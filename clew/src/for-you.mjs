@@ -382,6 +382,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   });
 
   function reconcile(items, replace) {
+    let firstNew;
     const keep = new Set();
     for (const row of items) {
       const id = key(row);
@@ -390,7 +391,8 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       const entry = rows.get(id);
       if (entry && entry.stamp !== stamp(row)) entry.retireDetails?.();
       if (!entry) {
-        mount(row);
+        const fresh = mount(row);
+        firstNew ??= fresh.node;
       } else if (entry.stamp === stamp(row)) {
         if (replace || !entry.retireDetails) details.observe(row, entry);
       } else if (reply?.entry === entry) {
@@ -418,13 +420,17 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       }
       for (const id of removed.keys()) if (!keep.has(id)) removed.delete(id);
     }
+    const paging = doc.activeElement === more;
     updateGroups();
+    if (paging && more.hidden) {
+      (firstNew?.querySelector('a[href], button:not([hidden], :disabled)') ?? dismiss).focus();
+    }
   }
 
   async function load(replace) {
     // Paging must not abort the refresh that rechecks existing rows.
-    if (!replace && more.disabled) return;
-    more.disabled = true;
+    if (!replace && more.hasAttribute('aria-disabled')) return;
+    more.setAttribute('aria-disabled', 'true');
     if (replace) details.pause();
     reading?.abort();
     const request = reading = new AbortController();
@@ -494,7 +500,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       }
     } finally {
       if (!requestSignal.aborted) {
-        more.disabled = false;
+        more.removeAttribute('aria-disabled');
         panel.removeAttribute('aria-busy');
       }
     }

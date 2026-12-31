@@ -109,7 +109,9 @@ async function exercise(page, origin, instance, width, engine, message) {
     if (name === 'for_you' && panel) {
       if (args.cursor) {
         pageReads++;
-        return reply(pageReads === 1 ? { error: { code: 'STALE_CURSOR' } } : { items: [] });
+        if (pageReads === 1) return reply({ error: { code: 'STALE_CURSOR' } });
+        if (args.cursor === 'more') return reply({ items: [wait({ ...source, id: 'penultimate' }, 'next')], next_cursor: 'last' });
+        return reply({ items: width === 1280 ? [] : [wait({ ...source, id: 'last' }, 'next')] });
       }
       if (refreshGate) await refreshGate;
       return reply({ items: [wait(source), wait({ ...source, id: 'other' }, 'next'),
@@ -318,9 +320,22 @@ async function exercise(page, origin, instance, width, engine, message) {
   await row('other').scrollIntoViewIfNeeded();
   await row('other').locator('.message-file').first().waitFor({ state: 'detached' });
   assert.equal(pageReads, 1);
-  await press(more);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await row('penultimate').waitFor({ state: 'attached' });
+  assert(await more.evaluate(button => document.activeElement === button), 'Show more lost focus between pages');
+  if (phone) {
+    // The reader moves elsewhere before the response arrives.
+    await more.evaluate(button => {
+      button.click();
+      button.closest('dialog').querySelector('.for-you-scope button').focus();
+    });
+  } else await page.keyboard.press('Enter');
   await more.waitFor({ state: 'hidden' });
-  assert.equal(pageReads, 2);
+  assert.equal(pageReads, 3);
+  const landing = phone ? overlay.locator('.for-you-scope button').first() :
+    width === 1280 ? overlay.locator('.for-you-close') : row('last').locator('a[href]').first();
+  assert(await landing.evaluate(node => document.activeElement === node), 'No focus after the last page');
   await press(overlay.locator('.for-you-close'));
   if (width === 1440) {
     fourTopics = true;
