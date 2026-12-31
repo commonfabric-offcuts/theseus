@@ -14,7 +14,7 @@ export function revealSection(surface) {
 // There is one cover and one pending request, whichever way it is shown.
 // A drop-down keeps its space in the page. Changing the reading width or
 // returning different tab contents uses the same anchor as history paging.
-export function coverPosition(doc, signal, place, surface, held, name, title, info, active, paintInfo) {
+export function coverPosition(doc, signal, place, surface, held, name, title, info, active, paintInfo, observeTitle) {
   const main = doc.getElementById('clew');
   const home = doc.getElementById('cover-home');
   const content = doc.getElementById('cover-content');
@@ -82,6 +82,9 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
     if (!drop.hidden) move(home);
     doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
     held.hidden = true;
+    // A scroll before the next frame can skip the observer's at-top state.
+    // Start a fresh observation after making the title available for focus.
+    observeTitle();
     focus(title);
   }
   const changes = new doc.defaultView.MutationObserver(describe);

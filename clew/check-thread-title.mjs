@@ -236,10 +236,20 @@ async function exercise(browser, origin, width) {
     }
     await scrollToHeld();
     await at(held);
+    const go = page.locator('#cover-drop [data-go]');
     await page.locator('#cover-drop #thread-cover:visible').waitFor();
-    await at(page.locator('#cover-drop [data-go]'));
+    // A new scroll before rendering must still bring back the held title.
+    await go.evaluate(button => {
+      button.click();
+      scrollTo({ top: 450, behavior: 'instant' });
+    });
+    await held.waitFor();
+    await at(held);
+    await go.waitFor();
+    await at(go);
     await page.locator('#cover-home #thread-cover:visible').waitFor();
     await held.waitFor({ state: 'hidden' });
+    assert(await title.evaluate(node => node === document.activeElement));
     await at(title);
     await cover.waitFor({ state: 'hidden' });
     await at(title);

@@ -128,7 +128,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     people.textContent = names ? names + (incomplete ? ' and others' : '') : 'Unavailable';
     count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
       (latest > 0 ? ', last one ' + spokenTime(latest, 'at') : '');
-  });
+  }, observe);
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');

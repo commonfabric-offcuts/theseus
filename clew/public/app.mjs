@@ -14306,7 +14306,7 @@ function revealSection(surface) {
 // There is one cover and one pending request, whichever way it is shown.
 // A drop-down keeps its space in the page. Changing the reading width or
 // returning different tab contents uses the same anchor as history paging.
-function coverPosition(doc, signal, place, surface, held, name, title, info, active, paintInfo) {
+function coverPosition(doc, signal, place, surface, held, name, title, info, active, paintInfo, observeTitle) {
   const main = doc.getElementById('clew');
   const home = doc.getElementById('cover-home');
   const content = doc.getElementById('cover-content');
@@ -14374,6 +14374,9 @@ function coverPosition(doc, signal, place, surface, held, name, title, info, act
     if (!drop.hidden) move(home);
     doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
     held.hidden = true;
+    // A scroll before the next frame can skip the observer's at-top state.
+    // Start a fresh observation after making the title available for focus.
+    observeTitle();
     focus(title);
   }
   const changes = new doc.defaultView.MutationObserver(describe);
@@ -14658,7 +14661,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     people.textContent = names ? names + (incomplete ? ' and others' : '') : 'Unavailable';
     count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
       (latest > 0 ? ', last one ' + spokenTime(latest, 'at') : '');
-  });
+  }, observe);
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
