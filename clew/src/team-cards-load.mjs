@@ -148,7 +148,7 @@ export function mountTeamCards(page, signal, session, actions) {
     });
     keep.observe(team, { childList: true, attributes: true, attributeFilter: ['hidden'] });
     team.addEventListener('click', event => {
-      if (event.target.closest('button[aria-controls="team-picker"], .open-feed') && !close()) {
+      if (event.target.closest('button[aria-controls="team-picker"], .open-feed, .team-phone button') && !close()) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
@@ -190,5 +190,15 @@ export function mountTeamCards(page, signal, session, actions) {
   }, { signal, capture: true });
   signal.addEventListener('abort', () => { hide(false); trigger.hidden = true; }, { once: true });
 
-  return { canClose: () => view?.canClose() ?? true, update: () => view?.update() };
+  function keepTeamOnBack(visitURL) {
+    const history = doc.defaultView.history;
+    if (!host.hasAttribute('data-in-team') || doc.location.href !== visitURL ||
+        history.state?.clewTeam || view?.canClose() !== false) return false;
+    // Back reaches the same-address Feed entry. Return to the existing
+    // Team entry, leaving the mounted Setup and its pending write in place.
+    history.forward();
+    return true;
+  }
+
+  return { canClose: () => view?.canClose() ?? true, keepTeamOnBack, update: () => view?.update() };
 }

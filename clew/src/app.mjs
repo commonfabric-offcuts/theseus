@@ -419,6 +419,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     void navigate(link.href);
   }, { signal });
   window.addEventListener('popstate', () => {
+    if (teamCards?.keepTeamOnBack(visitURL)) return;
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
