@@ -1634,6 +1634,60 @@ function scopedChangesPage(answer, bootstrap, scope, input = null) {
   return answer;
 }
 
+// Collect the first pages owed by listeners in this turn. The batch is closed
+// before the request starts. A subsequent invalidation always gets a new read.
+// Each listener still owns its own continuation, checkpoint and dirty state.
+function changeWindows(live, bootstrap, read, defer = f => setTimeout(f, 0)) {
+  let collecting;
+  async function dispatch(batch) {
+    if (collecting === batch) collecting = null;
+    const windows = [...batch.windows.values()];
+    if (!live.connected || live.opened !== batch.opened || !windows.length || windows.length > 100) return null;
+    let answer;
+    try {
+      answer = checkedView(await read({ windows, limit: 50 }), bootstrap.instance_id);
+    } catch (error) {
+      // A stale or denied auxiliary scope must not retire a different topic.
+      // Older servers can also refuse the optional per-window fields.
+      const code = readFailure(error).code;
+      if (['INVALID_ARGUMENT', 'RESYNC_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'VIEW_TOO_LARGE'].includes(code)) return null;
+      throw error;
+    }
+    if (!live.connected || live.opened !== batch.opened) return null;
+    if (!Array.isArray(answer.windows) || answer.windows.length !== windows.length)
+      throw diagnostic('The server returned an incomplete set of change windows.');
+    const pages = new Map();
+    for (const [i, { scope, cursor }] of windows.entries()) {
+      const page = scopedChangesPage(answer.windows[i], bootstrap, scope, cursor);
+      pages.set(JSON.stringify(cursor), page);
+    }
+    return cursor => pages.get(JSON.stringify(cursor));
+  }
+  return requests => {
+    if (!live.connected || !requests.length) return null;
+    if (!collecting || collecting.seq !== live.seq || collecting.opened !== live.opened) {
+      const batch = collecting = { seq: live.seq, opened: live.opened, windows: new Map() };
+      batch.answer = new Promise(resolve => defer(() => resolve(dispatch(batch))));
+    }
+    for (const { scope, cursor, topic_knowledge, include_wakes, pin_topic } of requests) {
+      if (!cursor || cursor.kind !== 'checkpoint' || !equal(cursor.scope, scope)) continue;
+      const key = JSON.stringify(scope);
+      let window = collecting.windows.get(key);
+      // Never synthesize a new cursor or borrow one from a different reader.
+      // A listener behind or ahead of the group reads its own original window.
+      if (!window) {
+        window = { scope, cursor, ...(scope.kind === 'actor' && { delivery_topics: true }) };
+        collecting.windows.set(key, window);
+      }
+      if (!equal(window.cursor, cursor)) continue;
+      if (topic_knowledge) window.topic_knowledge = true;
+      if (include_wakes) window.include_wakes = true;
+      if (pin_topic) window.pin_topic = pin_topic;
+    }
+    return collecting.answer;
+  };
+}
+
 class RevisionTargets {
   constructor() { this.values = new Map(); this.relevant = new Set(); }
   retain(ids) {
@@ -1823,11 +1877,15 @@ async function connect({ token, signal, refresh, expired, cover }) {
     }
     return result;
   };
+  api.live = live;
   api.refused = confirm;
   live?.listen(event => {
     if (signal.aborted) return;
     if (event.kind === 'refused') void confirm();
-    else if (refreshesContent(event) && !document.hidden) refresh();
+    else if (refreshesContent(event)) {
+      api.invalidateViews();
+      if (!document.hidden) refresh();
+    }
   });
   const wake = async () => {
     if (document.hidden) {
@@ -4936,20 +4994,66 @@ async function topics(api, bootstrap, workspace, signal) {
     item?.workspace_id === workspace && typeof item.id === 'string' && typeof item.title === 'string');
 }
 
+// Follow both of Core's opening cursors. Whispers and edits can arrive
+// through the reader's private scope without moving the topic version.
+// Advance the pair only after both windows finish. On a relevant change,
+// the next confirmed opening itself supplies both new checkpoints.
+function followOpening(api, bootstrap, live, topicId, signal) {
+  const read = args => api.view('changes', args, { readClass: 'background', signal });
+  const batch = live && changeWindows(live, bootstrap, read);
+  return async ({ cursors, version, ids }) => {
+    const next = [];
+    try {
+      const pages = await batch?.(cursors.map(cursor => ({ scope: cursor.scope, cursor })));
+      for (let cursor of cursors) {
+        const { scope } = cursor;
+        for (;;) {
+          signal.throwIfAborted();
+          const page = pages?.(cursor) ?? scopedChangesPage(
+            await read({ scope, cursor, limit: 50 }), bootstrap, scope, cursor);
+          if (scope.kind === 'topic') {
+            if (page.items.some(item => ['topic', 'workspace'].includes(item.resource_kind)) ||
+                !page.has_more && page.covered_versions.topic !== version) return null;
+          } else if (page.items.some(({ resource_id: id, resource_kind: kind }) =>
+            id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/'))) return null;
+          if (!page.has_more) {
+            next.push(page.checkpoint);
+            break;
+          }
+          cursor = page.continuation;
+        }
+      }
+      return next;
+    } catch (error) {
+      if (readFailure(error).kind === 'resync') return null;
+      throw error;
+    }
+  };
+}
+
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-function reader({ api, bootstrap, topicId, messageId, signal, changed, read = readTopicOpening }) {
-  let commit = -1;
-  return reloader(async () => {
+function reader({ api, bootstrap, live, topicId, messageId, signal, changed, read = readTopicOpening }) {
+  const follow = followOpening(api, bootstrap, live, topicId, signal);
+  let state;
+  async function update() {
     if (signal.aborted) return;
-    const initial = commit < 0;
+    const initial = !state;
+    if (state) {
+      const cursors = await follow(state);
+      if (signal.aborted) return;
+      if (cursors) {
+        state.cursors = cursors;
+        return;
+      }
+    }
     const opening = await read(api, bootstrap, topicId, {
       signal, retryBusy: 'opening', whileBusy: () => !signal.aborted,
       readClass: initial ? 'foreground' : 'background',
     }, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
-    if (opening.commit <= commit) return;
+    if (state && opening.commit <= state.commit) return;
     const views = admitOpening(bootstrap, topicId, opening);
     if (messageId && !views.messages.has(messageId)) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [messageId] },
@@ -4960,7 +5064,17 @@ function reader({ api, bootstrap, topicId, messageId, signal, changed, read = re
           !views.messages.has(messageId)) throw Error('This message is unavailable.');
     }
     changed({ views, opening, initial });
-    commit = opening.commit;
+    state = { commit: opening.commit, version: views.topic.version, ids: new Set(views.messages.keys()),
+      cursors: [opening.checkpoint, opening.actorCheckpoint] };
+  }
+  return reloader(async () => {
+    try { await update(); }
+    catch (error) {
+      // Opening and background reads return a refused session to their
+      // owner. Only retry once, after the same reader has been confirmed.
+      if (!error.renewal || !await error.renewal || signal.aborted) throw error;
+      await update();
+    }
   });
 }
 
@@ -7302,7 +7416,7 @@ async function open() {
     return;
   }
   const paint = mountCards(messages);
-  const read = reader({ api, bootstrap, topicId, messageId, signal, changed({ views, opening, initial }) {
+  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     paint(views, initial && messageId);

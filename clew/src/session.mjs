@@ -41,11 +41,15 @@ export async function connect({ token, signal, refresh, expired, cover }) {
     }
     return result;
   };
+  api.live = live;
   api.refused = confirm;
   live?.listen(event => {
     if (signal.aborted) return;
     if (event.kind === 'refused') void confirm();
-    else if (refreshesContent(event) && !document.hidden) refresh();
+    else if (refreshesContent(event)) {
+      api.invalidateViews();
+      if (!document.hidden) refresh();
+    }
   });
   const wake = async () => {
     if (document.hidden) {

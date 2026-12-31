@@ -1,4 +1,4 @@
-import { checkedView } from '../../web/freshness.mjs';
+import { changeWindows, checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { readTopicOpening } from '../../web/topic-opening.mjs';
 import { TopicViews } from '../../web/topic-views.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
@@ -39,20 +39,66 @@ export async function topics(api, bootstrap, workspace, signal) {
     item?.workspace_id === workspace && typeof item.id === 'string' && typeof item.title === 'string');
 }
 
+// Follow both of Core's opening cursors. Whispers and edits can arrive
+// through the reader's private scope without moving the topic version.
+// Advance the pair only after both windows finish. On a relevant change,
+// the next confirmed opening itself supplies both new checkpoints.
+function followOpening(api, bootstrap, live, topicId, signal) {
+  const read = args => api.view('changes', args, { readClass: 'background', signal });
+  const batch = live && changeWindows(live, bootstrap, read);
+  return async ({ cursors, version, ids }) => {
+    const next = [];
+    try {
+      const pages = await batch?.(cursors.map(cursor => ({ scope: cursor.scope, cursor })));
+      for (let cursor of cursors) {
+        const { scope } = cursor;
+        for (;;) {
+          signal.throwIfAborted();
+          const page = pages?.(cursor) ?? scopedChangesPage(
+            await read({ scope, cursor, limit: 50 }), bootstrap, scope, cursor);
+          if (scope.kind === 'topic') {
+            if (page.items.some(item => ['topic', 'workspace'].includes(item.resource_kind)) ||
+                !page.has_more && page.covered_versions.topic !== version) return null;
+          } else if (page.items.some(({ resource_id: id, resource_kind: kind }) =>
+            id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/'))) return null;
+          if (!page.has_more) {
+            next.push(page.checkpoint);
+            break;
+          }
+          cursor = page.continuation;
+        }
+      }
+      return next;
+    } catch (error) {
+      if (readFailure(error).kind === 'resync') return null;
+      throw error;
+    }
+  };
+}
+
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-export function reader({ api, bootstrap, topicId, messageId, signal, changed, read = readTopicOpening }) {
-  let commit = -1;
-  return reloader(async () => {
+export function reader({ api, bootstrap, live, topicId, messageId, signal, changed, read = readTopicOpening }) {
+  const follow = followOpening(api, bootstrap, live, topicId, signal);
+  let state;
+  async function update() {
     if (signal.aborted) return;
-    const initial = commit < 0;
+    const initial = !state;
+    if (state) {
+      const cursors = await follow(state);
+      if (signal.aborted) return;
+      if (cursors) {
+        state.cursors = cursors;
+        return;
+      }
+    }
     const opening = await read(api, bootstrap, topicId, {
       signal, retryBusy: 'opening', whileBusy: () => !signal.aborted,
       readClass: initial ? 'foreground' : 'background',
     }, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
-    if (opening.commit <= commit) return;
+    if (state && opening.commit <= state.commit) return;
     const views = admitOpening(bootstrap, topicId, opening);
     if (messageId && !views.messages.has(messageId)) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [messageId] },
@@ -63,6 +109,16 @@ export function reader({ api, bootstrap, topicId, messageId, signal, changed, re
           !views.messages.has(messageId)) throw Error('This message is unavailable.');
     }
     changed({ views, opening, initial });
-    commit = opening.commit;
+    state = { commit: opening.commit, version: views.topic.version, ids: new Set(views.messages.keys()),
+      cursors: [opening.checkpoint, opening.actorCheckpoint] };
+  }
+  return reloader(async () => {
+    try { await update(); }
+    catch (error) {
+      // Opening and background reads return a refused session to their
+      // owner. Only retry once, after the same reader has been confirmed.
+      if (!error.renewal || !await error.renewal || signal.aborted) throw error;
+      await update();
+    }
   });
 }
