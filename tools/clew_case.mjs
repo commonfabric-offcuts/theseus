@@ -1,6 +1,38 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {installProbe, weight} from './clew_probe.mjs';
 
+// Run the same check on both drivers. In particular, Safari's click does
+// not wait for a reply box that mounts after the first message.
+export async function waitForComposer(js, box, side, mode, now = () => performance.now(), sleep = delay) {
+  const start = now();
+  for (;;) {
+    const waitMs = now() - start;
+    const state = await js(({box, side, expired}) => {
+      const marks = window.speedtest;
+      if (![marks?.press, marks?.answer, marks?.shown].every(Number.isFinite)) return null;
+      const field = document.querySelector(box);
+      if (field?.disabled === false) return 'ready';
+      if (!expired) return null;
+      const visible = node => node?.getClientRects().length && getComputedStyle(node).visibility === 'visible';
+      const line = node => visible(node) ? [...node.innerText.trim()].slice(0, 300).join('') : '';
+      if (side === 'today' && field?.disabled === true) {
+        return {notice:line(document.querySelector('#inline-notice')),
+          saveState:line(document.querySelector('#inline-save-state')),
+          retryVisible:!!visible(document.querySelector('#inline-retry'))};
+      }
+      const reply = document.querySelector('#reply[data-journal="unavailable"]');
+      if (side === 'clew' && reply) return {notice:line(reply)};
+      return null;
+    }, {box, side, expired:waitMs >= 11000});
+    if (state === 'ready') return;
+    if (waitMs >= 11000) {
+      if (state && (mode === 'dry' || mode === 'compare')) return {kind:'composer', waitMs, ...state};
+      throw new Error('Timeout waiting for target rendered');
+    }
+    await sleep(25);
+  }
+}
+
 export async function runCase(browser, info, topic, side, send, result, options = {}) {
   const {js, click, go, key} = browser;
   const wait = async (name, fn, arg, timeout = 11000) => {
@@ -40,7 +72,7 @@ export async function runCase(browser, info, topic, side, send, result, options 
   }
   await wait('topic link', s => document.querySelector(s)?.getBoundingClientRect().width, link);
   if (result.mode === 'stress') result.stress = await js(loadHistory, info);
-  await js(installProbe, {topic, link, box, card, fold, side});
+  await js(installProbe, {topic, link, box, card, fold, side, reader:info.actor});
   const type = async text => {
     for (const letter of text) {
       await key(box, letter);
@@ -54,6 +86,9 @@ export async function runCase(browser, info, topic, side, send, result, options 
       el.setSelectionRange(el.value.length, el.value.length);
     }, box);
   };
+  // The last key may still be between the probe's two animation frames.
+  // A scripted scroll then hides its target before the sample is complete.
+  const paintedKeys = () => wait('last key paint', () => window.speedtest.keys.every(k => Number.isFinite(k.ms)));
   const position = selector => js(s => document.querySelector(s).scrollIntoView({block:'center', behavior:'instant'}), selector);
   const toggle = async (open, n) => {
     let selector = fold + '[aria-expanded="' + !open + '"]';
@@ -62,8 +97,11 @@ export async function runCase(browser, info, topic, side, send, result, options 
       if (await js(s => !!document.querySelector(s), loaded)) selector = loaded;
     } else selector = await js(() => window.speedtest.opened());
     await wait('fold button', s => !!document.querySelector(s), selector);
+    await paintedKeys();
     await position(selector);
-    await delay(150);
+    // Let the scroll finish its 250 ms idle handling on both pages before
+    // the measured press. A slow read should not race our own positioning.
+    await delay(400);
     await click(selector);
     await wait('folded row frame', i => window.speedtest.folds[i]?.settled, n);
   };
@@ -90,7 +128,12 @@ export async function runCase(browser, info, topic, side, send, result, options 
   };
   try {
     await click(link);
-    await wait('target rendered', s => window.speedtest?.shown && !document.querySelector(s)?.disabled, box);
+    const failure = await waitForComposer(js, box, side, result.mode);
+    if (failure) {
+      result.pageFailure = failure;
+      result.finalResources = await assets();
+      return;
+    }
     await click(box);
     await key(box, 'x');
     await wait('first input', () => window.speedtest.ready, null, 2500);
@@ -105,8 +148,9 @@ export async function runCase(browser, info, topic, side, send, result, options 
     await key(box, 'j');
     await delay(100);
     await update(true);
-    await position(card);
-    await delay(200);
+    await paintedKeys();
+    await js(() => window.speedtest.reading());
+    await delay(400);
     await update(false);
     await js(() => window.speedtest.scroll());
     await wait('five seconds of scrolling', () => !!window.speedtest.scrollResult);

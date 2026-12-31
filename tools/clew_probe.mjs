@@ -17,7 +17,7 @@ export function weight(resources, side, stamp) {
   return {bundle, scripts: sum(/\.m?js$/), styles: sum(/\.css$/)};
 }
 
-export function installProbe({topic, link, box, card, fold, side = 'today'}) {
+export function installProbe({topic, link, box, card, fold, reader, side = 'today'}) {
   const now = () => performance.now();
   const mark = name => performance.mark('speedtest:' + name).startTime;
   const painted = callback => requestAnimationFrame(() => requestAnimationFrame(callback));
@@ -36,7 +36,7 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
   document.addEventListener('visibilitychange', () => { state.hidden ||= document.hidden; });
   window.addEventListener('error', e => { state.fault = e.message || 'script failure'; });
   window.addEventListener('unhandledrejection', () => { state.fault = 'unhandled rejection'; });
-  let ids, pendingKey, pendingLive, pendingFold, operation, openingFrame = false;
+  let ids, pendingKey, pendingLive, pendingFold, run, operation, openingFrame = false;
   const sampleRecords = () => {
     const count = window[Symbol.for('theseus.topicWorkingSet')]?.()?.fullRecords;
     if (!Number.isSafeInteger(count) || count < 1) {
@@ -60,6 +60,16 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
       ids = new Set(feed.items.map(m => m.id));
       state.returned = ids.size;
     }
+    if (run?.gaps.size && Array.isArray(feed?.items)) {
+      for (const item of feed.items) {
+        const root = item.stack_position?.root_id ?? item.stack_position_ref;
+        if (!root || root !== run.root || item.topic_id !== topic) continue;
+        // A protected message may be new to the page but stay after closing.
+        if (item.acts?.starred || item.question?.waiting_on?.includes(reader) ||
+            (item.unread && item.author_id !== reader)) run.fetched.delete(item.id);
+        else run.fetched.add(item.id);
+      }
+    }
     if (pendingLive && !pendingLive.id && Array.isArray(feed?.items)) {
       const message = feed.items.find(m => m.topic_id === topic && (m.body ?? m.preview)?.includes(pendingLive.body));
       if (message) Object.assign(pendingLive, {id: message.id, answer: now()});
@@ -69,8 +79,13 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
   const stringify = JSON.stringify;
   JSON.stringify = function(value, ...args) {
     if (state.press != null && value?.kind === 'performance.record') {
-      const record = value.args?.records?.find(row => row.kind === 'topic_open' && row.topic_id === topic);
+      // A failed Clew switch deliberately redacts its topic. Match only
+      // after the target feed answered and keep the original receipt intact.
+      const record = value.args?.records?.find(row => row.kind === 'topic_open' && (row.topic_id === topic ||
+        (side === 'clew' && ids && row.page === 'clew' && row.opening === 'switch' &&
+          row.outcome === 'failed' && row.topic_id === null)));
       if (record) {
+        if (operation && operation !== value.operation_id) state.fault = 'Ambiguous opening receipt';
         state.record = record;
         operation = value.operation_id;
       }
@@ -84,7 +99,7 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
   // switch. Attach the input and fold observers to the incoming page.
   function observeIncoming() {
     sampleRecords();
-    let openedButton, run;
+    let openedButton;
     state.opened = () => {
       if (!openedButton?.isConnected || openedButton.getAttribute('aria-expanded') !== 'true') {
         throw new Error('Opened fold was replaced or closed');
@@ -113,7 +128,18 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
             const known = new Set(shown.map(n => n.dataset.id));
             const hidden = new Set();
             for (const n of runCards(button)) if (!known.has(n.dataset.id)) hidden.add(n.dataset.id);
-            run = {known, hidden, history: new Set()};
+            // Fetching a gap inserts fresh IDs after an already visible
+            // opener. Only count inserts bracketed by the same original
+            // messages. Never infer history from a new tail or a label.
+            const gaps = new Map();
+            for (const n of runCards(button)) {
+              const gap = n.nextElementSibling;
+              const right = gap?.nextElementSibling;
+              if (gap?.matches('.history-gap') && gap.dataset.after === n.dataset.id && right?.matches(card)) {
+                gaps.set(n.dataset.id, right.dataset.id);
+              }
+            }
+            run = {known, hidden, gaps, root:button.dataset.root, fetched:new Set(), history:new Set()};
           } else if (!run || !rememberHistory(button, run)) state.fault = 'Missing history before refold';
         }
         pendingFold = {button, start, sameButton: button === openedButton, y, before: shown.length, open, run};
@@ -132,9 +158,10 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
       const value = e.target.value;
       if (value.length !== key.before + 1 || value[key.before] !== key.key) state.fault = 'unexpected input';
       const sample = {start: key.start, input: now()};
-      state.keys.push(sample);
+      const index = state.keys.push(sample);
       painted(() => {
-        if (!visible(e.target) || !e.target.value.startsWith(value)) state.fault = 'typed character lost or hidden';
+        if (!e.target.value.startsWith(value)) state.fault ??= 'typed character lost at key ' + index;
+        else if (!visible(e.target)) state.fault ??= 'reply box hidden at key ' + index;
         sample.ms = now() - key.start;
       });
     }, true);
@@ -145,15 +172,25 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
     }
   }
   function* historyCards(button, run) {
-    // Stars and outstanding questions stay visible within a fold. Beyond
-    // one of those, only a previously hidden ID can prove a reveal.
-    let pastKnown = false;
-    for (const n of runCards(button)) {
-      if (run.known.has(n.dataset.id)) {
+    // Stars and outstanding questions stay visible within a fold.
+    let pastKnown = false, right;
+    const inserted = [];
+    const group = [...runCards(button)];
+    // Clew keeps the three messages preceding unread mail (or the end).
+    const unread = group.findIndex(n => n.matches('.unread:not(.taken)'));
+    const keepFrom = (unread < 0 ? group.length : unread) - 3;
+    const target = document.querySelector('#reply')?.dataset.replyTarget;
+    for (const [i, n] of group.entries()) {
+      const id = n.dataset.id;
+      if (run.known.has(id)) {
+        if (right === id) yield* inserted;
+        inserted.length = 0;
+        right = run.gaps.get(id);
         pastKnown = true;
-        continue;
+      } else if (sized(n)) {
+        if (!pastKnown || run.hidden.has(id)) yield n;
+        else if (right && i < keepFrom && run.fetched.has(id) && id !== target) inserted.push(n);
       }
-      if ((!pastKnown || run.hidden.has(n.dataset.id)) && sized(n)) yield n;
     }
   }
   function rememberHistory(button, run) {
@@ -177,7 +214,8 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
     // Only live updates may reacquire a card by ID. Follow the original fold button.
     if (row.id && node.dataset.id) node = document.querySelector(card + '[data-id="' + node.dataset.id + '"]');
     if (!sized(node)) { row.lostAnchor = true; return; }
-    row.shift = Math.max(row.shift ?? 0, Math.abs(node.getBoundingClientRect().top - y));
+    row.endOffset = node.getBoundingClientRect().top - y;
+    row.shift = Math.max(row.shift ?? 0, Math.abs(row.endOffset));
   };
   const checkContent = change => {
     if (change.button.getAttribute('aria-expanded') !== String(change.open)) state.fault = 'fold reverted';
@@ -196,8 +234,19 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
     };
     requestAnimationFrame(sample);
   };
+  // A folded first row makes scrollIntoView a no-op. Keep focus in the
+  // editor and scroll back as a reader would, on both pages.
+  state.reading = () => {
+    const first = cards().find(sized);
+    if (!first) throw new Error('No displayed message for reading');
+    first.scrollIntoView({block:'center', behavior:'instant'});
+  };
   state.arm = (body, typing) => {
-    const anchor = typing ? document.querySelector(box) : cards().find(visible);
+    const field = document.querySelector(box);
+    if (!sized(field)) throw new Error('Missing reply box before live update');
+    if (typing && (document.activeElement !== field || !visible(field))) throw new Error('No focused reply box in view');
+    if (!typing && visible(field)) throw new Error('Reply box still in view while reading');
+    const anchor = typing ? field : cards().find(n => visible(n.querySelector('.message-words') ?? n));
     if (!visible(anchor)) throw new Error('No visible reading anchor');
     pendingLive = {body, typing, anchor, y: anchor.getBoundingClientRect().top, start: now()};
   };
@@ -282,7 +331,7 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
   };
   state.snapshot = () => {
     if (state.shown != null) sampleRecords();
-    const {arm, scroll, snapshot, opened, ...data} = state;
+    const {arm, reading, scroll, snapshot, opened, ...data} = state;
     if (window.stressHistory) data.stressRecords = window.stressHistory.messages.size;
     data.pictures = Array.from(document.images).filter(i => i.src.startsWith('blob:') && i.naturalWidth > 1).length;
     return data;

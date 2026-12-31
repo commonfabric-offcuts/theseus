@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {busyPercent, quietSettings, waitForQuiet} from '../tools/clew_quiet.mjs';
 import {weight} from '../tools/clew_probe.mjs';
-import {order, compare, score, counts, metrics, topics} from '../tools/clew_score.mjs';
+import {order, compare, composerStop, score, counts, metrics, topics} from '../tools/clew_score.mjs';
 
 const builds = {today:'stamp',clew:'separate'};
 const assets = side => [
@@ -14,7 +14,7 @@ const series = (mode, engine = 'safari') => topics.flatMap(topic =>
   Array.from({length:15}, (_, i) => i + 1).flatMap(pair => order(pair).map(arm => {
     const side = mode === 'compare' && arm === 'B' ? 'clew' : 'today';
     const resources = assets(side);
-    const update = {settled:true, shift:0, ms:40, answer:6500};
+    const update = {settled:true, shift:0, endOffset:0, ms:40, answer:6500};
     return {mode, pair, arm, side, engine, topic,
       quiet:quietSettings(), preflight:{busyPercent:5, samples:1, sampleMs:3000, waitedMs:3000}, busyPercent:35, version:'26', checkout:'abc', harness:'def',
       build:builds[side], builds:{...builds}, machine:'machine', shape:'random', topics:counts, before:1, after:1, resources, finalResources:[...resources], weight:weight(resources, side, builds[side]),
@@ -44,7 +44,8 @@ test('2177 both conditions matter, including the strict spread boundary and ties
   assert.equal(compare(diffs(11), 3).slower,false);
   assert.equal(compare(diffs(12), 4).slower,false);
   assert.equal(compare(diffs(12), 3).slower,true);
-  assert.throws(() => compare(diffs(12).slice(1), 3));
+  assert.equal(compare(diffs(12).slice(0, 13), 3).slower, true);
+  assert.throws(() => compare(diffs(12).slice(0, 12), 3));
 });
 
 test('2177 calibrate spread with unsigned differences, check each topic, report Chromium only', () => {
@@ -58,13 +59,52 @@ test('2177 calibrate spread with unsigned differences, check each topic, report 
   for (const r of b.slice(0,2)) r.probe.shown++;
   assert.equal(score(checks, dry).verdict, 'pass');
   b[2].probe.shown++;
-  b[15].probe.updates[1].shift = 0.01;
+  b[15].probe.updates[1].shift = 0.50001;
   b[31].probe.folds[0].lostAnchor = true;
   for (const r of b.slice(30,42)) r.probe.ready++;
   const result = score(checks,dry);
   assert.equal(result.verdict, 'fail');
   assert.deepEqual(result.failures,['harbor first frame','orchard reading shift','trail ready','trail reading shift']);
   assert.equal(score(series('compare','chromium'),score(series('dry','chromium'))).verdict,'diagnostic');
+});
+
+test('2177 retain raw peaks and reject cumulative drift of the same button', () => {
+  const rows = series('compare');
+  const baseline = score(series('dry'));
+  for (const row of rows.slice(0,2)) {
+    const {folds,updates} = row.probe;
+    for (const action of [...folds,...updates]) Object.assign(action,{shift:0.5,endOffset:0.5});
+    folds[1].endOffset = -0.5;
+    assert.equal(metrics(row).moved, false);
+    folds[1].endOffset = 0.5;
+    assert.equal(metrics(row).moved, true);
+    folds[1].endOffset = 0;
+    assert.equal(metrics(row).moved, false);
+  }
+  const {folds, updates} = rows[1].probe;
+  const report = () => score(rows, baseline);
+  assert.equal(report().verdict, 'pass');
+  folds[1].endOffset = 0.5;
+  assert.equal(report().anchors[1].buttonDrift, 1);
+  assert.deepEqual(report().failures, ['harbor reading shift']);
+  folds[1].endOffset = -0.5;
+  for (const action of [...folds,...updates]) {
+    action.shift = 0.71875;
+    assert.equal(metrics(rows[1]).moved, true, 'a transient excursion counts');
+    action.shift = 0.5;
+  }
+  updates[0].shift = 0.71875;
+  assert.deepEqual(report().anchors[1].peaks, {open:0.5,refold:0.5,typing:0.71875,reading:0.5});
+  assert.equal(report().anchors[1].buttonDrift, 0);
+  updates[0].shift = 0.5;
+  updates[0].lostAnchor = true;
+  assert.deepEqual(report().anchors[1].lost,['typing']);
+  assert.equal(report().verdict, 'fail');
+  delete updates[0].lostAnchor;
+  for (const invalid of [undefined, NaN, Infinity, -0.51, null]) {
+    folds[0].endOffset = invalid;
+    assert.throws(() => metrics(rows[1]), /final anchor offset/);
+  }
 });
 
 test('2177 refuse incomplete, contaminated or reordered measurements', () => {
@@ -102,7 +142,7 @@ test('2177 report a different 300 ms classification from the same opening record
   for (const row of other) row.machine = 'second';
   const held = score(rows);
   assert.equal(held.verdict,'held');
-  assert.throws(() => score(other, held), /clock disagreement/);
+  assert.throws(() => score(other, held), /held calibration/);
   assert.throws(() => score(other, score(series('dry'))), /Calibration/);
 });
 
@@ -190,11 +230,11 @@ test('2177 accept high in-case utilization and load, report line 1 spread separa
     row.before = 2.5;
     row.after = 5.78;
     row.busyPercent = 100;
-    if (row.topic === 'harbor' && row.arm === 'A') row.probe.shown += row.pair <= 7 ? 5 : 31;
+    if (row.topic === 'harbor' && row.arm === 'A') row.probe.shown += row.pair <= 7 ? 5 : 30;
   }
   const report = score(rows);
   assert.equal(report.verdict, 'calibration');
-  assert.equal(report.topics.harbor.openingSpreadMs, 31);
+  assert.equal(report.topics.harbor.openingSpreadMs, 30);
   assert.equal(report.topics.trail.openingSpreadMs, 0);
   assert.deepEqual(report.quiet, quietSettings());
   for (const settings of [quietSettings(14,60),quietSettings(15,30)]) {
@@ -238,4 +278,102 @@ test('2177 count exactly 3000 through 3500 ms and log every short or late timer'
   const ticks = [0,3001];
   late.now = () => ticks.shift();
   await assert.rejects(waitForQuiet(quietSettings(15,3), {}, late), /within 3 seconds/);
+});
+
+function composerFailure(row) {
+  const p = row.probe;
+  delete p.ready;
+  delete p.scrollResult;
+  Object.assign(p, {keys:[], folds:[], updates:[]});
+  row.pageFailure = {kind:'composer', waitMs:11009, notice:'Recovery is unavailable'};
+  if (row.side === 'today') {
+    Object.assign(row.pageFailure, {saveState:'Writing is disabled', retryVisible:true});
+  } else {
+    Object.assign(p.record, {page:'clew', outcome:'failed', messages:0, topic_id:null, first_card_ms:null,
+      hidden_ms:null, cards_shown_ms:null, burst_ms:null, ready_ms:null});
+  }
+}
+
+test('2177 keep every opening, drop both arms for later lines and disclose every composer failure', () => {
+  const rows = series('compare');
+  composerFailure(rows[1]);
+  composerFailure(rows[2]);
+  rows[1].probe.shown++;
+  rows[2].probe.shown++;
+  rows[3].probe.ready = 30000;
+  const dry = score(series('dry'));
+  const result = score(rows, dry);
+  const harbor = result.topics.harbor;
+  assert.equal(result.verdict, 'pass');
+  assert.equal(harbor.onTime, 13);
+  assert.equal(harbor.recordOnTime, 13);
+  assert.equal(harbor.stats.ready.delta, 3);
+  assert(Object.values(harbor.stats).every(line => line.pairs === 13));
+  assert.equal(result.topics.orchard.stats.ready.pairs, 15);
+  assert.deepEqual(result.pageFailureCounts, {A:0, B:2});
+  assert.deepEqual(result.pageFailures, rows.slice(1,3).map(({topic,pair,arm,side,pageFailure}) =>
+    ({topic,pair,arm,side,...pageFailure})));
+  rows[5].probe.shown++;
+  assert.deepEqual(score(rows,dry).failures,['harbor first frame']);
+  composerFailure(rows[5]);
+  const held = score(rows,dry);
+  assert.equal(held.verdict,'held');
+  assert.equal(held.held.length,9);
+  assert.deepEqual(held.topics.harbor.stats.ready,{pairs:12,held:true});
+  assert.equal(held.topics.harbor.onTime,12);
+});
+
+test('2177 stop on the third incident for one topic even in the same pair, preserve partial counts', () => {
+  for (const mode of ['dry','compare']) {
+    const rows = series(mode);
+    for (const index of [0,1,30,31,32]) composerFailure(rows[index]);
+    assert.equal(composerStop(rows.slice(0,32)), null);
+    const partial = composerStop(rows.slice(0,33));
+    assert.equal(partial.cases,33);
+    assert.equal(partial.verdict,'held');
+    assert.equal(partial.stopped,true);
+    assert.deepEqual(partial.casesByArm,{A:16,B:17});
+    assert.deepEqual(partial.pageFailureCounts,{A:2,B:3});
+    assert.deepEqual(partial.held,['orchard reached three composer failures']);
+    assert.equal(partial.pageFailures.length,5);
+    assert.equal(partial.anchors.length,28);
+    assert.equal(partial.pageFailures.at(-1).notice,rows[32].pageFailure.notice);
+    assert.throws(() => score(rows.slice(0,33)), /15 complete pairs/);
+    assert.equal(score(rows,mode === 'dry' ? null : score(series('dry'))).verdict,'held');
+  }
+});
+
+test('2177 enforce all 90 rows, calibration spread, complete pairs and opening evidence on failures', () => {
+  const rows = series('dry');
+  composerFailure(rows[0]);
+  composerFailure(rows[2]);
+  for (const row of rows.slice(0,16).filter(r => r.arm === 'B')) row.probe.shown += 30;
+  assert.equal(score(rows).topics.harbor.openingSpreadMs,30);
+  assert.equal(score(rows).verdict,'calibration');
+  for (const row of rows.slice(0,16).filter(r => r.arm === 'B')) row.probe.shown++;
+  assert.equal(score(rows).verdict,'held');
+  composerFailure(rows[4]);
+  assert.equal(score(rows).topics.harbor.stats.ready.held,true);
+  assert.throws(() => score(rows.slice(1)));
+  const checks = series('compare');
+  for (const row of checks.slice(0,2)) {
+    composerFailure(row);
+    assert.equal(metrics(row).opening,300);
+    assert.throws(() => metrics(row,false));
+    for (const mutation of [
+      r => r.error = 'Timeout waiting for folded row frame', r => r.pageFailure.waitMs = 10999,
+      r => r.pageFailure.kind = 'other', r => r.pageFailure.notice = 'x'.repeat(301),
+      r => r.probe.ready = 500, r => r.probe.keys.push({}), r => r.probe.fault = 'script',
+      r => r.probe.record.outcome = 'refused', r => r.probe.record.hidden_ms = 1,
+      r => r.probe.hidden = true, r => delete r.probe.hidden, r => r.probe.committed = false, r => r.probe.shown = null,
+      r => r.probe.answer = null, r => r.probe.press = null, r => r.probe.record.reads = [],
+      r => r.preflight.busyPercent = 15, r => r.finalResources = [],
+    ]) {
+      const bad = structuredClone(row);
+      mutation(bad);
+      assert.throws(() => metrics(bad), String(mutation));
+    }
+  }
+  checks[1].probe.record.reads[0].end_ms -= 2;
+  assert.equal(score(checks,score(series('dry'))).verdict,'held');
 });

@@ -12,7 +12,7 @@ import {busyPercent, quietSettings, waitForQuiet} from './clew_quiet.mjs';
 import {parseArgs} from 'node:util';
 import {runCase} from './clew_case.mjs';
 import {chromium, safari} from './clew_drivers.mjs';
-import {metrics, order, score, topics} from './clew_score.mjs';
+import {composerStop, metrics, order, score, topics} from './clew_score.mjs';
 
 process.umask(0o077);
 const {values} = parseArgs({options: {
@@ -50,7 +50,7 @@ assert(inherited && getPriority() >= 15 && process.env.THESEUS_LANE_SEAT, 'Use l
 const selectors = {path:'/clew/', ...(values.selectors && JSON.parse(await readFile(values.selectors, 'utf8')))};
 const baseline = values.baseline ? score((await readFile(values.baseline, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line))) : null;
 if (baseline) {
-  assert.equal(baseline.verdict, 'calibration', 'Resolve the calibration clock disagreement');
+  assert.equal(baseline.verdict, 'calibration', 'Resolve the held calibration before comparing');
   assert.deepEqual(baseline.quiet, quiet, 'Calibration quiet settings differ');
 }
 const digest = createHash('sha256');
@@ -58,6 +58,10 @@ for (const name of ['fixture.py','shapes.py','probe.mjs','drivers.mjs','case.mjs
   digest.update(await readFile(join(dir, 'clew_' + name)));
 }
 const harness = digest.digest('hex');
+if (baseline) {
+  assert.equal(baseline.identity.harness, harness, 'Calibration uses a different runner');
+  assert.equal(baseline.identity.engine, engine, 'Calibration uses a different engine');
+}
 const out = await mkdtemp(join(await realpath(values.scratch), mode + '-' + engine + '-'));
 console.log(out);
 const admission = {quiet};
@@ -121,10 +125,14 @@ async function measure(topic, pair, arm) {
   console.log(topic, pair, arm, side, row.preflight.busyPercent, row.busyPercent, row.before, row.after, row.summary.opening);
   rows.push(row);
 }
+let stopped;
 try {
-  for (const topic of values.topic ? [values.topic] : topics) {
+  run: for (const topic of values.topic ? [values.topic] : topics) {
     for (let pair = 1; pair <= (timed ? 15 : 1); pair++) {
-      for (const arm of timed ? order(pair) : ['A']) await measure(topic, pair, arm);
+      for (const arm of timed ? order(pair) : ['A']) {
+        await measure(topic, pair, arm);
+        if (rows.at(-1).pageFailure && (stopped = composerStop(rows))) break run;
+      }
     }
   }
 } finally {
@@ -134,7 +142,13 @@ try {
 }
 clean();
 assert(!process.exitCode, 'Fixture failed to close');
-const report = timed ? score(rows, baseline) : {verdict:mode + ' only', cases:rows.length, quiet};
+const report = timed ? stopped ?? score(rows, baseline) : {verdict:mode + ' only', cases:rows.length, quiet};
 await writeFile(join(out,'report.json'), JSON.stringify(report,null,2) + '\n');
+if (timed) {
+  const {A, B} = report.pageFailureCounts;
+  console.log('Composer failures:', 'A (today)', A, 'of', report.casesByArm.A,
+    mode === 'compare' ? 'B (Clew)' : 'B (today)', B, 'of', report.casesByArm.B);
+  if (stopped) console.log('Stopped after', report.cases, 'cases.', ...report.held);
+}
 console.log(report.verdict);
 if (['fail', 'held'].includes(report.verdict)) process.exitCode = 1;

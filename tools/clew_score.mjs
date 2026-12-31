@@ -19,7 +19,7 @@ function median(values) {
 }
 
 export function compare(differences, spread) {
-  assert.equal(differences.length, 15);
+  assert(differences.length >= 13 && differences.length <= 15);
   const positive = differences.filter(n => n > 0).length;
   const delta = median(differences);
   return {positive, delta, spread: duration(spread), slower: positive >= 12 && delta > spread};
@@ -37,10 +37,61 @@ function calibration(p) {
     thresholdDiffers: (p.shown - p.answer <= 300) !== (recordToFrame <= 300)};
 }
 
+// Keep the peak even if the anchor comes back. Only the same fold button
+// appears in two actions. Add the signed endpoints to exclude deliberate
+// scrolling between actions without forgiving repeated small shifts.
+function anchorMotion({folds, updates}) {
+  const actions = {open:folds[0], refold:folds[1], typing:updates[0], reading:updates[1]};
+  const peaks = {}, lost = [];
+  for (const [name, action] of Object.entries(actions)) {
+    if (action.lostAnchor) lost.push(name);
+    else {
+      assert(Number.isFinite(action.shift) && action.shift >= 0, 'Missing or invalid anchor peak');
+      assert(Number.isFinite(action.endOffset) && Math.abs(action.endOffset) <= action.shift,
+        'Missing or invalid final anchor offset');
+    }
+    peaks[name] = action.shift ?? null;
+  }
+  const buttonDrift = folds.some(r => r.lostAnchor) ? null : Math.abs(folds[0].endOffset + folds[1].endOffset);
+  const moved = lost.length > 0 || buttonDrift > 0.5 || Object.values(peaks).some(v => v > 0.5);
+  return {peaks, buttonDrift, lost, moved};
+}
+
+function anchorReport(rows) {
+  return rows.filter(r => !r.pageFailure).map(({topic, pair, arm, side, probe}) =>
+    ({topic, pair, arm, side, ...anchorMotion(probe)}));
+}
+
 export function metrics(row, timed = true) {
   const p = row.probe;
   assert(!row.error && !p.fault && !p.hidden && p.committed, row.error || p.fault || 'Incomplete or hidden case');
-  assert.equal(p.record.topic_id, row.topic);
+  const failure = row.pageFailure;
+  const terminal = failure && row.side === 'clew';
+  if (failure !== undefined) {
+    assert(failure && timed && ['dry','compare'].includes(row.mode));
+    assert.equal(p.hidden, false);
+    assert.equal(p.committed, true);
+    assert.equal(failure.kind, 'composer');
+    assert(duration(failure.waitMs) >= 11000);
+    const short = value => typeof value === 'string' && [...value].length <= 300;
+    assert(short(failure.notice));
+    if (terminal) {
+      // Clew reports failed openings without a topic or card times. The
+      // probe still saw the target feed, its frame and a committed switch.
+      assert.equal(p.record.outcome, 'failed');
+      assert.equal(p.record.page, 'clew');
+      assert.equal(p.record.messages, 0);
+      for (const key of ['first_card_ms','cards_shown_ms','hidden_ms','burst_ms','ready_ms']) {
+        assert.equal(p.record[key], null);
+      }
+    } else {
+      assert.equal(row.side, 'today');
+      assert(short(failure.saveState) && typeof failure.retryVisible === 'boolean');
+    }
+    assert(p.ready == null && !p.scrollResult && !p.keys.length && !p.folds.length && !p.updates.length);
+  }
+  if (!terminal) assert.equal(p.record.outcome, undefined);
+  assert.equal(p.record.topic_id, terminal ? null : row.topic);
   assert.equal(p.record.kind, 'topic_open');
   assert.equal(p.record.opening, 'switch');
   assert.equal(p.record.browser, row.engine === 'safari' ? 'webkit' : 'chromium');
@@ -53,8 +104,9 @@ export function metrics(row, timed = true) {
     p.loaded <= p.maxLoaded && p.maxLoaded <= 300 && p.samples > 1, 'Missing or excessive working set');
   if (row.mode === 'stress') assert.equal(p.stressRecords, 5700);
   else assert.equal(p.stressRecords, undefined);
-  assert(p.press <= p.answer && p.answer <= p.shown && p.ready >= p.answer, 'Missing or out-of-order marks');
-  for (const mark of [p.press, p.answer, p.shown, p.ready]) duration(mark);
+  assert(p.press <= p.answer && p.answer <= p.shown, 'Missing or out-of-order marks');
+  for (const mark of [p.press, p.answer, p.shown]) duration(mark);
+  if (!failure) assert(duration(p.ready) >= p.answer, 'Missing or out-of-order reply mark');
   const clock = calibration(p);
   if (timed) {
     const {maxBusyPercent, waitSeconds} = row.quiet;
@@ -68,11 +120,18 @@ export function metrics(row, timed = true) {
     duration(row.before);
     duration(row.after);
     assert.equal(p.record.visible_at_start, true);
-    assert.equal(p.record.hidden_ms, 0);
-    duration(p.record.cards_shown_ms);
-    duration(p.record.first_card_ms);
+    if (!terminal) {
+      assert.equal(p.record.hidden_ms, 0);
+      duration(p.record.cards_shown_ms);
+      duration(p.record.first_card_ms);
+    }
     assert.deepEqual(row.topics, counts);
   }
+  assert.deepEqual(row.weight, weight(row.resources, row.side, row.build));
+  assert.deepEqual(row.finalResources.slice(0,row.resources.length), row.resources);
+  weight(row.finalResources, row.side, row.build);
+  const opening = duration(p.shown - p.answer);
+  if (failure) return {clock, opening};
   const scroll = p.scrollResult;
   assert(scroll.duration >= 5000 && scroll.moved > 0 && scroll.frames.length > 0, 'No five-second scroll');
   assert(p.folds.every(r => r.sameButton === true), 'Fold identity changed');
@@ -83,9 +142,6 @@ export function metrics(row, timed = true) {
   const keys = p.keys.map(k => duration(k.ms));
   assert(p.updates[0].answer >= p.keys[63].input && p.updates[0].answer <= p.keys.at(-1).start + keys.at(-1),
     'Reply missed typing interval');
-  assert.deepEqual(row.weight, weight(row.resources, row.side, row.build));
-  assert.deepEqual(row.finalResources.slice(0,row.resources.length), row.resources);
-  weight(row.finalResources, row.side, row.build);
   const values = {
     ready: duration(p.ready - p.press),
     foldedTyping: median(keys.slice(1, 31)), openTyping: median(keys.slice(31, 61)),
@@ -93,8 +149,34 @@ export function metrics(row, timed = true) {
     open: duration(p.folds[0].ms), refold: duration(p.folds[1].ms),
     longFrames: scroll.frames.filter(n => duration(n) > 33).length,
   };
-  return {values, clock, opening: duration(p.shown - p.answer),
-    moved: [...p.folds,...p.updates].some(r => r.lostAnchor || r.shift !== 0)};
+  return {values, clock, opening, moved:anchorMotion(p).moved};
+}
+
+// Only call on validated rows, after the browser closed and its row was
+// appended. Count incidents, including two failures from the same pair.
+export function composerReport(rows) {
+  const pageFailures = [];
+  const pageFailureCounts = {A:0, B:0};
+  const casesByArm = {A:0, B:0};
+  const incidents = new Map();
+  const held = [];
+  for (const {topic,pair,arm,side,pageFailure} of rows) {
+    casesByArm[arm]++;
+    if (!pageFailure) continue;
+    pageFailures.push({...pageFailure, topic, pair, arm, side});
+    pageFailureCounts[arm]++;
+    const total = (incidents.get(topic) ?? 0) + 1;
+    incidents.set(topic, total);
+    if (total === 3) held.push(topic + ' reached three composer failures');
+  }
+  return {pageFailures, pageFailureCounts, casesByArm, held};
+}
+
+export function composerStop(rows) {
+  const status = composerReport(rows);
+  if (!status.held.length) return null;
+  const {mode,engine,checkout,harness} = rows[0];
+  return {mode, engine, checkout, harness, verdict:'held', stopped:true, cases:rows.length, anchors:anchorReport(rows), ...status};
 }
 
 // A is always today's page. B is a fresh copy of today for calibration.
@@ -112,10 +194,10 @@ export function score(rows, baseline = null) {
     assert.equal(baseline.mode, 'dry');
     assert.deepEqual(first.quiet, baseline.quiet, 'Calibration quiet settings differ');
     assert.equal(first.builds.today, baseline.builds.today, 'Calibration uses a different current page');
-    assert.equal(baseline.verdict, 'calibration', 'Resolve the calibration clock disagreement');
+    assert.equal(baseline.verdict, 'calibration', 'Resolve the held calibration before comparing');
     assert.deepEqual(id, baseline.identity, 'Calibration engine, viewport, samples or harness differ');
   }
-  const report = {mode: first.mode, quiet:first.quiet, identity:id, builds:first.builds, checkout:first.checkout, topics:{}, failures:[], held:[]};
+  const report = {mode: first.mode, quiet:first.quiet, identity:id, builds:first.builds, checkout:first.checkout, topics:{}, failures:[], ...composerReport(rows)};
   let cursor = 0;
   for (const topic of topics) {
     const pairs = [];
@@ -137,14 +219,22 @@ export function score(rows, baseline = null) {
       pairs.push(pair);
     }
     const stats = {};
-    for (const line of Object.keys(pairs[0].A.values)) {
-      const diffs = pairs.map(({A,B}) => B.values[line] - A.values[line]);
-      stats[line] = baseline ? compare(diffs, baseline.topics[topic].stats[line].spread) :
-        {spread: median(diffs.map(Math.abs))};
+    // A composer failure ends all later actions. Keep both openings and
+    // drop the pair together for every metric that requires those actions.
+    const complete = pairs.filter(({A,B}) => A.values && B.values);
+    for (const line of ['ready','foldedTyping','openTyping','liveTyping','liveReading','open','refold','longFrames']) {
+      const diffs = complete.map(({A,B}) => B.values[line] - A.values[line]);
+      if (diffs.length < 13) {
+        stats[line] = {pairs:diffs.length, held:true};
+        report.held.push(topic + ' ' + line + ' fewer than 13 complete pairs');
+        continue;
+      }
+      stats[line] = {pairs:diffs.length, ...(baseline ? compare(diffs, baseline.topics[topic].stats[line].spread) :
+        {spread: median(diffs.map(Math.abs))})};
       if (stats[line].slower) report.failures.push(topic + ' ' + line);
     }
     const onTime = pairs.filter(({B}) => B.opening <= 300).length;
-    const moved = pairs.filter(({B}) => B.moved).length;
+    const moved = complete.filter(({B}) => B.moved).length;
     if (baseline && onTime < 13) report.failures.push(topic + ' first frame');
     if (baseline && moved) report.failures.push(topic + ' reading shift');
     const group = rows.filter(r => r.topic === topic);
@@ -161,8 +251,13 @@ export function score(rows, baseline = null) {
     const recordOnTime = pairs.filter(({B}) => B.clock.recordToFrame <= 300).length;
     if (calibration.thresholdDifferences) report.held.push(topic + ' opening clocks disagree at 300 ms');
     report.topics[topic] = {onTime, recordOnTime, moved, weights, stats, calibration};
-    if (!baseline) report.topics[topic].openingSpreadMs = median(pairs.map(({A,B}) => Math.abs(B.opening - A.opening)));
+    if (!baseline) {
+      const spread = median(pairs.map(({A,B}) => Math.abs(B.opening - A.opening)));
+      report.topics[topic].openingSpreadMs = spread;
+      if (spread > 30) report.held.push(topic + ' opening spread exceeds 30 ms');
+    }
   }
+  report.anchors = anchorReport(rows);
   report.verdict = report.held.length ? 'held' : !baseline ? 'calibration' : first.engine !== 'safari' ? 'diagnostic' :
     report.failures.length ? 'fail' : 'pass';
   return report;
