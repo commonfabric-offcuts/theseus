@@ -20,7 +20,8 @@ export async function checkWords(browser, origin) {
   const reads = [], errors = [];
   const prefix = 'https://example.org/complete ';
   const cut = ' https://example.org/documents/part';
-  const preview = prefix + 'a'.repeat(1024 - prefix.length - cut.length) + cut;
+  const fence = '```txt\nA closed block\n```\n\n';
+  const preview = fence + prefix + 'a'.repeat(1024 - fence.length - prefix.length - cut.length) + cut;
   const expanded = preview + '-two The end in **bold**.';
   let source, instance, second, expansions = 0;
   page.setDefaultTimeout(8000);
@@ -76,6 +77,8 @@ export async function checkWords(browser, origin) {
     assert.equal(await body.locator('a').first().getAttribute('href'), 'https://example.org/plan');
     assert.match(await body.textContent(), /Unavailable · Picture unavailable/);
     assert.equal(await body.locator('img').count(), 1);
+    assert.equal(await page.locator('#thread-title').innerText(), 'Source and two tasks.');
+    assert.match(await body.locator('.md-pre').evaluate(el => getComputedStyle(el).fontFamily), /monospace/);
     const pictureUrl = await body.locator('img').getAttribute('src');
     assert.match(pictureUrl, /^blob:/);
     for (const width of [390, 1280, 1440]) {
@@ -94,6 +97,7 @@ export async function checkWords(browser, origin) {
     assert.equal(expansions, 0);
     const targets = () => excerpt.locator('a').evaluateAll(links => links.map(link => link.href));
     assert.equal(Buffer.byteLength(preview), 1024);
+    assert.equal(await excerpt.getByRole('button', { name: 'Copy', exact: true }).count(), 1);
     assert.deepEqual(await targets(), [prefix.trim()]);
     assert((await excerpt.textContent()).includes(cut.trim()));
     await excerpt.getByRole('button', { name: 'Read more' }).click();

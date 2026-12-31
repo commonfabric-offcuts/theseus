@@ -36,3 +36,8 @@ test('the link wins on entry and another thread cannot steal a live visit or dra
   assert.equal(publicTarget(groups[1], 4), 2);
   assert.equal(publicTarget(groups[0], 1), 1);
 });
+
+test('automatic thread names read the label of a written link in either view', () => {
+  const [thread] = list({ ...root(1, 1), body: '[Source](https://example.org/plan) and **two tasks**.' });
+  assert.equal(thread.title, 'Source and two tasks.');
+});

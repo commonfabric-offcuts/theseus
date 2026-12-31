@@ -7196,6 +7196,39 @@ function inlineNodes(input, options = {}) {
 // decision to omit a redundant choice heading. Offsets include reply context.
 const leadingAddresses = /^\s*(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u;
 
+// The reply classifier keeps links verbatim. A card's accessible question
+// can use the labels of accepted links. Code stays literal in either case.
+function withoutInlineEmphasis(text, { linkLabels = false } = {}) {
+  if (!/[*_]/u.test(text) && !(linkLabels && text?.includes(']('))) return text;
+  const source = Mapped.of(text);
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true, linkLabels);
+  // Tilde fences may contain literal emphasis delimiters. Leave the entire
+  // fenced region intact so the title and its Copy control agree.
+  let at = 0, result = '';
+  for (const block of parseBlocks(source.text)) if (block.fenced) {
+    result += stripInlineMarks(source.slice(at, block.start), true, linkLabels) + source.text.slice(block.start, block.end);
+    at = block.end;
+  }
+  return result + stripInlineMarks(source.slice(at), true, linkLabels);
+}
+
+function inlineMarks(source, spans, emphasisOnly, linkLabels = false) {
+  const marks = new Uint8Array(source.text.length);
+  for (const span of spans) {
+    if (!span || (span.kind !== 'em' && span.kind !== 'strong' && !(linkLabels && span.inner && span.link?.href))) continue;
+    if (span.kind === 'escape') marks[span.start] = 1;
+    if (!span.inner) continue;
+    marks.fill(1, span.start, span.inner[0]);
+    marks.fill(1, span.inner[1], span.end);
+  }
+  return marks;
+}
+
+function stripInlineMarks(source, emphasisOnly, linkLabels = false) {
+  const marks = inlineMarks(source, readInlineSpans(source, { labelsOnly: !emphasisOnly }), emphasisOnly, linkLabels);
+  return source.text.split('').filter((_, index) => !marks[index]).join('');
+}
+
 // Sentence reading shared by the light and display rules. No nodes or source
 // characters are changed here. Inline spans at the top protect all nested marks.
 function paragraphReading(block, { partial = false, meter } = {}) {
@@ -7884,7 +7917,8 @@ function threadsOf(views) {
     const { head, replies, dossier, newest } = group;
     const messages = [head, ...replies];
     const name = stackName(group)?.text || head.stack_position?.name?.text;
-    const excerpt = name || head.removal || head.withheld || head.id !== dossier ? '' : messagePreview(head);
+    const excerpt = name || head.removal || head.withheld || head.id !== dossier ? '' :
+      withoutInlineEmphasis(messagePreview(head), { linkLabels: true });
     const fresh = messages.filter(item => item.unread === true && !item.removal && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
@@ -7953,7 +7987,7 @@ function mountThreads(host, signal) {
     if (!thread) return null;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
-    text(people, Array.from(writers, nameOf).join(', '));
+    text(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
     if (!thread.count) {
       drawLine(end, 0, thread.messages.at(-1).sent_ms);
       boundary = null;
@@ -8070,7 +8104,7 @@ function paint(host, item, { api, bootstrap }) {
   if (item.preview) {
     // Only the partial formatter knows that the final URL, ID, or
     // Markdown token may continue beyond the opening's byte boundary.
-    formatWords(host, item.body, { ...options, partial: true, copyFences: 'feed' });
+    formatWords(host, item.body, { ...options, partial: true });
     options.afterDraw();
   } else drawPassages(host, item.body, doc, options);
   return () => {

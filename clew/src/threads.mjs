@@ -1,4 +1,5 @@
 import { gather, ordered, stackName } from '../../web/stack-order.mjs';
+import { withoutInlineEmphasis } from '../../web/message-format.mjs';
 import { messagePreview } from '../../web/message-preview.mjs';
 import { messageWriter } from '../../web/message-attribution.mjs';
 
@@ -13,7 +14,8 @@ export function threadsOf(views) {
     const { head, replies, dossier, newest } = group;
     const messages = [head, ...replies];
     const name = stackName(group)?.text || head.stack_position?.name?.text;
-    const excerpt = name || head.removal || head.withheld || head.id !== dossier ? '' : messagePreview(head);
+    const excerpt = name || head.removal || head.withheld || head.id !== dossier ? '' :
+      withoutInlineEmphasis(messagePreview(head), { linkLabels: true });
     const fresh = messages.filter(item => item.unread === true && !item.removal && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
@@ -82,7 +84,7 @@ export function mountThreads(host, signal) {
     if (!thread) return null;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
-    text(people, Array.from(writers, nameOf).join(', '));
+    text(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
     if (!thread.count) {
       drawLine(end, 0, thread.messages.at(-1).sent_ms);
       boundary = null;

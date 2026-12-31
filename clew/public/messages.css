@@ -274,3 +274,12 @@
 .message-words .paragraph-break { display: block; height: 9px; overflow: hidden; }
 .message-words > .md-list:not(:first-child) { margin-top: 9px; }
 .message-words > .md-list + .md-list { margin-top: 5px; }
+
+.message-words :is(.md-pre, .md-code, code, pre) {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13.5px;
+  word-spacing: 0;
+}
+@media (max-width: 760px) {
+  #threads a { padding-block: 11.5px; }
+}

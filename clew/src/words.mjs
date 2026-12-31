@@ -93,7 +93,7 @@ function paint(host, item, { api, bootstrap }) {
   if (item.preview) {
     // Only the partial formatter knows that the final URL, ID, or
     // Markdown token may continue beyond the opening's byte boundary.
-    formatWords(host, item.body, { ...options, partial: true, copyFences: 'feed' });
+    formatWords(host, item.body, { ...options, partial: true });
     options.afterDraw();
   } else drawPassages(host, item.body, doc, options);
   return () => {

@@ -258,6 +258,8 @@ async function exercise(browser, origin, probe, nextBody) {
     await entry.waitFor();
     const root = await page.locator('#messages').getAttribute('data-thread-id');
     const alternative = page.locator('#threads a').first();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await alternative.evaluate(a => a.getBoundingClientRect().height), 44);
     const otherRoot = await alternative.getAttribute('data-thread-id');
     assert(otherRoot && otherRoot !== root);
     await alternative.click();

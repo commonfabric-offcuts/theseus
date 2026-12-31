@@ -45,7 +45,7 @@ export async function checkThreads(browser, origin) {
     assert.equal(await boundary.locator('small').innerText(), 'you read to 8:38 AM');
     assert.equal(await rows.nth(2).locator('.md-quote').innerText(), 'more about these two');
     assert.equal(await rows.nth(2).locator('.message-lead').count(), 1);
-    assert.equal(await page.locator('#thread-people').innerText(), 'maple, reader, rowan, sol');
+    assert.equal(await page.locator('#thread-people').innerText(), 'maple, you, rowan, sol');
     for (const width of [1440, 1280, 390]) {
       await page.setViewportSize({ width, height: 1100 });
       const g = await page.evaluate(async () => {
