@@ -2,7 +2,7 @@
 // in localStorage (with no storage it holds for the page) and set as a data attribute on <html>:
 // - Bookends | Paper | Black (data-look; look.css), with independent agent pills and cards.
 // - Highlight: the same position in the palette for the chosen pill style.
-// - System | Instrument Sans | Terminal | Editorial (data-type; look.css): reading and interface type on this device.
+// - System | Instrument Sans | Terminal | Editorial (data-type and data-ui-type in look.css): reading and interface type on this device.
 // - Quiet | Vivid (data-agent-colors; agent-colors.css): how strongly agents' cards and names are tinted.
 // - Light on | Light off (data-pointer-light; pointer-light.mjs, 1010): pointer passages, independent of keyboard outlines.
 // - Fold on swipe (data-fold-on-swipe): in one dossier, opt in to folding individual messages.
@@ -57,6 +57,16 @@ for (const s of SWITCHES) {
 }
 const apply = s => {
   if (s === highlight) return;
+  // Even an unused data-type makes Chromium consider Terminal's page-wide
+  // rules on every keystroke. Keep the UI-only face off that selector path.
+  if (s.attr === 'type') {
+    if (s.value === instrumentSans[0]) {
+      delete root.dataset.type;
+      root.dataset.uiType = s.value;
+      return;
+    }
+    delete root.dataset.uiType;
+  }
   if (s.value) root.dataset[s.attr] = s.value;
   else delete root.dataset[s.attr];
 };
@@ -78,7 +88,7 @@ const fitLook = () => {
 };
 SWITCHES.forEach(apply);
 // A saved face may start its regular Latin request as the page applies the choice.
-if (root.dataset.type === instrumentSans[0] && document.head) {
+if (root.dataset.uiType === instrumentSans[0] && document.head) {
   const sheet = document.querySelector('link[href*="/look.css"]');
   if (sheet) {
     const link = document.createElement('link');

@@ -70,6 +70,11 @@ try {
         }
       };
       const choiceKey = name => name === 'System' ? '' : name.toLowerCase().replace(' ', '-');
+      const checkType = async key => {
+        const uiFace = key === 'instrument-sans';
+        assert.equal(await page.locator('html').getAttribute('data-type'), uiFace ? null : key);
+        assert.equal(await page.locator('html').getAttribute('data-ui-type'), uiFace ? key : null);
+      };
       const setting = async (group, name) => {
         await go('topic=choices');
         const press = target => mobile ? target.tap() : target.click();
@@ -87,7 +92,7 @@ try {
         if (group === 'Type' && mode !== 'control') {
           const selected = name === 'Instrument Sans';
           await page.evaluate(() => document.fonts.ready);
-          assert.equal(await page.locator('html').getAttribute('data-type'), choiceKey(name) || null);
+          await checkType(choiceKey(name) || null);
           if (selected || name === 'System') assert.equal((await page.evaluate(paintedFamily)).distinct, selected);
           const widths = colorScheme === 'light' ? (mobile ? [320, 375, 390, 440, 441] : [1280, 1440]) : [width];
           for (const size of widths) {
@@ -129,7 +134,7 @@ try {
         await cold(type, 1);
         await cold(type, 2);
         const key = choiceKey(type) || null;
-        assert.equal(await page.locator('html').getAttribute('data-type'), key);
+        await checkType(key);
         assert.equal(await page.evaluate(() => localStorage.getItem('theseus-type')), key);
         const chart = page.locator('#messages .dev-release-charts');
         assert.equal(await chart.locator('figure').count(), 2);
@@ -269,7 +274,7 @@ try {
         await reopen();
         const beforeReturn = fontRequests.length;
         await cold('System-return', 1);
-        assert.equal(await page.locator('html').getAttribute('data-type'), null);
+        await checkType(null);
         assert.equal(await page.evaluate(() => localStorage.getItem('theseus-type')), null);
         await checkWordSpacing(page, false);
         await go('topic=choices');

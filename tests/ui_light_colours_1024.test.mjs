@@ -45,11 +45,19 @@ test('Type keeps Instrument Sans on this device and System removes the override'
   assert.equal(face.getAttribute('aria-pressed'), 'true');
   assert.deepEqual([...f.saved], [[key, 'instrument-sans']]);
   const reopened = switches(f.saved);
-  assert.equal(reopened.root.dataset.type, 'instrument-sans');
+  assert.equal(reopened.root.dataset.uiType, 'instrument-sans');
+  assert.equal(reopened.root.dataset.type, undefined, 'avoid matching the full-page Type overrides');
+  reopened.button('Terminal', 'type').click();
+  assert.equal(reopened.root.dataset.type, 'terminal');
+  assert.equal(reopened.root.dataset.uiType, undefined);
+  reopened.button('Instrument Sans', 'type').click();
+  assert.equal(reopened.root.dataset.type, undefined);
+  assert.equal(reopened.root.dataset.uiType, 'instrument-sans');
   assert.equal(switches().root.dataset.type, undefined);
   reopened.button('System', 'type').click();
   assert.equal(reopened.group('type').parentElement.typeHelp.textContent, 'Choose a face');
   assert.equal(reopened.root.dataset.type, undefined);
+  assert.equal(reopened.root.dataset.uiType, undefined);
   assert.equal(f.saved.has(key), false);
   for (const value of ['terminal', 'editorial', 'unknown']) {
     const other = switches(new Map([[key, value]]));
@@ -57,10 +65,11 @@ test('Type keeps Instrument Sans on this device and System removes the override'
   }
   const blocked = switches(new Map(), true);
   blocked.button('Instrument Sans', 'type').click();
-  assert.equal(blocked.root.dataset.type, 'instrument-sans');
+  assert.equal(blocked.root.dataset.uiType, 'instrument-sans');
   assert.equal(blocked.saved.size, 0);
   blocked.button('System', 'type').click();
   assert.equal(blocked.root.dataset.type, undefined);
+  assert.equal(blocked.root.dataset.uiType, undefined);
 });
 
 test('1024 Middle is the absent default and choices follow Light in order',()=>{

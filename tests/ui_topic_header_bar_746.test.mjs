@@ -284,7 +284,9 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
       }
     },
     setTypeMode: (type, nextMoreWidth, nextFont) => {
-      if (type) doc.documentElement.setAttribute('data-type', type);
+      if (type === 'instrument-sans') doc.documentElement.setAttribute('data-ui-type', type);
+      else doc.documentElement.removeAttribute('data-ui-type');
+      if (type && type !== 'instrument-sans') doc.documentElement.setAttribute('data-type', type);
       else doc.documentElement.removeAttribute('data-type');
       currentMoreWidth = nextMoreWidth;
       if (nextFont) computedFont = nextFont;
@@ -522,6 +524,21 @@ test('probe mounts inside #topic-people while active and unclamps a single pill 
 
   h.bar.mount(false);
   assert.equal(h.bar.probe.parentNode, null, 'probe leaves #topic-people in compact mode');
+  h.bar.dispose();
+});
+
+test('Instrument Sans invalidates the System fit even before the font load notification', () => {
+  const h = makeHeaderHarness({ trayWidth: 195, pillWidth: 60, moreWidth: 64 });
+  const { pills, rows } = h.makeRoster(['one', 'two', 'three', 'four']);
+  h.bar.place(pills, h.chips, rows, {});
+  h.fireResize(196);
+  assert.equal(h.bar.lastFit, 2);
+  for (const [type, width, fit] of [['instrument-sans', 76, 1], ['', 64, 2]]) {
+    h.setTypeMode(type, width);
+    h.bar.place(pills, h.chips, rows, {});
+    h.flushFrames();
+    assert.equal(h.bar.lastFit, fit);
+  }
   h.bar.dispose();
 });
 

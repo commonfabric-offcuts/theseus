@@ -8,6 +8,7 @@ import { menuDoor } from './menu-door.mjs';
 import { dismissMenuIn, messageMenuContains } from './message-menu.mjs';
 
 const GAP = 6;
+const readingType = root => root?.getAttribute?.('data-ui-type') ?? root?.getAttribute?.('data-type') ?? '';
 const count = (waiting, id) => waiting[id]?.count ?? 0;
 
 function sameChildren(host, nodes) {
@@ -269,7 +270,7 @@ export class TopicHeaderBar {
       this.layoutSoon();
     };
     this.typeObserver = new this.win.MutationObserver(this.invalidateTypeFit);
-    this.typeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-type'] });
+    this.typeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-type', 'data-ui-type'] });
     this.doc.fonts?.addEventListener('loadingdone', this.invalidateTypeFit);
   }
 
@@ -554,7 +555,7 @@ export class TopicHeaderBar {
   layoutSignature(order) {
     const waiting = this.attention?.waiting_by_author ?? {};
     const unread = this.attention?.unread_by_author ?? {};
-    const parts = [`${this.win.devicePixelRatio}:${this.doc.documentElement?.getAttribute?.('data-type') ?? ''}`];
+    const parts = [`${this.win.devicePixelRatio}:${readingType(this.doc.documentElement)}`];
     for (let index = 0; index < order.length; index++) {
       const id = order[index];
       const pill = this.pills.get(id);
@@ -763,7 +764,7 @@ export class TopicHeaderBar {
 
       fit = pills.length;
       if (totalWidth > available || (nativeFit && probePills.length)) {
-        const fontKey = `${this.win.devicePixelRatio}:${this.doc.documentElement?.getAttribute?.('data-type') ?? ''}:${this.win.getComputedStyle?.(this.more).font ?? ''}`;
+        const fontKey = `${this.win.devicePixelRatio}:${readingType(this.doc.documentElement)}:${this.win.getComputedStyle?.(this.more).font ?? ''}`;
         if (this.measuredFont !== fontKey) {
           this.measuredFont = fontKey;
           this.moreWidths.clear();
