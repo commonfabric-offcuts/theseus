@@ -148,7 +148,11 @@ async function exercise(browser, origin, width, post) {
       const line = words.find(word => word.getBoundingClientRect().bottom > 0 && word.getBoundingClientRect().height > 0);
       return { id: line.closest('.message-card').dataset.id, top: line.getBoundingClientRect().top };
     });
-    if (!phone) await page.locator('#thread-line[d]').waitFor({ state: 'detached' });
+    if (!phone) {
+      // The pinned title keeps the line in its own layer as the page scrolls.
+      await page.locator('#held-connector #thread-line[d]').waitFor({ state: 'attached' });
+      assert.equal(await page.locator('#topic-connector #thread-line').count(), 0);
+    }
     const place = await visible();
     const top = await page.evaluate(() => scrollY);
     assert(top > 0);
