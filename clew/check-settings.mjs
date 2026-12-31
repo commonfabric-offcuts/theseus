@@ -90,8 +90,10 @@ async function exercise(engine, browser, width, origin, arrive) {
     assert.equal(await sheet.locator('a[href="/?topic=orchard"][rel=noopener][target=_blank]').count(), 8);
     await capture('settings');
     if (phone) {
-      const box = await sheet.boundingBox(), action = await find('#for-you').boundingBox();
-      assert(box.y + box.height <= action.y);
+      const box = await sheet.boundingBox();
+      assert.equal(box.y + box.height, page.viewportSize().height);
+      const keys = await sheet.getByText('Keys and gestures', { exact: true }).boundingBox();
+      assert(keys.y + keys.height < box.y + box.height);
     }
     for (const link of await sheet.getByRole('link').all()) {
       await link.evaluate(el => el.scrollIntoView({ block: 'center' }));

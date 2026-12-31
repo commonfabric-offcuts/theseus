@@ -45,11 +45,12 @@
   .show-settings #phone-nav { z-index: 4; }
   /* A draft behind Settings cannot obscure For you on this page. */
   #clew:not([data-panel]) > #settings:not([hidden]) ~ #for-you { display: flex; }
-  /* Scroll the entire list above For you, including the links' hit areas. */
+  /* Match Threads. Scroll behind For you and let the last row clear it. */
   #settings {
-    inset: calc(46px + max(4px, env(safe-area-inset-top))) 0 calc(54px + max(14px, env(safe-area-inset-bottom)));
+    inset: calc(46px + max(4px, env(safe-area-inset-top))) 0 0;
     width: 100%;
-    padding-block: 0 14px;
+    padding-block: 0 calc(86px + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(86px + env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 760px) {
@@ -58,4 +59,5 @@
   #settings [role=group] { width: 100%; }
   #settings [role=group] button { flex: 1; min-height: 44px; padding: 0 6px; }
   #settings > button, #settings a { min-height: 44px; }
+  #settings a span { max-width: 18em; text-wrap: balance; }
 }
