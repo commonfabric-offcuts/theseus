@@ -401,7 +401,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer) {
+async function open(timing, write, replyTo, searchTarget, transfer, renameTo) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -541,6 +541,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       menus.start();
+      if (renameTo && thread?.id === renameTo) menus.rename(renameTo);
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
     signal.addEventListener('abort', cancel, { once: true });
@@ -607,7 +608,7 @@ function refresh() {
   void teamCards?.update();
   return reload?.();
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, renameTo } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -635,7 +636,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget, transfer, renameTo).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', () => {

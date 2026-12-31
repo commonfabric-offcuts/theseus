@@ -133,6 +133,12 @@ Done, Archived and Trash expand in the desktop column or below the days on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
+Double-click a desktop thread title or choose Rename in its menu to edit the
+title in place. Return saves a nonempty title and Escape cancels. On phones,
+use the menu and the Save or Cancel buttons. If the title changes elsewhere,
+the editor keeps the typed words and asks for an explicit save against the
+current title.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
@@ -240,6 +246,7 @@ node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-thread-rename.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-settings.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-hover.mjs "$FIXTURE" "$SCRATCH"

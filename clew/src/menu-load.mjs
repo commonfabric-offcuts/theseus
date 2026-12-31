@@ -92,6 +92,13 @@ export function mountMenus(page, signal, session, actions) {
   }, { signal });
   const narrow = win.matchMedia('(max-width: 760px)');
   const desktop = win.matchMedia('(min-width: 1200px)');
+  page.addEventListener('dblclick', event => {
+    if (narrow.matches || event.button || event.metaKey || event.ctrlKey || event.altKey ||
+        event.shiftKey || event.target.id !== 'thread-title') return;
+    if (event.clientX >= event.target.getBoundingClientRect().right - 44) return;
+    open(event, 'rename');
+    if (event.defaultPrevented) doc.getSelection()?.removeAllRanges();
+  }, { signal });
   let hold, held;
   function cancelHold() {
     if (hold) win.clearTimeout(hold.timer);
@@ -173,6 +180,11 @@ export function mountMenus(page, signal, session, actions) {
   if (ready) mount(ready);
   return {
     start, dismiss,
+    rename(id) {
+      if (live) return live.rename(id);
+      pending = () => live.rename(id);
+      start();
+    },
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;

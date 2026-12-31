@@ -466,6 +466,41 @@ html { overflow-anchor: none; }
 
 #thread-title { position: relative; padding-right: 44px; }
 #thread-title::after { cursor: pointer; }
+#thread-title.renaming {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+}
+#clew[data-thread-renaming] :is(#thread-line, #close-thread) { visibility: hidden; }
+.thread-rename {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.thread-rename input, .thread-rename button {
+  border: 1px solid var(--way);
+  border-radius: 6px;
+  background: var(--room);
+  color: var(--ink);
+  padding: 5px 8px;
+}
+.thread-rename input {
+  flex: 1 1 12ch;
+  min-width: 0;
+  font: inherit;
+  font-weight: 600;
+  font-size: 20px;
+  line-height: 25px;
+}
+#thread-rename-notice { flex-basis: 100%; color: var(--read); overflow-wrap: anywhere; }
+#thread-rename-notice:empty, #clew[data-new-thread] .thread-rename { display: none; }
+@media (max-width: 760px) {
+  .thread-rename :is(input, button) { min-height: 44px; }
+}
 /* Cover the connector only where it exists. On smaller screens the sticky
    phone navigation must stay above the scrolling thread menu. */
 @media (min-width: 1200px) {
