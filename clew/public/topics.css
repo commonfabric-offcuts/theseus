@@ -385,3 +385,21 @@
 #outline a:focus-visible, #threads a:focus-visible { outline-offset: -2px; }
 /* Let the 44px hit area share the heading's existing vertical padding. */
 #thread-heading #new-thread { margin-block: -12px; }
+
+/* The Team entry shares the breadcrumb or phone navigation line.
+   The list and its stylesheet are requested only when opened. */
+.open-team {
+  float: right;
+  border: 0;
+  background: transparent;
+  padding: 0 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--read);
+}
+.open-team:hover { color: var(--ink); text-decoration: underline; }
+#clew:not([data-topic]) .open-team, #clew[data-new-thread] .open-team,
+.show-threads .open-team, .show-team .open-team { visibility: hidden; }
+@media (max-width: 1199px) {
+  #clew > header > .open-team { display: none; }
+}

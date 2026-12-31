@@ -35,7 +35,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
   }
 
-  async function show(create, initial = false, openingEditor = null, requested = target) {
+  async function show(create, initial = false, openingEditor = null, requested = target, recipient) {
     if (signal.aborted || switching || leaving || create && !canStart) return;
     // Close the full list through its own history entry before opening
     // the editor, so Back still returns to the original reading position.
@@ -98,6 +98,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
+          recipient,
           close: () => show(false),
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
@@ -124,6 +125,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
+        document.documentElement.classList.contains('show-team') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -137,6 +139,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   const ready = show(write && canStart, true, editor);
   return {
     ready,
+    async message(actor) {
+      await ready;
+      if (!creating && !signal.aborted) return show(true, false, null, target, actor);
+    },
     async primary() { await ready; return creating || switching || leaving ? null : keep; },
     // For you shares this visit's journal. Hand off a matching draft
     // only after its final local write, and restore it after panel edits.

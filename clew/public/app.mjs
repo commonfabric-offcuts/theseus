@@ -3579,6 +3579,19 @@ function fenceOpen(text, next = '') {
 // Fable's green is the color its cards already had (the live --soft); indigo
 // is no one's by default, and anyone can be given it.
 const AGENT_PALETTE = ['green', 'blue', 'indigo', 'violet', 'rose', 'peach', 'cyan', 'olive'];
+const KNOWN = { 'aim-lead': 'blue', 'aim-ux': 'violet', fable: 'green', 'aim-core': 'peach', 'aim-spec': 'rose', warp: 'cyan' };
+
+// Any other agent is olive, which no team agent has and which is the farthest
+// of the free colors from the team's, so no other agent is taken for one of
+// the team.
+function agentColor(id) {
+  if (typeof id !== 'string' || !id) throw Error('An agent color needs the agent id.');
+  return Object.hasOwn(KNOWN, id) ? KNOWN[id] : 'olive';
+}
+
+function defaultColor(id, kind = 'agent') {
+  return kind === 'agent' ? agentColor(id) : null;
+}
 
 // A card's lazy identity and tint, kept in its Notebook words (docs/decks.md).
 // Only a complete, valid line outside fences is metadata; anything else is writing.
@@ -4274,6 +4287,66 @@ const nameForId = id => opaquePersonId(id) ? 'Person' : id;
 function actorName(person) {
   const id = actorId(person);
   return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
+}
+
+const choiceKey = value => value.trim().toLowerCase();
+
+function paletteWords(index) {
+  const colors = [];
+  while (index > 0) {
+    index -= 1;
+    colors.unshift(AGENT_PALETTE[index % AGENT_PALETTE.length]);
+    index = Math.floor(index / AGENT_PALETTE.length);
+  }
+  return colors.join(' / ');
+}
+
+// Keep registered names and handles available. Generated labels have one
+// suffix with no middle dot, so two generated labels can only collide within
+// the same name group. Allocate that group's labels in stable ID order.
+function actorChoice(person, people, colorOf = defaultColor) {
+  const name = actorName(person).trim(), id = actorId(person), folded = choiceKey(name);
+  const peers = new Map([[id, person]]);
+  let handleCollision = false;
+  for (const other of people) {
+    const key = other && actorId(other);
+    if (!key || key === id) continue;
+    if (choiceKey(actorName(other)) === folded && !peers.has(key)) peers.set(key, other);
+    if (choiceKey(key) === folded) handleCollision = true;
+  }
+  if (peers.size === 1 && !handleCollision) return name;
+
+  const reserved = new Set([folded, choiceKey(id)]);
+  for (const other of people) {
+    const key = other && actorId(other);
+    if (!key) continue;
+    reserved.add(choiceKey(actorName(other)));
+    reserved.add(choiceKey(key));
+  }
+  const colors = new Map(), colorCounts = new Map(), colorRanks = new Map();
+  for (const [key, peer] of peers) {
+    if (opaquePersonId(key)) continue;
+    const shown = colorOf(key, peer.kind);
+    const color = AGENT_PALETTE.includes(shown) ? shown : null;
+    colors.set(key, color);
+    colorCounts.set(color, (colorCounts.get(color) ?? 0) + 1);
+  }
+  let paletteRank = 0;
+  for (const key of [...peers.keys()].sort()) {
+    let suffix;
+    if (opaquePersonId(key)) suffix = paletteWords(++paletteRank);
+    else {
+      const color = colors.get(key), rank = (colorRanks.get(color) ?? 0) + 1;
+      colorRanks.set(color, rank);
+      suffix = color && colorCounts.get(color) === 1 ? color : [color, rank].filter(Boolean).join(' ');
+    }
+    const stem = `${actorName(peers.get(key)).trim()} · ${suffix}`;
+    let label = stem;
+    for (let n = 2; reserved.has(choiceKey(label)); n++) label = `${stem} (${n})`;
+    if (key === id) return label;
+    reserved.add(choiceKey(label));
+  }
+  return name;
 }
 
 // The label alone is never a destination. Only Core's scheduled receipt
@@ -9848,7 +9921,7 @@ function overview(doc, signal, paint) {
     else show(false);
   }
   function open(trigger) {
-    if (!available || signal.aborted) return;
+    if (!available || signal.aborted || doc.documentElement.classList.contains('show-team')) return;
     if (!list.hidden) return dismiss();
     restore = trigger;
     try { history.pushState({ ...history.state, clewThreads: true }, ''); }
@@ -9868,7 +9941,7 @@ function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && list.hidden && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && list.hidden && !event.target.closest('#team-list') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });
@@ -15288,6 +15361,84 @@ function mountFolds(host, signal, room, topicId, place, menus) {
   };
 }
 
+// Team has one history entry within the visit. Keep the reader and its
+// writing mounted, but stop the covered messages from earning read marks.
+function teamPage(page, signal, session, actions) {
+  const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
+  const host = doc.getElementById('team-list');
+  const buttons = page.querySelectorAll('[aria-controls=team-list]');
+  let pending, view, restore, afterClose, behind;
+  function hide() {
+    pending?.abort();
+    pending = view = null;
+    host.hidden = true;
+    host.replaceChildren();
+    doc.documentElement.classList.remove('show-team');
+    for (const node of behind ?? []) node.inert = false;
+    behind = null;
+    for (const button of buttons) button.setAttribute('aria-expanded', 'false');
+    if (!signal.aborted) {
+      restore?.focus({ preventScroll: true });
+      afterClose?.();
+    }
+    restore = afterClose = null;
+  }
+  function close(then) {
+    if (!pending || afterClose) return;
+    afterClose = then ?? (() => {});
+    if (history.state?.clewTeam) history.back();
+    else hide();
+  }
+  async function show(opener) {
+    if (pending || signal.aborted || session.api.peopleChecking || !page.dataset.topic) return;
+    const owner = pending = new AbortController();
+    restore = opener;
+    actions.dismissMenus();
+    doc.documentElement.classList.add('show-team');
+    if (opener) {
+      try { history.pushState({ ...history.state, clewTeam: true }, ''); }
+      catch { /* Feed and Escape still work without a history entry. */ }
+    }
+    for (const button of buttons) button.setAttribute('aria-expanded', 'true');
+    behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
+      node.id !== 'for-you' && !node.inert);
+    for (const node of behind) node.inert = true;
+    try {
+      const module = await import('./team.mjs');
+      owner.signal.throwIfAborted();
+      const opened = await module.openTeam(host, { ...session, ...actions, signal: owner.signal, close });
+      if (!owner.signal.aborted) view = opened;
+    } catch {
+      if (owner.signal.aborted) return;
+      close(() => { doc.getElementById('reader-status').textContent = 'Couldn’t open Team. Try again.'; });
+    }
+  }
+  for (const button of buttons) button.addEventListener('click', () => show(button), { signal });
+  doc.addEventListener('keydown', event => {
+    if (!pending || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
+    event.preventDefault();
+    close();
+  }, { signal });
+  // A column action must retire this history entry before creating another.
+  page.addEventListener('click', event => {
+    if (!pending) return;
+    const button = event.target.closest('#thread-heading button');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => button.click());
+  }, { capture: true, signal });
+  signal.addEventListener('abort', hide, { once: true });
+  function restoreEntry() {
+    if (history.state?.clewTeam) void show();
+    else if (pending) hide();
+    else return false;
+    return true;
+  }
+  return { restoreEntry, update: () => view?.update() };
+}
+
 // Use the rendered rows. No topic opening, history read or write is tied to
 // focus. Links keep their native Return and the page's guarded click path.
 const topics = '#outline a[data-topic-id]';
@@ -15843,7 +15994,8 @@ async function mountReply(host, options) {
     if (field.readOnly !== locked) field.readOnly = add.disabled = locked;
     if (send.disabled !== disabled) send.disabled = disabled;
     if (check.hidden !== hideCheck) check.hidden = hideCheck;
-    const names = [...editor.draft.addressees, ...editor.offeredAddressees];
+    const names = [...editor.draft.addressees, ...editor.offeredAddressees]
+      .map(id => id === newThread?.recipient?.id ? newThread.recipient.label : nameForId(id));
     text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
     text(status, session.recovery || editor.conflict ? 'This draft changed. Review it in the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
@@ -15997,6 +16149,16 @@ async function mountReply(host, options) {
     void submit();
   };
   check.onclick = submit;
+  if (newThread?.recipient) {
+    // A Team action may offer a name on a blank public thread. It must
+    // never change the audience of recovered writing or a pending send.
+    if (holdsWriting(editor.draft) || pendingReply(editor) || editor.uploadState || session.recovery || editor.conflict) {
+      notice = 'Your earlier draft is open. Its recipients haven’t changed.';
+    } else {
+      editor.offerAddressing([newThread.recipient.id], 'tell');
+      notice = 'Everyone in this topic can read this message.';
+    }
+  }
   setWriting(Boolean(newThread || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
@@ -16061,7 +16223,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
   }
 
-  async function show(create, initial = false, openingEditor = null, requested = target) {
+  async function show(create, initial = false, openingEditor = null, requested = target, recipient) {
     if (signal.aborted || switching || leaving || create && !canStart) return;
     // Close the full list through its own history entry before opening
     // the editor, so Back still returns to the original reading position.
@@ -16124,6 +16286,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
+          recipient,
           close: () => show(false),
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
@@ -16150,6 +16313,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
+        document.documentElement.classList.contains('show-team') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -16163,6 +16327,10 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   const ready = show(write && canStart, true, editor);
   return {
     ready,
+    async message(actor) {
+      await ready;
+      if (!creating && !signal.aborted) return show(true, false, null, target, actor);
+    },
     async primary() { await ready; return creating || switching || leaving ? null : keep; },
     // For you shares this visit's journal. Hand off a matching draft
     // only after its final local write, and restore it after panel edits.
@@ -16209,7 +16377,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let team, visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -16321,7 +16489,7 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = forYou = topicWriter = null;
+  team = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = null;
@@ -16399,6 +16567,8 @@ async function open(timing, write, replyTo) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
+  team = teamPage(page, signal, session, { topicId, refresh, dismissMenus: menus.dismiss,
+    message: actor => writer?.message(actor), navigate: href => navigate(href) });
   const paint = mountCards(messages, signal, { ...session, refresh, place }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
@@ -16434,12 +16604,13 @@ async function open(timing, write, replyTo) {
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
-    if (!initial) return;
+    if (!initial) return team.update();
     offerForYou(views.topic.workspace_id, signal);
     // List reads must not compete with the first message. A rapid Back
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
+      team.restoreEntry();
       menus.start();
       outline.show(views.topic.workspace_id);
     });
@@ -16597,6 +16768,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
+    if (visit && location.href === visitURL && team?.restoreEntry()) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
@@ -16618,4 +16790,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate();
 }).catch(expired);
 
-export { drawWords as A, mountReply as B, listLineParts as a, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };
+export { shownTime as A, spokenTime as B, initials as C, faceTone as D, actorChoice as E, sourcePosition as F, rangeOf as G, drawWords as H, mountReply as I, listLineParts as a, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, dayStart as w, messagePreview as x, actorName as y, watchDays as z };

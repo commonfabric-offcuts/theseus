@@ -385,3 +385,26 @@ browser environment as the entry checks. Use only the disposable fixture.
 The driver changes reader preferences and records in a fresh instance per
 width and engine. Set `CLEW_PICTURES` to an existing directory to capture
 the bar, reactions, rows and menus. The optional checkout serves the base to the same driver.
+
+## Team list
+
+Team opens in the reading column. It keeps the visit and the reply draft
+mounted. Back and Feed uncover them. The Team module, stylesheet and list
+reads start only on open. Add reads the directory only when selected.
+Message opens a public thread addressed to the selected participant.
+An existing thread draft keeps its original audience.
+
+The initial activity read uses the latest 50 topic messages or the server
+page limit, whichever is smaller. A plus marks a lower bound for today.
+Older activity extends the count one page at a time. For an outcome agent
+without a visible line, one optional batch can supply a public excerpt
+from this topic. Neither reader-private messages nor removed or withdrawn
+posts contribute to the count. Undo needs management permission and the
+membership epoch recorded by Add. After a lost receipt, Check change
+uses the same operation ID in this session.
+
+Run `node clew/check-team.mjs FIXTURE SCRATCH [CHECKOUT]` in the same
+browser environment as the entry checks. The driver adds and removes
+synthetic members and publishes an addressed message on a disposable
+loopback board per engine and width. Set `CLEW_PICTURES` to an existing
+directory to capture List and Add.

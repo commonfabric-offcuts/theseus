@@ -18,6 +18,7 @@
   <main id="clew">
     <div id="phone-nav">
       <button type="button" aria-controls="topic-panel" aria-expanded="false">‹ Topics</button>
+      <button type="button" class="open-team" aria-controls="team-list" aria-expanded="false">Team</button>
       <button type="button" aria-controls="all-threads" aria-expanded="false">Threads</button>
     </div>
     <header>
@@ -41,10 +42,12 @@
         <nav id="threads" aria-label="Threads"></nav>
       </div>
       <svg id="topic-connector" aria-hidden="true"><path id="topic-line"></path><path id="thread-line"></path></svg>
+      <button type="button" class="open-team" aria-controls="team-list" aria-expanded="false">Team</button>
       <div id="topic-path"></div>
       <button id="retry-topics" type="button" hidden>Topic list unavailable. Retry</button>
       <h1 id="topic-title">Clew</h1>
     </header>
+    <section id="team-list" hidden aria-labelledby="team-title"></section>
     <section id="all-threads" hidden aria-labelledby="thread-total">
       <button type="button" id="back-to-thread">‹ Back</button>
       <div id="overview-path"></div>
