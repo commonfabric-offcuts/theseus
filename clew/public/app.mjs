@@ -15876,6 +15876,9 @@ async function mountReply(host, options) {
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
   const { editor, uploads } = session;
+  // Replacing a focused notice can clamp the page to a shorter layout
+  // before the new field and its controls have been measured.
+  const readingY = options.retrying && !newThread ? scrollY : null;
   host.replaceChildren(document.getElementById('reply-controls').content.cloneNode(true));
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
@@ -16120,10 +16123,11 @@ async function mountReply(host, options) {
     void submit();
   };
   check.onclick = submit;
-  setWriting(Boolean(newThread || pendingReply(editor) || editor.holdsReplyWriting));
+  setWriting(Boolean(newThread || options.retrying || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
-  if (newThread) field.focus();
+  if (newThread || options.retrying) field.focus({ preventScroll: !newThread });
+  if (readingY !== null && scrollY !== readingY) window.scrollTo(0, readingY);
   if (editor.dirty || session.unsettledSave()) schedule();
   if (editor.draft.attachments.length) void uploads.validateRetained({ signal }).then(changed, failed);
 
@@ -16151,14 +16155,22 @@ async function mountReply(host, options) {
   return Object.assign(keepReply, { target, journal, field, editor, host, save });
 }
 
-function writingJournal(bootstrap, topicId, signal) {
+async function writingJournal(bootstrap, topicId, signal) {
+  // Even a failed attempt registers pagehide. Retire its listener before Retry.
+  const attempt = new AbortController();
+  const lifetime = AbortSignal.any([signal, attempt.signal]);
   const win = {
     get sessionStorage() { return window.sessionStorage; },
     performance,
-    addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
+    addEventListener: (type, listener) => window.addEventListener(type, listener, { signal: lifetime }),
   };
-  return openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
-    topicId, person: Boolean(bootstrap.person), win });
+  try {
+    return await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+      topicId, person: Boolean(bootstrap.person), win });
+  } catch (error) {
+    attempt.abort();
+    throw error;
+  }
 }
 
 // The topic and the selected message have distinct journal keys. Switch
@@ -16184,7 +16196,28 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
   }
 
-  async function show(create, initial = false, openingEditor = null, requested = target) {
+  function unavailable(error, create, retrying) {
+    host.dataset.journal = 'unavailable';
+    if (!host.querySelector('[data-retry]')) {
+      host.replaceChildren(document.getElementById('reply-unavailable').content.cloneNode(true));
+    }
+    host.querySelector('#draft-error').textContent = journal
+      ? error?.message || 'Couldn’t open the draft.'
+      : "Drafts can't be saved in this browser right now, so writing is off.";
+    const retry = host.querySelector('[data-retry]'), close = host.querySelector('[data-close]');
+    close.hidden = !create;
+    retry.disabled = close.disabled = false;
+    retry.textContent = 'Retry';
+    close.onclick = () => show(false);
+    retry.onclick = () => {
+      retry.disabled = close.disabled = true;
+      retry.textContent = 'Trying…';
+      void show(create, { retrying: true });
+    };
+    if (retrying) retry.focus({ preventScroll: true });
+  }
+
+  async function show(create, { initial, openingEditor, requested = target, retrying } = {}) {
     if (signal.aborted || switching || leaving || create && !canStart) return;
     // Close the full list through its own history entry before opening
     // the editor, so Back still returns to the original reading position.
@@ -16221,15 +16254,18 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
         start.disabled = false;
         start.focus({ preventScroll: true });
       }
-      host.replaceChildren();
-      delete host.dataset.journal;
+      // Leave the notice and disabled button in place until the writer is ready.
+      if (!retrying) {
+        host.replaceChildren();
+        delete host.dataset.journal;
+        confirmAnswer = null;
+      }
       page.toggleAttribute('data-new-thread', create);
       if (returning) {
         resume();
         window.scrollTo(0, offset);
       }
       target = requested;
-      confirmAnswer = null;
       selection.id = target;
       if (!create && messages().size && !target) {
         host.dataset.journal = 'read-only';
@@ -16239,7 +16275,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       if (!journal) await openLease();
       if (signal.aborted) return;
       keep = await mountReply(host, {
-        ...options, journal, shortcut, signal: owner.signal,
+        ...options, journal, shortcut, retrying, signal: owner.signal,
         confirmed(result) {
           if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
         },
@@ -16253,14 +16289,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       });
     } catch (error) {
       if (signal.aborted) return;
-      host.dataset.journal = 'unavailable';
-      host.textContent = error.message || 'Couldn’t open the draft. Reload to try again.';
-      if (create) {
-        const close = document.createElement('button');
-        close.textContent = 'Close';
-        close.onclick = () => show(false);
-        host.append(' ', close);
-      }
+      unavailable(error, create, retrying);
       if (initial) throw error;
     } finally {
       switching = false;
@@ -16283,14 +16312,17 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       shortcut(event);
     }
   }, { signal });
-  const ready = show(write && canStart, true, editor);
+  const ready = show(write && canStart, { initial: true, openingEditor: editor });
+  // Preserve the first failure for opening timing. Reader, For you and
+  // Ask need the current writer, which may have recovered through Retry.
+  const settled = ready.catch(() => {});
   return {
     ready,
-    async primary() { await ready; return creating || switching || leaving ? null : keep; },
+    async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },
     // For you shares this visit's journal. Hand off a matching draft
     // only after its final local write, and restore it after panel edits.
     async borrow(id) {
-      await ready;
+      await settled;
       if (!journal || leaving || switching || signal.aborted) throw Error('Reply unavailable');
       if (creating || !keep || target !== id) return { journal, release() {} };
       if (!await keep()) throw Error('Couldn’t keep your current reply.');
@@ -16298,14 +16330,20 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       owner.abort();
       keep = null;
       await Promise.allSettled(journal.queues.values());
-      return { journal, release: () => show(false, false, null, id) };
+      return { journal, release: () => show(false, { requested: id }) };
     },
     async answer(id, done) {
-      await ready;
+      await settled;
       const current = () => !signal.aborted && !leaving && !creating && !switching &&
         messages().get(id)?.question?.waiting_on?.includes(bootstrap.actor);
       if (!current()) throw Error('Ask unavailable');
-      if (id !== target) await show(false, false, null, id);
+      if (id !== target && journal) await show(false, { requested: id });
+      const retry = host.querySelector('[data-retry]');
+      if (current() && retry) {
+        target = selection.id = id;
+        confirmAnswer = done;
+        return retry.focus();
+      }
       const input = host.querySelector('textarea');
       if (!current() || target !== id || !input || !keep) throw Error('Reply unavailable');
       confirmAnswer = done;

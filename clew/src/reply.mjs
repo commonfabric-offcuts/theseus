@@ -156,6 +156,9 @@ export async function mountReply(host, options) {
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
   const { editor, uploads } = session;
+  // Replacing a focused notice can clamp the page to a shorter layout
+  // before the new field and its controls have been measured.
+  const readingY = options.retrying && !newThread ? scrollY : null;
   host.replaceChildren(document.getElementById('reply-controls').content.cloneNode(true));
   const find = selector => host.querySelector(selector);
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
@@ -400,10 +403,11 @@ export async function mountReply(host, options) {
     void submit();
   };
   check.onclick = submit;
-  setWriting(Boolean(newThread || pendingReply(editor) || editor.holdsReplyWriting));
+  setWriting(Boolean(newThread || options.retrying || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
-  if (newThread) field.focus();
+  if (newThread || options.retrying) field.focus({ preventScroll: !newThread });
+  if (readingY !== null && scrollY !== readingY) window.scrollTo(0, readingY);
   if (editor.dirty || session.unsettledSave()) schedule();
   if (editor.draft.attachments.length) void uploads.validateRetained({ signal }).then(changed, failed);
 

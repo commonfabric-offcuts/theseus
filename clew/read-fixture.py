@@ -19,6 +19,16 @@ class Board(Seed):
     def post(self, topic, body, parent=None):
         return super().post(topic, body, parent, ["reader"])
 
+    def ask_bed(self, text):
+        version = self.view("dossier_cover", {"message_id": self.nursery})["cover_revision"]
+        return self.command("message.post", {
+            "body": text, "reply_to": self.nursery, "reply_without_quote": "The planting plan.",
+            "intent": "ask", "addressees": ["reader"], "no_exchange": "One thread.",
+            "ask_wait": {"root_id": self.nursery, "cover_revision": version, "questions": [
+                {"actor_id": "reader", "text": text, "options": ["East", "West"],
+                 "default": "East", "reason": None}]}
+        }, {"topic_id": "nursery"}, actor="worker")["message_id"]
+
     def populate(self):
         self.command("workspace.create", {"id": "w", "title": "Garden", "team": ["reader"]})
         self.first = self.topic("garden")
@@ -54,6 +64,19 @@ with TemporaryDirectory(dir=sys.argv[2]) as directory:
                     send([row["seq"] for row in rows if row["unread"]])
                 elif line.strip() == "arrival":
                     send(board.post("garden", "See you at sunrise.", board.first))
+                elif line.strip() == "drafts":
+                    board.nursery = board.topic("nursery")
+                    target = {"topic_id": "nursery"}
+                    board.command("participation.set", {"actor_id": "worker", "present": True}, target,
+                                  {"topic_revision": board.view("topic", target)["topic"]["version"]})
+                    for n in range(14):
+                        board.post("nursery", f"Bed {n + 1} has new seedlings.", board.nursery)
+                    board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]}, target, actor="reader")
+                    send(board.ask_bed("Which bed for the beans?"))
+                elif line.strip() == "next-ask":
+                    for item in board.store.view("worker", "deliveries", {})["items"]:
+                        board.command("delivery.ack", {}, {"delivery_id": item["id"]}, actor="worker")
+                    send(board.ask_bed("Which bed for the peas?"))
                 elif line.strip() == "gap":
                     brook = board.topic("brook")
                     root = board.topic("meadow")

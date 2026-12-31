@@ -100,6 +100,13 @@
     <div id="reading-space" aria-hidden="true"></div>
   </main>
   <div id="connection-note" role="status"></div>
+  <template id="reply-unavailable">
+    <div class="reply-box">
+      <div id="draft-error" role="status"></div>
+      <button type="button" data-retry aria-describedby="draft-error">Retry</button>
+      <button type="button" data-close>Close</button>
+    </div>
+  </template>
   <template id="reply-controls">
     <div class="reply-to">To <strong></strong></div>
     <div class="reply-box">

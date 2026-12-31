@@ -119,6 +119,12 @@ Each selection has its own preview and Remove button, even for identical names.
 Use Check confirmation and Continue upload to recover interrupted attachments.
 Close or Escape keeps the draft. Check send looks up an interrupted submission.
 
+If this browser cannot open its draft store, the box shows a notice and
+Retry. Reading, folding, switching topics and choosing an Ask option still
+work. Answer in your own words takes you to Retry for that Ask. Retry opens
+the same reply or new thread without reloading. A different error opening
+the editor keeps its own explanation.
+
 ## Starting a thread
 
 New beside Threads opens the topic draft and focuses the field. Command-N
@@ -183,6 +189,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 node --test clew/*.test.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
+node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"

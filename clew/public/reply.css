@@ -78,7 +78,10 @@
 }
 .reply-feedback button { margin-left: 8px; text-decoration: underline; }
 .reply-feedback { overflow-wrap: anywhere; padding-top: 8px; }
+#draft-error { color: var(--read); overflow-wrap: anywhere; margin-bottom: 4px; }
+#reply [data-retry] { margin-right: 18px; min-width: 44px; text-align: left; }
 @media (max-width: 760px) {
+  #draft-error { font-size: 16px; }
   #reply { margin-block: 38px max(86px, env(safe-area-inset-bottom)); }
   .reply-to { margin-bottom: 17px; }
   :is(#reply, .for-you-write) button { min-height: 44px; }
