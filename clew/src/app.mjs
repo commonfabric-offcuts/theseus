@@ -47,7 +47,7 @@ let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('
 let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
-let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
 const forYouButton = get('for-you'), retry = get('retry');
 
 function forYouArrivals(counts, sequence) {
@@ -102,7 +102,7 @@ async function openForYou() {
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount,
+      updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -368,7 +368,7 @@ function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
   knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
-  forYouWorkspace = null;
+  forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
   reload = null;
@@ -512,7 +512,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
     room.commit = opening.commit;
-    currentMessages = views.messages;
+    currentMessages = forYouMessages = views.messages;
     // Remove the empty-page notice before paging anchors the first card.
     // Otherwise the reading spacer preserves the old notice's height.
     status.textContent = views.messages.size ? '' : 'Nothing here yet';
@@ -772,7 +772,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;

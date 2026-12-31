@@ -1,3 +1,4 @@
+import { visibleDetails } from './for-you-details.mjs';
 import { laterMenu, mountAsk } from './ask.mjs';
 import { inlineWords, listLineParts, quoteLinePrefix } from '../../web/message-format.mjs';
 
@@ -85,7 +86,7 @@ function excerptWords(words = '') {
   }).filter(Boolean).slice(0, 3).join(' ');
 }
 
-export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount }) {
+export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount, loaded }) {
   await Promise.all([style('./for-you.css'), style('./ask.css')]);
   visit.throwIfAborted();
   if (!usable()) return;
@@ -127,6 +128,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   const retry = action(panel, 'Retry', () => void load(true));
   retry.hidden = more.hidden = true;
   const groups = new Map([['ask', asks], ['ready', ready], ['new', arrivals], ['upcoming', upcoming]]);
+  const observeDetails = visibleDetails({ overlay, signal, loaded, session, read, usable });
   const rows = new Map(), removed = new Map();
   let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
   let reply, concealedFocus;
@@ -366,6 +368,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     entry.retry = action(node, 'Check and retry', () => void entry.check?.());
     entry.retry.hidden = true;
     rows.set(key(row), entry);
+    observeDetails(row, entry);
     return entry;
   }
 
@@ -385,6 +388,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       keep.add(id);
       if (removed.get(id) === stamp(row)) continue;
       const entry = rows.get(id);
+      if (entry && entry.stamp !== stamp(row)) entry.retireDetails?.();
       if (!entry) {
         mount(row);
       } else if (entry.stamp !== stamp(row) && reply?.entry === entry) {
@@ -402,7 +406,9 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     }
     if (replace) {
       for (const [id, entry] of rows) {
-        if (keep.has(id) || working(entry) || reply?.entry === entry) continue;
+        if (keep.has(id)) continue;
+        entry.retireDetails?.();
+        if (working(entry) || reply?.entry === entry) continue;
         if (entry.node.contains(doc.activeElement)) dismiss.focus({ preventScroll: true });
         entry.life.abort();
         entry.node.remove();
