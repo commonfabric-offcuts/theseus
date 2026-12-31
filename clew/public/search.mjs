@@ -388,6 +388,26 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
       // The destination is usable without the optional workspace label.
     }
   }
+  function fadePeople() {
+    const remaining = people.scrollWidth - people.clientWidth - people.scrollLeft;
+    // The scroller can stop with just its padding off screen.
+    const style = win.getComputedStyle(people);
+    people.toggleAttribute('data-left', people.scrollLeft > parseFloat(style.paddingLeft));
+    people.toggleAttribute('data-right', remaining > parseFloat(style.paddingRight));
+  }
+  function revealPerson(chip) {
+    if (chip && !chip.hidden) chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  // Names arrive in pages and can disappear while typing. The container's
+  // width alone doesn't tell us when the remaining names fit.
+  const personSize = new win.ResizeObserver(() => {
+    revealPerson(people.contains(doc.activeElement) ? doc.activeElement : chips.get(person));
+    fadePeople();
+  });
+  personSize.observe(people);
+  signal.addEventListener('abort', () => personSize.disconnect(), { once: true });
+  people.addEventListener('scroll', fadePeople, { signal });
+  people.addEventListener('focusin', event => revealPerson(event.target), { signal });
   function render() {
     for (const [id, name] of names) {
       let chip = chips.get(id);
@@ -396,6 +416,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
         chip.addEventListener('click', () => filterPerson(id));
         chips.set(id, chip);
         people.append(chip);
+        personSize.observe(chip);
       }
       chip.setAttribute('aria-pressed', String(id === person));
       chip.hidden = Boolean(!person && query && !matches(name, query));
@@ -517,6 +538,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     query = '';
     if (words) changeQuery();
     else render();
+    revealPerson(chips.get(person));
     if (saved) {
       pick(rows.get(saved.key));
       list.scrollTop = saved.scroll;
@@ -549,10 +571,14 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       event.preventDefault();
       focus();
-    } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
-      event.preventDefault();
+    } else if (key === 'ArrowLeft' || key === 'ArrowRight' ||
+        (key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey)) {
       const choices = shownChips(), index = choices.indexOf(doc.activeElement);
-      choices[index + (key === 'ArrowRight' ? 1 : -1)]?.focus();
+      const back = key === 'ArrowLeft' || (key === 'Tab' && event.shiftKey);
+      const next = choices[index + (back ? -1 : 1)];
+      if (!next && key === 'Tab') return; // Leave the row in the native tab order.
+      event.preventDefault();
+      next?.focus();
     }
   }, { signal });
   closeButton.addEventListener('click', () => close(), { signal });

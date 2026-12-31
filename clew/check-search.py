@@ -17,7 +17,12 @@ def main():
     fixture = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixture)
 
-    with fixture.running(checkout, scratch, fixture.placeholders()) as (server, board):
+    from fixtures.scale_1250 import Seed
+    names = ["smarter-agent", "Build-watcher", "Harbor keeper", "Wayfinding",
+             "Field research", "Trip planner", "Weather desk"]
+    people = tuple({"kind": "agent", "id": f"guide-{i}", "name": name} for i, name in enumerate(names))
+    with patch.object(Seed, "actors", Seed.actors + people), fixture.running(
+            checkout, scratch, fixture.placeholders()) as (server, board):
         def post(topic, body, actor, recipient):
             return board.command(
                 "message.post", {"body": body, "intent": "tell", "addressees": [recipient],
@@ -36,6 +41,12 @@ def main():
                                   "start": 0, "end": len(passage)},
             }, {"topic_id": "trail"}, actor="worker")["message_id"]
             return {"original": original, "reply": reply}
+
+        guides = board.command("workspace.create", {
+            "id": "guides", "title": "Field guides", "team": ["reader", *(person["id"] for person in people)],
+        })["conversation_id"]
+        for person in people:
+            post(guides, "Please check the route before leaving.", "reader", person["id"])
 
         quotes = {
             "visible": quoted("driftwood", "The morning tide left **driftwood** on the sand."),

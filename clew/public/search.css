@@ -63,9 +63,17 @@
   overflow: auto hidden;
   height: 44px;
   padding-inline: 41px 16px;
-  border-bottom: 1px solid var(--hair);
+  box-shadow: inset 0 -1px var(--hair);
   scrollbar-width: none;
+  scroll-padding-inline: 41px 24px;
 }
+.clew-search-people[data-left] { --left-edge: transparent; }
+.clew-search-people[data-right] { --right-edge: transparent; }
+.clew-search-people[data-left], .clew-search-people[data-right] {
+  mask-image: linear-gradient(to right, var(--left-edge, black), black 24px,
+    black calc(100% - 24px), var(--right-edge, black));
+}
+.clew-search-person { flex: none; white-space: nowrap; }
 .clew-search-person[aria-pressed="true"] {
   color: var(--ink);
   font-weight: 700;

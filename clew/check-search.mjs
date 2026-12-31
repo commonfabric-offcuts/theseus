@@ -70,6 +70,7 @@ async function run(browser, data, width) {
     }
     await shot('opened');
     await dialog.getByRole('button', { name: 'worker', exact: true }).waitFor({ timeout: 8000 });
+    await checkPeople(page, dialog, input, engine, width);
     await dialog.getByRole('button', { name: 'worker', exact: true }).click();
     await result(peer).waitFor();
     await result(star).waitFor({ state: 'detached' });
@@ -195,6 +196,66 @@ async function run(browser, data, width) {
   } finally {
     await page.close();
   }
+}
+
+async function checkPeople(page, dialog, input, engine, width) {
+  const people = dialog.locator('.clew-search-people');
+  const chips = people.getByRole('button');
+  const more = (left, right) => page.waitForFunction(([left, right]) => {
+    const row = document.querySelector('.clew-search-people');
+    return row.hasAttribute('data-left') === left && row.hasAttribute('data-right') === right &&
+      (getComputedStyle(row).maskImage !== 'none') === (left || right);
+  }, [left, right]);
+  const visible = async chip => {
+    const frame = await people.boundingBox(), name = await chip.boundingBox();
+    assert(name.x >= frame.x + 23 && name.x + name.width <= frame.x + frame.width - 15,
+      'the active name stays outside the faded edge');
+  };
+  await chips.nth(9).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await more(false, true);
+  assert.equal(await chips.count(), 10);
+  assert.equal((await people.boundingBox()).height, 44);
+  assert.deepEqual(await chips.evaluateAll(buttons => buttons.flatMap(button => {
+    const range = document.createRange();
+    range.selectNodeContents(button);
+    const tops = [...range.getClientRects()].map(rect => rect.top);
+    if (new Set(tops).size === 1 && button.scrollWidth <= button.clientWidth) return [];
+    return [{ name: button.textContent, tops, scrollWidth: button.scrollWidth, clientWidth: button.clientWidth }];
+  })), []);
+  assert((await chips.allTextContents()).includes('Build-watcher'));
+  if (pictures) await page.screenshot({ path: join(pictures, [engine, width, 'people'].join('-') + '.png') });
+  await input.press('ArrowUp');
+  for (let i = 9; i > 0; i--) {
+    await visible(chips.nth(i));
+    await page.keyboard.press('ArrowLeft');
+  }
+  for (let i = 0; i < 10; i++) {
+    if (i) await page.keyboard.press(i % 2 ? 'ArrowRight' : 'Tab');
+    assert(await chips.nth(i).evaluate(node => document.activeElement === node), 'focused name at position ' + i);
+    await visible(chips.nth(i));
+  }
+  await more(true, false);
+  if (pictures) await page.screenshot({ path: join(pictures, [engine, width, 'last'].join('-') + '.png') });
+  await page.keyboard.press('Shift+Tab');
+  assert(await chips.nth(8).evaluate(node => document.activeElement === node));
+  await visible(chips.nth(8));
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await visible(people.locator('[aria-pressed=true]'));
+  await input.press('ArrowLeft');
+  await input.fill('smarter-agent');
+  await more(false, false);
+  assert.deepEqual(await chips.allTextContents(), ['smarter-agent']);
+  await chips.first().click();
+  await more(true, false);
+  await visible(people.locator('[aria-pressed=true]'));
+  await input.fill('');
+  await input.press('ArrowLeft');
+  await chips.first().focus();
+  await more(false, true);
+  await page.keyboard.press('ArrowDown');
+  console.log(JSON.stringify({ engine, width, people: 10, arrows: true, tab: true, fades: true }));
 }
 
 async function checkQuotes(browser, { origin, quotes }, width, colorScheme) {
