@@ -57,14 +57,32 @@ export function historyGaps() {
   };
 }
 
+// A topic badge may include other threads. Only a count for this root
+// can replace the lower bound while the New range is incomplete.
+export function dividerCount(thread, preview, gaps) {
+  const { count, messages, newAt } = thread;
+  const total = preview?.unread;
+  if (Number.isSafeInteger(total) && total >= count &&
+      (preview.reply_total == null || total <= preview.reply_total + 1)) return total;
+  if (preview?.reply_total === messages.length - 1) return count;
+  let started = false;
+  for (const item of messages) {
+    if (item.id === newAt) started = true;
+    if (started && gaps.has(item.id)) return count + '+';
+  }
+  return count;
+}
+
 // Attention previews need not be neighbours. Until the page arrives,
 // don't imply that each adjacent pair of unread previews has a hole.
 // A single backwards cursor then covers the whole remaining preview run.
 // Never connect those items as neighbours without a confirming page.
-export function unreadBreaks(rows, messages, reader, status) {
+export function unreadBreaks(rows, messages, reader, status, marked) {
   const fresh = id => {
     const item = messages.get(id);
-    return item?.unread && !item.removal && item.author_id !== reader;
+    // A receipt can clear the server flag before the reader leaves New.
+    // Group only the controls. This never changes what was read or loaded.
+    return item && !item.removal && item.author_id !== reader && (item.unread || marked?.(id));
   };
   const paired = row => row && fresh(row.left) && fresh(row.right);
   return rows.filter((row, i) => {

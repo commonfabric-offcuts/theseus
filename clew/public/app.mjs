@@ -11348,7 +11348,9 @@ function mountCards(host, signal, session) {
           entry.line.className = 'new-line';
           entry.meta.before(entry.line);
         }
-        drawLine(entry.line, thread.count, thread.readTo, gap.wait);
+        // History can distinguish a complete run from sparse previews.
+        const wait = gap.wait;
+        thread.drawNew = count => drawLine(entry.line, count, thread.readTo, wait);
         if (!gap.day) gap.space = 34;
         gap.wait = '';
       } else if (entry.line) {
@@ -11428,14 +11430,32 @@ function historyGaps() {
   };
 }
 
+// A topic badge may include other threads. Only a count for this root
+// can replace the lower bound while the New range is incomplete.
+function dividerCount(thread, preview, gaps) {
+  const { count, messages, newAt } = thread;
+  const total = preview?.unread;
+  if (Number.isSafeInteger(total) && total >= count &&
+      (preview.reply_total == null || total <= preview.reply_total + 1)) return total;
+  if (preview?.reply_total === messages.length - 1) return count;
+  let started = false;
+  for (const item of messages) {
+    if (item.id === newAt) started = true;
+    if (started && gaps.has(item.id)) return count + '+';
+  }
+  return count;
+}
+
 // Attention previews need not be neighbours. Until the page arrives,
 // don't imply that each adjacent pair of unread previews has a hole.
 // A single backwards cursor then covers the whole remaining preview run.
 // Never connect those items as neighbours without a confirming page.
-function unreadBreaks(rows, messages, reader, status) {
+function unreadBreaks(rows, messages, reader, status, marked) {
   const fresh = id => {
     const item = messages.get(id);
-    return item?.unread && !item.removal && item.author_id !== reader;
+    // A receipt can clear the server flag before the reader leaves New.
+    // Group only the controls. This never changes what was read or loaded.
+    return item && !item.removal && item.author_id !== reader && (item.unread || marked?.(id));
   };
   const paired = row => row && fresh(row.left) && fresh(row.right);
   return rows.filter((row, i) => {
@@ -11529,14 +11549,19 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     const opener = requested?.stack_position?.root_id;
     if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
   }
-  function layout(thread, target) {
+  function touchesNew({ left, right }) {
+    return [left, right].some(id => {
+      const item = current.messages.get(id);
+      return item?.unread && !item.removal && item.author_id !== current.reader;
+    });
+  }
+  function layout(thread, target, restart = false) {
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
-    if (!fill && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
-        breaks.some(row => [row.left, row.right].some(id => {
-          const item = current.messages.get(id);
-          return item?.unread && !item.removal && item.author_id !== current.reader;
-        }))) {
+    const gapAfter = new Set(breaks.map(row => row.left));
+    thread?.drawNew?.(dividerCount(thread, preview, gapAfter));
+    if (!fill && breaks.length && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
+        (restart || breaks.some(touchesNew))) {
       fill = 'pending';
       const before = epoch;
       // Let both frames of the first-card measurement finish. This
@@ -11545,8 +11570,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
         win.setTimeout(() => fillUnread(before, preview.message_cursor), 0);
       }));
     }
-    const rows = unreadBreaks(breaks, current.messages, current.reader, fill);
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
+    const rows = unreadBreaks(breaks, current.messages, current.reader, fill,
+      id => cards.get(id)?.classList.contains('unread'));
     const keep = new Set();
     for (const [index, gap] of rows.entries()) {
       let button = buttons.get(gap.left);
@@ -11570,7 +11596,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, gaps: new Set(breaks.map(row => row.left)),
+    fold(current, source, target, { buttons, gaps: gapAfter,
       newAt: thread?.newAt, open: () => rows.length && earlier(rows[0], true) });
   }
   function update(views, opening, initial) {
@@ -11582,12 +11608,15 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       // The opening can also contain a draft and full messages. Keep only
       // the count evidence when paging has evicted those records.
       source = { commit: opening.commit, rows: new Map(opening.feed.dossiers.map(
-        ({ root_id, message_cursor, reply_total }) => [root_id, { message_cursor, reply_total }])) };
+        ({ root_id, message_cursor, reply_total, unread }) => [root_id, { message_cursor, reply_total, unread }])) };
+      // A receipt can clear the preview flags while the omitted replies
+      // are still missing. Retire the old request, then use the new cursor.
+      const restart = fill === 'pending' && root === thread?.id;
+      if (fill === 'pending') fill = undefined;
       root = thread?.id;
       ++epoch;
-      if (fill === 'pending') fill = 'superseded';
       if (thread) gaps.opening(thread, row, views.membershipRevision);
-      layout(thread, target);
+      layout(thread, target, restart);
       return thread;
     }, initial, target);
   }

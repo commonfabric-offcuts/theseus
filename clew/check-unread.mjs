@@ -50,7 +50,7 @@ async function ready(page, origin) {
   await frames(page);
 }
 
-async function checkPreview(browser, origin, fresh, mode) {
+async function checkPreview(browser, origin, fresh, mode, arrive) {
   const refuse = mode === 'refuse';
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(6000);
@@ -63,20 +63,52 @@ async function checkPreview(browser, origin, fresh, mode) {
       if (topic === 'orchard' && name === 'first_card') window.sawFirst = true;
     };
   });
-  let items, meta;
+  const divider = page.locator('#messages .new-line span');
+  let items, meta, target, updated = false;
+  async function finishHeld() {
+    const late = page.waitForResponse(r => r.url() === origin + '/api/view' &&
+      r.request().postDataJSON().args.cursor === 297);
+    release.resolve();
+    await (await late).finished();
+    await frames(page);
+  }
+  async function checkStopped() {
+    const before = reads.length;
+    updated = true;
+    await arrive();
+    await row(page, first).filter({ hasText: 'Updated note' }).waitFor({ state: 'attached' });
+    await frames(page);
+    await frames(page);
+    assert.equal(reads.length, before);
+  }
   try {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
       if (args.topic_id !== 'orchard') return route.continue();
       if (name === 'topic_opening') {
         const response = await route.fetch(), json = await response.json(), feed = json.feed;
-        items = records(feed, 100, fresh, feed.items.reduce((a, b) => a.seq > b.seq ? a : b).id);
-        opening(feed, items, fresh);
+        const newest = feed.items.reduce((a, b) => a.seq > b.seq ? a : b);
+        target ??= newest.id;
+        items = records(feed, 100, fresh, target);
+        const arrived = updated && mode === 'arrival';
+        if (arrived) items.push({ ...items.at(-1), id: newest.id, seq: 303, body: 'Arrival' });
+        if (updated && (refuse || mode === 'supersede')) {
+          Object.assign(items[first - 1], { body: 'Updated note', revision: 2 });
+        }
+        opening(feed, items, arrived ? fresh + 1 : fresh);
+        // Even when every visible flag clears, six omitted replies are new.
+        if (updated && mode === 'receipt') for (const item of feed.items) item.unread = false;
+        if (mode === 'total') feed.dossiers[0].unread = fresh;
         meta = { instance_id: feed.instance_id, membership_revision: feed.membership_revision,
           relevant_versions: feed.relevant_versions, commit_seq: json.commit_seq };
         return route.fulfill({ response, json });
       }
-      if (name !== 'topic_messages' || !args.dossier_id) return route.continue();
+      if (name !== 'topic_messages') return route.continue();
+      if (args.message_ids) return route.fulfill({ json: { ...meta, next_cursor: null,
+        items: items.filter(item => args.message_ids.includes(item.id)) } });
+      if (!args.dossier_id) return route.continue();
+      const older = items.slice(1).filter(item => item.seq < args.cursor), batch = older.slice(-args.limit);
+      const json = { ...meta, items: batch, next_cursor: older.length > batch.length ? batch[0].seq : null };
       reads.push([args.dossier_id, args.cursor, args.limit, await page.evaluate(() => window.sawFirst)]);
       if (reads.length === 1) {
         started.resolve();
@@ -84,28 +116,41 @@ async function checkPreview(browser, origin, fresh, mode) {
         if (refuse) return route.fulfill({ status: 400, json: {
           error: { code: 'VIEW_TOO_LARGE', message: 'This page did not fit.' } } });
       }
-      const older = items.slice(1).filter(item => item.seq < args.cursor), batch = older.slice(-args.limit);
-      return route.fulfill({ json: { ...meta, items: batch, next_cursor: older.length > batch.length ? batch[0].seq : null } });
+      return route.fulfill({ json });
     });
     await ready(page, origin);
     await Promise.race([started.promise, once(AbortSignal.timeout(6000), 'abort')]);
     assert.deepEqual(reads, [[id(1), 297, 40, true]]);
     assert.equal(await gaps.count(), 0);
     assert.equal(await fold.textContent(), 'Earlier messages');
+    if (mode === 'arrival' || mode === 'receipt') {
+      // A real board event replaces the opening. The new read must
+      // complete before we release the old response, even at the same cursor.
+      updated = true;
+      await arrive();
+      const arrival = mode === 'arrival';
+      await row(page, 93).waitFor({ state: 'attached' });
+      assert.deepEqual(reads[1], [id(1), arrival ? 300 : 297, 40, true]);
+      await finishHeld();
+      assert.equal(await gaps.count(), 0);
+      assert.equal(await row(page, 59).count(), arrival ? 0 : 1);
+      assert.equal(await divider.textContent(), arrival ? '15 new' : '6 new');
+      assert.equal(reads.length, 2);
+      assert.deepEqual(errors, []);
+      return { mode, cursors: reads.map(row => row[1]), gaps: 0, label: await divider.textContent() };
+    }
+    assert.equal(await divider.textContent(), mode === 'total' ? '60 new' : '8+ new');
     if (mode === 'supersede') {
       // The foreground request must finish while the optional read is
       // still held. Its later response cannot insert cards in this view.
       await fold.click();
       await row(page, 47).waitFor({ state: 'attached' });
       assert.deepEqual(reads[1], [id(1), 261, 40, true]);
-      const late = page.waitForResponse(r => r.url() === origin + '/api/view' &&
-        r.request().postDataJSON().args.cursor === 297);
-      release.resolve();
-      await (await late).finished();
-      await frames(page);
+      await finishHeld();
       assert.equal(await row(page, 93).count(), 0);
       assert.equal(await gaps.count(), 7);
       assert.equal(reads.length, 2);
+      await checkStopped();
       assert.deepEqual(errors, []);
       return { fresh, superseded: true, reads: reads.length, staleCards: 0 };
     }
@@ -118,6 +163,7 @@ async function checkPreview(browser, origin, fresh, mode) {
       assert.equal(await gaps.count(), 6);
       assert.equal(await fold.textContent(), 'Earlier messages');
       await picture(page, 'refused');
+      await checkStopped();
       await gaps.last().click();
     }
     await row(page, 59).waitFor({ state: 'attached' });
@@ -127,9 +173,10 @@ async function checkPreview(browser, origin, fresh, mode) {
     const count = await gaps.count();
     assert.equal(count, fresh === 60 ? 1 : 0);
     if (fresh === 60) {
+      assert.equal(await divider.textContent(), mode === 'total' ? '60 new' : '48+ new');
       assert.equal(await fold.textContent(), 'Earlier messages');
       assert.equal(await gaps.first().getAttribute('data-after'), id(46));
-      await picture(page, '60-new');
+      await picture(page, mode === 'total' ? '60-total' : '60-new');
       await gaps.first().click();
       await row(page, 47).waitFor();
       await frames(page);
@@ -137,13 +184,13 @@ async function checkPreview(browser, origin, fresh, mode) {
       assert.equal(await gaps.count(), 0);
     }
     assert.equal(await page.locator('.message-card.unread:visible').count(), fresh);
-    assert.equal(await page.locator('#messages .new-line span').textContent(), fresh + ' new');
+    assert.equal(await divider.textContent(), fresh + ' new');
     const exposed = await page.locator('.message-card:visible:not(.unread)').count();
     assert(exposed >= 3);
     assert.equal(await fold.textContent(), (100 - fresh - exposed) + ' earlier messages');
     if (fresh === 14 && !refuse) await picture(page, '14-new');
     assert.deepEqual(errors, []);
-    return { fresh, refuse, reads: reads.length, remainingAfterFill: count, shift: refuse ? undefined : 0 };
+    return { fresh, mode, reads: reads.length, remainingAfterFill: count, shift: refuse ? undefined : 0 };
   } finally {
     release.resolve();
     await page.close();
@@ -238,8 +285,8 @@ for (const engine of [chromium, webkit]) {
     for (const send of [false, true]) {
       console.log(engine.name(), JSON.stringify(await checkUpdate(browser, origin, arrive, send)));
     }
-    for (const [fresh, mode] of [[14], [60], [14, 'refuse'], [14, 'supersede']]) {
-      console.log(engine.name(), JSON.stringify(await checkPreview(browser, origin, fresh, mode)));
+    for (const [fresh, mode] of [[14, 'arrival'], [14, 'receipt'], [14], [60], [60, 'total'], [14, 'refuse'], [14, 'supersede']]) {
+      console.log(engine.name(), JSON.stringify(await checkPreview(browser, origin, fresh, mode, arrive)));
     }
   } finally {
     await browser?.close();

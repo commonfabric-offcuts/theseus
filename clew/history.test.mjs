@@ -1,9 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { historyGaps, unreadBreaks } from './src/history-gaps.mjs';
+import { dividerCount, historyGaps, unreadBreaks } from './src/history-gaps.mjs';
 import { admitHistory } from './src/history.mjs';
 
 const message = seq => ({ id: 'm' + seq, seq, stack_position: { root_id: 'm1' } });
+
+test('New uses the thread total or a lower bound until its own gaps close', () => {
+  const thread = { messages: [1, 4, 10, 15].map(message), newAt: 'm4', count: 3 };
+  const count = (after, row) => dividerCount(thread, row, new Set(after));
+  assert.equal(count(['m1']), 3);
+  assert.equal(count(['m4']), '3+');
+  assert.equal(count(['m1', 'm10'], { reply_total: 12 }), '3+');
+  assert.equal(count(['m15'], { unread: 9 }), 9);
+  assert.equal(count(['m4'], { unread: 2 }), '3+');
+  assert.equal(count(['m4'], { unread: 14, reply_total: 12 }), '3+');
+  assert.equal(count(['m4'], { reply_total: 3 }), 3);
+});
 
 test('an older page can include an attention preview without replacing its words or advancing the topic cursor', () => {
   const held = { ...message(5), preview: true, body: 'The first' };
@@ -69,7 +81,15 @@ test('a backwards page covers a run of unread previews without joining unrelated
   assert.deepEqual(active('pending'), [rows[0]]);
   assert.deepEqual(active('failed'), rows);
   assert.deepEqual(active('loaded'), [rows[0], rows[3], rows[4]]);
+  held.get('m9').unread = false;
+  const afterReceipt = () => unreadBreaks(rows, held, 'reader', 'loaded', id => id === 'm9');
+  assert.deepEqual(afterReceipt(), [rows[0], rows[3], rows[4]]);
+  held.get('m9').removal = {};
+  assert.deepEqual(afterReceipt(), rows);
+  delete held.get('m9').removal;
   held.get('m9').author_id = 'reader';
+  assert.deepEqual(afterReceipt(), rows);
+  held.get('m9').unread = true;
   assert.deepEqual(active('pending'), rows.slice(0, 3));
   assert.deepEqual(active('loaded'), rows);
 });

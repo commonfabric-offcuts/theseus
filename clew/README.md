@@ -186,11 +186,17 @@ Run `check-unread.mjs` with the same fixture and scratch arguments as
 `check-reply.mjs`. It checks a send after six messages, a refresh marking
 eight read, and sparse openings with 14 and 60 unread messages. The send
 uses the disposable board. The read transition uses a synthetic opening.
-The test also holds the background request until a manual page finishes
-and checks that the late response leaves the reader’s page alone.
+The test holds a background request across an arrival, a read receipt
+and a manual press. It checks the replacement cursor and rejects the
+late page, including when both requests have the same cursor.
 
 Once the first card paints, a break touching an unread message can start
-one background page of up to 40 replies. When a gap crosses the New
+one background page of up to 40 replies. An opening that interrupts it
+restarts the read from the new cursor, even if the visible replies were
+just marked read. A manual press or refusal stops automatic loading.
+The New line uses a thread unread total when available. With only a
+partial preview it shows a lower bound such as “48+ new” until gaps
+among the new replies close. When a gap crosses the New
 divider and another follows it, the label says “Earlier messages” until
 the number before New is known. On a refused page, the manual controls
 remain available. Updates leave previously shown messages open until

@@ -206,7 +206,9 @@ export function mountCards(host, signal, session) {
           entry.line.className = 'new-line';
           entry.meta.before(entry.line);
         }
-        drawLine(entry.line, thread.count, thread.readTo, gap.wait);
+        // History can distinguish a complete run from sparse previews.
+        const wait = gap.wait;
+        thread.drawNew = count => drawLine(entry.line, count, thread.readTo, wait);
         if (!gap.day) gap.space = 34;
         gap.wait = '';
       } else if (entry.line) {
