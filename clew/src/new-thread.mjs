@@ -38,7 +38,7 @@ async function openAttempt(bootstrap, topicId, signal) {
 // A popup takes the whole writer lock, including any other draft on it.
 // Keep replies in different threads on distinct writers from the outset.
 // New thread has a topic-wide writer, opened only when used.
-export async function writingJournal({ bootstrap, windows, windowView }, topicId, root, item, signal, expected) {
+export async function writingJournal({ bootstrap, windows, windowView, transfer }, topicId, root, item, signal, expected) {
   let journal;
   // openJournal uses this argument only for the tab's return hint.
   // The editor, its persisted keys and all reads still use the real topic.
@@ -63,9 +63,10 @@ export async function writingJournal({ bootstrap, windows, windowView }, topicId
   }
   // A thread can own pictures on more than one reply. A reload or a
   // pop-out opened from the thread list inherits the tab's writer hint.
+  // Its native close can return the same thread without a new writer ID.
   // Let the old page drain its queue before exposing any other writer.
   const recover = (!expected || expected === hint) && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') &&
-    (reloading() || !expected && windowView?.ticket.root === root);
+    (reloading() || !expected && (windowView?.ticket.root === root || transfer?.root === root));
   if (recover) expected = hint;
   for (let attempt = 0; ; attempt++) {
     if (expected) storage.setItem(key, expected);

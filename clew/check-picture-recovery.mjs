@@ -54,7 +54,7 @@ function selection(scenario) {
 
 // Queue a real lock behind the old page before it departs. Let the new
 // page miss that lock at least once, without changing Web Lock results.
-async function contend(page, visit, lock, stayLocked) {
+async function contend(page, visit, lock, stayLocked, switchThread) {
   const holder = await page.context().newPage();
   await holder.route('**/holder', route => route.fulfill({ contentType: 'text/html', body: 'Holder' }));
   await holder.goto(new URL('/holder', page.url()).href);
@@ -62,15 +62,16 @@ async function contend(page, visit, lock, stayLocked) {
     window.finished = navigator.locks.request(name, () => new Promise(resolve => { window.release = resolve; }));
   }, lock);
   await page.bringToFront();
-  await visit.reload({ waitUntil: 'domcontentloaded' });
+  if (switchThread) await switchThread();
+  else await visit.reload({ waitUntil: 'domcontentloaded' });
   // The new document records its fallback ID after losing the writer
   // lock. Observe that grant instead of replacing the browser's lock API.
-  await page.waitForFunction(name => {
+  if (!switchThread) await page.waitForFunction(name => {
     const [instance, actor, previous] = JSON.parse(name.slice(name.indexOf('[')));
     const writer = sessionStorage.getItem('aim-next-recovery-hint:' + JSON.stringify([instance, actor]));
     return writer && writer !== previous;
   }, lock);
-  assert(await holder.evaluate(() => Boolean(window.release)));
+  await holder.waitForFunction(() => Boolean(window.release));
   const release = async () => {
     await holder.evaluate(() => { window.release(); return window.finished; });
     await holder.close();
@@ -125,6 +126,7 @@ async function exercise(browser, width, scenario) {
         assert(await send.isEnabled());
       }
     }
+    const rail = scenario === 'rail';
     const held = ['held', 'locked', 'missing', 'confirmed'].includes(scenario);
     if (held) await page.evaluate(confirm => {
       const fetch = window.fetch.bind(window);
@@ -156,26 +158,17 @@ async function exercise(browser, width, scenario) {
     assert.equal(picked.count, pasted.pictures);
     assert.equal(await images.count(), picked.count);
     if (scenario !== 'clipboard') {
-      const release = await contend(page, visit, picked.lock, scenario === 'locked');
-      await field.waitFor();
-      assert.equal(await field.inputValue(), words);
-      if (scenario === 'locked') {
-        assert.match(await status.textContent(), /The picture wasn't restored\./);
-        assert(await send.isDisabled());
-        assert(!await field.isEditable());
-        await shot('locked');
-        if (!phone) {
-          await page.locator('#thread-title:visible, #held-more:visible').press('Enter');
-          await page.locator('[data-command=window]').click();
-          await page.getByText('Finish switching or saving your reply and try again.').waitFor();
-          assert(await send.isDisabled());
-          assert(!await field.isEditable());
-          // Opening the same thread from a different thread's list
-          // bypasses the active field's handoff. It must also stay held.
-          const other = page.locator('#threads a:not([data-thread-id="' + ask + '"])').first();
-          const otherId = await other.getAttribute('data-thread-id');
-          await other.click();
-          await page.locator('#messages[data-thread-id="' + otherId + '"]').waitFor();
+      const switchThread = async () => {
+        const other = page.locator('#threads a:not([data-thread-id="' + ask + '"])').first();
+        const otherId = await other.getAttribute('data-thread-id');
+        await other.click();
+        await page.locator('#messages[data-thread-id="' + otherId + '"]').waitFor();
+      };
+      const release = await contend(page, visit, picked.lock, rail || scenario === 'locked', rail && switchThread);
+      if (scenario === 'locked' || rail) {
+        if (rail) {
+          // Opening a thread from another thread's list bypasses the
+          // active field's handoff, with no reload in the parent.
           const link = page.locator('#threads a[data-thread-id="' + ask + '"]');
           await link.press('Shift+F10');
           const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
@@ -189,10 +182,24 @@ async function exercise(browser, width, scenario) {
           await page.locator('#messages[data-thread-id="' + ask + '"]').waitFor();
           await status.filter({ hasText: "The picture wasn't restored." }).waitFor();
         }
+        await field.waitFor();
+        assert.equal(await field.inputValue(), words);
+        assert.match(await status.textContent(), /The picture wasn't restored\./);
+        assert(await send.isDisabled());
+        assert(!await field.isEditable());
+        if (!rail) await shot('locked');
+        if (!phone) {
+          await page.locator('#thread-title:visible, #held-more:visible').press('Enter');
+          await page.locator('[data-command=window]').click();
+          await page.getByText('Finish switching or saving your reply and try again.').waitFor();
+          assert(await send.isDisabled());
+          assert(!await field.isEditable());
+        }
         await release();
         await visit.reload();
-        await field.waitFor();
       }
+      await field.waitFor();
+      assert.equal(await field.inputValue(), words);
       if (scenario === 'missing') {
         await status.filter({ hasText: "The picture wasn't restored." }).waitFor();
         assert(await send.isDisabled());
@@ -286,7 +293,8 @@ try {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
       for (const width of [1440, 390]) {
-        for (const scenario of only ? [only] : ['held', 'ready', 'locked', 'missing', 'confirmed', 'mismatch', 'clipboard']) {
+        for (const scenario of only ? [only] : ['held', 'ready', 'locked', 'missing', 'confirmed', 'mismatch', 'clipboard', 'rail']) {
+          if (scenario === 'rail' && width === 390) continue;
           await exercise(browser, width, scenario);
         }
       }
