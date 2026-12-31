@@ -303,8 +303,11 @@ Run `node clew/check-pictures.mjs FIXTURE SCRATCH [CHECKOUT]` to check the
 thread and Reader viewer with synthetic PNGs at 1440, 1280 and 390 pixels.
 It checks native taps in both engines, touch swipes and pinch in Chromium,
 and pointer dragging and a simulated pinch in WebKit. It also checks the
-pop-out, draft, scroll and keyboard focus after dismissal. Set
-`CLEW_PICTURES` to save the previews.
+pop-out, draft, scroll and keyboard focus after dismissal. A native drag
+selects a caption before a delayed image arrives. The check compares the
+selection text and both screen coordinates in threads and Reader, including
+short messages and a right-aligned caption. Set `CLEW_PICTURES` to save
+the previews.
 
 On Clew the check also switches among the three topics, follows ten posts
 elsewhere without another opening, verifies a reply in the open topic via

@@ -77,9 +77,9 @@ async function sample(page, name, width, height, retina = false) {
   return { file, bytes };
 }
 
-async function board(page, origin, single = false) {
+async function board(page, origin, single = false, layout) {
   const small = await sample(page, 'Key', 48, 32);
-  const map = await sample(page, 'Piers', 1200, 800);
+  const map = layout === 'own' ? await sample(page, 'Piers', 48, 32) : await sample(page, 'Piers', 1200, 800);
   const screen = await sample(page, 'Screen', 360, 180, true);
   const media = [small, map, screen];
   const gate = Promise.withResolvers();
@@ -110,6 +110,12 @@ async function board(page, origin, single = false) {
         'I will meet you by the gate with the key and the new map.\n\n' +
         Array.from({ length: 10 }, (_, i) => 'Berth ' + (i + 1) + ' · Check the line before departure.').join('\n'),
       attachments: [small.file, map.file, { ...small.file, id: 'removed', removal: {} }] });
+    if (layout === 'long') first.body = 'Leave the dock clear.\n'.repeat(18) + '\n' + first.body;
+    if (layout === 'short' || layout === 'own') {
+      first.body = '![Piers](attachment:media-Piers)\n\nThe middle pier has two boats.';
+      first.attachments = [map.file];
+      if (layout === 'own') Object.assign(first, { author_id: 'reader', author_kind: 'human', writer_id: null });
+    }
     Object.assign(second, { reply_to: first.id, stack_position: stack, preview: false,
       body: 'Screen detail\n\n![Screen](attachment:media-Screen)', attachments: [screen.file] });
     json.feed.items = [first, second];
@@ -248,6 +254,88 @@ async function checkZoom(page, photo, box, phone) {
     await page.mouse.click(x, y);
   }
   assert.equal((await photo.boundingBox()).width, box.width);
+}
+
+// An explicit selection wins over a guess about which line is being
+// read. Hold the bytes until a native drag selects words below the slot.
+async function checkSelection(page, origin, reader, layout) {
+  const visits = watchPage(page);
+  const { gate } = await board(page, origin, false, layout);
+  const card = page.locator('#messages > .message-card').first();
+  const host = reader ? page.locator('dialog.room[open]') : card;
+  const map = host.locator('[data-picture=media-Piers]');
+  const capture = async step => {
+    if (process.env.CLEW_PICTURES && layout === 'long') {
+      const engine = page.context().browser().browserType().name(), width = page.viewportSize().width;
+      await page.screenshot({ path: join(process.env.CLEW_PICTURES,
+        [engine, width, reader ? 'reader' : 'thread', 'selection', step].join('-') + '.png') });
+    }
+  };
+  const selection = () => page.evaluate(() => {
+    const selected = getSelection();
+    const { top, left } = selected.getRangeAt(0).getBoundingClientRect();
+    return { text: String(selected), top, left };
+  });
+  let before;
+  try {
+    await visits.goto(origin + '/clew/?topic=orchard');
+    await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+    if (reader) {
+      await openActions(page, card);
+      await page.locator('[role=menu] [data-command=reader]').click();
+    } else {
+      await card.locator('.message-words').evaluate(el => {
+        if (el.closest('article').dataset.foldLines) el.click();
+      });
+    }
+    await map.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    if (layout === 'long') {
+      await host.locator('[data-picture=media-Key] img').waitFor();
+      await map.evaluate(el => {
+        const root = el.closest('.room') ?? window;
+        root.scrollBy({ top: el.getBoundingClientRect().top - 320, behavior: 'instant' });
+      });
+      await frames(page);
+      assert(Math.abs((await map.boundingBox()).y - 320) <= 1);
+    }
+    if (layout === 'own') assert(await card.evaluate(el => el.classList.contains('own')));
+    const line = host.locator('[data-start]').filter({ hasText: 'The middle pier has two boats' }).first();
+    const { x, y } = await line.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects()[0].toJSON();
+    });
+    await page.mouse.move(x + 1, y + 8);
+    await page.mouse.down();
+    await page.mouse.move(x + 110, y + 8, { steps: 6 });
+    await page.mouse.up();
+    before = await selection();
+    assert.match(before.text, /middle/);
+    assert.equal((await map.boundingBox()).height, 44);
+    await capture('before');
+  } finally { gate.resolve(); }
+  await map.locator('img').waitFor();
+  await frames(page);
+  const after = await selection();
+  await capture('after');
+  assert.equal(after.text, before.text);
+  assert(Math.abs(after.top - before.top) <= 1, (reader ? 'Reader' : 'thread') +
+    ' selection moved ' + (after.top - before.top) + ' px when the picture loaded');
+  assert(Math.abs(after.left - before.left) <= 1, 'selection moved horizontally by ' + (after.left - before.left));
+  console.log(layout, reader ? 'Reader' : 'thread', 'selection shift', after.left - before.left, after.top - before.top);
+  if (layout === 'short') {
+    await host.getByRole('button', { name: 'Next message', exact: true }).click();
+    await host.locator('[data-picture=media-Screen] img').waitFor();
+    assert.equal(await host.evaluate(el => el.scrollTop), 0);
+    assert.equal(await host.locator(':scope > .picture-space').count(), 0);
+  }
+  if (layout === 'own') {
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await frames(page);
+    assert.equal(await host.locator('.message-words').evaluate(el => el.style.width), '');
+  }
+  assert.deepEqual(visits.failures(), []);
 }
 
 async function check(page, origin, engine, width) {
@@ -438,6 +526,12 @@ for (const engine of [chromium, webkit]) {
       assert.match(instance, /^synthetic-/);
       browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
       const options = { viewport: { width, height }, hasTouch: width === 390, isMobile: width === 390 };
+      for (const [reader, layout] of [[false, 'own'], [false, 'long'], [true, 'long'], [true, 'short']]) {
+        const selection = await browser.newPage(options);
+        selection.setDefaultTimeout(7000);
+        try { await checkSelection(selection, origin, reader, layout); }
+        finally { await selection.close(); }
+      }
       // The Reader case below leaves a reply open, which protects its message from folding.
       const single = await browser.newPage(options);
       single.setDefaultTimeout(7000);

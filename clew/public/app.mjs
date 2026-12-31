@@ -14736,6 +14736,52 @@ function sizeFrame(frame, width, height) {
   frame.style.aspectRatio = width + ' / ' + height;
 }
 
+// A visible selection tells us exactly where the reader is, even when
+// the picture is halfway down the screen. Keep the two scroll roots apart.
+function selectedLine(frame) {
+  const doc = frame.ownerDocument, selection = doc.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!frame.closest('.room-words, #messages')?.contains(range.commonAncestorContainer)) return;
+  const { top, bottom } = range.getBoundingClientRect();
+  if (bottom > 0 && top < doc.defaultView.innerHeight) return { range, top };
+}
+
+// A narrow picture can shrink a right-aligned bubble and move its
+// caption sideways. Hold the text width only while it is selected.
+function holdCaption(frame, line) {
+  const words = frame.closest('.own .message-words');
+  if (!words?.contains(line.range.commonAncestorContainer) || words.style.width) return;
+  const { signal } = references.get(frame);
+  words.style.width = words.getBoundingClientRect().width + 'px';
+  const release = () => {
+    words.style.width = '';
+    words.ownerDocument.removeEventListener('selectionchange', check);
+    signal.removeEventListener('abort', release);
+  };
+  const check = () => {
+    const selection = words.ownerDocument.getSelection();
+    if (selection.isCollapsed || !words.contains(selection.anchorNode)) release();
+  };
+  signal.addEventListener('abort', release, { once: true });
+  words.ownerDocument.addEventListener('selectionchange', check);
+}
+
+// Short Reader messages may have no scroll range. Extend only the bottom
+// of this visit, without changing the grid or pushing the reply field.
+function scrollReader(room, frame, delta) {
+  const top = room.scrollTop + delta, end = room.clientHeight + top;
+  if (end > room.scrollHeight) {
+    const space = room.ownerDocument.createElement('span');
+    space.className = 'picture-space';
+    space.style.cssText = 'position:absolute;left:0;width:1px;height:1px;visibility:hidden';
+    space.style.top = Math.ceil(end) + 'px';
+    room.append(space);
+    references.get(frame).signal.addEventListener('abort', () => space.remove(), { once: true });
+  }
+  room.scrollTop = top;
+}
+
 function showPicture(frame, file, picture, place) {
   const doc = frame.ownerDocument, image = doc.createElement('img');
   image.alt = file.name;
@@ -14745,16 +14791,20 @@ function showPicture(frame, file, picture, place) {
   const room = frame.closest('.room');
   const win = doc.defaultView;
   const scrolled = room ? room.scrollTop > 0 : win.scrollY > 0;
-  const before = scrolled && !frame.closest('[data-fold-lines]') && frame.getBoundingClientRect();
+  const open = !frame.closest('[data-fold-lines]');
+  const line = open && selectedLine(frame);
+  const before = open && (scrolled || line) && frame.getBoundingClientRect();
+  if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
   image.style.width = frame.style.width;
   frame.replaceChildren(image);
   // Keep the reading line below a picture near the top of the view.
   // A picture farther down must not drag the preceding words upward.
-  if (!before || !before.height || before.top >= win.innerHeight / 3) return;
-  const delta = frame.getBoundingClientRect().bottom - before.bottom;
+  if (!before?.height || (!line && before.top >= win.innerHeight / 3)) return;
+  const delta = line ? line.range.getBoundingClientRect().top - line.top
+    : frame.getBoundingClientRect().bottom - before.bottom;
   if (!delta) return;
-  if (room) room.scrollTop += delta;
+  if (room) scrollReader(room, frame, delta);
   else {
     reserveScroll(doc.getElementById('reading-space'), delta);
     win.scrollBy({ top: delta, behavior: 'instant' });
