@@ -17028,12 +17028,13 @@ function quoteText(writer, item, excerpt) {
 // Session storage keeps only a pointer, never text, file data or credentials.
 async function mountReply(host, options) {
   const { journal, signal, refresh, messages, selection, newThread } = options;
-  const target = selection.id ? messages().get(selection.id) : null;
+  const target = options.quoteSwitch?.item ?? (selection.id ? messages().get(selection.id) : null);
   if (selection.id && !target) {
     selection.remember(null);
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
+  let installed = !options.quoteSwitch;
   let session, timer, busy = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -17048,7 +17049,7 @@ async function mountReply(host, options) {
   signal.addEventListener('abort', () => {
     cancelSave();
     for (const upload of session?.uploads.aborters.values() ?? []) upload.abort();
-    setWriting(false);
+    if (installed) setWriting(false);
   }, { once: true });
 
   function published(_, item) {
@@ -17085,6 +17086,10 @@ async function mountReply(host, options) {
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
   const { editor, uploads } = session;
+  if (options.quoteSwitch) {
+    if (pendingReply(editor) || editor.conflict || session.recovery || !options.quoteSwitch.install()) return;
+    installed = true;
+  }
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
@@ -17383,7 +17388,7 @@ async function mountReply(host, options) {
       return false;
     }
   }
-  return Object.assign(keepReply, { target, journal, field, editor, host, save });
+  return Object.assign(keepReply, { target, journal, field, editor, host, save, failed });
 }
 
 // A thread can come home while the opener is unable to leave another
@@ -17557,6 +17562,10 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     if (retrying) retry.focus({ preventScroll: true });
   }
 
+  function confirmed(result) {
+    if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
+  }
+
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
     if (signal.aborted || switching || leaving || create && !canStart) return;
     // Close the full list through its own history entry before opening
@@ -17622,9 +17631,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       if (signal.aborted) return;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
-        confirmed(result) {
-          if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
-        },
+        confirmed,
         // The opening's topic draft predates any edits made in this visit.
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
@@ -17699,16 +17706,49 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
     },
     async quote(item, excerpt) {
       await settled;
+      if (switching || !keep || keep.field.readOnly) return;
+      const version = keep.editor.localVersion, revision = item.revision;
       const current = () => {
-        const live = !signal.aborted && !leaving && !creating && !switching && messages().get(item.id);
-        return live && live.revision === item.revision && !live.removal && !live.withheld &&
-          !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]');
+        const live = !signal.aborted && !leaving && !creating && messages().get(item.id);
+        return live && live.revision === revision && !live.removal && !live.withheld &&
+          !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]') &&
+          !keep.field.readOnly && keep.editor.localVersion === version;
       };
-      if (!current() || !keep) return;
-      // Switching destinations must keep the old draft before opening the
-      // new one. Recheck the message after both asynchronous writes.
-      if (item.id !== target) await show(false, { requested: item.id });
-      if (current() && keep && target === item.id) quoteText(keep, item, excerpt);
+      if (!current()) return;
+      if (item.id === target) return quoteText(keep, item, excerpt);
+
+      // Leave the original field usable until the new draft is ready. A
+      // stale destination or more typing during either wait cancels the switch.
+      switching = true;
+      const next = new AbortController();
+      try {
+        if (!await keep() || !current()) return;
+        const reply = await mountReply(host, {
+          ...options, journal, shortcut, confirmed, signal: AbortSignal.any([signal, next.signal]),
+          quoteSwitch: { item, install() {
+            if (!current()) return false;
+            owner.abort();
+            owner = next;
+            confirmAnswer = null;
+            target = selection.id = item.id;
+            return true;
+          } },
+        });
+        if (reply) {
+          keep = reply;
+          quoteText(keep, item, excerpt);
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (owner !== next) keep.failed(error);
+        else {
+          keep = null;
+          unavailable(error, false);
+        }
+      } finally {
+        if (owner !== next) next.abort();
+        switching = false;
+      }
     },
     async answer(id, done) {
       await settled;

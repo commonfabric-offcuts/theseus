@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rmdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -195,6 +195,80 @@ async function checkLight(page, origin, width, engine) {
     assert.equal(await lit(), '');
   }
 }
+// Keep the actual writer, journal and templates. Change a destination at
+// the two asynchronous boundaries without depending on live feed timing.
+async function checkSwitch(page, origin) {
+  const html = await readFile(join(checkout, 'clew/public/index.html'), 'utf8');
+  await page.route(origin + '/switch-test', route =>
+    route.fulfill({ contentType: 'text/html', body: html.slice(html.indexOf('<body>')) }));
+  await page.route(url => url.origin === origin && /^\/(clew\/src|web)\/[\w-]+\.mjs$/.test(url.pathname),
+    route => route.fulfill({ contentType: 'text/javascript', path: join(checkout, new URL(route.request().url()).pathname) }));
+  await page.goto(origin + '/switch-test');
+  const beforeRead = ['stale', 'save fails', 'missing', 'remove', 'withhold', 'edit', 'dialog'];
+  for (const change of [...beforeRead, 'revise', 'refuse', 'type', 'success', 'return']) {
+    const result = await page.evaluate(async change => {
+      const { mountWriting } = await import('/clew/src/new-thread.mjs');
+      const bootstrap = { actor: 'self', instance_id: 'synthetic-' + change,
+        authority: { authority_id: 'one', authority_epoch: 'epoch', continuity: 'initial' } };
+      const topicId = 'trail', selection = { id: 'A', remember() {} };
+      const messages = new Map(['A', 'B'].map(id => [id, { id, revision: 1, author_id: 'self', topic_id: topicId }]));
+      const target = messages.get('B'), host = document.getElementById('reply');
+      const life = new AbortController(), reads = [];
+      let field;
+      const api = { async view(name, { source_ref }) {
+        reads.push(source_ref.id);
+        if (source_ref.id === 'B') {
+          if (change === 'revise') messages.set('B', { ...target, revision: 2 });
+          if (change === 'type') type('Still typing in A');
+        }
+        return { instance_id: bootstrap.instance_id, source_ref, destination: { topic_id: topicId },
+          source_available: source_ref.id !== 'B' || change !== 'refuse', destination_available: true,
+          submissions: { instance_id: bootstrap.instance_id, items: [] } };
+      } };
+      const writer = mountWriting(host, { bootstrap, topicId, selection, api, signal: life.signal,
+        messages: () => messages }, {});
+      function type(text) {
+        field.focus();
+        field.value = text;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.blur();
+      }
+      try {
+        await writer.ready;
+        const primary = await writer.primary();
+        field = primary.field;
+        type('Draft A');
+        if (change === 'stale') messages.set('B', { ...target, revision: 2 });
+        const { journal } = primary, save = journal.save.bind(journal);
+        journal.save = async (...args) => {
+          if (change === 'save fails') throw Error('Test strict write failure');
+          const stamp = await save(...args);
+          if (change === 'dialog') document.body.appendChild(document.createElement('dialog')).showModal();
+          if (change === 'missing') messages.delete('B');
+          if (change === 'withhold') messages.set('B', { ...target, withheld: true });
+          if (change === 'edit') messages.set('B', { ...target, revision: 2 });
+          if (change === 'remove') messages.set('B', { ...target, removal: true });
+          return stamp;
+        };
+        await writer.quote(target, 'Words from B');
+        if (change === 'return') await writer.quote(messages.get('A'), 'Back to A');
+        const active = await writer.primary();
+        return { reads, same: field.isConnected, id: active?.target.id, selected: selection.id, text: active?.field.value,
+          ready: host.dataset.journal, retry: !!host.querySelector('[data-retry]') };
+      } finally {
+        document.querySelector('dialog[open]')?.remove();
+        life.abort();
+      }
+    }, change);
+    const switched = change === 'success';
+    const back = change === 'return', id = switched ? 'B' : 'A';
+    const text = { success: '> Words from B\n\n', type: 'Still typing in A', return: 'Draft A\n\n> Back to A\n\n' };
+    const reads = beforeRead.includes(change) ? ['A'] : back ? ['A', 'B', 'A'] : ['A', 'B'];
+    assert.deepEqual(result, { reads, same: !switched && !back, selected: id, id, text: text[change] ?? 'Draft A',
+      ready: 'ready', retry: false }, change);
+  }
+}
+
 for (const engine of [webkit, chromium]) {
   const directory = await mkdtemp(join(scratch, 'light-'));
   const host = spawn('/usr/bin/python3', ['-IB', fixture, '--checkout', checkout, '--scratch', directory],
@@ -219,6 +293,11 @@ for (const engine of [webkit, chromium]) {
         console.log(engine.name(), width, 'thread and Reader sentence light');
       } finally { await page.close(); }
     }
+    const writing = await browser.newPage();
+    try {
+      await checkSwitch(writing, origin);
+      console.log(engine.name(), 'quote switch preserves the active draft');
+    } finally { await writing.close(); }
   } finally {
     await browser?.close();
     if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');

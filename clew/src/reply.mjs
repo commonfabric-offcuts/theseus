@@ -114,12 +114,13 @@ export function quoteText(writer, item, excerpt) {
 // Session storage keeps only a pointer, never text, file data or credentials.
 export async function mountReply(host, options) {
   const { journal, signal, refresh, messages, selection, newThread } = options;
-  const target = selection.id ? messages().get(selection.id) : null;
+  const target = options.quoteSwitch?.item ?? (selection.id ? messages().get(selection.id) : null);
   if (selection.id && !target) {
     selection.remember(null);
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
+  let installed = !options.quoteSwitch;
   let session, timer, busy = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -134,7 +135,7 @@ export async function mountReply(host, options) {
   signal.addEventListener('abort', () => {
     cancelSave();
     for (const upload of session?.uploads.aborters.values() ?? []) upload.abort();
-    setWriting(false);
+    if (installed) setWriting(false);
   }, { once: true });
 
   function published(_, item) {
@@ -171,6 +172,10 @@ export async function mountReply(host, options) {
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
   const { editor, uploads } = session;
+  if (options.quoteSwitch) {
+    if (pendingReply(editor) || editor.conflict || session.recovery || !options.quoteSwitch.install()) return;
+    installed = true;
+  }
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
@@ -469,5 +474,5 @@ export async function mountReply(host, options) {
       return false;
     }
   }
-  return Object.assign(keepReply, { target, journal, field, editor, host, save });
+  return Object.assign(keepReply, { target, journal, field, editor, host, save, failed });
 }
