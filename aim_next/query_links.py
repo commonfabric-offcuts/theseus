@@ -254,10 +254,16 @@ def _internal_route(address, origins=()):
     try:
         pairs = parse_qsl(parts.query, keep_blank_values=True, encoding="utf-8", errors="strict")
         params = dict(pairs)
-        if parts.path in ("", "/") and len(pairs) == len(params):
+        clew = parts.path in ("/clew", "/clew/")
+        if (clew or parts.path in ("", "/")) and len(pairs) == len(params):
             for value in params.values():
                 _identifier(value)
-            route = _route_target(params)
+            # Clew calls the workspace summary "outcome". Only translate
+            # the lookup, keeping the authored address and fragment intact.
+            if clew and params.keys() == {"outcome"}:
+                route = _route_target({"workspace": params["outcome"]})
+            else:
+                route = _route_target(params)
             return _check_fragment(parts.fragment, params) or route
     except (ValueError, Refusal):
         pass

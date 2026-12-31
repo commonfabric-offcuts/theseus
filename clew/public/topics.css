@@ -99,13 +99,18 @@
   margin-top: 8px;
 }
 .rail-heading:hover, .rail-heading:focus-visible { color: var(--ink); }
+#topic-scroll { --topic-inset: 76px; }
 #topic-scroll .rail-heading {
   width: calc(100% - 100px);
-  margin-left: 76px;
-  padding-left: calc(10px + min(4, var(--depth, 0)) * 9px);
+  margin-left: var(--topic-inset);
 }
-#topic-scroll #outline a { margin-left: calc(76px + min(4, var(--depth, 0)) * 9px); }
-#topic-scroll #people a { margin-left: 76px; }
+/* Match the folder name after its 8px chevron and 8px gap, then step in. */
+#outline > * { --indent: calc(min(4, var(--depth, 0)) * 14px); }
+#topic-scroll #outline a {
+  margin-left: calc(var(--topic-inset) + var(--indent) + min(1, var(--depth, 0)) * 16px);
+}
+#outline [data-more] { padding-left: calc(10px + var(--indent) + 16px); }
+#topic-scroll #people a { margin-left: var(--topic-inset); }
 #people { color: var(--read); }
 #people:not([hidden]) { padding-block: 2px; }
 #topic-scroll > button:not(.rail-heading) { margin-left: 86px; }
@@ -117,7 +122,7 @@
   color: var(--read);
 }
 
-#outline a, #people a, #threads a {
+#outline a, #outline [data-folder], #people a, #threads a {
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -131,17 +136,31 @@
 #outline a, #people a { margin: 0 12px 0 14px; }
 #outline span, #people span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #outline small, #people small { margin-left: auto; font-size: 13px; }
+#outline small { flex: none; white-space: nowrap; }
 #outline small:empty { display: none; }
 /* Use the topic row inset for folder counts, regardless of depth. */
-#topic-scroll #outline [data-folder] {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-sizing: border-box;
-  width: calc(100% - 76px - 12px);
+#outline [data-folder] {
+  margin-left: var(--topic-inset);
+  width: calc(100% - var(--topic-inset) - 12px);
+  padding-left: calc(10px + var(--indent));
+  border: none;
+  background: none;
+  text-align: left;
+  font-weight: 500;
+  gap: 8px;
 }
-#outline [data-folder] small { letter-spacing: normal; }
-#outline [data-folder] span { white-space: normal; }
+#outline [data-folder]::before {
+  content: '';
+  box-sizing: border-box;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+#outline [data-folder][aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
+#outline [data-folder] span { white-space: normal; overflow-wrap: anywhere; }
 #outline .ask, #clew :is(#current-thread, #threads, #topic-list, #all-threads) strong.ask {
   justify-self: start;
   width: fit-content;
@@ -152,12 +171,15 @@
   padding: 1px 7px;
   border-radius: 3px;
 }
-#outline a:is(:hover, :focus-visible), #threads a:is(:hover, :focus-visible) {
+@media (hover: hover) {
+  #outline [data-folder]:hover { background: var(--hover); color: var(--ink); }
+}
+#outline a:is(:hover, :focus-visible), #outline [data-folder]:focus-visible, #threads a:is(:hover, :focus-visible) {
   background: var(--hover);
   color: var(--ink);
 }
-#people .fresh, #outline .fresh, #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
-#outline [aria-current] { padding-left: 32px; min-height: 40px; font-size: 17px; letter-spacing: -.02em; }
+#people .fresh, #outline a.fresh, #outline [data-folder] small, #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
+#outline [aria-current] { min-height: 40px; font-size: 17px; letter-spacing: -.02em; }
 #outline [aria-current] small { display: none; }
 #topic-connector, #held-connector {
   position: fixed;
@@ -269,14 +291,12 @@
   }
   .panel-back { display: block; align-self: start; padding-inline: 14px; margin-bottom: 12px; }
   #outline { padding-left: 0; }
-  #outline a, #people a { min-height: 44px; }
-  #outline [aria-current] { min-height: 44px; padding-left: 10px; background: var(--peer); }
+  #outline a, #outline [data-folder], #people a { min-height: 44px; }
+  #outline [aria-current] { min-height: 44px; background: var(--peer); }
   #outcomes { top: calc(56px + max(4px, env(safe-area-inset-top))); }
   #outcomes button, .rail-heading, #outcome-name { min-height: 44px; }
   #outcome-name { line-height: 44px; margin-left: 76px; }
-  #topic-scroll #outline a { margin-left: calc(66px + min(4, var(--depth, 0)) * 9px); }
-  #topic-scroll .rail-heading, #topic-scroll #people a { margin-left: 66px; }
-  #topic-scroll #outline [data-folder] { width: calc(100% - 66px - 12px); }
+  #topic-scroll { --topic-inset: 66px; }
 }
 
 /* The overview scrolls separately. Both rails stay reachable on desktop. */
