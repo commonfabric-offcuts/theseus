@@ -235,11 +235,6 @@
   color: var(--ink);
   margin-bottom: 14px;
 }
-/* Keep the reading time fixed as the visit count grows to 999+ new. */
-.message-card .new-line span {
-  min-inline-size: 4.7em;
-  font-variant-numeric: tabular-nums;
-}
 .new-line small {
   color: var(--read);
   font-size: 14px;
@@ -290,7 +285,8 @@ html { overflow-anchor: none; }
   line-height: 22.5px;
 }
 .history-gap:enabled:hover { background: var(--hover); }
-.history-gap:disabled { color: var(--read); }
+.history-gap:disabled, .history-gap[aria-live] { color: var(--read); }
+.history-gap strong { margin-inline-start: 4px; color: var(--ink); font-weight: inherit; }
 
 /* Reserve the one-line rail until its independent read completes. */
 #outline { min-height: 27px; }

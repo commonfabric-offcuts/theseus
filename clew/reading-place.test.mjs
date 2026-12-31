@@ -16,7 +16,7 @@ test('scrolling from a draft to the cover keeps the first line still through liv
     return { top, height, bottom: top + height };
   }
   let end = 1700;
-  const words = { getBoundingClientRect: () => box(494 + offset(), 60) };
+  const words = { getClientRects: () => [1], getBoundingClientRect: () => box(494 + offset(), 60) };
   const field = { getClientRects: () => [1], getBoundingClientRect: () => box(end + offset(), 120) };
   const bottom = { style: {}, getBoundingClientRect: () => box(end + offset() + 140, 0) };
   const elements = {
@@ -49,6 +49,17 @@ test('scrolling from a draft to the cover keeps the first line still through liv
     assert.deepEqual(place.visible(), initial);
     assert.equal(bottom.style.height, '');
   }
+  // A shortened header can leave extra space above the reader. A
+  // repaint while scrolled to Retry must not consume it on the way back.
+  adjust.style.height = '44.8125px';
+  win.scrollTo({ top: 450 });
+  const below = place.visible();
+  assert.equal(below.coverY, undefined);
+  place.paint(() => { end += 60; });
+  assert.deepEqual(place.visible(), below);
+  assert.equal(offset(), 44.8125);
+  win.scrollTo({ top: 43 });
+  assert.equal(place.visible().top, initial.top + 44);
   visit.abort();
   assert.equal(offset(), 0);
 });

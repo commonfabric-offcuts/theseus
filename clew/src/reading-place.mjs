@@ -92,7 +92,12 @@ export function readingPlace(host, bootstrap, topic, signal) {
     if (!node || !node.getClientRects().length) return false;
     // Clearing a previously needed spacer can clamp scrollY. Read the
     // coordinate after layout and give even a one-screen thread room.
-    bottom.style.height = adjust.style.height = '';
+    bottom.style.height = '';
+    // Retrying below the fold can repaint without moving the anchor.
+    // Keep the top spacer in that case so returning to the divider
+    // after the click leaves it at the same position.
+    if (adjust.style.height && node.getBoundingClientRect().top === place.top) return true;
+    adjust.style.height = '';
     const desired = win.scrollY + node.getBoundingClientRect().top - place.top;
     const scroll = Math.max(0, Math.ceil(desired));
     const fraction = scroll - desired;

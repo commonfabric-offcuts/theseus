@@ -20,11 +20,16 @@ export function admitHistory(views, page, root, cursor) {
   return page.next_cursor;
 }
 
-export function arrivalLabel(count, retry) {
-  const known = Number.isSafeInteger(count) && count > 0;
-  const words = known ? count + (count === 1 ? ' message' : ' messages') : 'messages';
-  if (!retry) return 'Loading ' + words;
-  return (known ? words : 'Messages') + " didn't load · Retry";
+// The history count can include own and retracted replies. It is never
+// the count of new messages. Give the entire failure row one touch target.
+function showArrival(button, retry) {
+  if (button.textContent === (retry ? 'Messages didn’t load Retry' : 'Loading messages')) return;
+  button.textContent = retry ? 'Messages didn’t load ' : 'Loading messages';
+  if (retry) {
+    const action = button.ownerDocument.createElement('strong');
+    action.textContent = 'Retry';
+    button.append(action);
+  }
 }
 
 export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
@@ -32,7 +37,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   const reply = doc.getElementById('reply');
   const buttons = new Map();
   let current, source, root, loading, holes = [], epoch = 0, fill;
-  let arrival, retry = false, lastCursor;
+  let arrival, retry = false, lastCursor, membership;
   const win = doc.defaultView;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
@@ -104,12 +109,12 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
     const gapAfter = new Set(breaks.map(row => row.left));
-    thread?.drawNew?.(dividerCount(thread, preview, gapAfter));
     // A live opening can jump over several pages. Walk backwards from
     // the last break until it overlaps the thread we had already read.
     const fresh = thread ? gaps.arrivals(thread, breaks) : [];
     const arriving = new Set(fresh.map(row => row.left));
     const latest = fresh.at(-1);
+    thread?.drawNew?.(dividerCount(thread, preview, gapAfter, !!latest));
     if (!latest) retry = false;
     if (latest && !arrival && !retry) {
       if (lastCursor != null && latest.cursor >= lastCursor) retry = true;
@@ -144,8 +149,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       button.disabled = !!loading || gap === latest && !retry;
       if (gap === latest) {
         button.setAttribute('aria-live', 'polite');
-        const missing = fresh.length === breaks.length ? preview?.reply_total + 1 - thread.messages.length : null;
-        button.textContent = arrivalLabel(missing, retry);
+        showArrival(button, retry);
       } else {
         button.removeAttribute('aria-live');
         button.textContent = 'Load more messages';
@@ -160,20 +164,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       button.remove();
       buttons.delete(id);
     }
-    const edge = latest ? gaps.through : undefined;
-    function counted(total, added) {
-      if (!latest || total == null) return;
-      const missing = added != null ? added - thread.messages.filter(m => m.seq > edge).length :
-        fresh.length === breaks.length ? total - thread.messages.length : null;
-      if (!(missing > 0)) return;
-      buttons.get(latest.left).textContent = arrivalLabel(missing, retry);
-      // The opening also includes the reader's latest reply. Only the
-      // range after it can consist entirely of other writers' replies.
-      if (preview && !thread.messages.some(m => m.seq > edge && m.author_id === current.reader)) {
-        thread.drawNew?.(dividerCount(thread, preview, gapAfter, missing));
-      }
-    }
-    fold(current, source, target, { buttons, gaps: gapAfter, arriving, edge, counted,
+    fold(current, source, target, { buttons, gaps: gapAfter, arriving,
       newAt: thread?.newAt, open: () => rows.length && earlier(rows[0], true) });
   }
   function update(views, opening, initial) {
@@ -190,11 +181,12 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       // are still missing. Retire the old request, then use the new cursor.
       const restart = fill === 'pending' && root === thread?.id;
       if (fill === 'pending') fill = undefined;
-      if (root !== thread?.id) retry = false;
+      if (root !== thread?.id || membership !== views.membershipRevision) retry = false;
+      membership = views.membershipRevision;
       lastCursor = undefined;
       root = thread?.id;
       ++epoch;
-      if (thread) gaps.opening(thread, row, views.membershipRevision);
+      if (thread) gaps.opening(thread, row, membership);
       layout(thread, target, restart);
       return thread;
     }, initial, target);

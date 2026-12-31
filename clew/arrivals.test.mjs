@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { historyGroup, knownTotal, watchTotal } from './src/fold-state.mjs';
 import { historyGaps, dividerCount } from './src/history-gaps.mjs';
-import { arrivalLabel } from './src/history.mjs';
 import { visitBoundary } from './src/threads.mjs';
 
 const records = (start, n) => Array.from({ length: n }, (_, i) => {
@@ -20,12 +19,12 @@ test('the newest two previews cannot certify the whole burst, with or without a 
       assert.equal(options.readClass, 'background');
       assert.equal(name, 'topic_messages');
       assert(args.exchange_layout);
-      calls.push(args.cursor);
+      calls.push(args.dossier_id);
       return reads[calls.length - 1].promise;
     } }, update: (...args) => answers.push(args) });
   const prior = records(1, 7);
   assert.equal(watch.observe(thread(prior), { message_cursor: null }, 8), 7);
-  const gap = { gaps: new Set(['m21']), edge: 21 };
+  const gap = { gaps: new Set(['m21']) };
   const partial = thread([...prior, ...records(42, 2)]);
   assert.equal(knownTotal(partial, { message_cursor: null }, gap.gaps), null);
   assert.equal(watch.observe(partial, { message_cursor: 126 }, 9, gap), null);
@@ -33,15 +32,15 @@ test('the newest two previews cannot certify the whole burst, with or without a 
   const more = thread([...partial.messages, ...records(44, 1)]);
   assert.equal(watch.observe(more, { message_cursor: 129 }, 10, gap), null);
   await watch.nearby();
-  assert.deepEqual(calls, [22]);
+  assert.deepEqual(calls, ['m3']);
   const evidence = { instance_id: 'b', relevant_versions: { topic: 4 }, items: prior.slice(-1), earlier_count: 5 };
   reads[0].resolve({ ...evidence, commit_seq: 9, reply_total: 42 });
   await first;
   assert.deepEqual(answers, []);
-  assert.deepEqual(calls, [22, 22]);
+  assert.deepEqual(calls, ['m3', 'm3']);
   reads[1].resolve({ ...evidence, commit_seq: 10, reply_total: 43 });
   await reads[1].promise;
-  assert.deepEqual(answers, [[44, 37]]);
+  assert.deepEqual(answers, [[44]]);
   assert.equal(watch.observe(thread(records(1, 44)), { message_cursor: 129 }, 10, { gaps: new Set() }), 44);
   assert.equal(historyGroup(partial.messages, 'reader', null, new Set(prior.map(m => m.id)),
     { ...gap, arriving: gap.gaps }).count, 0);
@@ -70,7 +69,17 @@ test('a live gap survives replacements until all three pages overlap, leaving ol
   assert.deepEqual(live(current), []);
   assert.deepEqual(history.breaks(current.messages).map(row => row.left), ['m3']);
   assert.equal(history.through, 516);
-  assert.deepEqual(live(open([...prior, ...records(200, 2)], 2)), []);
+  // A different dossier moves while the last page is outstanding. The
+  // confirmed edge belongs to this thread, not the topic's revision.
+  const jump = [...current.messages, ...records(200, 2)];
+  assert.equal(live(open(jump)).at(-1).cursor, 600);
+  const moved = open([...jump, ...records(204, 2)], 2);
+  assert.equal(history.through, 516);
+  assert.equal(live(moved).at(-1).cursor, 612);
+  assert(history.breaks(moved.messages).some(row => row.cursor === 510));
+  const other = { ...moved, id: 'other' };
+  history.opening(other, { message_cursor: 612 }, 2);
+  assert.deepEqual(live(other), []);
 });
 
 test('the divider keeps its position, adds missing live messages once and ignores the reader', () => {
@@ -90,8 +99,8 @@ test('the divider keeps its position, adds missing live messages once and ignore
   };
   const gap = new Set([own.id]);
   const partial = refresh(arrivals.slice(-2));
-  assert.equal(dividerCount(partial, {}, gap, 34), 50);
-  assert.equal(dividerCount(refresh(arrivals.slice(-3)), {}, gap), '50+');
+  assert.equal(dividerCount(partial, {}, gap, true), '16+');
+  assert.equal(dividerCount(refresh(arrivals.slice(-3)), {}, gap), '17+');
   assert.equal(dividerCount(refresh(arrivals), {}, new Set()), 50);
   assert.equal(dividerCount(refresh(arrivals), {}, new Set()), 50);
   const next = thread(open.messages);
@@ -99,12 +108,22 @@ test('the divider keeps its position, adds missing live messages once and ignore
   assert.equal(next.count, 0);
 });
 
-test('loading and retry labels only claim a positive known number', () => {
-  assert.equal(arrivalLabel(24, false), 'Loading 24 messages');
-  assert.equal(arrivalLabel(24, true), "24 messages didn't load · Retry");
-  assert.equal(arrivalLabel(1, false), 'Loading 1 message');
-  for (const n of [0, null, undefined, NaN, -1]) {
-    assert.equal(arrivalLabel(n, false), 'Loading messages');
-    assert.equal(arrivalLabel(n, true), "Messages didn't load · Retry");
-  }
+test('live holes straddling New count only proven authors, while an older gap adds no plus', () => {
+  const prior = records(1, 4);
+  const visit = visitBoundary(thread(prior), 'reader');
+  const tail = records(5, 36);
+  const shown = thread([...prior, ...tail.slice(-2)]);
+  visitBoundary(shown, 'reader', visit);
+  const gap = new Set([prior.at(-1).id]);
+  assert.equal(dividerCount(shown, {}, gap, true), '2+');
+  tail[9].removal = { kind: 'retracted' };
+  tail[12].author_id = 'reader';
+  tail[24].withheld = true;
+  const all = thread([...prior, ...tail]);
+  visitBoundary(all, 'reader', visit);
+  assert.equal(all.newAt, tail[0].id);
+  assert.equal(dividerCount(all, {}, new Set([prior[0].id])), 33);
+  tail[1].removal = { kind: 'retracted' };
+  visitBoundary(all, 'reader', visit);
+  assert.equal(dividerCount(all, {}, new Set()), 33);
 });

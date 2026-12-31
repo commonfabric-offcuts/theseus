@@ -122,12 +122,12 @@ async function check(page, name, { origin, messages }, ask) {
   await frame();
   const lineTop = await line.evaluate(el => el.getBoundingClientRect().top);
   const stamp = row(2).locator('.new-line small');
-  const stampLeft = await stamp.evaluate(el => el.getBoundingClientRect().left);
+  const stampTop = await stamp.evaluate(el => el.getBoundingClientRect().top);
   const arrival = await ask('arrival');
   await page.locator('#messages [data-id="' + arrival + '"]').waitFor();
   await frame();
   assert.equal(await line.innerText(), '7 new');
-  assert.equal(await stamp.evaluate(el => el.getBoundingClientRect().left), stampLeft);
+  assert.equal(await stamp.evaluate(el => el.getBoundingClientRect().top), stampTop);
   assert.equal(await row(2).evaluate(el => el.classList.contains('unread')), true);
   await badge(3);
   assert.equal(await line.evaluate(el => el.getBoundingClientRect().top), lineTop);
@@ -236,8 +236,63 @@ async function check(page, name, { origin, messages }, ask) {
     assert.equal(covered.length, args.seq - args.from_seq + 1);
     assert.deepEqual(args.seen_revisions, Object.fromEntries(covered.map(m => [m.id, 1])));
   }
+  // Coalesce real board updates. Keep the actual history response behind
+  // the loading row, then refuse one page on the second burst.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await frame();
+  const position = () => original.evaluate(el => {
+    const box = el.nextElementSibling.getBoundingClientRect();
+    return [el.getBoundingClientRect().top + scrollY, box.top + scrollY];
+  });
+  const start = await position();
+  const visibleGap = page.locator('#messages .history-gap:visible');
+  const url = origin + '/api/view';
+  let count = 15;
+  for (const n of [36, 120]) {
+    const update = Promise.withResolvers(), history = Promise.withResolvers();
+    let fail = n === 120;
+    const hold = async route => {
+      const { name, args } = route.request().postDataJSON();
+      await update.promise;
+      if (name === 'topic_messages' && args.dossier_id && args.cursor && !args.exchange_layout) {
+        await history.promise;
+        if (fail) {
+          fail = false;
+          return route.fulfill({ status: 400, json: { error: { code: 'VIEW_TOO_LARGE' } } });
+        }
+      }
+      return route.continue();
+    };
+    await page.route(url, hold);
+    try {
+      const expected = await ask('burst ' + n);
+      count += n;
+      update.resolve();
+      await visibleGap.filter({ hasText: /^Loading messages$/ }).waitFor();
+      const held = await original.innerText();
+      assert.match(held, /^[0-9]+[+] new$/);
+      assert.equal(await page.locator('#current-thread strong').innerText(), held);
+      assert.deepEqual(await position(), start);
+      history.resolve();
+      if (n === 120) {
+        await visibleGap.filter({ hasText: /Messages didn’t load Retry/ }).click();
+        await page.evaluate(() => window.scrollTo(0, 0));
+      }
+      await cards.nth(expected.length - 1).waitFor({ state: 'attached' });
+      await frame();
+      assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.id)), expected);
+      assert.equal(await visibleGap.count(), 0);
+      assert.equal(await original.innerText(), count + ' new');
+      assert.deepEqual(await position(), start);
+    } finally {
+      update.resolve();
+      history.resolve();
+      await page.unroute(url, hold);
+    }
+  }
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ name, garden, lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
+  console.log(JSON.stringify({ name, garden, bursts: [36, 120], lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
     omitted, remainingAfterPaging: [], expanded: preview.seq, otherThread: [3,8] }));
 }
 

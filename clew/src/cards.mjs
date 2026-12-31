@@ -106,8 +106,9 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   const ask = item.question && handlers ? askFor(item, reader, nameOf(writer)) : null;
   // Give each open question a byline for its jump back to the card.
   if (ask && gap.run) gap = { ...gap, run: false, sameMinute: false };
-  // A confirmed read changes the rail now and the message on the next visit.
-  const unread = !own && !item.removal && (item.unread === true || card.classList.contains('unread'));
+  // Paint the same visit membership as the divider. Receipt eligibility
+  // still comes from the original record, never from this presentation.
+  const unread = !own && !item.removal && !item.withheld && entry.counted;
   card.classList.toggle('own', own);
   card.classList.toggle('unread', unread);
   card.classList.toggle('continued', gap.run);
@@ -221,6 +222,7 @@ export function mountCards(host, signal, session, onRead, handlers) {
         cards.set(item.id, entry);
       }
       entry.item = item;
+      entry.counted = thread.boundary.ids.has(item.id) || thread.boundary.later.has(item.id);
       const gap = separation(item, previous, now);
       if (thread.newAt === item.id) {
         if (!entry.line) {

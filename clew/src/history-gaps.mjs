@@ -3,7 +3,7 @@
 // Record adjacency only when Core supplied a contiguous span of replies.
 export function historyGaps() {
   const previous = new Map(), pages = new Map();
-  let scope, head, tail, through;
+  let rootId, revision, head, tail, through;
   function connect(items, prior) {
     for (const item of items) {
       if (prior != null) previous.set(item.seq, prior);
@@ -13,10 +13,13 @@ export function historyGaps() {
   }
   return {
     opening(thread, row, membership) {
-      const key = JSON.stringify([thread.id, membership]);
-      if (scope !== key) {
-        scope = key;
-        through = thread.newest;
+      if (thread.id !== rootId || membership !== revision) {
+        // A move in another thread invalidates the pages, but it cannot
+        // certify a sparse preview. Keep the confirmed upper edge when
+        // re-reading this thread under the new membership.
+        through = thread.id === rootId ? Math.min(through, thread.newest) : thread.newest;
+        rootId = thread.id;
+        revision = membership;
         previous.clear();
         pages.clear();
       }
@@ -69,7 +72,7 @@ export function historyGaps() {
 
 // A topic badge may include other threads. Only a count for this root
 // can replace the lower bound while the New range is incomplete.
-export function dividerCount(thread, preview, gaps, missing) {
+export function dividerCount(thread, preview, gaps, arriving = false) {
   const { count, messages, newAt, boundary } = thread;
   // Keep a proven count while a further update invalidates only our
   // knowledge of the new tail. Never subtract messages on read receipts.
@@ -87,7 +90,9 @@ export function dividerCount(thread, preview, gaps, missing) {
   const later = boundary?.later?.size ?? 0;
   const total = Number.isSafeInteger(opening) ? opening + later : null;
   const valid = total != null && total >= count && (preview?.reply_total == null || total <= preview.reply_total + 1);
-  if (Number.isSafeInteger(missing) && missing > 0) return label((valid ? total : count) + missing);
+  // A live gap may start just before the first visible new reply. It can
+  // straddle the divider even when every gap after that card is closed.
+  if (arriving) return label(count, true);
   if (valid && (!later || !gaps.size)) return label(total);
   if (preview?.reply_total === messages.length - 1) return label(count);
   let started = false;

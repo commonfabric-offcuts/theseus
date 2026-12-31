@@ -53,17 +53,17 @@ export function knownTotal(thread, row, gaps) {
 // even when every visible card was counted on the last opening.
 export function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
   let requested = false, pending = false, total = null, through = 0, confirmed = -1;
-  let floor, version;
+  let membership;
   const arrivals = [];
   return {
-    observe(thread, row, commit, { gaps, edge } = {}) {
-      floor = edge;
-      version = thread.version;
+    observe(thread, row, commit, { gaps } = {}) {
+      const moved = membership !== thread.membership;
+      membership = thread.membership;
       const known = knownTotal(thread, row, gaps);
       if (known != null) {
         total = known;
         confirmed = commit;
-      } else if (gaps?.size && thread.newest > through) {
+      } else if (gaps?.size && (thread.newest > through || moved)) {
         // A sparse refresh reveals only some of the arrivals. Neither the
         // old total plus those cards nor an older pending read is proof.
         total = null;
@@ -81,24 +81,19 @@ export function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
     async nearby() {
       if (pending || requested || total != null || signal.aborted) return;
       requested = pending = true;
-      const start = floor;
+      const revision = membership;
       try {
         const page = await api.view('topic_messages', {
           topic_id: topicId, dossier_id: root, exchange_layout: true, limit: 1,
-          ...(start != null && { cursor: start + 1 }),
         }, { readClass: 'background', signal });
-        if (signal.aborted || start !== floor || page.instance_id !== bootstrap.instance_id ||
-            start != null && version != null && page.relevant_versions?.topic !== version ||
+        if (signal.aborted || revision !== membership || page.instance_id !== bootstrap.instance_id ||
+            page.membership_revision != null && membership != null && page.membership_revision !== membership ||
             page.items?.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== root) ||
             !Number.isSafeInteger(page.reply_total) || page.reply_total < 0 ||
             !Number.isSafeInteger(page.commit_seq) || page.commit_seq <= confirmed) return;
         total = page.reply_total + 1;
         for (const event of arrivals) if (event.commit > page.commit_seq) total += event.arrived;
-        // A bounded count before the last confirmed reply separates new
-        // omissions from old, intentionally unpaged history.
-        const added = start != null && Number.isSafeInteger(page.earlier_count) && page.items
-          ? page.reply_total - page.earlier_count - page.items.length : null;
-        update(total, added);
+        update(total);
       } catch {
         // History can still be opened and paged after an optional read fails.
       } finally {
