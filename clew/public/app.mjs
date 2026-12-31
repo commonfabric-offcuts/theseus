@@ -5151,12 +5151,31 @@ function appendOutside(node, person) {
   else node.append(mark);
 }
 
+// Who can be named. Two lists feed every input that names someone, as a
+// datalist the browser offers while the person types: the instance's
+// directory, for teams and participants, and those who can receive a message
+// in the open topic, for the composer. Core decides what a name may do; these
+// lists only save typing.
+
+const PAGE = 100;
 function markSeatEnded(node, ended, description = '') {
   if (ended) node.setAttribute('data-seat-ended', '');
   else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');
   const words = ended ? 'Seat ended' : description;
   if (words) node.setAttribute('aria-description', words);
   else node.removeAttribute('aria-description');
+}
+
+// Every member of an outcome; the team limit keeps this to a few pages.
+async function readMembers(api, instanceId, workspaceId) {
+  const items = [];
+  let cursor = null;
+  do {
+    const answer = checkedView(await api.view('workspace_members', { workspace_id: workspaceId, limit: PAGE, ...(cursor === null ? {} : { cursor }) }, { readClass: 'background' }), instanceId);
+    for (const item of answer.items) items.push(item);
+    cursor = answer.next_cursor;
+  } while (cursor !== null);
+  return items;
 }
 
 function markMentionSeat(row, ended) {
@@ -17046,14 +17065,32 @@ function mountKeys(page, signal, actions) {
   }, { signal });
 }
 
-// The topic opening is the authority for names. Thread history affects the
-// ordering only. Never manufacture a mention from an old message or byline.
-function mentionMembers(people, reader) {
-  const eligible = people.filter(person => actorId(person) !== reader && person.enabled !== false &&
-    (!person.outside || person.receiving !== false));
+// Core resolves over the topic and the outcome, without the writer. A
+// display name and its fallback handle must both be safe. Two handles that
+// differ only by case cannot be distinguished by typing their spelling.
+function mentionMembers(people, reader, team) {
+  if (!team) return [];
+  const enabled = person => actorId(person) !== reader && person.enabled !== false;
+  const known = new Map();
+  for (const person of [...people, ...team]) known.set(actorId(person), person);
+  const handles = new Set(), collisions = new Set(), resolution = [];
+  for (const [id, person] of known) {
+    if (!enabled(person)) continue;
+    const key = id.toLowerCase();
+    if (handles.has(key)) collisions.add(key);
+    handles.add(key);
+    resolution.push({ id, name: person.name_truncated ? null : person.name });
+  }
+  // Core strips trailing periods. A partial handle can become another
+  // person's ID or a broadcast, e.g. @all. or @pat,other.
+  const safe = token => token && !/[^a-zA-Z0-9_.-]/.test(token) && !token.endsWith('.') &&
+    !broadcastName(token) && !collisions.has(token.toLowerCase());
+  const eligible = people.filter(person => enabled(person) && enabled(known.get(actorId(person))) &&
+    (!person.outside || person.receiving !== false) && safe(actorId(person)));
   return eligible.map(person => ({
     ...person, id: actorId(person),
-    preferName: person.kind === 'human' && !person.name_truncated,
+    preferName: Boolean(person.kind === 'human' && !person.name_truncated && safe(person.name) &&
+      leadingNames('@' + person.name, resolution)[0] === actorId(person)),
     choiceLabel: () => actorChoice(person, eligible),
   }));
 }
@@ -17093,7 +17130,7 @@ function roomAbove(box, top) {
 }
 
 // MentionPick owns query detection, matching, unambiguous public tokens,
-// stale-row checks, composition and insertion. Only presentation differs.
+// stale-row checks, composition and insertion. Clew supplies the audience and layout.
 class InlineMentions extends MentionPick {
   // A short page may have no scroll range. Supply just enough after
   // the editor while the choices are open, even when the list shrinks.
@@ -17102,8 +17139,17 @@ class InlineMentions extends MentionPick {
     const box = scroller(field);
     this.space?.remove();
     if (!list.hidden) {
-      list.style.setProperty('--choice-rows', roomAbove(box, top));
-      field.before(list);
+      if (this.below === undefined) {
+        const win = this.doc.defaultView, view = win.visualViewport;
+        const edge = Math.min(view ? view.offsetTop + view.height : win.innerHeight,
+          box === this.doc.scrollingElement ? Infinity : box.getBoundingClientRect().bottom);
+        this.below = !win.matchMedia('(max-width: 760px)').matches &&
+          edge - top - field.offsetHeight >= 8 + Math.min(6, list.children.length) * 36;
+      }
+      list.toggleAttribute('data-below', this.below);
+      list.style.setProperty('--choice-rows', this.below ? 6 : roomAbove(box, top));
+      if (this.below) field.after(list);
+      else field.before(list);
     }
     const needed = box.scrollTop + field.getBoundingClientRect().top - top;
     if (!list.hidden && needed > box.scrollHeight - box.clientHeight) {
@@ -17117,8 +17163,16 @@ class InlineMentions extends MentionPick {
     }
     box.scrollTop = needed;
   }
+  edges() {
+    const { list } = this;
+    list.toggleAttribute('data-left', list.scrollLeft > 0);
+    list.toggleAttribute('data-right', list.scrollWidth - list.clientWidth - list.scrollLeft > 1);
+  }
   ensureList() {
-    super.ensureList();
+    if (!this.list) {
+      super.ensureList();
+      this.list.addEventListener('scroll', () => this.edges());
+    }
     // Let shared paint create its verified options off document. Scrolling
     // an option into view before sorting would also move the editing line.
     this.list.remove();
@@ -17149,47 +17203,68 @@ class InlineMentions extends MentionPick {
     else field.removeAttribute('aria-activedescendant');
     list.replaceChildren(...rows);
     this.holdLine(before);
-    if (!chosen) return;
+    if (!chosen) return this.edges();
     const item = chosen.getBoundingClientRect(), area = list.getBoundingClientRect();
     if (item.top < area.top) list.scrollTop -= area.top - item.top;
     if (item.bottom > area.bottom) list.scrollTop += item.bottom - area.bottom;
     if (item.left < area.left + 10) list.scrollLeft -= area.left + 10 - item.left;
     if (item.right > area.right - 10) list.scrollLeft += item.right - area.right + 10;
+    this.edges();
   }
   hide() {
+    this.below = undefined;
     const top = this.list?.isConnected && !this.list.hidden ? this.field.getBoundingClientRect().top : null;
     super.hide();
     if (top !== null && this.field.isConnected) this.holdLine(top);
     else this.space?.remove();
   }
-  key(event) {
-    if (this.open && event.key === 'Enter' && !this.composing && !event.isComposing && event.keyCode !== 229 &&
-        (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || this.active < 0)) {
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
+  close() {
+    super.close();
+    this.snapshot = this.check = null;
+  }
+  async pick(row) {
+    // Someone joining the outcome can shadow even a public handle.
+    // A later choice, edit, dismissal or repaint supersedes this check.
+    const query = this.query;
+    const check = this.check = this.readRoster();
+    const latest = await check.catch(() => null);
+    if (this.check !== check || query !== this.query || !row.isConnected) return;
+    this.check = null;
+    if (!latest) return this.close();
+    this.snapshot = latest;
+    super.pick(row);
+  }
+  async readRoster() {
+    const { api, bootstrap, signal, topicId } = this.options;
+    const instance = bootstrap.instance_id;
+    // The open feed may not have received a guest addition or rename yet.
+    const header = checkedView(await api.view('topic', { topic_id: topicId }, { signal }), instance);
+    if (signal.aborted || header.topic.id !== topicId) return null;
+    const roster = header.participants;
+    const team = await readMembers({ view: (name, args, opts) => api.view(name, args, { ...opts, signal }) },
+      instance, header.topic.workspace_id);
+    return { roster, team };
+  }
+  choices() {
+    if (!this.snapshot) {
+      const pending = this.snapshot = {};
+      this.readRoster().then(result => {
+        if (!result || pending !== this.snapshot || this.options.signal.aborted) return;
+        this.snapshot = result;
+        this.refresh();
+      }).catch(() => {}); // No suggestions if the full audience is unavailable.
     }
-    return super.key(event);
+    return mentionMembers(this.snapshot.roster ?? [], this.options.bootstrap.actor, this.snapshot.team);
   }
 }
 
 function mountMentions(field, options, target) {
-  const { signal, api, bootstrap, participants, topicId } = options;
-  let roster, loading;
+  const { signal, api } = options;
   const picker = new InlineMentions({
-    field, admits: () => field === field.ownerDocument.activeElement && !field.readOnly && !signal.aborted && !api.peopleChecking,
-    members() {
-      // For you can open a reply in another topic without visiting it.
-      if (!participants && !roster && !loading) {
-        loading = api.view('topic', { topic_id: topicId }, { signal }).then(answer => {
-          const header = checkedView(answer, bootstrap.instance_id);
-          if (signal.aborted || header.topic.id !== topicId) return;
-          roster = header.participants;
-          picker.refresh();
-        }).catch(() => {}).finally(() => { loading = null; });
-      }
-      return mentionMembers(participants?.() ?? roster ?? [], bootstrap.actor);
-    },
+    field, admits: () => field === field.ownerDocument.activeElement && !field.readOnly && !signal.aborted &&
+      !api.peopleChecking && !api.signedOut,
+    members: () => picker.choices(),
+    broadcast: () => null, // Reserve broadcast words without offering a broadcast.
     insert(text) {
       if (!field.ownerDocument.execCommand('insertText', false, text)) {
         field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
@@ -17199,6 +17274,7 @@ function mountMentions(field, options, target) {
     // Ask the shared picker to watch for selection changes without a keyup.
     onQueryChange() {},
   });
+  picker.options = options;
   picker.authors = () => threadAuthors(options.messages?.(), target);
   field.addEventListener('input', () => picker.update(), { signal });
   signal.addEventListener('abort', () => picker.dispose(), { once: true });
@@ -18783,7 +18859,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
-    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch, participants,
+    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
   });
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
@@ -18793,8 +18869,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
-  function participants() { return room.views?.participants ?? []; }
-  const room = { ...session, topicId, refresh, signal, place, more: menus.more, participants,
+  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
@@ -18886,7 +18961,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
-      messages: () => currentMessages, participants, selection, commit: opening.commit }, {
+      messages: () => currentMessages, selection, commit: opening.commit }, {
       write, remember: place.remember, closePanels: outline.close,
       resume() {
         if (deferred) changed(deferred);
