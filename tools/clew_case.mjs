@@ -73,9 +73,14 @@ export async function runCase(browser, info, topic, side, send, result, options 
   await wait('topic link', s => document.querySelector(s)?.getBoundingClientRect().width, link);
   if (result.mode === 'stress') result.stress = await js(loadHistory, info);
   await js(installProbe, {topic, link, box, card, fold, side, reader:info.actor});
+  result.scriptedKeys = 0;
+  const press = letter => {
+    ++result.scriptedKeys;
+    return key(box, letter);
+  };
   const type = async text => {
     for (const letter of text) {
-      await key(box, letter);
+      await press(letter);
       await delay(60);
     }
   };
@@ -135,7 +140,7 @@ export async function runCase(browser, info, topic, side, send, result, options 
       return;
     }
     await click(box);
-    await key(box, 'x');
+    await press('x');
     await wait('first input', () => window.speedtest.ready, null, 2500);
     await delay(100);
     const letters = 'abcdefghijklmnopqrstuvwxyzabcd';
@@ -145,7 +150,7 @@ export async function runCase(browser, info, topic, side, send, result, options 
     await type(letters);
     await toggle(false, 1);
     await refocus();
-    await key(box, 'j');
+    await press('j');
     await delay(100);
     await update(true);
     await paintedKeys();

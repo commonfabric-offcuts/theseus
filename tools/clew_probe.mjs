@@ -145,18 +145,29 @@ export function installProbe({topic, link, box, card, fold, reader, side = 'toda
         pendingFold = {button, start, sameButton: button === openedButton, y, before: shown.length, open, run};
       }
     }, true);
+    let typed;
     window.addEventListener('keydown', e => {
       if (state.answer != null && e.isTrusted && e.target.matches(box) && e.key.length === 1) {
-        pendingKey = {start: now(), key: e.key, before: e.target.value.length};
+        if (pendingKey) {
+          state.fault ??= 'missing input at key ' + (state.keys.length + 1);
+          return;
+        }
+        if (typed != null && e.target.value !== typed) state.fault ??= 'typed text changed between keys';
+        pendingKey = {start: now(), field:e.target, expected:e.target.value + e.key};
       }
     }, true);
     window.addEventListener('input', e => {
-      if (!pendingKey || !e.isTrusted || !e.target.matches(box)) return;
+      if (!e.isTrusted || !e.target.matches(box)) return;
+      if (!pendingKey || e.target !== pendingKey.field) {
+        state.fault ??= 'input without matching keydown';
+        return;
+      }
       const key = pendingKey;
       pendingKey = null;
       state.ready ??= mark('reply-box-ready');
       const value = e.target.value;
-      if (value.length !== key.before + 1 || value[key.before] !== key.key) state.fault = 'unexpected input';
+      if (value !== key.expected) state.fault ??= 'unexpected input';
+      typed = value;
       const sample = {start: key.start, input: now()};
       const index = state.keys.push(sample);
       painted(() => {
@@ -332,6 +343,7 @@ export function installProbe({topic, link, box, card, fold, reader, side = 'toda
   state.snapshot = () => {
     if (state.shown != null) sampleRecords();
     const {arm, reading, scroll, snapshot, opened, ...data} = state;
+    if (pendingKey) data.fault ??= 'missing input at key ' + (state.keys.length + 1);
     if (window.stressHistory) data.stressRecords = window.stressHistory.messages.size;
     data.pictures = Array.from(document.images).filter(i => i.src.startsWith('blob:') && i.naturalWidth > 1).length;
     return data;

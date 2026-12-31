@@ -88,7 +88,7 @@ export function metrics(row, timed = true) {
       assert.equal(row.side, 'today');
       assert(short(failure.saveState) && typeof failure.retryVisible === 'boolean');
     }
-    assert(p.ready == null && !p.scrollResult && !p.keys.length && !p.folds.length && !p.updates.length);
+    assert(row.scriptedKeys === 0 && p.ready == null && !p.scrollResult && !p.keys.length && !p.folds.length && !p.updates.length);
   }
   if (!terminal) assert.equal(p.record.outcome, undefined);
   assert.equal(p.record.topic_id, terminal ? null : row.topic);
@@ -138,6 +138,7 @@ export function metrics(row, timed = true) {
   assert.deepEqual(p.folds.map(r => r.open), [true,false]);
   assert.deepEqual(p.updates.map(r => r.typing), [true,false]);
   assert(p.folds.every(r => r.settled) && p.updates.every(r => r.settled), 'Unsettled anchor');
+  assert.equal(p.keys.length, row.scriptedKeys, 'Each scripted key needs one input');
   assert(p.keys.length >= 83 && p.keys.length <= 183, 'Incomplete typing sequence');
   const keys = p.keys.map(k => duration(k.ms));
   assert(p.updates[0].answer >= p.keys[63].input && p.updates[0].answer <= p.keys.at(-1).start + keys.at(-1),
@@ -234,7 +235,8 @@ export function score(rows, baseline = null) {
       if (stats[line].slower) report.failures.push(topic + ' ' + line);
     }
     const onTime = pairs.filter(({B}) => B.opening <= 300).length;
-    const moved = complete.filter(({B}) => B.moved).length;
+    // Movement is a property of B, even if A's composer failed.
+    const moved = pairs.filter(({B}) => B.moved).length;
     if (baseline && onTime < 13) report.failures.push(topic + ' first frame');
     if (baseline && moved) report.failures.push(topic + ' reading shift');
     const group = rows.filter(r => r.topic === topic);

@@ -79,7 +79,7 @@ async function check(page) {
     assert.equal(state.fault, undefined);
     assert.equal(state.folds.length, completed, reason);
   };
-  const open = async (side, prefix = '', suffix = '') => {
+  const show = async (side, prefix = '', suffix = '') => {
     await page.goto('about:blank');
     await page.setContent('<nav id="outline"><a data-topic-id="trail">Trail</a></nav>' +
       '<main id="messages">' + prefix + '<button class="stack-run" aria-expanded="false">Earlier</button>' +
@@ -100,10 +100,28 @@ async function check(page) {
     }, {link, fold});
     await page.click(link);
     await page.waitForFunction(() => window.speedtest.shown);
+  };
+  const open = async (...args) => {
+    await show(...args);
     await page.click(fold);
   };
   const button = page.locator(fold).first();
   const below = html => button.evaluate((b, html) => b.insertAdjacentHTML('afterend', html), html);
+
+  for (const side of ['today','clew']) {
+    await show(side, '<textarea></textarea>');
+    await page.click('textarea');
+    await page.keyboard.press('a');
+    await frames();
+    assert.equal((await snapshot()).fault, undefined);
+    await page.evaluate(() => document.querySelector('textarea').addEventListener('keydown',
+      e => e.preventDefault(), {once:true}));
+    await page.keyboard.press('b');
+    assert.equal((await snapshot()).fault, 'missing input at key 2', 'missing final input');
+    await page.keyboard.press('x');
+    await frames();
+    assert.equal((await snapshot()).fault, 'missing input at key 2', 'extra key cannot mask a missing input');
+  }
 
   // The fixture starts with a visible opener and a hole in the thread.
   // A fetched message must fill that hole, belong to this thread and fold.

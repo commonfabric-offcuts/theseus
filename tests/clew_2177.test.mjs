@@ -15,7 +15,7 @@ const series = (mode, engine = 'safari') => topics.flatMap(topic =>
     const side = mode === 'compare' && arm === 'B' ? 'clew' : 'today';
     const resources = assets(side);
     const update = {settled:true, shift:0, endOffset:0, ms:40, answer:6500};
-    return {mode, pair, arm, side, engine, topic,
+    return {mode, pair, arm, side, engine, topic, scriptedKeys:83,
       quiet:quietSettings(), preflight:{busyPercent:5, samples:1, sampleMs:3000, waitedMs:3000}, busyPercent:35, version:'26', checkout:'abc', harness:'def',
       build:builds[side], builds:{...builds}, machine:'machine', shape:'random', topics:counts, before:1, after:1, resources, finalResources:[...resources], weight:weight(resources, side, builds[side]),
       probe:{
@@ -282,6 +282,7 @@ test('2177 count exactly 3000 through 3500 ms and log every short or late timer'
 
 function composerFailure(row) {
   const p = row.probe;
+  row.scriptedKeys = 0;
   delete p.ready;
   delete p.scrollResult;
   Object.assign(p, {keys:[], folds:[], updates:[]});
@@ -321,6 +322,45 @@ test('2177 keep every opening, drop both arms for later lines and disclose every
   assert.equal(held.held.length,9);
   assert.deepEqual(held.topics.harbor.stats.ready,{pairs:12,held:true});
   assert.equal(held.topics.harbor.onTime,12);
+});
+
+test('2177 judge movement on every completed Clew arm even when today cannot compose', () => {
+  const dry = score(series('dry'));
+  const rows = series('compare');
+  composerFailure(rows[0]);
+  const {folds,updates} = rows[1].probe;
+  folds[0].shift = 1;
+  const result = score(rows, dry);
+  assert.equal(result.verdict, 'fail');
+  assert.deepEqual(result.failures, ['harbor reading shift']);
+  assert.equal(result.topics.harbor.moved, 1);
+  assert.equal(result.anchors[0].side, 'clew');
+  assert.equal(result.anchors[0].peaks.open, 1);
+  assert.equal(result.anchors[0].moved, true);
+  assert.equal(result.topics.harbor.onTime, 15);
+  assert(Object.values(result.topics.harbor.stats).every(line => line.pairs === 14));
+  folds[0].shift = 0.5;
+  assert.equal(score(rows, dry).verdict, 'pass');
+  for (const fold of folds) Object.assign(fold, {shift:0.5, endOffset:0.5});
+  assert.equal(score(rows, dry).verdict, 'fail');
+  folds[1].endOffset = -0.5;
+  updates[1].lostAnchor = true;
+  assert.equal(score(rows, dry).verdict, 'fail');
+});
+
+test('2177 reject a missing live keystroke hidden by a later extra key', () => {
+  const rows = series('compare');
+  const row = rows[1];
+  // An extra x while awaiting the reply can legitimately make 84 strokes.
+  ++row.scriptedKeys;
+  row.probe.keys.push({...row.probe.keys.at(-1), start:7970, input:7971});
+  const baseline = score(series('dry'));
+  assert.equal(score(rows, baseline).verdict, 'pass');
+  row.probe.keys.splice(65, 1);
+  assert.equal(row.probe.keys.length, 83);
+  assert.throws(() => score(rows, baseline), /Each scripted key/);
+  delete row.scriptedKeys;
+  assert.throws(() => metrics(row), /Each scripted key/);
 });
 
 test('2177 stop on the third incident for one topic even in the same pair, preserve partial counts', () => {
