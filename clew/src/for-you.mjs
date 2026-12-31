@@ -1,0 +1,545 @@
+import { laterMenu, mountAsk } from './ask.mjs';
+import { inlineWords, listLineParts, quoteLinePrefix } from '../../web/message-format.mjs';
+
+const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const day = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
+
+function style(name) {
+  const href = new URL(name, import.meta.url).href;
+  const existing = [...document.styleSheets].find(sheet => sheet.href === href);
+  if (existing) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    link.onload = resolve;
+    link.onerror = () => { link.remove(); reject(Error('Couldn’t load For you.')); };
+    document.head.append(link);
+  });
+}
+
+function element(parent, tag, className, text = '') {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  node.textContent = text;
+  if (tag === 'button') node.type = 'button';
+  parent.append(node);
+  return node;
+}
+
+function action(parent, label, click, className = '') {
+  const button = element(parent, 'button', 'for-you-button ' + className, label);
+  button.onclick = click;
+  return button;
+}
+
+function time(parent, ms) {
+  if (!Number.isSafeInteger(ms) || ms < 0 || ms > 8.64e15) return;
+  const date = new Date(ms);
+  const when = date.toDateString() === new Date().toDateString() ? '' : day.format(date) + ' ';
+  const node = element(parent, 'time', '', when + clock.format(date));
+  node.dateTime = date.toISOString();
+}
+
+export function waitRow(item) {
+  const wait = item?.wait, id = wait?.message_id;
+  if (!id || typeof item.topic_id !== 'string') return;
+  const kind = wait.kind === 'preview' ? 'ready' : ['ask', 'go-ahead', 'message'].includes(wait.kind) ? 'ask' : null;
+  if (!kind || kind === 'ask' && wait.kind !== 'message' && wait.ask_id !== id) return;
+  const revision = wait.ask_id ? wait.revision ?? wait.ask_context?.revision : wait.message_revision;
+  return { kind, id, revision, topic: item.topic_id, outcome: item.workspace_id, title: item.topic_title,
+    when: wait.sent_ms, headline: item.title, words: wait.text, wait };
+}
+
+export function deliveryRow(item) {
+  const message = item?.message;
+  if (item?.state !== 'pending' || !item.reasons?.includes('addressed') || !item.id || !message?.id || !item.topic?.id ||
+      item.topic.id !== message.topic_id || message.question?.waiting_on?.includes(item.recipient_id) ||
+      message.withheld || message.removal || message.withdrawal) return;
+  return { kind: 'new', id: message.id, delivery: item.id, topic: item.topic.id, title: item.topic.title,
+    when: message.sent_ms, seq: message.seq, author: message.author_id, words: message.body, revision: message.revision };
+}
+
+function group(host, title) {
+  const section = element(host, 'section', 'for-you-group');
+  const heading = element(section, 'div', 'for-you-heading');
+  element(heading, 'h3', '', title);
+  return { section, heading, list: element(section, 'div') };
+}
+
+function wordsFromChoice(row) {
+  const { wait } = row;
+  const body = wait.ask_context?.body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, '') ?? '';
+  const [first, ...rest] = body.split(/\n\s*\n/u);
+  const question = first?.replace(/^\*\*(.*)\*\*$/u, '$1').trim();
+  return { question: question || row.words, description: rest.join('\n\n') };
+}
+
+function excerptWords(words = '') {
+  const lines = (words ?? '').trim().split(/\r?\n/u);
+  let start = 0;
+  while (start < lines.length && (!lines[start].trim() || quoteLinePrefix(lines[start]))) start++;
+  return lines.slice(start).map(line => {
+    const list = listLineParts(line);
+    return inlineWords(list ? line.slice(list.content) : line.replace(/^ {0,3}#{1,6}\s+/u, '')).trim();
+  }).filter(Boolean).slice(0, 3).join(' ');
+}
+
+export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount }) {
+  await Promise.all([style('./for-you.css'), style('./ask.css')]);
+  visit.throwIfAborted();
+  if (!usable()) return;
+  const { api, bootstrap } = session;
+  const life = new AbortController();
+  const signal = AbortSignal.any([visit, life.signal]);
+  const read = async (name, args, requestSignal = signal) => {
+    const page = await api.view(name, args, { signal: requestSignal, readClass: 'foreground' });
+    requestSignal.throwIfAborted();
+    if (page?.error) throw Object.assign(Error('Couldn’t confirm this view.'), { details: page });
+    if (page?.instance_id !== bootstrap.instance_id) throw Error('Couldn’t confirm this view.');
+    return page;
+  };
+  const doc = opener.ownerDocument;
+  const overlay = element(parent, 'dialog');
+  overlay.id = 'for-you-dialog';
+  overlay.setAttribute('aria-labelledby', 'for-you-title');
+  const head = element(overlay, 'header', 'for-you-header');
+  const title = element(head, 'h2', '', 'For you');
+  title.id = 'for-you-title';
+  title.tabIndex = -1;
+  title.autofocus = true;
+  const filters = element(head, 'div', 'for-you-scope');
+  filters.setAttribute('role', 'group');
+  filters.setAttribute('aria-label', 'Scope');
+  const all = action(filters, 'Everywhere', () => select(false));
+  const here = action(filters, 'This outcome', () => select(true));
+  here.hidden = !workspace;
+  const dismiss = action(head, '×', () => void close(), 'for-you-close');
+  dismiss.setAttribute('aria-label', 'Close For you');
+  const panel = element(overlay, 'div', 'for-you-content');
+  const asks = group(panel, 'Asks you');
+  const ready = group(panel, 'Ready for you');
+  const arrivals = group(panel, 'New for you');
+  const upcoming = group(panel, 'Coming up');
+  const more = action(panel, 'Show more', () => void load(false));
+  const notice = element(panel, 'p', 'for-you-line');
+  notice.setAttribute('role', 'status');
+  const retry = action(panel, 'Retry', () => void load(true));
+  retry.hidden = more.hidden = true;
+  const groups = new Map([['ask', asks], ['ready', ready], ['new', arrivals], ['upcoming', upcoming]]);
+  const rows = new Map(), removed = new Map();
+  let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
+  let reply, concealedFocus;
+  all.setAttribute('aria-pressed', 'true');
+  here.setAttribute('aria-pressed', 'false');
+  const key = row => row.kind + ':' + (row.delivery ?? row.id);
+  const stamp = row => JSON.stringify(row);
+  const working = entry => entry.pending || entry.check || entry.node.querySelector('[aria-busy=true], .clew-ask-pressed');
+  const waitArgs = () => ({ window: true, ...(scope && { workspace_id: workspace }) });
+  const limits = Math.min(20, bootstrap.limits.page_max);
+
+  async function close() {
+    if (closing || signal.aborted) return;
+    closing = true;
+    try {
+      const active = reply;
+      if (active && !await active.keep()) return;
+      active?.retire();
+      life.abort();
+      if (!visit.aborted && opener.isConnected) opener.focus({ preventScroll: true });
+    } finally {
+      closing = false;
+    }
+  }
+
+  function updateGroups() {
+    for (const { section, list } of groups.values()) {
+      section.hidden = !list.childElementCount;
+      section.inert = displayedScope !== scope;
+    }
+    markAll.hidden = arrivals.section.hidden;
+    more.hidden = displayedScope !== scope || !cursors || cursors.wait == null && cursors.delivery == null;
+    markAll.textContent = cursors?.delivery != null ? 'Mark shown seen' : 'Mark all seen';
+  }
+
+  function remove(row, entry) {
+    const focused = entry.node.contains(doc.activeElement);
+    const next = entry.node.nextElementSibling || entry.node.previousElementSibling;
+    removed.set(key(row), stamp(row));
+    rows.delete(key(row));
+    entry.life.abort();
+    entry.node.remove();
+    updateGroups();
+    if (focused) (next?.querySelector('button, a') ?? dismiss).focus({ preventScroll: true });
+  }
+
+  function link(parent, row) {
+    const anchor = element(parent, 'a', '', row.title || 'Open topic');
+    const destination = { topic: row.topic };
+    if (row.kind !== 'upcoming' || row.message) destination.message = row.message ?? row.id;
+    const href = '/clew/?' + new URLSearchParams(destination);
+    anchor.href = href;
+    anchor.onclick = event => {
+      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void navigate(href);
+    };
+    time(parent, row.when);
+  }
+
+  async function source(row, rowSignal) {
+    const item = await read('source', { source_ref: { kind: 'message', id: row.id } }, rowSignal);
+    if (item.source_ref?.kind !== 'message' || item.source_ref.id !== row.id || item.topic_id !== row.topic ||
+        item.withheld || item.removal || item.withdrawal || item.whisper || !Number.isSafeInteger(item.revision) ||
+        typeof item.body !== 'string') throw Error('This message is no longer available.');
+    return item;
+  }
+
+  async function write(row, entry, done) {
+    if (writing || closing || entry.signal.aborted) return;
+    writing = true;
+    try {
+      await openReply(row, entry, done);
+    } finally {
+      writing = false;
+    }
+  }
+
+  async function openReply(row, entry, done) {
+    const active = reply;
+    if (active && !await active.keep()) throw Error('Couldn’t keep your current reply.');
+    entry.signal.throwIfAborted();
+    if (closing) return;
+    active?.retire();
+    async function checkSource() {
+      const item = await source(row, entry.signal);
+      if (item.revision !== row.revision || row.wait.ask_id && (item.question?.state !== 'waiting' ||
+          !item.question.waiting_on?.includes(bootstrap.actor) || item.question.can_answer_by_reply !== true)) {
+        entry.status.textContent = 'This message changed. Your draft is kept.';
+        void load(true);
+        throw Error('This message changed. Close the reply and read the new message before sending.');
+      }
+      return item;
+    }
+    const item = await checkSource();
+    if (closing) return;
+    const host = element(entry.node, 'div', 'for-you-write');
+    const controller = new AbortController();
+    const writerSignal = AbortSignal.any([controller.signal, entry.signal]);
+    const actions = entry.node.querySelector('.clew-ask, .for-you-actions');
+    const retire = () => {
+      actions.inert = false;
+      controller.abort();
+      host.remove();
+      if (reply?.retire === retire) reply = null;
+    };
+    try {
+      const keep = await replyTo(host, item, writerSignal, result => {
+        if (writerSignal.aborted) return;
+        retire();
+        done?.(result);
+      }, async () => {
+        const active = reply;
+        if (active?.retire === retire && await active.keep()) { retire(); void load(true); }
+      }, checkSource);
+      writerSignal.throwIfAborted();
+      actions.inert = true;
+      reply = { keep, retire, entry };
+    } catch (error) {
+      retire();
+      throw error;
+    }
+  }
+
+  function mutation(row, entry, command, matches) {
+    return async function save() {
+      if (entry.pending || entry.signal.aborted || displayedScope !== scope || entry.check && entry.check !== save) return;
+      if (reply?.entry === entry) {
+        if (!await reply.keep()) return;
+        reply.retire();
+      }
+      entry.pending = true;
+      busy++;
+      const buttons = [...entry.node.querySelectorAll('button')];
+      for (const button of buttons) button.disabled = true;
+      entry.status.textContent = '';
+      try {
+        const request = entry.request ??= await command();
+        entry.check = save;
+        const check = async () => read('operation', { operation_id: request.operation_id }, entry.signal).catch(() => null);
+        const valid = receipt => receipt?.instance_id === request.instance_id &&
+          receipt.kind === request.kind && receipt.operation_id === request.operation_id && receipt.recorded === true;
+        let receipt = entry.attempted ? await check() : null;
+        entry.attempted = true;
+        if (!valid(receipt)) {
+          try { receipt = await api.command(request, { signal: entry.signal }); }
+          catch (error) { receipt = error.details; }
+          if (!valid(receipt)) receipt = await check();
+        }
+        entry.signal.throwIfAborted();
+        if (!valid(receipt)) throw Error('Couldn’t confirm this update. Try again to check it.');
+        if (receipt.status === 'rejected') {
+          entry.request = entry.check = undefined;
+          entry.attempted = false;
+          void load(true);
+          throw Error('Couldn’t save this update. Try again.');
+        }
+        if (receipt.status !== 'committed' || receipt.error || !matches(receipt.result))
+          throw Error('Couldn’t confirm this update. Try again to check it.');
+        remove(row, entry);
+      } catch (error) {
+        if (!entry.signal.aborted) entry.status.textContent = error.message || 'Couldn’t save this update.';
+      } finally {
+        entry.pending = false;
+        busy--;
+        for (const button of buttons) button.disabled = Boolean(entry.check);
+        entry.retry.hidden = !entry.check;
+        entry.retry.disabled = false;
+      }
+    };
+  }
+
+  function envelope(kind, target, args = {}, expected = {}) {
+    const { authority_id, authority_epoch } = bootstrap.authority;
+    return { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind, target, args,
+      expected: { ...expected, authority: { authority_id, authority_epoch } } };
+  }
+
+  function mount(row) {
+    const list = groups.get(row.kind).list;
+    const node = element(list, 'article', 'for-you-' + (row.kind === 'new' ? 'new-row' : row.kind));
+    node.dataset.message = row.id;
+    const controller = new AbortController();
+    const entry = { node, stamp: stamp(row), life: controller, signal: AbortSignal.any([signal, controller.signal]) };
+    const meta = element(node, 'div', 'for-you-meta');
+    link(meta, row);
+    if (row.kind === 'ask') {
+      const wait = row.wait;
+      const goAhead = wait.kind === 'go-ahead';
+      const options = wait.can_choose && Array.isArray(wait.options) ? wait.options : [];
+      const body = element(node, 'div');
+      const ask = { ...wordsFromChoice(row), id: row.id, author: wait.author_id, revision: row.revision,
+        goAhead: goAhead && !wait.go_ahead_changed ? { yes: 'Go ahead', no: 'Skip' } : null,
+        answerRevision: wait.answer_revision, options, compactDefault: wait.default,
+        canChoose: goAhead && !wait.go_ahead_changed || options.length > 0, canWrite: !goAhead, canSnooze: Boolean(wait.ask_id), snoozeWithoutChoices: true };
+      mountAsk(body, { ask, api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
+        signal: entry.signal, openReply: (_, done) => write(row, entry, done),
+        settled: () => remove(row, entry),
+        refreshAsk: () => void load(true) });
+    } else if (row.kind === 'ready') {
+      element(node, 'h4', '', row.headline);
+      element(node, 'p', 'for-you-description for-you-snippet', excerptWords(row.words));
+      const actions = element(node, 'div', 'for-you-actions');
+      action(actions, 'Accept', mutation(row, entry, async () => {
+        const item = await source(row, entry.signal);
+        if (item.revision !== row.wait.message_revision || !Number.isSafeInteger(item.reactions?.thumb_revision))
+          throw Error('This preview changed. Reopen For you to review it.');
+        return envelope('message.thumb', { message_id: row.id }, { thumbed: true },
+          { message_revision: item.revision, thumb_revision: item.reactions.thumb_revision });
+      }, result => result?.message_id === row.id && result.topic_id === row.topic && result.thumbed === true), 'for-you-accept');
+      const later = action(actions, 'Later', () => laterMenu(later, Date.now(), until => {
+        void mutation(row, entry, () => envelope('ask.snooze', { message_id: row.id }, { until_ms: until }),
+          result => result?.message_id === row.id && result.until_ms === until)();
+      }, entry.signal));
+      later.setAttribute('aria-haspopup', 'dialog');
+      later.setAttribute('aria-expanded', 'false');
+      action(actions, 'Reply', () => void write(row, entry).catch(error => { entry.status.textContent = error.message; }));
+      actions.insertBefore(actions.lastElementChild, later);
+    } else if (row.kind === 'new') {
+      const line = element(node, 'div', 'for-you-excerpt');
+      const excerpt = element(line, 'p', 'for-you-snippet');
+      element(excerpt, 'strong', '', row.author);
+      excerpt.append(excerptWords(row.words));
+      entry.seen = mutation(row, entry, () => envelope('delivery.ack', { delivery_id: row.delivery }),
+        result => result?.delivery_id === row.delivery && result.acknowledged === true);
+      action(line, 'Seen', entry.seen);
+    } else {
+      element(node, 'p', 'for-you-description', row.words);
+    }
+    entry.status = element(node, 'p', 'for-you-line for-you-feedback');
+    entry.status.setAttribute('role', 'status');
+    entry.retry = action(node, 'Check and retry', () => void entry.check?.());
+    entry.retry.hidden = true;
+    rows.set(key(row), entry);
+    return entry;
+  }
+
+  const markAll = action(arrivals.heading, 'Mark all seen', async () => {
+    markAll.disabled = true;
+    try {
+      for (const entry of [...rows.values()]) {
+        if (entry.seen && !entry.signal.aborted) await entry.seen();
+      }
+    } finally { markAll.disabled = false; }
+  });
+
+  function reconcile(items, replace) {
+    const keep = new Set();
+    for (const row of items) {
+      const id = key(row);
+      keep.add(id);
+      if (removed.get(id) === stamp(row)) continue;
+      const entry = rows.get(id);
+      if (!entry) {
+        mount(row);
+      } else if (entry.stamp !== stamp(row) && reply?.entry === entry) {
+        entry.status.textContent = 'This message changed. Your draft is kept.';
+      } else if (entry.stamp !== stamp(row) && !working(entry)) {
+        const fresh = mount(row);
+        const controls = [...entry.node.querySelectorAll('a, button:not([hidden])')];
+        const focus = controls.indexOf(doc.activeElement);
+        entry.node.before(fresh.node);
+        entry.life.abort();
+        entry.node.remove();
+        if (focus >= 0) (fresh.node.querySelectorAll('a, button:not([hidden])')[focus] ?? dismiss)
+          .focus({ preventScroll: true });
+      }
+    }
+    if (replace) {
+      for (const [id, entry] of rows) {
+        if (keep.has(id) || working(entry) || reply?.entry === entry) continue;
+        if (entry.node.contains(doc.activeElement)) dismiss.focus({ preventScroll: true });
+        entry.life.abort();
+        entry.node.remove();
+        rows.delete(id);
+      }
+      for (const id of removed.keys()) if (!keep.has(id)) removed.delete(id);
+    }
+    updateGroups();
+  }
+
+  async function load(replace) {
+    reading?.abort();
+    const request = reading = new AbortController();
+    const requestSignal = AbortSignal.any([signal, request.signal]);
+    const page = (name, args) => read(name, args, requestSignal);
+    const wait = replace ? null : cursors.wait;
+    const delivery = replace ? null : cursors.delivery;
+    panel.setAttribute('aria-busy', 'true');
+    retry.hidden = true;
+    notice.textContent = 'Loading…';
+    try {
+      async function walk(name, args, cursor) {
+        const items = [];
+        let count;
+        if (!replace && cursor == null) return { items, next_cursor: null };
+        for (let index = 0; index < (replace ? pages : 1); index++) {
+          const batch = await page(name, { ...args, ...(cursor != null && { cursor }) });
+          items.push(...batch.items);
+          count = batch.count;
+          cursor = batch.next_cursor ?? null;
+          if (cursor == null) break;
+        }
+        return { items, next_cursor: cursor, count };
+      }
+      const [waiting, news, schedule] = await Promise.all([
+        walk('for_you', waitArgs(), wait),
+        walk('deliveries', { limit: limits }, delivery),
+        replace ? page('coming_up', { scope: scope ? { kind: 'workspace', id: workspace } : 'reader', limit: limits }) : null,
+      ]);
+      const immediate = waiting.items.map(waitRow).filter(Boolean);
+      const pending = news.items.map(deliveryRow).filter(Boolean);
+      const timerIds = new Set((schedule?.items ?? []).map(item => item.target?.message_id));
+      const waits = new Set([...immediate.map(row => row.id), ...timerIds,
+        ...[...rows.values()].filter(entry => entry.node.matches('.for-you-ask,.for-you-ready')).map(entry => entry.node.dataset.message)]);
+      let fresh = pending.filter(row => !waits.has(row.id)).sort((a, b) => b.seq - a.seq);
+      if (scope) {
+        const local = new Set();
+        for (const id of new Set(fresh.map(row => row.topic))) {
+          try {
+            const { topic } = await page('topic', { topic_id: id });
+            if (topic?.id !== id || typeof topic.workspace_id !== 'string') throw Error('Couldn’t confirm this topic.');
+            if (topic.workspace_id === workspace) local.add(id);
+          } catch (error) {
+            if (error.details?.error?.code !== 'FORBIDDEN') throw error;
+          }
+        }
+        fresh = fresh.filter(row => local.has(row.topic));
+      }
+      requestSignal.throwIfAborted();
+      if (replace && !scope) updateWaitCount(waiting.count);
+      cursors = { wait: waiting?.next_cursor ?? null, delivery: news?.next_cursor ?? null };
+      const later = (schedule?.items ?? []).filter(item => item.topic_id && item.target).map(item => ({
+        kind: 'upcoming', id: JSON.stringify(item.target), message: item.target.message_id ?? item.target.root_id,
+        title: item.topic_title, topic: item.topic_id, words: item.what, when: item.next_ms,
+      }));
+      if (!replace) pages++;
+      displayedScope = scope;
+      all.setAttribute('aria-pressed', String(!scope));
+      here.setAttribute('aria-pressed', String(scope));
+      reconcile([...immediate, ...fresh, ...later], replace);
+      notice.textContent = rows.size || !more.hidden ? '' : 'You’re caught up.';
+    } catch {
+      if (!requestSignal.aborted) {
+        notice.textContent = 'Couldn’t refresh For you.';
+        retry.hidden = false;
+      }
+    } finally {
+      if (!requestSignal.aborted) panel.removeAttribute('aria-busy');
+    }
+  }
+
+  async function select(local) {
+    if (scope === local || busy || writing || closing || [...rows.values()].some(working)) return;
+    if (reply) {
+      if (!await reply.keep()) return;
+      reply.retire();
+    }
+    scope = local;
+    cursors = null;
+    pages = 1;
+    updateGroups();
+    overlay.scrollTop = 0;
+    await load(true);
+  }
+
+  const outside = event => {
+    if (event.target !== overlay) return false;
+    const { left, right, top, bottom } = overlay.getBoundingClientRect();
+    return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
+  };
+  let pointerBeganOutside = false;
+  overlay.addEventListener('pointerdown', event => { pointerBeganOutside = outside(event); }, { signal });
+  overlay.addEventListener('click', event => {
+    if (pointerBeganOutside && outside(event)) void close();
+    pointerBeganOutside = false;
+  }, { signal });
+  overlay.addEventListener('cancel', event => { event.preventDefault(); void close(); }, { signal });
+  signal.addEventListener('abort', () => {
+    reading?.abort();
+    overlay.remove();
+    opener.setAttribute('aria-expanded', 'false');
+  }, { once: true });
+  opener.setAttribute('aria-expanded', 'true');
+  overlay.showModal();
+  title.focus({ preventScroll: true });
+  updateGroups();
+  if (workspace) void read('workspace', { workspace_id: workspace }).then(({ workspace: value }) => {
+    if (value?.id === workspace && value.title) here.textContent = value.title;
+  }).catch(() => {});
+  void load(true);
+  return {
+    keep: () => !signal.aborted && reply ? reply.keep() : Promise.resolve(true),
+    refresh: () => {
+      if (!overlay.open || signal.aborted) return false;
+      void load(true);
+      return !scope;
+    },
+    conceal: () => {
+      if (!overlay.open || signal.aborted) return;
+      concealedFocus = overlay.contains(doc.activeElement) ? doc.activeElement : dismiss;
+      doc.querySelector('dialog.clew-ask-later[open]')?.close();
+      overlay.close();
+      opener.setAttribute('aria-expanded', 'false');
+      reading?.abort();
+    },
+    reveal: () => {
+      if (!concealedFocus || signal.aborted || !usable()) return;
+      overlay.showModal();
+      opener.setAttribute('aria-expanded', 'true');
+      (overlay.contains(concealedFocus) ? concealedFocus : dismiss).focus({ preventScroll: true });
+      concealedFocus = null;
+      void load(true);
+    },
+  };
+}

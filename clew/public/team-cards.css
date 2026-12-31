@@ -1,0 +1,258 @@
+#clew-team-cards {
+  --muted: var(--read);
+  --soft: var(--peer);
+  --accent: var(--ink);
+  --accent-ink: var(--ground);
+  --surface: var(--room);
+  --panel: var(--peer);
+  --paper: var(--room);
+  --card: var(--peer);
+  --border: var(--hair);
+  --look-ui: var(--type);
+  color: var(--ink);
+}
+.clew-team-cards-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.clew-team-cards-heading h2 { margin: 0; font-size: 27px; font-weight: 650; line-height: 1.14; }
+.clew-team-cards-heading button {
+  min-block-size: 44px;
+  border: 0;
+  padding-inline: 8px;
+  background: transparent;
+  color: var(--read);
+}
+#clew-team-cards :focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.clew-agent-cards.topic-agents-page { margin: 0; }
+.clew-agent-cards.topic-agents-page .team-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.clew-agent-cards .team-card[data-card-look="agent"] {
+  min-width: 0;
+  padding: 15px 16px;
+  border: 0;
+  border-radius: 9px;
+  --agent-hover: var(--room);
+  background: var(--peer);
+  color: var(--ink);
+}
+.clew-agent-cards .team-card :is(.agent-card-label, .agent-card-name) { color: var(--ink); }
+#clew-team-cards .agent-card-latest-message:not([hidden]) {
+  display: grid;
+  gap: 3px;
+  padding-inline: 0;
+}
+#clew-team-cards .agent-card-latest-words {
+  font: 400 15px/1.4 var(--type);
+}
+.clew-agent-cards .agent-card-where { color: var(--read); }
+#clew-team-cards :is(.team-overview, .team-back) { display: none; }
+@media (max-width: 900px) {
+  .clew-agent-cards.topic-agents-page .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .clew-team-cards-heading { margin-bottom: 12px; }
+  .clew-agent-cards.topic-agents-page .team-grid { grid-template-columns: minmax(0, 1fr); }
+  .clew-agent-cards :is(button, a) { min-block-size: 44px; }
+}
+
+#clew-team-cards-topic {
+  margin: 0;
+  flex-basis: 100%;
+  color: var(--ink);
+  font-size: clamp(27px, 3.2vw, 38px);
+  font-weight: 650;
+  letter-spacing: -.035em;
+  line-height: 1.12;
+}
+.clew-team-cards-heading { flex-wrap: wrap; }
+#clew-team-cards .agent-card-status { flex-basis: 100%; }
+#clew-team-cards .agent-card-status.clew-card-wrote :is(.agent-card-label, .agent-card-duration),
+#clew-team-cards [data-inline-agent-setup] > .agent-card-coordinate {
+  display: none;
+}
+#clew-team-cards .agent-card-status.clew-card-wrote:not(:has(.agent-card-coordinator)) { display: none; }
+#clew-team-cards .agent-card-where { column-gap: 0; margin-bottom: 8px; }
+#clew-team-cards .agent-card-place { display: inline; flex: 0 1 auto; min-inline-size: 0; overflow: hidden; }
+#clew-team-cards .agent-card-location { display: inline-block; min-block-size: 0; vertical-align: bottom; }
+#clew-team-cards .agent-card-place:not(:has(.agent-card-location-count)) .agent-card-location {
+  max-inline-size: clamp(8ch, 14vw, 17ch);
+}
+.clew-card-platform { flex-basis: 100%; }
+#clew-team-cards .agent-card-coordinate {
+  display: inline-flex;
+  justify-self: start;
+  min-block-size: 44px;
+  margin-top: 4px;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  color: var(--read);
+  font: 400 14px/1.25 var(--type);
+  text-decoration: none;
+}
+
+#clew-team-cards .agent-card-ask { border: 0; padding: 0 0 8px; background: transparent; }
+#clew-team-cards .agent-card-ask-words { font: 450 15px/1.4 var(--type); }
+#clew-team-cards .agent-card-ask-actions button {
+  min-block-size: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--read);
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--ground);
+  font: 600 14px/1.35 var(--type);
+}
+#clew-team-cards .agent-card-ask-actions :is(.ask-choice-other, .ask-choice-close) {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--hair);
+}
+#clew-team-cards .agent-card-ask-actions button[aria-disabled="true"] { opacity: .65; }
+@media (max-width: 760px) {
+  #clew-team-cards .agent-card-ask-actions button { min-block-size: 44px; }
+}
+
+#clew-team-cards :is(.agent-card-duration, .agent-calendar-range, .agent-calendar-day,
+    .agent-wheelhouse-note, .agent-wheelhouse-retry, .agent-wheelhouse-total, .agent-output-attribution,
+    .agent-output-grid .file-date) {
+  font-family: var(--type);
+}
+#clew-team-cards :is(.agent-card-message-section, .agent-card-topics, .agent-card-outputs,
+    .agent-calendar, .agent-card-queue, .agent-card-waiting) { border-color: var(--hair); }
+#clew-team-cards .agent-calendar-days .agent-calendar-day { display: grid; }
+#clew-team-cards .agent-calendar-day-label { white-space: nowrap; }
+#clew-team-cards .agent-calendar-day[data-today] { color: var(--ink); }
+#clew-team-cards .agent-calendar-day[data-posts] .agent-calendar-bar { background: var(--ink); }
+#clew-team-cards .agent-card-hours :not([data-posts]) > .agent-calendar-bar {
+  block-size: 2px;
+  background: color-mix(in srgb, var(--read) 45%, var(--hair));
+}
+
+#clew-team-cards .agent-card-topics .agent-card-topic-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 6px;
+  padding-inline-start: 0;
+  font: 400 13px/1.3 var(--type);
+}
+#clew-team-cards .agent-card-topics .agent-card-topic-title { font-size: inherit; }
+#clew-team-cards .agent-card-topics .topic-work { inset-inline-start: -10px; }
+#clew-team-cards .clew-card-topic-state {
+  max-inline-size: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#clew-team-cards .agent-card-topics .agent-card-topic-preview { display: contents; }
+#clew-team-cards .agent-card-topics .agent-card-topic-preview time {
+  color: var(--read);
+  min-inline-size: 0;
+  grid-column: 3;
+}
+#clew-team-cards .agent-card-topics .agent-card-topic-preview time::before { content: none; }
+#clew-team-cards :is(.sr-only, .agent-card-topics .agent-card-topic-preview .agent-card-opening) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#clew-team-cards .topic-agents-controls { margin: 0; padding: 0; }
+#clew-team-cards :is(.topic-agents-controls, .team-filter-row, .team-seat-count) { border: 0; }
+#clew-team-cards .team-filter { color: var(--read); font: 450 14px/1.35 var(--type); }
+#clew-team-cards .team-filter[aria-selected="true"] { color: var(--ink); font-weight: 650; }
+#clew-team-cards .team-filter::after { content: none; }
+.clew-agent-cards .agent-card-header .person-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.clew-agent-cards .agent-card-header .person-pill::before {
+  content: attr(data-initials);
+  display: inline-grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 50%;
+  background: var(--agent-tag, var(--face-t));
+  color: var(--faceInk);
+  font: 650 12px/1 var(--type);
+}
+.clew-agent-cards .agent-card-header .pill-name,
+.clew-agent-cards .agent-card-fold {
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+}
+.clew-agent-cards .agent-card-header .pill-name { font: 650 18px/1.25 var(--type); padding: 0; }
+.clew-agent-cards .agent-card-label { font: 650 14px/1.35 var(--type); text-transform: none; letter-spacing: 0; }
+.clew-agent-cards .agent-card-where,
+.clew-agent-cards .agent-card-message-meta { font: 400 13.5px/1.4 var(--type); color: var(--read); }
+.clew-agent-cards .agent-green { --agent-tag: var(--face-t); }
+.clew-agent-cards :is(.agent-blue, .agent-indigo) { --agent-tag: var(--face-b); }
+.clew-agent-cards .agent-violet { --agent-tag: var(--face-sa); }
+.clew-agent-cards :is(.agent-rose, .agent-peach) { --agent-tag: var(--face-r); }
+.clew-agent-cards .agent-cyan { --agent-tag: var(--face-t); }
+.clew-agent-cards .agent-olive { --agent-tag: var(--face-th); }
+
+#clew-team-cards .agent-card-gear {
+  inline-size: auto;
+  min-inline-size: 44px;
+  padding-inline: 6px;
+  white-space: nowrap;
+  font: 400 14px/1.25 var(--type);
+  color: var(--read);
+}
+#clew-team-cards .agent-card-fold-heading {
+  align-items: center;
+  column-gap: 4px;
+}
+#clew-team-cards .agent-card-disclosure {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-inline-start: -3px;
+  padding: 0;
+  inline-size: 18px;
+  min-inline-size: 18px;
+  min-block-size: 28px;
+  color: var(--read);
+  background: transparent;
+  border: 0;
+}
+#clew-team-cards .agent-card-disclosure[aria-expanded="true"] svg { transform: rotate(90deg); }
+@media (max-width: 760px) {
+  #clew-team-cards .agent-card-disclosure {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    margin-inline-start: -16px;
+    padding-inline-start: 12px;
+  }
+}
+
+@media (min-width: 1200px) {
+  #clew:has(#clew-team-cards[data-in-team]) #team-list { width: calc(100% - var(--edge)); }
+  #clew:has(#clew-team-cards[data-in-team]) :is(#thread-panel, #thread-line) { visibility: hidden; }
+}
+#team-list:has(#clew-team-cards[data-in-team]) .team-bar .team-actions [aria-current] {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+#clew-team-cards :is(.team-coordinator-notice, .team-coordinator-empty) { margin-block-start: 14px; }
+#clew-team-cards .team-additions:has(.team-candidates:empty):not(:has(> button:not([hidden]))) .team-outside-heading {
+  display: none;
+}

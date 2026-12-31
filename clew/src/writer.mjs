@@ -1,0 +1,96 @@
+import { Editor, editorKey, restoreEditor } from '../../web/editor.mjs';
+import { same } from '../../web/cleanup.mjs';
+import { EditorSession, RuntimeAuthority } from '../../web/session.mjs';
+import { Uploads } from '../../web/uploads.mjs';
+
+export function replyContext(bootstrap, topicId, target) {
+  if (target && (target.topic_id !== topicId || !target.id || !target.author_id || target.whisper || target.withheld || target.removal)) {
+    throw Error('Choose an available public message to reply.');
+  }
+  return { instanceId: bootstrap.instance_id, actor: bootstrap.actor, topicId, kind: 'reply',
+    sourceRef: target ? { kind: 'message', id: target.id } : { kind: 'topic', id: topicId } };
+}
+
+// Do not open a different actor's recovery row, a private note, or a draft
+// containing choices this small public reply surface cannot show.
+export async function restoreReply(context, state, journal) {
+  const { instanceId, actor, sourceRef, topicId } = context;
+  const remote = state?.draft, page = state?.submissions;
+  if (state?.error || state?.instance_id !== instanceId || !same(state.source_ref, sourceRef) ||
+      !same(state.destination, { topic_id: topicId }) || !state.source_available || !state.destination_available ||
+      page?.instance_id !== instanceId || !Array.isArray(page.items) ||
+      remote && (!remote.id || !remote.generation || !Number.isSafeInteger(remote.revision) ||
+        remote.revision < 1 || !same(remote.source_ref, sourceRef))) {
+    throw Error('Could not confirm the reply destination.');
+  }
+  const key = editorKey(context);
+  const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
+  if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
+  const row = await journal.own(key) ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
+  const snapshot = row?.snapshot;
+  if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||
+      snapshot?.key !== key || !same(snapshot.context, context) || !same(snapshot.sourceRef, sourceRef))) {
+    throw Error('The recovered writing belongs to another reply.');
+  }
+  const editor = snapshot ? restoreEditor(context, initial, snapshot) : new Editor(context, initial);
+  const pending = pendingReply(editor);
+  if (pending && (pending.topicId !== topicId || !same(pending.sourceRef, sourceRef) ||
+      pending.snapshot?.whisper || pending.snapshot?.intent === 'ask')) {
+    throw Error('Review the earlier send in the full editor.');
+  }
+  const draft = editor.draft;
+  if (draft.whisper || draft.intent === 'ask' || draft.pencil_destination || draft.wiki_subject ||
+      draft.quotes.some(quote => !visibleQuote(quote, sourceRef, draft.body)) ||
+      draft.exchange_id || draft.reply_to && draft.reply_to !== sourceRef.id ||
+      draft.source_ref && !same(draft.source_ref, sourceRef) || editor.uploadOpaque) {
+    throw Error('This draft needs the full editor. Your writing is kept.');
+  }
+  return { editor, snapshot };
+}
+
+// Reader can restore only citations visible in this very reply, never a
+// private or unrelated source's metadata hidden behind the text field.
+export function visibleQuote(quote, ref, body) {
+  const source = quote?.source;
+  return ref.kind === 'message' && source?.kind === 'message' && source.id === ref.id &&
+    Number.isSafeInteger(source.revision) && source.revision > 0 && !quote.withheld &&
+    typeof quote.excerpt === 'string' && !!quote.excerpt.trim() &&
+    ('\n' + body + '\n').includes('\n' + quote.excerpt.split('\n').map(line => '> ' + line).join('\n') + '\n');
+}
+
+export function pendingReply(editor) {
+  return editor.submissions.find(item => !item.detached && ['preparing', 'prepared'].includes(item.status));
+}
+
+// Exactly one session owns the editor's operations. A missing public receipt
+// must be looked up. Only the store may decide whether an act can continue.
+export async function checkReply(session, item) {
+  const attempt = session.heldAttempt(item);
+  // Only a definite local hold or refusal can skip receipt lookup.
+  const result = attempt && attempt.dispatched !== false ? await session.reconcile(item, { background: true }) : 'resume';
+  if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item) {
+    await session.resumeHeld(item);
+  }
+  return item;
+}
+
+export async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
+  signal, changed, published, schedule, cancelSave, commit }) {
+  const context = replyContext(bootstrap, topicId, target);
+  const state = !target && opening ? opening : await api.view('editor_state', {
+    source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
+  }, { signal });
+  signal.throwIfAborted();
+  const { editor, snapshot } = await restoreReply(context, state, journal);
+  signal.throwIfAborted();
+  editor.observedReplyCommit = () => commit;
+  if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
+  const authority = bootstrap.authority;
+  const runtime = new RuntimeAuthority({ api, authority, instanceId: bootstrap.instance_id });
+  const session = new EditorSession(editor, { api, journal, snapshot, authority, runtime, changed, published });
+  session.registered = () => !signal.aborted;
+  session.uploads = new Uploads(session, { bootstrap, runtime, sessions: new Map([[editor.key, session]]),
+    get disposed() { return signal.aborted; }, changed, schedule, cancelSave });
+  session.uploads.importRetained();
+  return session;
+}
