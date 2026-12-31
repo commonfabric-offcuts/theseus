@@ -3,10 +3,20 @@ import assert from 'node:assert/strict';
 import { admitOpening, reader, topics, workingSet } from './src/reader.mjs';
 import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
 
-const bootstrap = { instance_id: 'board', actor: 'reader', limits: { page_max: 20 } };
+const bootstrap = { instance_id: 'board', actor: 'reader', authority: { authority_id: 'test', authority_epoch: 1 }, limits: { page_max: 20 } };
+const cursor = (kind, after_seq) => ({ v: 1, kind: 'checkpoint', after_seq,
+  instance_id: 'board', actor_id: 'reader', authority_id: 'test', authority_epoch: 1,
+  scope: { kind, id: kind === 'topic' ? 'a' : 'reader' } });
+function changes(input, items = [], through = input.after_seq + 1) {
+  const { scope } = input;
+  return { scope, instance_id: 'board', baseline: false, has_more: false, continuation: null,
+    items, checkpoint: cursor(scope.kind, through), covered_versions: scope.kind === 'topic' ? { topic: 1, notebook: 0 } : {} };
+}
+const key = (resource_kind, resource_id, seq) => ({ resource_kind, resource_id, seq, version: 1 });
 const message = seq => ({ id: 'id-' + seq, topic_id: 'a', seq, author_id: 'smith', body: 'body ' + seq });
 function opening(commit = 4) {
-  return { header: { topic: { id: 'a', title: 'A' }, participants: [] }, commit,
+  return { header: { topic: { id: 'a', title: 'A', version: 1 }, participants: [] }, commit,
+    checkpoint: cursor('topic', commit), actorCheckpoint: cursor('actor', commit),
     feed: { topic_id: 'a', instance_id: 'board', next_cursor: 'dossiers', relevant_versions: { topic: 1 },
       newest_seq: 4, items: [message(1), message(4)] } };
 }
@@ -51,7 +61,7 @@ test('a burst of commits during a read coalesces and a later old snapshot cannot
   const { refresh, painted } = setup(async (_api, _bootstrap, _topic, options) => {
     classes.push(options.readClass);
     return classes.length === 1 ? first.promise : opening(classes.length === 2 ? 6 : 5);
-  });
+  }, { api: { view: (_name, { cursor }) => changes(cursor, [key('topic', 'a', cursor.after_seq + 1)]) } });
   const started = refresh();
   assert.equal(refresh(), started);
   assert.equal(refresh(), started);
@@ -113,4 +123,91 @@ test('the formatter gets native events and clears held text on navigation', () =
   stop();
   leaveFormattedText();
   assert.deepEqual([clicks, left], [1, 1]);
+});
+
+test('ten unrelated commits advance both windows together, then one local reply refreshes', async () => {
+  let reads = 0, seq = 4;
+  const api = { view(name, { windows, limit }, { readClass, signal }) {
+    assert.equal(name, 'changes');
+    assert.equal(readClass, 'background');
+    assert.equal(signal, controller.signal);
+    assert.equal(limit, 50);
+    assert.deepEqual(windows.map(w => w.cursor.after_seq), [seq, seq]);
+    assert.equal(windows[1].delivery_topics, true);
+    seq++;
+    return { instance_id: 'board', windows: [
+      changes(windows[0].cursor, seq === 15 ? [key('topic', 'a', seq)] : []),
+      changes(windows[1].cursor, [key('delivery', 'elsewhere', seq)]),
+    ] };
+  } };
+  const { refresh, painted, controller } = setup(async () => { reads++; return opening(seq); },
+    { live: { connected: true }, api });
+  await refresh();
+  for (let i = 0; i < 10; i++) await refresh();
+  assert.equal(reads, 1);
+  await refresh();
+  assert.deepEqual(painted.map(p => p.opening.commit), [4, 15]);
+});
+
+test('private changes on a later page still refresh the reader without a topic version change', async () => {
+  for (const [kind, id] of [['whisper', 'a'], ['edit', 'id-1'], ['removal', 'id-4'], ['edit_placement', 'a/id-1']]) {
+    let reads = 0;
+    const api = { view(_name, { cursor }) {
+      if (cursor.scope.kind === 'topic') return changes(cursor, [], 6);
+      if (cursor.kind === 'continuation') return changes(cursor, [key(kind, id, 6)], 6);
+      return { ...changes(cursor), has_more: true, covered_versions: null, checkpoint: null,
+        continuation: { ...cursor, kind: 'continuation', after_seq: 5, through_seq: 6, covered_versions: {} } };
+    } };
+    const { refresh, painted } = setup(async () => opening(4 + 2 * reads++), { api });
+    await refresh();
+    await refresh();
+    assert.deepEqual(painted.map(p => p.opening.commit), [4, 6], kind);
+  }
+});
+
+test('a bad private page cannot advance the public checkpoint or hide a refusal', async () => {
+  for (const fail of [() => ({ error: { code: 'FORBIDDEN' } }), c => ({ ...changes(c), scope: { kind: 'actor', id: 'other' } })]) {
+    let reads = 0, failed = false;
+    const api = { view(_name, { cursor }) {
+      assert.equal(cursor.after_seq, 4);
+      if (cursor.scope.kind === 'actor' && !failed) {
+        failed = true;
+        return fail(cursor);
+      }
+      return changes(cursor);
+    } };
+    const { refresh } = setup(async () => { reads++; return opening(); }, { api });
+    await refresh();
+    await assert.rejects(refresh());
+    await refresh();
+    assert.equal(reads, 1);
+  }
+});
+
+test('resync and a missed topic version each require a new confirmed opening', async () => {
+  for (const action of ['resync', 'version']) {
+    const api = { view(_name, { cursor }) {
+      if (action === 'resync') return { error: { code: 'RESYNC_REQUIRED' } };
+      return { ...changes(cursor), covered_versions: { topic: 2, notebook: 0 } };
+    } };
+    let commit = 4;
+    const { refresh, painted } = setup(async () => opening(commit++), { api });
+    await refresh();
+    await refresh();
+    assert.equal(painted.length, 2);
+  }
+});
+
+test('only a successful session renewal permits one repeat of an interrupted opening', async () => {
+  for (const renewed of [true, false]) {
+    let reads = 0;
+    const { refresh, painted } = setup(async () => {
+      if (reads++ === 0) throw Object.assign(Error('Refused'), { renewal: Promise.resolve(renewed) });
+      return opening();
+    });
+    if (renewed) await refresh();
+    else await assert.rejects(refresh(), /Refused/);
+    assert.equal(painted.length, Number(renewed));
+    assert.equal(reads, renewed ? 2 : 1);
+  }
 });

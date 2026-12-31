@@ -1,5 +1,6 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
+import { checkControls, checkStyle } from './check-style.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -96,6 +97,7 @@ async function signIn(browser, origin, stamp) {
     });
     await page.goto(origin + '/clew/');
     await page.locator('#passkey-action:enabled').waitFor();
+    await checkControls(page, ['#passkey-action'], '#passkey-error');
     await page.route(url => url.pathname === '/clew/' && url.search === link.slice(1),
       route => route.fulfill({ contentType: 'text/html', body: template.replaceAll('__THESEUS_BUILD__', stamp) }),
       { times: 1 });
@@ -175,10 +177,43 @@ async function exercise(browser, origin, probe, nextBody) {
     await page.locator(link('orchard')).click();
     const orchard = await opened('orchard');
     assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin);
-    if (probe) {
-      await observed(() => window.speedtest.shown != null);
-      await page.evaluate(body => window.speedtest.arm(body, false), nextBody);
+    if (probe) await observed(() => window.speedtest.shown != null);
+    // Wait for ten distinct notifications to be classified, so a silent
+    // or disconnected reader cannot pass by skipping all network traffic.
+    const scope = { otherPosts: 0, changes: 0, openings: 0 };
+    const count = request => {
+      if (request.url() !== origin + '/api/view') return;
+      const { name } = request.postDataJSON();
+      if (name === 'topic_opening') scope.openings++;
+      if (name === 'changes') scope.changes++;
+    };
+    page.on('request', count);
+    let through = -1;
+    for (let i = 0; i < 10; i++) {
+      const classified = page.waitForResponse(async response => {
+        if (response.url() !== origin + '/api/view' || response.request().postDataJSON().name !== 'changes') return false;
+        const { windows } = await response.json();
+        const actor = windows?.find(page => page.scope.kind === 'actor');
+        if (!actor?.items.some(item => item.resource_kind === 'delivery')) return false;
+        const topic = windows.find(page => page.scope.kind === 'topic' && page.scope.id === 'orchard');
+        assert.equal(topic.checkpoint.after_seq, actor.checkpoint.after_seq);
+        assert(topic.checkpoint.after_seq > through);
+        through = topic.checkpoint.after_seq;
+        return true;
+      });
+      host.stdin.write('harbor\n');
+      const other = JSON.parse((await lines.next()).value);
+      assert.equal(other.body, nextBody);
+      nextBody = other.nextBody;
+      await classified;
+      scope.otherPosts++;
     }
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    page.off('request', count);
+    assert.equal(scope.openings, 0);
+    assert(scope.changes >= scope.otherPosts);
+    assert.equal(await opened('orchard'), orchard);
+    if (probe) await page.evaluate(body => window.speedtest.arm(body, false), nextBody);
     const frames = socketEvents.length;
     host.stdin.write('orchard\n');
     const change = JSON.parse((await lines.next()).value);
@@ -252,7 +287,7 @@ async function exercise(browser, origin, probe, nextBody) {
     assert.equal(await page.locator('#messages > *, #reply > *, #outline > *').count(), 0);
     assert(!await page.evaluate(() => Boolean(window[Symbol.for('theseus.topicWorkingSet')])));
     assert.deepEqual(errors, []);
-    return { trail, orchard, harbor, marks, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', identityChange: 'cleared',
+    return { trail, orchard, harbor, marks, scope, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', identityChange: 'cleared',
       nextBody: change.nextBody };
   } catch (error) {
     console.error(errors, await page.locator('body').innerText().then(text => text.slice(0, 250)),
@@ -274,9 +309,10 @@ try {
       const today = await visit(browser, origin, build, false);
       const clew = await visit(browser, origin, build, true);
       await signIn(browser, origin, clew.stamp);
+      const style = await checkStyle(browser, origin, clew.stamp);
       const reader = await exercise(browser, origin, probe, nextBody);
       nextBody = reader.nextBody;
-      console.log(JSON.stringify({ reader, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
+      console.log(JSON.stringify({ reader, style, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
     } finally {
       await browser.close();
     }
