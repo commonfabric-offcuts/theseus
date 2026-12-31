@@ -1,0 +1,127 @@
+"""Two independently stamped pages, one authentication boundary per listener."""
+import base64
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import re
+import unittest
+from unittest.mock import patch
+
+from aim_next import web_build
+from aim_next.passkey_sign_in import HOUR
+import test_people_http_352 as people
+
+
+class ClewPages(unittest.TestCase):
+    sql = people.PeopleHTTPCase.sql
+    request = people.PeopleHTTPCase.request
+    stop = people.PeopleHTTPCase.stop
+    call = people.PeopleHTTPCase.call
+    seed_session = people.PeopleHTTPCase.seed_session
+
+    def setUp(self):
+        people.PeopleHTTPCase.setUp(self, web_root=Path(web_build.__file__).resolve().parents[1] / 'web')
+
+    def local_page(self, path):
+        return self.request(self.local, path, host=self.local.authority, token=False)
+
+    def check_page(self, response, token):
+        status, headers, body = response
+        self.assertEqual(status, 200, body[:80])
+        self.assertEqual(headers['Cache-Control'], 'no-store')
+        self.assertEqual(headers['Referrer-Policy'], 'no-referrer')
+        self.assertIn(b'name="aim-next-session" content="' + token + b'"', body)
+        self.assertNotIn(b'__AIM_SESSION_TOKEN__', body)
+        scripts = re.findall(rb'<script(?: type="importmap")?>(.*?)</script>', body, re.S)
+        self.assertEqual(len(scripts), 2)
+        expected = {'sha256-' + base64.b64encode(hashlib.sha256(script).digest()).decode() for script in scripts}
+        policy = headers['Content-Security-Policy']
+        self.assertEqual(set(re.findall(r"'(sha256-[^']+)'", policy)), expected)
+        self.assertIn("frame-ancestors 'none'", policy)
+        self.assertNotIn("'unsafe-inline'", policy.split('script-src ')[1].split(';')[0])
+        return body
+
+    def test_distinct_stamps_assets_and_inline_hashes(self):
+        # The first preload graph can take longer than the raw socket fixture timeout.
+        self.assertIsNotNone(self.local.build.index)
+        old = self.check_page(self.local_page('/'), b'fixture-session')
+        new = self.check_page(self.local_page('/clew?topic=' + people.TOPIC), b'fixture-session')
+        self.assertEqual(new, self.local_page('/clew/')[2])
+        today, clew = self.local.build, self.local.clew_build
+        self.assertNotEqual(today.stamp, clew.stamp)
+        self.assertIn('startup-app.mjs', today.startup_modules)
+        self.assertEqual(json.loads(self.local_page('/api/build')[2]), {'build': today.stamp})
+        self.assertIn(f'/b/{today.stamp}/app.mjs'.encode(), old)
+        self.assertNotIn(clew.stamp.encode(), old)
+        self.assertNotIn(today.stamp.encode(), new)
+        self.assertFalse(clew.startup_modules)
+        prefix = f'/b/{clew.stamp}/'
+        for name in ('app.mjs', 'clew.css'):
+            self.assertIn((prefix + name).encode(), new)
+            status, headers, body = self.call(prefix + name, extra=[('Accept-Encoding', 'gzip')])
+            self.assertEqual(status, 200)
+            self.assertIn('immutable', headers['Cache-Control'])
+            if headers.get('Content-Encoding') == 'gzip':
+                body = gzip.decompress(body)
+            self.assertEqual(body, clew.files[name])
+            self.assertNotIn(b'startup-app.mjs', body)
+            self.assertNotIn(b'fixture-session', body)
+        for path in (prefix + 'index.html', prefix + 'startup-app.mjs', '/clew/index.html',
+                     '/clew/src/app.mjs', '/clew.css', '/b/wrong/clew.css'):
+            self.assertEqual(self.local_page(path)[0], 404, path)
+        self.assertEqual(old, self.local_page('/')[2])
+
+    def test_phone_sign_in_before_page_or_session_probe(self):
+        alice, bob = self.seed_session('alice', 10), self.seed_session('bob', 20)
+        for path, cookie, extra in (('/clew', None, []), ('/%63lew/', 'bad', []),
+                                    ('/clew/', alice, [('Cookie', people.COOKIE_NAME + '=' + bob)])):
+            status, headers, raw = self.call(path + '?topic=' + people.TOPIC, cookie=cookie,
+                                            authorization='fixture-session', extra=extra + [
+                                                ('X-AIM-Session-Check', 'passive')])
+            self.assertEqual(status, 200)
+            self.assertEqual(headers['Cache-Control'], 'no-store')
+            self.assertIn(b'Sign in with a passkey', raw)
+            self.assertNotIn(b'aim-next-session', raw)
+            self.assertNotIn(b'fixture-session', raw)
+            self.assertNotIn(people.TOPIC.encode(), raw)
+            script = re.search(rb'<script type="module" src="([^"]+)"', raw)[1].decode()
+            self.assertEqual(script, f'/b/{self.local.clew_build.stamp}/sign-in.mjs')
+            self.assertEqual(self.call(script)[0], 200)
+        for cookie in (alice, bob, alice):
+            token = people.bearer(self.people.people_bearer_key, cookie.split('.')[0]).encode()
+            status, headers, raw = self.call('/clew/', cookie=cookie, extra=[('Accept-Encoding', 'gzip')])
+            page = self.check_page((status, headers, gzip.decompress(raw)), token)
+            self.assertNotIn(cookie.encode(), page)
+            self.assertNotIn(b'fixture-session', page)
+            for mode in ('active', 'passive'):
+                status, headers, raw = self.call('/clew', cookie=cookie, extra=[('X-AIM-Session-Check', mode)])
+                self.assertEqual(status, 200)
+                self.assertEqual(headers['Cache-Control'], 'no-store')
+                self.assertIn(token, raw)
+                self.assertNotIn(b'<script', raw)
+                self.assertNotIn(b'fixture-session', raw)
+        self.assertEqual(self.call('/clew/')[2].count(b'aim-next-session'), 0)
+
+    def test_passive_probe_does_not_renew_phone_session(self):
+        cookie = self.seed_session('alice', 10)
+
+        def last_used():
+            return self.sql('SELECT last_used_ms FROM person_sessions')[0][0]
+
+        before = last_used()
+        self.sql('UPDATE person_sessions SET expires_ms=?', (before + 2 * HOUR,))
+        with patch('aim_next.passkey_sign_in._now_ms', return_value=before + HOUR):
+            for mode in ('passive', 'active'):
+                status, _, raw = self.call('/clew/', cookie=cookie, extra=[('X-AIM-Session-Check', mode)])
+                self.assertEqual(status, 200)
+                self.assertIn(b'aim-next-session', raw)
+                self.assertEqual(last_used(), before if mode == 'passive' else before + HOUR)
+
+    def test_other_web_roots_cannot_opt_in_by_adding_a_sibling(self):
+        site = self.path.parent / 'web'
+        sibling = site.parent / 'clew' / 'public'
+        site.mkdir()
+        sibling.mkdir(parents=True)
+        (sibling / 'index.html').write_text('unrelated')
+        self.assertIsNone(web_build.load_clew(site))
