@@ -170,7 +170,8 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded) {
 // One direct child per message. A live read can change the day boundary or
 // the byline without replacing selected text, a focused link or a code block.
 export function mountCards(host, signal, session, onRead) {
-  const cards = new Map(), choose = mountThreads(host, signal);
+  const cards = new Map();
+  const choose = mountThreads(host, signal, id => cards.get(id)?.card.classList.contains('unread'));
   const doc = host.ownerDocument;
   const reading = observeReading(host, signal, session, cards, onRead);
   signal.addEventListener('abort', () => {

@@ -49,7 +49,7 @@ export function threadsOf(views) {
     const name = stackName(group)?.text || head.stack_position?.name?.text;
     const excerpt = name || head.removal || head.withheld || head.id !== dossier ? '' :
       openerTitle(head);
-    const fresh = messages.filter(item => item.unread === true && !item.removal && item.author_id !== views.reader);
+    const fresh = messages.filter(item => item.unread === true && !item.removal && !item.withheld && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
       newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
@@ -74,7 +74,7 @@ export function drawLine(line, count, through, wait = '') {
   text(line.lastChild, [through == null ? '' : 'you read to ' + time.format(through), wait].filter(Boolean).join(', '));
 }
 
-export function mountThreads(host, signal) {
+export function mountThreads(host, signal, wasNew) {
   const doc = host.ownerDocument;
   const nav = doc.getElementById('threads'), title = doc.getElementById('thread-title');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
@@ -113,12 +113,23 @@ export function mountThreads(host, signal) {
       next = link.nextElementSibling;
     }
     title.hidden = people.hidden = !thread;
-    // Freeze the original separator and number through receipt updates.
-    // A later sparse window may omit the anchor. Never attach it to a neighbour.
+    // Keep the divider at the original message. Filling a sparse opening
+    // can reveal more of that run, even after reads have cleared its flags.
+    // Later arrivals belong to the next visit's count.
     if (!boundary && thread?.count) {
-      boundary = { newAt: thread.newAt, readTo: thread.readTo, count: thread.count };
+      boundary = { newAt: thread.newAt, readTo: thread.readTo, count: thread.count, through: thread.newest };
+    } else if (boundary) {
+      let inRun = false, count = 0;
+      for (const item of thread.messages) {
+        if (item.id === boundary.newAt) inRun = true;
+        if (inRun && item.seq <= boundary.through && !item.removal && !item.withheld &&
+            item.author_id !== views.reader && (item.unread === true || wasNew(item.id))) count++;
+      }
+      boundary.count = Math.max(boundary.count, count);
+      thread.newAt = boundary.newAt;
+      thread.readTo = boundary.readTo;
+      thread.count = boundary.count;
     }
-    if (boundary) Object.assign(thread, boundary);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     text(title, thread.title);

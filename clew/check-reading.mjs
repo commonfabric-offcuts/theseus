@@ -158,6 +158,8 @@ async function check(page, name, { origin, messages }, ask) {
   const ids = await cards.evaluateAll(rows => rows.map(el => el.dataset.id));
   const omitted = meadow.filter(m => !ids.includes(m.id)).map(m => m.seq);
   assert(omitted.length > 0 && ids.includes(meadow.at(-1).id) && ids.includes(meadow[1].id));
+  const original = page.locator('#messages [data-id="' + meadow[1].id + '"] .new-line span');
+  assert.equal(await original.innerText(), (14 - omitted.length) + ' new');
   const reportStart = reports.length;
   // While Core is answering the first run, hide the tab. The queued tail
   // may not start in the background even if it was previously visible.
@@ -187,6 +189,7 @@ async function check(page, name, { origin, messages }, ask) {
   await page.locator('button.history-gap').last().click();
   await badgeForMeadow(0);
   assert.equal(await cards.count(), meadow.length);
+  assert.equal(await original.innerText(), '14 new');
   assert.deepEqual(await ask('remaining'), []);
   assert.deepEqual(await ask('unread'), [3,8]);
 
@@ -205,6 +208,7 @@ async function check(page, name, { origin, messages }, ask) {
   assert.match(await card.innerText(), /The final flower/);
   assert.deepEqual(await ask('remaining'), []);
   assert.deepEqual(numbers().at(-1), [preview.seq, preview.seq]);
+  assert.equal(await original.innerText(), '14 new');
   for (const { args } of reports.slice(reportStart)) {
     const covered = [...meadow, preview].filter(m => m.seq >= args.from_seq && m.seq <= args.seq);
     assert.equal(covered.length, args.seq - args.from_seq + 1);
