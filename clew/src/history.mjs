@@ -190,7 +190,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       lastCursor = undefined;
       root = thread?.id;
       ++epoch;
-      if (thread) gaps.opening(thread, row, membership, copiedThrough.get(views));
+      if (thread) gaps.opening(thread, row, membership, copiedThrough.get(views), views.newest);
       layout(thread, target, restart);
       return thread;
     }, initial, target);

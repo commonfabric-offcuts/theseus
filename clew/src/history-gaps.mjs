@@ -1,9 +1,16 @@
+// Core pages replies in send order. An edit can move a card in either
+// direction without changing its sequence or the span covered by a page.
+function pageOrder(messages, root) {
+  if (messages[0]?.id === root && messages.every((item, i) => i < 2 || messages[i - 1].seq < item.seq)) return messages;
+  return [...messages].sort((a, b) => Number(b.id === root) - Number(a.id === root) || a.seq - b.seq);
+}
+
 // The topic's runs are sparse for a dossier. Consecutive sequence numbers
 // aren't required, and attention previews can sit inside an unloaded page.
 // Record adjacency only when Core supplied a contiguous span of replies.
 export function historyGaps() {
   const previous = new Map(), pages = new Map();
-  let rootId, revision, head, tail, through;
+  let rootId, revision, head, tail, through, checked;
   function connect(items, prior) {
     for (const item of items) {
       if (prior != null) previous.set(item.seq, prior);
@@ -12,7 +19,7 @@ export function historyGaps() {
     return prior;
   }
   return {
-    opening(thread, row, membership, copiedThrough = through) {
+    opening(thread, row, membership, copiedThrough = through, topicNewest = thread.newest) {
       // A concurrent page may have closed a gap only in the old view.
       if (thread.id === rootId) through = Math.min(through, copiedThrough);
       if (thread.id !== rootId || membership !== revision) {
@@ -24,12 +31,19 @@ export function historyGaps() {
         revision = membership;
         previous.clear();
         pages.clear();
+        checked = undefined;
       }
-      const [root, ...replies] = thread.messages;
+      const [root, ...replies] = pageOrder(thread.messages, rootId);
       head = root.seq;
-      const cursor = row ? row.message_cursor : thread.newest + 1;
-      // If the ordinary preview didn't fit, Core gives an exclusive
-      // cursor above the newest reply. It has no card to attach to yet.
+      // A thread pushed out of the preview can still have new replies.
+      // Probe through this opening's topic boundary once. A replacement
+      // that didn't copy the result must prove the missing tail again.
+      if (!row) {
+        tail = topicNewest > thread.newest && !(checked?.end === topicNewest && checked.last === thread.newest)
+          ? topicNewest + 1 : null;
+        return;
+      }
+      const cursor = row.message_cursor;
       tail = cursor > thread.newest ? cursor : null;
       connect(replies.filter(item => item.seq >= (cursor ?? 0)), cursor ? null : head);
     },
@@ -44,29 +58,40 @@ export function historyGaps() {
     },
     loaded(cursor, items, more) {
       const last = connect(items, more ? null : head);
-      if (last != null) {
+      // An upper bound is not a message. Never certify a future reply
+      // that happens to receive this sequence number.
+      if (cursor === tail) {
+        checked = { end: cursor - 1, last };
+        tail = null;
+      } else if (last != null) {
         previous.set(cursor, last);
         // Keep a numeric boundary per page, never the evicted records.
         // The dossier endpoint reads backwards. These boundaries let a
         // reader walking down fetch the next page beside the lower edge.
         pages.set(cursor, last);
       }
-      if (cursor === tail) tail = null;
     },
     breaks(messages) {
       const held = new Set(messages.map(item => item.seq));
       for (const seq of previous.keys()) if (!held.has(seq)) previous.delete(seq);
+      const ordered = pageOrder(messages, rootId);
       const gaps = [];
       const add = (left, right, end) => {
         if ((previous.get(end) ?? pages.get(end)) === left.seq) return;
         let cursor = end;
-        for (const [mark, last] of pages) {
-          if (mark < cursor && last > left.seq) cursor = mark;
+        // Only manual paging walks forward from an older edge. Recovery
+        // reads backwards, including when an old snapshot needs a replay.
+        if (end <= through && end !== tail) {
+          for (const [mark, last] of pages) {
+            if (mark < cursor && last > left.seq) cursor = mark;
+          }
         }
+        // Keyboard navigation and bylines follow the visible row.
+        if (ordered !== messages) right = messages[messages.indexOf(left) + 1];
         gaps.push({ left: left.id, right: right?.id, cursor });
       };
-      for (let i = 1; i < messages.length; ++i) add(messages[i - 1], messages[i], messages[i].seq);
-      if (tail) add(messages.at(-1), null, tail);
+      for (let i = 1; i < ordered.length; ++i) add(ordered[i - 1], ordered[i], ordered[i].seq);
+      if (tail) add(ordered.at(-1), null, tail);
       return gaps;
     },
   };

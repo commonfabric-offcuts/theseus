@@ -146,3 +146,91 @@ test('live holes straddling New count only proven authors, while an older gap ad
   visitBoundary(all, 'reader', visit);
   assert.equal(dividerCount(all, {}, new Set()), 33);
 });
+
+test('moving an edit past the preview changes neither page order nor the order of the cards', () => {
+  const gaps = historyGaps(), prior = records(1, 6);
+  gaps.opening(thread(prior), { message_cursor: null }, 1);
+  const moved = [...prior, ...records(7, 1)];
+  moved.splice(5, 0, moved.splice(2, 1)[0]);
+  const display = Object.freeze(moved);
+  gaps.opening(thread(display), { message_cursor: 18 }, 1);
+  assert.deepEqual(gaps.breaks(display), []);
+  assert.deepEqual(gaps.arrivals(thread(display), []), []);
+  assert.equal(gaps.through, 21);
+  const jump = [...display, ...records(12, 2)];
+  gaps.opening(thread(jump), { message_cursor: 36 }, 1);
+  assert.deepEqual(gaps.breaks(jump), [{ left: 'm21', right: 'm36', cursor: 36 }]);
+  gaps.loaded(36, records(7, 5), true);
+  assert.deepEqual(gaps.breaks([...display, ...records(8, 6)]), []);
+});
+
+test('an absent preview is checked through the topic edge, including a quiet or replaced thread', () => {
+  for (const n of [0, 36, 120]) {
+    const gaps = historyGaps(), prior = records(1, 1), all = records(1, n + 1);
+    const newest = all.at(-1).seq + 8;
+    gaps.opening(thread(prior), { message_cursor: null }, 1);
+    const open = held => gaps.opening(thread(held), undefined, 1, 3, newest);
+    const live = held => gaps.arrivals(thread(held), gaps.breaks(held));
+    open(prior);
+    let held = prior, cursor = newest + 1;
+    do {
+      assert.equal(live(held).at(-1).cursor, cursor);
+      const before = all.slice(1).filter(item => item.seq < cursor);
+      const page = before.slice(-40);
+      gaps.loaded(cursor, page, before.length > 40);
+      held = [...prior, ...page, ...held.slice(1)];
+      cursor = before.length > 40 ? page[0].seq : null;
+    } while (cursor);
+    assert.deepEqual(held, all);
+    assert.deepEqual(live(held), []);
+    open(held);
+    assert.deepEqual(gaps.breaks(held), []);
+    if (n) {
+      open(prior);
+      assert.equal(live(prior).at(-1).cursor, newest + 1);
+    }
+  }
+});
+
+test('random sparse openings recover the same replies as paging the entire dossier', () => {
+  let seed = 2199;
+  const pick = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+  for (let run = 0; run < 500; ++run) {
+    const gaps = historyGaps(), all = records(1, 2 + pick(6));
+    let held = all.slice(), membership = 1;
+    const view = () => ({ messages: held, id: 'm3', newest: Math.max(...held.map(m => m.seq)) });
+    const live = () => gaps.arrivals(view(), gaps.breaks(held));
+    gaps.opening(view(), { message_cursor: null }, membership);
+    for (let step = 0; step < 5; ++step) {
+      all.push(...records(all.length + 1, pick(15)));
+      if (pick(4) === 0) all[pick(all.length)].removal = { kind: 'retracted' };
+      // A membership change requires fresh evidence, including for old
+      // pages. Occasionally lose the whole preview while the reader sleeps.
+      if (!pick(6)) ++membership;
+      const preview = pick(3) ? all.slice(-2) : [];
+      for (const item of preview) if (!held.includes(item)) held.push(item);
+      held.splice(pick(held.length), 0, held.splice(pick(held.length), 1)[0]);
+      const row = preview.length ? { message_cursor: all.length <= 3 ? null : preview[0].seq } : undefined;
+      gaps.opening(view(), row, membership, gaps.through, all.at(-1).seq + 8);
+      // A failed read proves nothing. The next opening must still recover.
+      if (step < 4 && !pick(4)) {
+        if (held.length < all.length) assert(live().length);
+        continue;
+      }
+      let ceiling = Infinity;
+      while (live().length) {
+        const { cursor } = live().at(-1);
+        assert(cursor < ceiling);
+        ceiling = cursor;
+        const before = all.slice(1).filter(item => item.seq < cursor);
+        const page = before.slice(-1 - pick(8));
+        gaps.loaded(cursor, page, before.length > page.length);
+        for (const item of page) if (!held.includes(item)) held.push(item);
+      }
+      assert.deepEqual(held.slice().sort((a, b) => a.seq - b.seq), all);
+      // Re-prove earlier pages explicitly after a membership reset.
+      gaps.loaded(all.at(-1).seq, all.slice(1, -1), false);
+      assert.deepEqual(gaps.breaks(held), []);
+    }
+  }
+});
