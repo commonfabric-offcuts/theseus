@@ -12,6 +12,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = mountSingleFolds(host, signal, bootstrap, topicId, menus, room, searchTarget);
   const reply = doc.getElementById('reply'), states = new Map();
+  const stayOpen = () => doc.documentElement.hasAttribute('data-expanded');
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
     for (const entry of entries) if (entry.isIntersecting) {
@@ -26,7 +27,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
     button.className = 'stack-run';
     button.dataset.root = root;
     button.append(doc.createElement('strong'), doc.createElement('span'));
-    const state = { button, expanded: false, root };
+    const state = { button, expanded: stayOpen(), root };
     state.count = watchTotal({ api, bootstrap, signal, root, topicId, update(total) {
       state.total = total;
       if (state.thread) place.paint(() => draw(state));
@@ -87,7 +88,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
     if (count === 0) {
       near.unobserve(button);
       button.remove();
-      state.expanded = false;
+      state.expanded = stayOpen();
       state.afterOpener = false;
     } else {
       const first = cards.values().next().value;
@@ -95,6 +96,9 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       if (state.afterOpener) {
         if (first.nextElementSibling !== button) first.after(button);
       } else if (first.previousElementSibling !== button) first.before(button);
+      // If the only older messages are on another page, Load more is
+      // the one action available. There is no loaded history to close.
+      button.hidden = stayOpen() && state.expanded && !hidden.size && state.page.gaps.size > 0;
       button.setAttribute('aria-expanded', String(state.expanded));
       text(button.firstChild, foldLabel(count, state.expanded));
       text(button.lastChild, range(state));
@@ -120,6 +124,21 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
     single.update(views.messages, reply.dataset.replyTarget, cards.values(), inView);
   }
 
+  doc.documentElement.addEventListener('readingchoice', event => {
+    if (event.detail !== 'expanded') return;
+    win.clearTimeout(timer);
+    // Keep the current line when folding again. Reuse loaded history and
+    // its paging controls without starting a read for every visible gap.
+    const pin = place.visible();
+    const visible = new Set([pin?.id]);
+    place.paint(() => {
+      for (const state of states.values()) if (state.thread) {
+        state.expanded = stayOpen();
+        draw(state, 'update', visible);
+      }
+    }, false, null, pin);
+  }, { signal });
+
   // Refold only on reaching the cover or the end from inside history.
   // Restoring a place, or opening the row in a short viewport, is not a scroll.
   win.addEventListener('scroll', () => {
@@ -136,7 +155,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
         }
         const last = cards.get(state.thread.messages.at(-1).id);
         const atEnd = last.getBoundingClientRect().bottom <= win.innerHeight;
-        const close = state.expanded && (atEnd || button.getBoundingClientRect().top >= 0) &&
+        const close = !stayOpen() && state.expanded && (atEnd || button.getBoundingClientRect().top >= 0) &&
           ![...hidden].some(id => inView.has(id));
         if (!close) {
           // Off-screen paragraphs can shorten even inside open history.

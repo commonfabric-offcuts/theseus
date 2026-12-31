@@ -189,6 +189,26 @@ bootstrap returns an extra `clew_build` only for this page. A record requires
 that stamp to match the running module and the latest confirmed session.
 The label grants no access and does not change the read sharing key.
 
+## Reading settings
+
+Use **You** at the bottom of Topics to open Settings. The page and its
+stylesheet load on demand. Only three booleans are kept locally, scoped to
+the signed-in actor and instance. When storage is blocked, choices last
+until the page closes. There is no cross-device sync.
+
+Header chooses how much of the title stays visible while scrolling.
+Sentence light highlights the mapped passage under the pointer or finger.
+Stay open expands already loaded history and suppresses automatic folding.
+Older pages still require Load more messages. Manual folds and starred
+messages keep their individual rules. The topic button, Escape and Back
+return to the same visit and writing journal. If the reply box still fits
+on screen, the field regains focus. If you scrolled up to read, your
+draft and selection stay in place without pulling you back down.
+
+Everything else opens the full page in another tab. Health and People
+have direct destinations. People requires explicit administrative access.
+Other rows give directions from Settings on the full page.
+
 ## Middle column
 
 The dark palette and layout variables live in `public/clew.css`. The four
@@ -208,6 +228,7 @@ node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-settings.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"

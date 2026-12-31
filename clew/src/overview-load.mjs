@@ -98,7 +98,9 @@ export function overview(doc, signal, paint) {
   }, { capture: true, signal });
   back.addEventListener('click', dismiss, { signal });
   list.addEventListener('dismiss', dismiss, { signal });
-  list.addEventListener('restore', () => show(Boolean(history.state?.clewThreads)), { signal });
+  list.addEventListener('restore', () => {
+    if (available) show(Boolean(history.state?.clewThreads));
+  }, { signal });
   doc.addEventListener('keydown', event => {
     if (list.hidden || event.defaultPrevented || event.isComposing || event.key !== 'Escape' || page.dataset.panel || event.target.closest('dialog[open]')) return;
     event.preventDefault();
@@ -108,7 +110,7 @@ export function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && list.hidden && !event.target.closest('#team-list') && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });
@@ -133,7 +135,7 @@ export function overview(doc, signal, paint) {
     close.hidden = !active;
     if (!available) {
       available = true;
-      if (history.state?.clewThreads) show(true);
+      if (history.state?.clewThreads && !history.state?.clewSettings) show(true);
     }
   }
   return { sync, draw: (model, ui) => {

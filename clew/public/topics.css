@@ -31,7 +31,7 @@
 #phone-nav #clew-search span { display: none; }
 #outcomes {
   position: absolute;
-  inset: 72px auto 18px 0;
+  inset: 72px auto calc(62px + env(safe-area-inset-bottom)) 0;
   width: 62px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -552,3 +552,20 @@
   #latest a { min-height: 44px; }
 }
 @media (max-width: 1199px) { #all-threads #back-to-thread { margin-bottom: 2px; } }
+
+#you {
+  position: absolute;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: 9px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 6px solid transparent;
+  border-radius: 50%;
+  background: none;
+  color: var(--read);
+  font-size: 13px;
+  font-weight: 600;
+}
+#you:hover { color: var(--ink); }
+#you[aria-expanded=true] { background: var(--ink) padding-box; color: var(--ground); }

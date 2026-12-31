@@ -3107,7 +3107,7 @@ function panels(signal, dismiss) {
   const targets = [get$1('topic-panel')];
   const content = [...page.children].filter(node => node.tagName !== 'HEADER');
   const body = [...content, ...[...page.querySelector('header').children].filter(node => !targets.includes(node))];
-  let open;
+  let open, covered;
   function close(restore = false) {
     if (!open) return;
     dismiss();
@@ -3116,7 +3116,7 @@ function panels(signal, dismiss) {
     delete page.dataset.panel;
     document.documentElement.classList.remove('panel-open');
     trigger.setAttribute('aria-expanded', 'false');
-    for (const node of body) node.inert = false;
+    for (const node of covered) node.inert = false;
     if (restore) trigger.focus({ preventScroll: true });
   }
   function show(button) {
@@ -3127,7 +3127,8 @@ function panels(signal, dismiss) {
     page.dataset.panel = panel.id;
     document.documentElement.classList.add('panel-open');
     button.setAttribute('aria-expanded', 'true');
-    for (const node of body) node.inert = true;
+    covered = body.filter(node => !node.inert);
+    for (const node of covered) node.inert = true;
     panel.querySelector('button').focus({ preventScroll: true });
     panel.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }
@@ -4860,6 +4861,290 @@ class ClewOpening extends TopicOpeningTiming {
     this.finish({ topicId: opening.header.topic.id, messageCount: opening.header.summary.message_count,
       serverBuild: bootstrap.clew_build, confirmedBuild, current, send: row => report([row], row.id) });
   }
+}
+
+// Only the reader's three choices belong in the opening. The page, its
+// sections and their styles are loaded by You. Never store topic content.
+function readingOptions(win, { instance_id, actor }) {
+  const key = 'clew.reading.v1:' + JSON.stringify([instance_id, actor]);
+  const flags = ['shrink', 'unlit', 'expanded'];
+  let saved, temporary = false;
+  try { saved = win.localStorage.getItem(key); }
+  catch { temporary = true; }
+  let values;
+  try { values = JSON.parse(saved); } catch { /* Ignore malformed preferences. */ }
+  const root = win.document.documentElement;
+  for (const name of flags) root.toggleAttribute('data-' + name, values?.[name] === true);
+  return {
+    get temporary() { return temporary; },
+    get(name) { return root.hasAttribute('data-' + name); },
+    set(name, enabled) {
+      if (!flags.includes(name) || typeof enabled !== 'boolean') return;
+      const changed = this.get(name) !== enabled;
+      root.toggleAttribute('data-' + name, enabled);
+      if (changed) root.dispatchEvent(new win.CustomEvent('readingchoice', { detail: name }));
+      try {
+        win.localStorage.setItem(key, JSON.stringify(Object.fromEntries(flags.map(k => [k, this.get(k)]))));
+        temporary = false;
+      } catch { temporary = true; }
+    },
+  };
+}
+
+// Resolve page @mentions against active participants and enabled outcome
+// members. Keep the prose and token rules in step with aim_next/addressing.py.
+// The initial run also serves saved legacy whispers and the name picker.
+
+
+// The spaces both copies agree on (JavaScript's \s and Python's differ).
+const SPACE$1 = ' \\t\\n\\r\\f\\v\\u00a0';
+const PROSE_NAME = new RegExp(`(?<![\\p{L}\\p{N}_.@/=\\\\-])@([A-Za-z0-9_.-]+)(?=[${SPACE$1},:;!?)\\]}>*]|$)`, 'gu');
+const BROADCAST_NAMES = new Set(['everyone', 'all', 'here']);
+
+// Exact source ranges for the displayed aliases. Block/inline code and
+// quotes stay literal in the message renderer.
+function broadcastTokens(text) {
+  const spans = [];
+  for (const word of text.matchAll(PROSE_NAME)) {
+    const token = word[1].replace(/\.+$/u, '');
+    if (BROADCAST_NAMES.has(token.toLowerCase())) spans.push([word.index, word.index + token.length + 1]);
+  }
+  return spans;
+}
+
+function element(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function outsideOwner(person) {
+  if (person?.outside !== true) return '';
+  const owner = person.outside_owner;
+  if (!owner) return 'Outside agent';
+  if (/ agent$/i.test(owner)) return owner;
+  return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
+}
+
+function outsideMark(doc, person) {
+  if (person?.outside !== true) return null;
+  const mark = element(doc, 'span', 'outside-provenance');
+  mark.append(element(doc, 'span', 'outside-tag', 'OUTSIDE'),
+    element(doc, 'span', 'outside-owner', outsideOwner(person)));
+  return mark;
+}
+
+function appendOutside(node, person) {
+  const previous = node.querySelector?.(':scope > .outside-provenance');
+  const owner = outsideOwner(person);
+  if (previous?.dataset.owner === owner) return;
+  if (!owner) {
+    previous?.remove();
+    return;
+  }
+  const mark = outsideMark(node.ownerDocument, person);
+  mark.dataset.owner = owner;
+  if (previous) previous.replaceWith(mark);
+  else node.append(mark);
+}
+
+// Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
+// to the start of a line; elsewhere Ctrl is the command key.
+const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.userAgentData?.platform || nav?.platform || '');
+// The command key with a letter and no other modifier: ⌘ on a Mac, Ctrl
+// elsewhere. The letter is the key the layout names so; on a layout with no
+// Latin letters, it is the key in its place, as the browser's own shortcut takes it.
+const latinLetter = key => /^[a-z]$/i.test(key ?? '');
+const commandLetter = (event, letter, mac) => (latinLetter(event.key) ? event.key.toLowerCase() === letter : event.code === 'Key' + letter.toUpperCase()) &&
+  !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+
+// A field the person types words into: a textarea, an editable element, or an
+// input that takes typed text. A checkbox, radio, button, range, colour or
+// file control is not, nor is a select: those are pressed, not typed in.
+const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
+const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
+
+// The topic's pencil owns these keys, including before a mode button's native
+// Return activation. Sending still goes through InlineComposer's normal guards.
+
+function pencilShortcut(event, outcome = false) {
+  if (!outcome && event.code === 'KeyN' && event.metaKey && !event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !event.isComposing) return 'message';
+  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
+  return { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search' }[event.code] ?? null;
+}
+
+// Each main pencil field owns a short-lived input-method tail.
+// Input capture corrects an exact residue before WritingInput sees its value.
+class PencilInput {
+  constructor(composer, { field = composer.field, now = () => performance.now() } = {}) {
+    this.composer = composer; this.field = field; this.doc = composer.root.ownerDocument; this.now = now;
+    this.listeners = []; this.tail = null; this.resetting = false;
+    const on = (node, name, fn) => { node.addEventListener(name, fn, true); this.listeners.push([node, name, fn]); };
+    on(this.doc, 'pointerdown', () => this.clear());
+    on(this.field, 'keydown', () => this.clear()); // Consumed chords stop at document capture.
+    on(this.field, 'blur', () => { if (!this.resetting) this.clear(); });
+    on(this.field, 'compositionstart', () => { if (this.eligible()) this.tail.composing = true; else this.clear(); });
+    on(this.field, 'compositionend', () => {
+      if (this.eligible()) { this.tail.composing = false; this.tail.until = this.now() + 500; } else this.clear();
+    });
+    on(this.field, 'input', event => this.input(event));
+  }
+  clear() { this.tail = null; }
+  valid(t) {
+    const c = this.composer;
+    return Boolean(t && !c.disposed && !c.root.hidden && c.root.isConnected && !this.field.readOnly &&
+      c.editor === t.editor && c.presentation === t.presentation && c.opening === t.opening);
+  }
+  current() { return this.valid(this.tail) && (this.resetting || this.doc.activeElement === this.field); }
+  eligible() { return this.current() && (this.tail.composing || this.now() <= this.tail.until); }
+  take() {
+    const c = this.composer, f = this.field;
+    if (this.doc.activeElement !== f || f.readOnly || c.disposed || c.root.hidden || !c.root.isConnected) return;
+    this.tail = { editor: c.editor, presentation: c.presentation, opening: c.opening, value: f.value,
+      start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection, until: this.now() + 500, composing: false };
+    const saved = this.tail;
+    this.resetting = true;
+    try {
+      f.blur?.();
+      if (!this.valid(saved) || ![f, this.doc.body, null].includes(this.doc.activeElement)) { this.clear(); return false; }
+      const selection = f.value === saved.value ? saved : { start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection };
+      f.focus({ preventScroll: true }); f.setSelectionRange(selection.start, selection.end, selection.direction);
+      if (!this.valid(saved)) { this.clear(); return false; }
+      return true;
+    } finally { this.resetting = false; }
+  }
+  input(event) {
+    if (!this.eligible()) { this.clear(); return; }
+    const glyph = event.data, f = this.field, t = this.tail;
+    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202', '\u00df', '\u00e7'].includes(glyph)) { this.clear(); return; }
+    const caret = f.selectionStart;
+    if (caret !== f.selectionEnd || f.value.slice(caret - 1, caret) !== glyph) { this.clear(); return; }
+    const removed = f.value.slice(0, caret - 1) + f.value.slice(caret);
+    const replaced = t.value.slice(0, t.start) + glyph + t.value.slice(t.end);
+    if (removed !== t.value && !(f.value === replaced && caret === t.start + 1)) { this.clear(); return; }
+    f.value = t.value; f.setSelectionRange(t.start, t.end, t.direction);
+    if (!t.composing) this.clear();
+  }
+  dispose() {
+    this.clear();
+    for (const [node, name, fn] of this.listeners) node.removeEventListener(name, fn, true);
+    this.listeners = [];
+  }
+}
+
+// This entry belongs to the existing visit. Never replace the journal,
+// reader, scroll surface or an open thread list just to show preferences.
+function settingsPage(page, signal, session, outline, dismiss, restoreTeam) {
+  const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
+  const button = doc.getElementById('you'), host = doc.getElementById('settings');
+  const phone = doc.querySelector('#phone-nav [aria-controls=topic-panel]');
+  const list = doc.getElementById('all-threads'), forYou = doc.getElementById('for-you');
+  let active, behind, restore, next, uncovered;
+  function hide() {
+    if (!active) return;
+    active.stop?.();
+    active = null;
+    outline.close();
+    doc.documentElement.classList.remove('show-settings');
+    host.hidden = true;
+    for (const node of uncovered) node.inert = true;
+    host.replaceChildren();
+    button.setAttribute('aria-expanded', 'false');
+    button.removeAttribute('aria-busy');
+    for (const node of behind) node.inert = false;
+    const resume = next;
+    next = null;
+    if (!signal.aborted) {
+      // On reload the covered Team was never mounted. Restore its history
+      // entry before replaying a click in the thread column.
+      restoreTeam();
+      if (Boolean(history.state?.clewThreads) !== !list.hidden) {
+        list.dispatchEvent(new Event('restore'));
+      } else {
+        // The writer reveals its box on focus, even with preventScroll.
+        // When the reader has moved away, return to the visible opener.
+        const box = restore?.closest('.reply-box')?.getBoundingClientRect();
+        const viewport = win.visualViewport, top = viewport?.offsetTop ?? 0;
+        const fits = box?.height && box.top >= top && box.bottom <= top + (viewport?.height ?? win.innerHeight);
+        const held = doc.querySelector('.held-back');
+        const opener = button.getClientRects().length ? button : held?.getClientRects().length ? held : phone;
+        (fits ? restore : opener).focus({ preventScroll: true });
+      }
+      resume?.();
+    }
+  }
+  function close(then) {
+    if (!active || next) return;
+    next = then ?? (() => {});
+    if (history.state?.clewSettings) history.back();
+    else hide();
+  }
+  async function show(push) {
+    if (active || signal.aborted || session.api.peopleChecking || page.hidden) return;
+    dismiss();
+    outline.close();
+    const opening = active = {};
+    if (push) {
+      try { history.pushState({ ...history.state, clewSettings: true }, ''); }
+      catch { /* The topic button and Escape still close the page. */ }
+    }
+    button.setAttribute('aria-expanded', 'true');
+    button.setAttribute('aria-busy', 'true');
+    uncovered = [host, forYou].filter(node => node.inert);
+    for (const node of uncovered) node.inert = false;
+    behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
+      !['phone-nav', 'for-you'].includes(node.id) && !node.inert);
+    for (const node of behind) node.inert = true;
+    try {
+      const module = await import('./settings.mjs');
+      if (active !== opening) return;
+      await module.loadStyle();
+      if (active !== opening) return;
+      button.removeAttribute('aria-busy');
+      doc.documentElement.classList.add('show-settings');
+      opening.stop = module.renderSettings(host, session, () => close());
+    } catch {
+      if (active === opening) close(() => {
+        doc.getElementById('reader-status').textContent = 'Couldn’t open Settings. Try again.';
+      });
+    }
+  }
+  // Capture the field before either the phone drawer or You takes focus.
+  page.addEventListener('pointerdown', event => {
+    if (!active && event.target.closest('#you, [aria-controls=topic-panel], .held-back')) {
+      const field = doc.activeElement;
+      if (!page.dataset.panel) restore = field.closest('#reply') ? field : null;
+    }
+  }, { capture: true, signal });
+  button.addEventListener('click', () => active ? close() : show(true), { signal });
+  page.addEventListener('click', event => {
+    if (!active) return;
+    const control = event.target.closest('#thread-heading button, #phone-nav [aria-controls=all-threads]');
+    if (!control) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => control.click());
+  }, { capture: true, signal });
+  doc.addEventListener('keydown', event => {
+    if (!active || event.defaultPrevented || event.isComposing || page.dataset.panel ||
+        doc.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+    } else if (pencilShortcut(event) === 'message' && !doc.getElementById('new-thread').hidden) {
+      event.preventDefault();
+      if (!event.repeat) close(() => doc.getElementById('new-thread').click());
+    }
+  }, { capture: true, signal });
+  signal.addEventListener('abort', hide, { once: true });
+  return () => {
+    if (history.state?.clewSettings) void show(false);
+    else if (active) hide();
+    else return false;
+    return true;
+  };
 }
 
 // A restarted server hands out a new session, and the open page's old one is
@@ -7766,27 +8051,6 @@ function imageChoices(uploads, active = true) {
   return choices;
 }
 
-// Resolve page @mentions against active participants and enabled outcome
-// members. Keep the prose and token rules in step with aim_next/addressing.py.
-// The initial run also serves saved legacy whispers and the name picker.
-
-
-// The spaces both copies agree on (JavaScript's \s and Python's differ).
-const SPACE$1 = ' \\t\\n\\r\\f\\v\\u00a0';
-const PROSE_NAME = new RegExp(`(?<![\\p{L}\\p{N}_.@/=\\\\-])@([A-Za-z0-9_.-]+)(?=[${SPACE$1},:;!?)\\]}>*]|$)`, 'gu');
-const BROADCAST_NAMES = new Set(['everyone', 'all', 'here']);
-
-// Exact source ranges for the displayed aliases. Block/inline code and
-// quotes stay literal in the message renderer.
-function broadcastTokens(text) {
-  const spans = [];
-  for (const word of text.matchAll(PROSE_NAME)) {
-    const token = word[1].replace(/\.+$/u, '');
-    if (BROADCAST_NAMES.has(token.toLowerCase())) spans.push([word.index, word.index + token.length + 1]);
-  }
-  return spans;
-}
-
 // Editing a message the person sent (docs/message-edit.md): the writing behind
 // the Reader's edit mode (message-edit.mjs). Modelled on NotebookWriting
 // (notebook-writing.mjs): the device keeps only writing Core has not
@@ -10174,7 +10438,9 @@ function overview(doc, signal, paint) {
   }, { capture: true, signal });
   back.addEventListener('click', dismiss, { signal });
   list.addEventListener('dismiss', dismiss, { signal });
-  list.addEventListener('restore', () => show(Boolean(history.state?.clewThreads)), { signal });
+  list.addEventListener('restore', () => {
+    if (available) show(Boolean(history.state?.clewThreads));
+  }, { signal });
   doc.addEventListener('keydown', event => {
     if (list.hidden || event.defaultPrevented || event.isComposing || event.key !== 'Escape' || page.dataset.panel || event.target.closest('dialog[open]')) return;
     event.preventDefault();
@@ -10184,7 +10450,7 @@ function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && list.hidden && !event.target.closest('#team-list') && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });
@@ -10209,7 +10475,7 @@ function overview(doc, signal, paint) {
     close.hidden = !active;
     if (!available) {
       available = true;
-      if (history.state?.clewThreads) show(true);
+      if (history.state?.clewThreads && !history.state?.clewSettings) show(true);
     }
   }
   return { sync, draw: (model, ui) => {
@@ -11100,59 +11366,6 @@ function wordNodes(text, { doc = globalThis.document, partial = false, place = n
   if (at < text.length || !nodes.length) nodes.push(placed(at, text.length)(doc.createTextNode(text.slice(at))));
   return nodes;
 }
-
-function element(doc, tag, className, text) {
-  const node = doc.createElement(tag);
-  node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
-function outsideOwner(person) {
-  if (person?.outside !== true) return '';
-  const owner = person.outside_owner;
-  if (!owner) return 'Outside agent';
-  if (/ agent$/i.test(owner)) return owner;
-  return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
-}
-
-function outsideMark(doc, person) {
-  if (person?.outside !== true) return null;
-  const mark = element(doc, 'span', 'outside-provenance');
-  mark.append(element(doc, 'span', 'outside-tag', 'OUTSIDE'),
-    element(doc, 'span', 'outside-owner', outsideOwner(person)));
-  return mark;
-}
-
-function appendOutside(node, person) {
-  const previous = node.querySelector?.(':scope > .outside-provenance');
-  const owner = outsideOwner(person);
-  if (previous?.dataset.owner === owner) return;
-  if (!owner) {
-    previous?.remove();
-    return;
-  }
-  const mark = outsideMark(node.ownerDocument, person);
-  mark.dataset.owner = owner;
-  if (previous) previous.replaceWith(mark);
-  else node.append(mark);
-}
-
-// Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
-// to the start of a line; elsewhere Ctrl is the command key.
-const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.userAgentData?.platform || nav?.platform || '');
-// The command key with a letter and no other modifier: ⌘ on a Mac, Ctrl
-// elsewhere. The letter is the key the layout names so; on a layout with no
-// Latin letters, it is the key in its place, as the browser's own shortcut takes it.
-const latinLetter = key => /^[a-z]$/i.test(key ?? '');
-const commandLetter = (event, letter, mac) => (latinLetter(event.key) ? event.key.toLowerCase() === letter : event.code === 'Key' + letter.toUpperCase()) &&
-  !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
-
-// A field the person types words into: a textarea, an editable element, or an
-// input that takes typed text. A checkbox, radio, button, range, colour or
-// file control is not, nor is a select: those are pressed, not typed in.
-const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
-const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
 
 const documents = new WeakMap();
 const COPY = 'M8 8h12v12H8z M16 8V4H4v12h4';
@@ -14171,7 +14384,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   function observe() {
     observer?.disconnect();
     const height = header.getBoundingClientRect().height;
-    const top = desktop.matches && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
+    const top = desktop.matches && !doc.documentElement.hasAttribute('data-shrink') && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
@@ -14186,6 +14399,9 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   }
   const resize = new ResizeObserver(observe);
   resize.observe(header);
+  doc.documentElement.addEventListener('readingchoice', event => {
+    if (event.detail === 'shrink') observe();
+  }, { signal });
   doc.defaultView.addEventListener('resize', observe, { signal });
   const topics = held.querySelector('.held-back');
   topics.onclick = () => {
@@ -15571,7 +15787,9 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
       setLines(card, 0);
       return;
     }
-    if (manual === false) return setLines(card, 0);
+    if (manual === false || (!manual && !item.acts?.folded && doc.documentElement.hasAttribute('data-expanded'))) {
+      return setLines(card, 0);
+    }
     // The card can become read or lose a pin during an update. Leave
     // its full text in place until it is off screen and scrolling stops.
     if (!allowFold && !card.dataset.foldLines) return;
@@ -15711,7 +15929,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     }
   }, { signal });
   function busy() {
-    return selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+    return host.inert || selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   signal.addEventListener('abort', () => {
     win.clearTimeout(noteTimer);
@@ -15764,6 +15982,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = mountSingleFolds(host, signal, bootstrap, topicId, menus, room, searchTarget);
   const reply = doc.getElementById('reply'), states = new Map();
+  const stayOpen = () => doc.documentElement.hasAttribute('data-expanded');
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
     for (const entry of entries) if (entry.isIntersecting) {
@@ -15778,7 +15997,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
     button.className = 'stack-run';
     button.dataset.root = root;
     button.append(doc.createElement('strong'), doc.createElement('span'));
-    const state = { button, expanded: false, root };
+    const state = { button, expanded: stayOpen(), root };
     state.count = watchTotal({ api, bootstrap, signal, root, topicId, update(total) {
       state.total = total;
       if (state.thread) place.paint(() => draw(state));
@@ -15839,7 +16058,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
     if (count === 0) {
       near.unobserve(button);
       button.remove();
-      state.expanded = false;
+      state.expanded = stayOpen();
       state.afterOpener = false;
     } else {
       const first = cards.values().next().value;
@@ -15847,6 +16066,9 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
       if (state.afterOpener) {
         if (first.nextElementSibling !== button) first.after(button);
       } else if (first.previousElementSibling !== button) first.before(button);
+      // If the only older messages are on another page, Load more is
+      // the one action available. There is no loaded history to close.
+      button.hidden = stayOpen() && state.expanded && !hidden.size && state.page.gaps.size > 0;
       button.setAttribute('aria-expanded', String(state.expanded));
       text(button.firstChild, foldLabel(count, state.expanded));
       text(button.lastChild, range(state));
@@ -15872,6 +16094,21 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
     single.update(views.messages, reply.dataset.replyTarget, cards.values(), inView);
   }
 
+  doc.documentElement.addEventListener('readingchoice', event => {
+    if (event.detail !== 'expanded') return;
+    win.clearTimeout(timer);
+    // Keep the current line when folding again. Reuse loaded history and
+    // its paging controls without starting a read for every visible gap.
+    const pin = place.visible();
+    const visible = new Set([pin?.id]);
+    place.paint(() => {
+      for (const state of states.values()) if (state.thread) {
+        state.expanded = stayOpen();
+        draw(state, 'update', visible);
+      }
+    }, false, null, pin);
+  }, { signal });
+
   // Refold only on reaching the cover or the end from inside history.
   // Restoring a place, or opening the row in a short viewport, is not a scroll.
   win.addEventListener('scroll', () => {
@@ -15888,7 +16125,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
         }
         const last = cards.get(state.thread.messages.at(-1).id);
         const atEnd = last.getBoundingClientRect().bottom <= win.innerHeight;
-        const close = state.expanded && (atEnd || button.getBoundingClientRect().top >= 0) &&
+        const close = !stayOpen() && state.expanded && (atEnd || button.getBoundingClientRect().top >= 0) &&
           ![...hidden].some(id => inView.has(id));
         if (!close) {
           // Off-screen paragraphs can shorten even inside open history.
@@ -16020,7 +16257,8 @@ function teamPage(page, signal, session, actions) {
   }, { signal });
   // A column action must retire this history entry before creating another.
   page.addEventListener('click', event => {
-    if (!pending) return;
+    // Settings may already have claimed this click to close its own entry.
+    if (!pending || event.defaultPrevented) return;
     const button = event.target.closest('#thread-heading button');
     if (!button) return;
     event.preventDefault();
@@ -16176,75 +16414,6 @@ function mountKeys(page, signal, actions) {
     remember(row);
     remember(next);
   }, { signal });
-}
-
-// The topic's pencil owns these keys, including before a mode button's native
-// Return activation. Sending still goes through InlineComposer's normal guards.
-
-function pencilShortcut(event, outcome = false) {
-  if (!outcome && event.code === 'KeyN' && event.metaKey && !event.ctrlKey &&
-      !event.shiftKey && !event.altKey && !event.isComposing) return 'message';
-  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
-  return { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search' }[event.code] ?? null;
-}
-
-// Each main pencil field owns a short-lived input-method tail.
-// Input capture corrects an exact residue before WritingInput sees its value.
-class PencilInput {
-  constructor(composer, { field = composer.field, now = () => performance.now() } = {}) {
-    this.composer = composer; this.field = field; this.doc = composer.root.ownerDocument; this.now = now;
-    this.listeners = []; this.tail = null; this.resetting = false;
-    const on = (node, name, fn) => { node.addEventListener(name, fn, true); this.listeners.push([node, name, fn]); };
-    on(this.doc, 'pointerdown', () => this.clear());
-    on(this.field, 'keydown', () => this.clear()); // Consumed chords stop at document capture.
-    on(this.field, 'blur', () => { if (!this.resetting) this.clear(); });
-    on(this.field, 'compositionstart', () => { if (this.eligible()) this.tail.composing = true; else this.clear(); });
-    on(this.field, 'compositionend', () => {
-      if (this.eligible()) { this.tail.composing = false; this.tail.until = this.now() + 500; } else this.clear();
-    });
-    on(this.field, 'input', event => this.input(event));
-  }
-  clear() { this.tail = null; }
-  valid(t) {
-    const c = this.composer;
-    return Boolean(t && !c.disposed && !c.root.hidden && c.root.isConnected && !this.field.readOnly &&
-      c.editor === t.editor && c.presentation === t.presentation && c.opening === t.opening);
-  }
-  current() { return this.valid(this.tail) && (this.resetting || this.doc.activeElement === this.field); }
-  eligible() { return this.current() && (this.tail.composing || this.now() <= this.tail.until); }
-  take() {
-    const c = this.composer, f = this.field;
-    if (this.doc.activeElement !== f || f.readOnly || c.disposed || c.root.hidden || !c.root.isConnected) return;
-    this.tail = { editor: c.editor, presentation: c.presentation, opening: c.opening, value: f.value,
-      start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection, until: this.now() + 500, composing: false };
-    const saved = this.tail;
-    this.resetting = true;
-    try {
-      f.blur?.();
-      if (!this.valid(saved) || ![f, this.doc.body, null].includes(this.doc.activeElement)) { this.clear(); return false; }
-      const selection = f.value === saved.value ? saved : { start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection };
-      f.focus({ preventScroll: true }); f.setSelectionRange(selection.start, selection.end, selection.direction);
-      if (!this.valid(saved)) { this.clear(); return false; }
-      return true;
-    } finally { this.resetting = false; }
-  }
-  input(event) {
-    if (!this.eligible()) { this.clear(); return; }
-    const glyph = event.data, f = this.field, t = this.tail;
-    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202', '\u00df', '\u00e7'].includes(glyph)) { this.clear(); return; }
-    const caret = f.selectionStart;
-    if (caret !== f.selectionEnd || f.value.slice(caret - 1, caret) !== glyph) { this.clear(); return; }
-    const removed = f.value.slice(0, caret - 1) + f.value.slice(caret);
-    const replaced = t.value.slice(0, t.start) + glyph + t.value.slice(t.end);
-    if (removed !== t.value && !(f.value === replaced && caret === t.start + 1)) { this.clear(); return; }
-    f.value = t.value; f.setSelectionRange(t.start, t.end, t.direction);
-    if (!t.composing) this.clear();
-  }
-  dispose() {
-    this.clear();
-    for (const [node, name, fn] of this.listeners) node.removeEventListener(name, fn, true);
-    this.listeners = [];
-  }
 }
 
 // Images while writing (item 121): the #img list that picks one of the
@@ -17175,7 +17344,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let team, visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let team, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -17443,7 +17612,7 @@ function leave() {
   team = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
-  dismissMenus = null;
+  dismissMenus = settings = null;
   reload = null;
   visit = null;
   delete window[inspection];
@@ -17520,6 +17689,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
+  settings = settingsPage(page, signal, session, outline, dismissMenus, () => team?.restoreEntry());
+  if (history.state?.clewSettings) settings();
   if (!topicId) {
     offerForYou(summary || null, signal);
     menus.start();
@@ -17591,7 +17762,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
-      team?.restoreEntry();
+      // On reload restore only the top page. Otherwise Team and Settings
+      // each make the other inert, leaving the reading column blank.
+      if (!history.state?.clewSettings) team?.restoreEntry();
       menus.start();
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
@@ -17796,6 +17969,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
     const { windowView } = await loadMenus();
@@ -17831,6 +18005,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     void navigate(destination.href, { transfer });
   }, { signal });
   window.addEventListener('popstate', () => {
+    if (visit && location.href === visitURL && settings?.()) return;
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');

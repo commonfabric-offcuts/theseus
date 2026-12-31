@@ -2,6 +2,8 @@ import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
+import { readingOptions } from './reading-options.mjs';
+import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
 import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
@@ -40,7 +42,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let team, visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let team, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -308,7 +310,7 @@ function leave() {
   team = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
-  dismissMenus = null;
+  dismissMenus = settings = null;
   reload = null;
   visit = null;
   delete window[inspection];
@@ -385,6 +387,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
+  settings = settingsPage(page, signal, session, outline, dismissMenus, () => team?.restoreEntry());
+  if (history.state?.clewSettings) settings();
   if (!topicId) {
     offerForYou(summary || null, signal);
     menus.start();
@@ -456,7 +460,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
-      team?.restoreEntry();
+      // On reload restore only the top page. Otherwise Team and Settings
+      // each make the other inert, leaving the reading column blank.
+      if (!history.state?.clewSettings) team?.restoreEntry();
       menus.start();
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
@@ -661,6 +667,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
     const { windowView } = await loadMenus();
@@ -696,6 +703,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     void navigate(destination.href, { transfer });
   }, { signal });
   window.addEventListener('popstate', () => {
+    if (visit && location.href === visitURL && settings?.()) return;
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');

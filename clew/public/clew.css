@@ -241,7 +241,8 @@ button:enabled, a[href] { cursor: pointer; }
      its controls when the desktop header takes over. */
   .held-header ~ #held:not([hidden]) ~ #thread-head > * { visibility: hidden; }
   .held-header ~ #held #held-connector { display: block; }
-  .held-header ~ #held #held-more {
+  .held-header ~ #held #held-more,
+  :root[data-shrink] #held #held-more {
     display: block;
     position: relative;
     flex: none;
@@ -487,4 +488,10 @@ button:enabled, a[href] { cursor: pointer; }
     --bubble-inset: 15px;
   }
   #clew[data-thread-window] .message-link { position: absolute; width: 62px; font-size: 13.5px; }
+}
+
+/* In the compact header keep the thread and its actions reachable. */
+:root[data-shrink] #held .held-topic { display: none; }
+@media (min-width: 1200px) and (min-height: 640px) {
+  :root[data-shrink] #held .held-topic { display: block; }
 }

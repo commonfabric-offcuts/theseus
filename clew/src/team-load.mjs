@@ -74,7 +74,8 @@ export function teamPage(page, signal, session, actions) {
   }, { signal });
   // A column action must retire this history entry before creating another.
   page.addEventListener('click', event => {
-    if (!pending) return;
+    // Settings may already have claimed this click to close its own entry.
+    if (!pending || event.defaultPrevented) return;
     const button = event.target.closest('#thread-heading button');
     if (!button) return;
     event.preventDefault();

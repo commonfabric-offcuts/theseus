@@ -58,12 +58,13 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     const summary = result.output.find(chunk => chunk.fileName === 'summary.mjs');
     const overview = result.output.find(chunk => chunk.fileName === 'thread-overview.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
+    const settings = result.output.find(chunk => chunk.fileName === 'settings.mjs');
     const edit = result.output.find(chunk => chunk.fileName === 'room-edit.mjs');
     const search = result.output.find(chunk => chunk.fileName === 'search.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 12 : 1) ||
-        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,menus.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs,summary.mjs,team.mjs,thread-overview.mjs' : '') ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 13 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,menus.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs,settings.mjs,summary.mjs,team.mjs,thread-overview.mjs' : '') ||
         (app && (!create || create.dynamicImports.length || create.imports.length ||
           create.facadeModuleId !== fileURLToPath(new URL('./src/create.mjs', import.meta.url)) ||
           !panel || panel.dynamicImports.length || panel.imports.join() !== name ||
@@ -82,6 +83,8 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
           overview.facadeModuleId !== fileURLToPath(new URL('./src/thread-overview.mjs', import.meta.url)) ||
           !reader || reader.dynamicImports.join() !== edit.fileName || reader.imports.join() !== name ||
           reader.facadeModuleId !== fileURLToPath(new URL('./src/reading-room.mjs', import.meta.url)) ||
+          !settings || settings.dynamicImports.length || settings.imports.length ||
+          settings.facadeModuleId !== fileURLToPath(new URL('./src/settings.mjs', import.meta.url)) ||
           !menus || !catalog || menus.imports.join() !== name ||
           menus.facadeModuleId !== fileURLToPath(new URL('./src/menus.mjs', import.meta.url)) ||
           menus.dynamicImports.join() !== catalog.fileName || catalog.imports.length || catalog.dynamicImports.length ||
