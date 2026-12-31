@@ -98,6 +98,7 @@ async function exercise(browser, origin, width, post) {
       await page.locator('#topic-panel .panel-back').tap();
       await page.locator(threads).tap();
       await page.locator(overview ? '#all-threads' : '#thread-panel').waitFor();
+      if (overview) await page.locator('#day-list a').first().waitFor();
       geometry = await page.locator(overview ? '#day-list a' : '#current-thread, #threads a').evaluateAll(rows =>
         rows.map(row => ({ height: row.getBoundingClientRect().height, preview: !!row.querySelector('p') })));
       assert(geometry.length >= 2 && geometry.every(({ height, preview }) =>

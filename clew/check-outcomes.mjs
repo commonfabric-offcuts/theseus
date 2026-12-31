@@ -22,10 +22,8 @@ async function exercise(browser, seed, width, post) {
   page.setDefaultTimeout(8000);
   const errors = [], reads = [], overview = Promise.withResolvers();
   let modules = 0;
-  await page.route('**/thread-overview.mjs', async route => {
-    modules++;
-    await overview.promise;
-    await route.continue();
+  page.on('request', req => {
+    if (new URL(req.url()).pathname.endsWith('/thread-overview.mjs')) modules++;
   });
   const find = css => page.locator(css);
   const attached = css => find(css).first().waitFor({ state: 'attached' });
@@ -127,6 +125,12 @@ async function exercise(browser, seed, width, post) {
     const line = find('.message-card .message-words').first();
     const position = await line.evaluate(el => el.getBoundingClientRect().top);
     assert.equal(modules, 0, 'Opening a topic must not fetch the full thread list');
+    // Only intercept the first request. Leave subsequent navigation and
+    // the document reload on the browser’s ordinary network path.
+    await page.route('**/thread-overview.mjs', async route => {
+      await overview.promise;
+      await route.continue();
+    }, { times: 1 });
     const request = page.waitForRequest('**/thread-overview.mjs');
     await Promise.all([request, press(viewAll)]);
     await find('#all-threads[aria-busy=true]').waitFor();
@@ -271,8 +275,15 @@ async function exercise(browser, seed, width, post) {
     await press('#outcome-name');
     await ready(east);
     assert.equal(await box.inputValue(), '');
+    const reported = page.waitForResponse(res => {
+      if (res.url() !== origin + '/api/command') return false;
+      const body = res.request().postDataJSON();
+      return body.kind === 'performance.record' && body.args.records.some(row =>
+        row.kind === 'topic_open' && row.topic_id === 'orchard');
+    });
     await page.goBack();
     await ready('orchard');
+    await (await reported).finished();
     await attached('#outline [data-topic-id=notes]');
     assert.equal(await box.inputValue(), draft);
     assert.deepEqual(levels(), ['root',garden,nested]);
