@@ -43,6 +43,12 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     }
   }
 
+  function showAction(state, label, revision) {
+    if (state.action?.label === label && state.action.revision === revision) return;
+    state.action = { label, revision };
+    state.save.textContent = label;
+  }
+
   function update() {
     if (!editor && !committed) return;
     const latest = visibleName(editor?.id ?? committed?.id);
@@ -60,7 +66,7 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     }
     if (words && notice.textContent !== words) notice.textContent = words;
     save.disabled = !latest || Boolean(stale && checking);
-    save.textContent = stale ? 'Check again' : conflict ? 'Save mine' : 'Save';
+    showAction(editor, stale ? 'Check again' : conflict ? 'Save mine' : 'Save', latest?.revision);
     form.dataset.conflict = String(Boolean(stale || conflict));
   }
 
@@ -75,12 +81,13 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     }
   }
 
-  async function submit(state) {
-    if (!current() || editor !== state || state.saving) return;
+  async function submit(state, action) {
+    if (!current() || editor !== state || state.saving || state.save.disabled || action !== state.action) return;
     const { id, input, notice, save, cancel } = state;
     const latest = visibleName(id);
     if (!state.attempt) {
       if (!latest) return;
+      if (latest.revision !== action.revision) return update();
       if (latest.revision < state.requiredRevision) return checkTitle(state);
       const name = input.value.replace(/[\s\u0085\u001c-\u001f]+/gu, ' ').trim();
       if (!name || [...name].length > 200) {
@@ -124,7 +131,7 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     } catch {
       if (editor !== state) return;
       notice.textContent = 'Save could not be confirmed. Check the save to try again.';
-      save.textContent = 'Check save';
+      showAction(state, 'Check save', request.expected.name_revision);
     } finally {
       if (editor === state) {
         state.saving = false;
@@ -153,7 +160,7 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     input.setAttribute('aria-describedby', 'thread-rename-notice');
     const save = doc.createElement('button'), cancel = doc.createElement('button');
     save.className = 'thread-rename-save';
-    save.textContent = 'Save';
+    save.type = 'button';
     cancel.type = 'button';
     cancel.textContent = 'Cancel';
     const notice = doc.createElement('div');
@@ -165,21 +172,43 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     form.append(input, notice, buttons);
     const state = editor = { id, revision: latest.revision, requiredRevision: latest.revision,
       form, input, save, cancel, notice, from, returnFocus, restorePlace };
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      void submit(state);
+    update();
+    form.addEventListener('submit', event => event.preventDefault());
+    // A completed gesture belongs to the revision and label visible when
+    // the press began. In particular, Save must not become Save mine mid-press.
+    let pointerAction, keyPress;
+    save.addEventListener('pointerdown', event => {
+      if (event.isPrimary && event.button === 0) pointerAction = state.action;
+    });
+    save.addEventListener('pointercancel', () => { pointerAction = null; });
+    save.addEventListener('click', event => {
+      const action = event.detail > 0 ? pointerAction : state.action;
+      pointerAction = null;
+      void submit(state, action);
     });
     form.addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape' && !state.saving) {
         event.preventDefault();
         close(true);
+      } else if (event.target === save && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        if (!event.repeat) keyPress = { key: event.key, action: state.action };
       } else if (event.key === 'Enter' && event.target === input) {
         event.preventDefault();
         if (event.repeat) return;
         if (form.dataset.conflict === 'true') save.focus();
-        else form.requestSubmit(save);
+        else void submit(state, state.action);
       }
+    });
+    save.addEventListener('blur', () => { keyPress = null; });
+    save.addEventListener('keyup', event => {
+      if (event.isComposing || event.keyCode === 229 || (event.key !== 'Enter' && event.key !== ' ')) return;
+      event.preventDefault();
+      if (keyPress?.key !== event.key) return;
+      const { action } = keyPress;
+      keyPress = null;
+      void submit(state, action);
     });
     cancel.addEventListener('click', () => close(true));
     title.after(form);

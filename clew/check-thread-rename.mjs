@@ -142,15 +142,28 @@ async function scenario(browser, origin, width) {
     await fromMenu(second, phone);
     saved = 'Changed in another tab ' + suffix;
     await editor(second).fill(saved);
+    if (!phone) {
+      await page.getByRole('button', { name: 'Save', exact: true }).focus();
+      await page.keyboard.down('Space');
+    }
     await second.keyboard.press('Enter');
     await shown(second, saved);
     await shown(page, saved);
     assert.equal(await notice(page).textContent(), 'Someone else renamed this to “' + saved + '”. Your title is still here.');
     assert.equal(await field.inputValue(), typed);
     await picture('conflict');
-    await page.keyboard.press('Enter');
-    assert.equal(writes.length, 1);
-    await gesture(phone, page.getByRole('button', { name: 'Save mine', exact: true }));
+    if (!phone) {
+      await page.keyboard.up('Space');
+      assert.equal(writes.length, 1, 'A press begun on Save cannot confirm a different title revision');
+      await field.focus();
+    }
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    assert.equal(writes.length, 1, 'Holding Return must not confirm Save mine');
+    const overwrite = page.getByRole('button', { name: 'Save mine', exact: true });
+    if (phone) await overwrite.tap();
+    else await overwrite.press('Space');
     await field.waitFor({ state: 'detached' });
     await shown(page, typed);
     assert.equal(writes.length, 2);
@@ -270,7 +283,7 @@ async function scenario(browser, origin, width) {
     await page.locator('#messages[data-thread-id="' + nextId + '"]').waitFor({ state: 'attached' });
     assert.equal(await field.count(), 0);
     assert.deepEqual(errors, []);
-    console.log(suffix + ' title, menu, wrapping, empty, cancel, save, conflict, refused read recovery, list click' +
+    console.log(suffix + ' title, menu, wrapping, empty, cancel, save, conflict key presses, refused read recovery, list click' +
       (phone ? '' : ', held-title return and confirmed name before refresh'));
   } finally {
     await second?.close();
