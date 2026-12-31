@@ -161,7 +161,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     onScreen.unobserve(row);
   }
   function watchExcerpt(row, message) {
-    if (needsExcerpt.has(row) || attempted.has(row)) return;
+    if (needsExcerpt.has(row)) return;
     needsExcerpt.set(row, message);
     onScreen.observe(row);
   }
@@ -186,11 +186,14 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
       const term = query, match = pattern, generation = excerptGeneration;
       const cached = excerpts.get(JSON.stringify([message, revisions.get(message), term]));
       stopExcerpt(row);
-      attempted.add(row);
+      // Either the thread or the message can be visible first. They
+      // share one source read, which fills both rows.
       if (cached) {
         putSource(message, cached);
         continue;
       }
+      if (attempted.has(message)) continue;
+      attempted.add(message);
       outstanding++;
       void session.api.view('source', { source_ref: { kind: 'message', id: message } },
         { signal: guard, readClass: 'background' }).then(source => {
@@ -336,7 +339,10 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
         const entry = messageHit ? rows.get(message) : null;
         const excerpt = make('span', 'clew-search-name-excerpt');
         const text = compact(inlineWords(hit.excerpt));
-        const messageContext = messageHit && matchingContext(text, pattern);
+        // A selection inserted in the reading room can begin after the
+        // entire daily preview. Only source can verify a later reply hit.
+        const replyHit = messageHit && message !== hit.id;
+        const messageContext = messageHit && !replyHit && matchingContext(text, pattern);
         if (messageHit) indexed.set(message, { context: messageContext, thread: excerpt });
         if (messageContext && entry && !entry.excerpt.preview.quoted && !entry.excerpt.words.querySelector('.clew-search-match')) {
           stopExcerpt(entry.node);
@@ -352,19 +358,16 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
           if (excerpt.querySelector('.clew-search-match')) return;
           const item = found.get(message) ?? today.get(message) ?? stars.get(message);
           const known = item ? preview(item) : entry?.excerpt.preview;
-          // An older reply may have only a thread hit. A clipped index
-          // snippet alone cannot distinguish a quotation from the answer.
-          if (messageHit && message !== hit.id && !rows.has(message) &&
-              (!known || (known.quoted && item?.truncated))) {
-            watchExcerpt(row, message);
-          } else if (messageHit && (known?.quoted || /^ {0,3}>/m.test(hit.excerpt))) {
+          if (replyHit || messageHit && (known?.quoted || /^ {0,3}>/m.test(hit.excerpt))) {
             const own = known?.text || '';
-            putMatch(excerpt, matchingContext(own, pattern, 10), item?.truncated ? own || 'Matches further down' : '');
+            const context = matchingContext(own, pattern, 10);
+            putMatch(excerpt, context, item?.truncated ? own || 'Matches further down' : '');
+            if (replyHit && !context && (!known || item?.truncated)) watchExcerpt(row, message);
           } else putMatch(excerpt, matchingContext(text, pattern, 10) ?? indexedMatch, text);
         };
         // The thread stays navigable while we check a clipped reply against
         // the daily results already in flight.
-        if (messageHit && message !== hit.id && !entry && !today.has(message) && !found.has(message)) deferred.push(showThread);
+        if (replyHit && !entry && !today.has(message) && !found.has(message)) deferred.push(showThread);
         else showThread();
         line.append(excerpt);
       }

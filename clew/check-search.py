@@ -42,6 +42,18 @@ def main():
             }, {"topic_id": "trail"}, actor="worker")["message_id"]
             return {"original": original, "reply": reply}
 
+        def appended_quote(term, ending=""):
+            # The reading room inserts a selection after the writer's draft.
+            passage = "The old route crosses the ridge above the bay before turning inland. " + (
+                f"Look for {term} beside the lighthouse. " + "Stay above the high tide mark. " * 6)
+            original = post("trail", passage, "worker", "reader")
+            reply = board.command("message.post", {
+                "body": "We followed the trail. " * 50 + "\n\n> " + passage + "\n\n" + ending,
+                "intent": "tell", "addressees": ["worker"], "reply_to": original,
+                "quotes": [{"source": {"kind": "message", "id": original, "revision": 1}, "excerpt": passage}],
+            }, {"topic_id": "trail"}, actor="reader")["message_id"]
+            return {"original": original, "reply": reply}
+
         guides = board.command("workspace.create", {
             "id": "guides", "title": "Field guides", "team": ["reader", *(person["id"] for person in people)],
         })["conversation_id"]
@@ -53,6 +65,8 @@ def main():
             "only": quoted("sandpipers", "We got there too late."),
             "late": quoted("seafoam", "Bring the binoculars. " * 60 + "Look for seafoam at dawn."),
             "cut": quoted("starfish", "I found starfish on the rocks.", 34),
+            "appended": appended_quote("beacon"),
+            "afterQuote": appended_quote("headland", "We reached the headland at sunset."),
             "deepOnly": quoted("oystercatchers", "We arrived before the tide turned.", 34),
         }
         # Older messages have no daily preview. Only one of these is starred.

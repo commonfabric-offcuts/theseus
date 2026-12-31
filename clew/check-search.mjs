@@ -279,17 +279,23 @@ async function checkQuotes(browser, { origin, quotes }, width, colorScheme) {
         ['late', 'seafoam', /^Bring the binoculars/, /Look for seafoam at dawn/],
         ['cut', 'starfish', /^Matches further down$/, /I found starfish on the rocks/],
         ['oldStar', 'seagrass', /^Matches further down$/, /The seagrass is back in the cove/],
+        ['appended', 'beacon', /^We followed the trail/, /^We followed the trail.{240,265}$/],
+        ['afterQuote', 'headland', /^We followed the trail/, /We reached the headland at sunset/],
         ['deepOnly', 'oystercatchers', /^Matches further down$/, /^We arrived before the tide turned/],
       ]) {
         const { original, reply } = quotes[key];
         // Hold the initial page as well as the query. Otherwise a cached
         // preview can precede both responses and mask index-first failures.
         const held = Promise.withResolvers(), fetching = Promise.withResolvers();
+        let sources = 0;
         const intercept = async route => {
           const { name, args } = route.request().postDataJSON();
           if (indexFirst ? (name === 'jump_today' && !args.recent) || name === 'stars' :
             name === 'search' && args.everywhere) await held.promise;
-          if (name === 'source' && args.source_ref.id === reply) await fetching.promise;
+          if (name === 'source' && args.source_ref.id === reply) {
+            sources++;
+            await fetching.promise;
+          }
           await route.continue();
         };
         await page.route(origin + '/api/view', intercept);
@@ -318,16 +324,18 @@ async function checkQuotes(browser, { origin, quotes }, width, colorScheme) {
           } else {
             assert.equal(await words(original).locator('strong').textContent(), term);
           }
-          assert.match(await row(reply).locator('.clew-search-byline').textContent(), /worker.*\d/);
+          assert.match(await row(reply).locator('.clew-search-byline').textContent(),
+            key === 'appended' || key === 'afterQuote' ? /trail.*\d/ : /worker.*\d/);
           const selected = dialog.locator('[aria-selected="true"]');
           const before = await selected.getAttribute('data-key'), top = (await row(reply).boundingBox()).y;
           fetching.resolve();
           await words(reply).filter({ hasText: final }).waitFor();
+          assert.equal(sources, 1, 'both visible rows share one verification');
           assert.equal(await selected.getAttribute('data-key'), before);
           assert.equal((await row(reply).boundingBox()).y, top);
           for (const target of [words(reply), thread.locator('.clew-search-name-excerpt')]) {
             assert.doesNotMatch(await target.textContent(), /lighthouse|Matches further down/);
-            assert.deepEqual(await target.locator('strong').allTextContents(), key === 'deepOnly' ? [] : [term]);
+            assert.deepEqual(await target.locator('strong').allTextContents(), key === 'deepOnly' || key === 'appended' ? [] : [term]);
           }
           if (indexFirst) {
             assert.equal(await thread.evaluate(node => node.querySelector('.clew-search-name-label')
