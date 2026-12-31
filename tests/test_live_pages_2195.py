@@ -133,3 +133,84 @@ class LivePagesTests(unittest.TestCase):
             self.feed.unsubscribe(key)
         self.assertEqual(recorder.call_count, 2)
         self.assertEqual(self.case.store.view('owner', 'health', {})['commit_seq'], initial)
+
+    def test_one_check_per_session_per_commit_even_for_the_same_person(self):
+        from aim_next import server
+        from aim_next.people_http import bearer
+        from aim_next.passkey_setup import encoded
+
+        first = self.case.signed('alice', 10)
+        # A second disposable session for Alice on the same fixture passkey.
+        other_id = encoded(b'x' * 18)
+        self.case.sql('INSERT INTO person_sessions(id,secret_digest,person_id,credential_id,authority_id,'
+                      'authority_epoch,created_ms,last_used_ms,expires_ms) SELECT ?,secret_digest,person_id,'
+                      'credential_id,authority_id,authority_epoch,created_ms,last_used_ms,expires_ms '
+                      'FROM person_sessions WHERE person_id=?', (other_id, 'alice'))
+        other = dict(cookie=other_id + '.' + first['cookie'].partition('.')[2],
+                     authorization=bearer(self.case.people.people_bearer_key, other_id))
+        bob = self.case.signed('bob', 20)
+        sessions = [first, first, first, other, other, bob, bob]
+        ids = [session['cookie'].partition('.')[0] for session in sessions]
+        with patch.object(server, 'person_snapshot', wraps=server.person_snapshot) as reads:
+            clients = []
+            for session in sessions:
+                status, client = self.case.open(session)
+                self.assertEqual(status, 101)
+                seq = self.case.line(client)['seq']
+                clients.append(client)
+            self.assertEqual(reads.call_count, len(clients))
+            for i in range(2):
+                if i:
+                    released = threading.Event()
+                    unsubscribe = self.feed.unsubscribe
+                    with patch.object(self.feed, 'unsubscribe', lambda fd: (unsubscribe(fd), released.set())):
+                        clients.pop(0).connection.close()
+                        self.assertTrue(released.wait(5))
+                reads.reset_mock()
+                self.assertEqual(self.case.command('workspace.create', dict(id=f'room-{i}', title='New room'),
+                                                   actor='alice')['status'], 'committed')
+                frames = [self.case.line(client) for client in clients]
+                seq += 1
+                self.assertEqual([frame['seq'] for frame in frames], [seq] * len(clients))
+                self.assertEqual(frames[:-2], [frames[0]] * (len(clients) - 2))
+                self.assertNotEqual(frames[0]['outcomes'], frames[-1]['outcomes'])
+                self.assertCountEqual([call.args[1].session_id for call in reads.call_args_list], set(ids))
+            reads.reset_mock()
+            for client in clients:
+                client.send(9, b'check')
+                self.assertEqual(client.frame(), (10, b'check'))
+            self.assertEqual(reads.call_count, len(clients))
+            self.case.store.sign_out_person(first['cookie'])
+            for client in clients[:2]:
+                self.case.assert_closed(client)
+            for client in clients[2:]:
+                self.assertEqual(self.case.line(client)['seq'], seq + 1)
+
+    def test_failed_superseded_or_expired_reads_cannot_authorize_a_follower(self):
+        from aim_next import live
+        from aim_next.people_http import PersonRequest
+        from unittest.mock import Mock
+
+        # Establish a real feed announcement before controlling the read results.
+        session = self.case.signed('alice', 10)
+        self.case.line(self.case.open(session)[1])
+        seq, ended = self.feed.state()
+        self.assertIsNone(ended)
+        self.assertIsNotNone(seq)
+        reader = live.LiveAttention('alice')
+        snapshot = (seq, None, '0', None, {}, 100)
+        updated = (seq + 1, None, '1', None, {}, 200)
+        for ident, initial, snooze in [('busy', OSError(), None), ('ahead', updated, None),
+                                       ('expired', snapshot, None), ('snoozed', snapshot, 50)]:
+            with self.subTest(ident=ident):
+                person = PersonRequest('alice', ident, 'fixture', 100)
+                read = Mock(side_effect=[initial, updated])
+                reader.expires = snooze
+                with patch.object(live.delivery, '_now_ms', return_value=snooze or 100):
+                    if isinstance(initial, OSError):
+                        with self.assertRaises(OSError):
+                            self.feed.session_snapshot(seq, person, reader, read)
+                    else:
+                        self.assertEqual(self.feed.session_snapshot(seq, person, reader, read), initial)
+                    self.assertEqual(self.feed.session_snapshot(seq, person, reader, read), updated)
+                    self.assertEqual(read.call_count, 2)

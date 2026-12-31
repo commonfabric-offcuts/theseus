@@ -1403,6 +1403,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             self.connection.setblocking(False)
             sent, pending, ping, received = None, b"", None, b""
+            commit_wake = False
             expires = self.person_request.expires_ms if self.person_request is not None else None
             while True:
                 seq, light, outcomes, browser_versions, attention, ended = feed.commit_snapshot()
@@ -1416,8 +1417,16 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         if person_store is None:
                             person_store = self.server.store_factory()
-                        seq, light, outcomes, browser_versions, attention, expires = person_snapshot(
-                            person_store, self.person_request, reader)
+                        def read_session():
+                            return person_snapshot(person_store, self.person_request, reader)
+
+                        # Initial reads, control frames, write retries and quiet
+                        # expiry checks always revalidate this stream directly.
+                        if commit_wake and seq is not None and sent is not None and seq > sent:
+                            snapshot = feed.session_snapshot(seq, self.person_request, reader, read_session)
+                        else:
+                            snapshot = read_session()
+                        seq, light, outcomes, browser_versions, attention, expires = snapshot
                     except (Refusal, OSError):
                         return
                     except StoreError as error:
@@ -1483,6 +1492,7 @@ class Handler(BaseHTTPRequestHandler):
                             return
                     if len(received) > 4096:
                         return
+                commit_wake = stream in readable and self.connection not in readable and not pending and not retrying
                 if stream in readable:
                     os.read(stream, 4096)
         finally:

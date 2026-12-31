@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import Future
 import os
 from pathlib import Path
 import sqlite3
@@ -104,6 +105,7 @@ class LiveFeed:
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(max_streams)
         self.wakers = {}  # each stream's read end: its write end
+        self.session_reads = {}  # current commit only, one per already authenticated session
         self.seq = None  # until the thread's first read
         self.light = None  # what is red at self.seq, or None when Core kept none for it
         self.actor = actor
@@ -304,6 +306,7 @@ class LiveFeed:
         return not stopped
 
     def _wake_all(self):
+        self.session_reads.clear()
         for waker in self.wakers.values():
             try:
                 os.write(waker, b"!")
@@ -335,6 +338,42 @@ class LiveFeed:
         """The same commit's light, reader's outline key and browser refresh numbers."""
         with self.lock:
             return self.seq, self.light, self.outcomes, self.browser_versions, self.attention, self.ended
+
+    def session_snapshot(self, seq, person, reader, read):
+        """Share the authorized snapshot for one commit wake, never a connection or cookie."""
+        key = person.person_id, person.session_id
+        with self.lock:
+            if self.ended:
+                raise session_refusal()
+            current = self.seq == seq
+            if current:
+                pending = self.session_reads.get(key)
+                if pending is None:
+                    self.session_reads[key] = first = Future()
+        # Neither a database read nor a wait for another stream holds the feed lock.
+        if not current:
+            return read()
+        if pending is None:
+            shared = None
+            try:
+                result = read()
+                if result[0] == seq:
+                    shared = result, reader.expires
+                return result
+            finally:
+                # An error or a newer snapshot authorizes no other stream.
+                first.set_result(shared)
+        shared = pending.result()
+        with self.lock:
+            if self.ended:
+                raise session_refusal()
+            current = self.session_reads.get(key) is pending
+        if current and shared is not None:
+            result, snooze = shared
+            now = delivery._now_ms()
+            if now < result[-1] and (snooze is None or now < snooze):
+                return result
+        return read()
 
     def subscribe(self):
         """A descriptor that becomes readable on each new commit and when the feed ends,
