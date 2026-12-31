@@ -94,10 +94,12 @@ test('For you rereads the topic on reopening and discards an earlier answer', as
   assert.equal(picker.members()[0].name, 'New');
 });
 
-for (const [pat, token, newcomer] of [
-  [{ actor_id: 'p-' + 'a'.repeat(32), name: 'Pat', kind: 'human' }, 'Pat', 'pat'],
-  [{ actor_id: 'pat', kind: 'agent' }, 'pat', 'Pat'],
-]) test(`a late team member ${newcomer} invalidates the displayed @${token} on pick`, async () => {
+const human = { actor_id: 'p-' + 'a'.repeat(32), name: 'Pat', kind: 'human' };
+for (const [pat, token, newcomer, scope] of [
+  [human, 'Pat', 'pat', 'team'],
+  [{ actor_id: 'pat', kind: 'agent' }, 'pat', 'Pat', 'team'],
+  [human, 'Pat', 'pat', 'topic'],
+]) test(`a late ${scope} member ${newcomer} invalidates the displayed @${token} on pick`, async () => {
   const doc = miniDocument(), field = doc.createElement('textarea');
   const header = { topic: { id: 'garden', workspace_id: 'outcome' }, participants: [pat] };
   Object.assign(field, { ownerDocument: doc, value: '@pa', selectionStart: 3, selectionEnd: 3 });
@@ -106,11 +108,12 @@ for (const [pat, token, newcomer] of [
   const calls = [];
   const picker = mountMentions(field, {
     signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
-    mentionTopic: () => header,
-    api: { async view(name, { workspace_id, cursor }) {
-      calls.push([name, workspace_id, cursor]);
+    api: { async view(name, { workspace_id, topic_id, cursor }) {
+      calls.push([name, workspace_id ?? topic_id, cursor]);
+      if (name === 'topic') return { instance_id: 'test', ...header,
+        participants: collide && scope === 'topic' ? [pat, { actor_id: newcomer }] : [pat] };
       return { instance_id: 'test', items: cursor ? [{ actor_id: newcomer }] : [pat],
-        next_cursor: collide && !cursor ? 'second' : null };
+        next_cursor: collide && scope === 'team' && !cursor ? 'second' : null };
     } },
   });
   assert.deepEqual(picker.members(), []);
@@ -124,8 +127,8 @@ for (const [pat, token, newcomer] of [
   await picker.pick({ isConnected: true, dataset: { actorId: pat.actor_id, label: token, token } });
   assert.equal(repainted, pat.actor_id);
   assert.equal(field.value, '@pa');
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls.at(-1), ['workspace_members', 'outcome', 'second']);
+  const read = [['topic', 'garden', undefined], ['workspace_members', 'outcome', undefined]];
+  assert.deepEqual(calls, [...read, ...read, ...(scope === 'team' ? [['workspace_members', 'outcome', 'second']] : [])]);
 });
 
 test('even a public fallback must be one complete unambiguous handle', () => {
@@ -147,10 +150,10 @@ test('an older team check cannot insert after another choice or a dismissal', as
   const participants = [{ actor_id: 'pat' }, { actor_id: 'sam' }];
   const picker = mountMentions(field, {
     signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
-    mentionTopic: () => ({ topic: { id: 'garden', workspace_id: 'outcome' }, participants }),
-    api: { view: () => new Promise(resolve => checks.push(() => resolve({
-      instance_id: 'test', items: participants, next_cursor: null,
-    }))) },
+    api: { view: kind => kind === 'workspace_members' ? { instance_id: 'test', items: participants, next_cursor: null } :
+      new Promise(resolve => checks.push(() => resolve({
+        instance_id: 'test', topic: { id: 'garden', workspace_id: 'outcome' }, participants,
+      }))) },
   });
   const row = id => ({ isConnected: true, dataset: { actorId: id, token: id, label: id } });
   picker.insert = text => inserted.push(text);

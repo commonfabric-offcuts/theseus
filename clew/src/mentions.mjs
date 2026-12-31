@@ -178,8 +178,8 @@ class InlineMentions extends MentionPick {
   async readRoster() {
     const { api, bootstrap, signal, topicId } = this.options;
     const instance = bootstrap.instance_id;
-    const header = this.mentionTopic?.() ??
-      checkedView(await api.view('topic', { topic_id: topicId }, { signal }), instance);
+    // The open feed may not have received a guest addition or rename yet.
+    const header = checkedView(await api.view('topic', { topic_id: topicId }, { signal }), instance);
     if (signal.aborted || header.topic.id !== topicId) return null;
     const roster = header.participants;
     const team = await readMembers({ view: (name, args, opts) => api.view(name, args, { ...opts, signal }) },
@@ -187,7 +187,6 @@ class InlineMentions extends MentionPick {
     return { roster, team };
   }
   choices() {
-    const people = this.mentionTopic?.()?.participants;
     if (!this.snapshot) {
       const pending = this.snapshot = {};
       this.readRoster().then(result => {
@@ -196,7 +195,7 @@ class InlineMentions extends MentionPick {
         this.refresh();
       }).catch(() => {}); // No suggestions if the full audience is unavailable.
     }
-    return mentionMembers(people ?? this.snapshot.roster ?? [], this.options.bootstrap.actor, this.snapshot.team);
+    return mentionMembers(this.snapshot.roster ?? [], this.options.bootstrap.actor, this.snapshot.team);
   }
 }
 
@@ -217,7 +216,6 @@ export function mountMentions(field, options, target) {
     onQueryChange() {},
   });
   picker.options = options;
-  picker.mentionTopic = options.mentionTopic;
   picker.authors = () => threadAuthors(options.messages?.(), target);
   field.addEventListener('input', () => picker.update(), { signal });
   signal.addEventListener('abort', () => picker.dispose(), { once: true });
