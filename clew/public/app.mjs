@@ -10223,6 +10223,14 @@ function threadList(doc, signal, session, preview) {
       }
     }
     paint();
+    // The selected row and the divider describe the same open visit.
+    // A count can arrive after paint, without a new list or a new card.
+    const row = rows.find(item => item.id === id);
+    return count => {
+      if (rows !== items || !row || row.waiting) return;
+      row.arrivals = count + ' new';
+      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(current.children[2], row.arrivals);
+    };
   };
 }
 
@@ -12906,6 +12914,38 @@ function previewRows(page, reader) {
   return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader));
 }
 
+// Freeze the opening line and timestamp. Receipts cannot shrink the
+// visit's count, and later pages may contain replies first skipped by a
+// sparse opening. Count each other writer's visible message just once.
+function visitBoundary(thread, reader, boundary) {
+  boundary ??= { through: thread.newest, ids: new Set(), later: new Set() };
+  const { through, ids, later } = boundary;
+  for (const item of thread.messages) {
+    if (item.removal || item.withheld || item.author_id === reader) continue;
+    if (item.seq > through) later.add(item.id);
+    else if (item.unread) ids.add(item.id);
+  }
+  const first = thread.messages.findIndex(item => ids.has(item.id) || later.has(item.id));
+  if (first >= 0) {
+    const item = thread.messages[first];
+    if (!boundary.newAt) {
+      boundary.newAt = item.id;
+      boundary.start = item.seq;
+      boundary.readTo = thread.messages[first - 1]?.sent_ms;
+    } else if (item.seq > through && item.seq < boundary.start) {
+      // The first live preview may have skipped the start of the run.
+      // Keep New immediately after the old reading position as it fills.
+      boundary.newAt = item.id;
+      boundary.start = item.seq;
+    }
+  }
+  thread.newAt = boundary.newAt;
+  thread.readTo = boundary.readTo;
+  thread.count = ids.size + later.size;
+  thread.boundary = boundary;
+  return boundary;
+}
+
 function mountThreads(host, signal, session) {
   const doc = host.ownerDocument;
   const title = doc.getElementById('thread-title');
@@ -12925,25 +12965,11 @@ function mountThreads(host, signal, session) {
     active = thread?.id;
     host.dataset.threadId = active ?? '';
     title.hidden = people.hidden = !thread;
-    // Keep the divider at the original message. Filling a sparse opening
-    // can reveal more of that run, even after reads have cleared its flags.
-    // Later arrivals belong to the next visit's count.
-    if (!boundary && thread?.count) {
-      boundary = { newAt: thread.newAt, readTo: thread.readTo, ids: new Set(), through: thread.newest };
-    }
-    if (boundary) {
-      for (const item of thread.messages) {
-        if (item.seq <= boundary.through && item.unread && !item.removal && !item.withheld &&
-            item.author_id !== views.reader) boundary.ids.add(item.id);
-      }
-      thread.newAt = boundary.newAt;
-      thread.readTo = boundary.readTo;
-      thread.count = boundary.ids.size;
-      thread.boundary = boundary;
-    }
-    list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
+    if (thread) boundary = visitBoundary(thread, views.reader, boundary);
+    const showCount = list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
+    thread.showCount = showCount;
     text$1(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
     text$1(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
@@ -13039,14 +13065,19 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   }
   function restore(place, node = row(place?.id)) {
     if (Number.isFinite(place?.coverY) && (place.hadCover || !cover.hidden || questions.childElementCount)) {
-      bottom.style.height = adjust.style.height = '';
+      bottom.style.height = '';
       if (win.scrollY !== place.coverY) win.scrollTo({ top: place.coverY, behavior: 'instant' });
       return true;
     }
     if (!node || !node.getClientRects().length) return false;
     // Clearing a previously needed spacer can clamp scrollY. Read the
     // coordinate after layout and give even a one-screen thread room.
-    bottom.style.height = adjust.style.height = '';
+    bottom.style.height = '';
+    // Retrying below the fold can repaint without moving the anchor.
+    // Keep the top spacer in that case so returning to the divider
+    // after the click leaves it at the same position.
+    if (adjust.style.height && node.getBoundingClientRect().top === place.top) return true;
+    adjust.style.height = '';
     const desired = win.scrollY + node.getBoundingClientRect().top - place.top;
     const scroll = Math.max(0, Math.ceil(desired));
     const fraction = scroll - desired;
@@ -14155,8 +14186,9 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   const ask = item.question && handlers ? askFor(item, reader, nameOf(writer)) : null;
   // Give each open question a byline for its jump back to the card.
   if (ask && gap.run) gap = { ...gap, run: false, sameMinute: false };
-  // A confirmed read changes the rail now and the message on the next visit.
-  const unread = !own && !item.removal && (item.unread === true || card.classList.contains('unread'));
+  // Paint the same visit membership as the divider. Receipt eligibility
+  // still comes from the original record, never from this presentation.
+  const unread = !own && !item.removal && !item.withheld && entry.counted;
   card.classList.toggle('own', own);
   card.classList.toggle('unread', unread);
   card.classList.toggle('continued', gap.run);
@@ -14270,6 +14302,7 @@ function mountCards(host, signal, session, onRead, handlers) {
         cards.set(item.id, entry);
       }
       entry.item = item;
+      entry.counted = thread.boundary.ids.has(item.id) || thread.boundary.later.has(item.id);
       const gap = separation(item, previous, now);
       if (thread.newAt === item.id) {
         if (!entry.line) {
@@ -14279,7 +14312,10 @@ function mountCards(host, signal, session, onRead, handlers) {
         }
         // History can distinguish a complete run from sparse previews.
         const wait = gap.wait;
-        thread.drawNew = count => drawLine(entry.line, count, thread.readTo, wait);
+        thread.drawNew = count => {
+          drawLine(entry.line, count, thread.readTo, wait);
+          thread.showCount(count);
+        };
         if (!gap.day) gap.space = 34;
         gap.wait = '';
       } else if (entry.line) {
@@ -14310,12 +14346,19 @@ function mountCards(host, signal, session, onRead, handlers) {
   };
 }
 
+// Core pages replies in send order. An edit can move a card in either
+// direction without changing its sequence or the span covered by a page.
+function pageOrder(messages, root) {
+  if (messages[0]?.id === root && messages.every((item, i) => i < 2 || messages[i - 1].seq < item.seq)) return messages;
+  return [...messages].sort((a, b) => Number(b.id === root) - Number(a.id === root) || a.seq - b.seq);
+}
+
 // The topic's runs are sparse for a dossier. Consecutive sequence numbers
 // aren't required, and attention previews can sit inside an unloaded page.
 // Record adjacency only when Core supplied a contiguous span of replies.
 function historyGaps() {
   const previous = new Map(), pages = new Map();
-  let scope, head, tail;
+  let rootId, revision, head, tail, through, checked;
   function connect(items, prior) {
     for (const item of items) {
       if (prior != null) previous.set(item.seq, prior);
@@ -14324,46 +14367,79 @@ function historyGaps() {
     return prior;
   }
   return {
-    opening(thread, row, membership) {
-      const key = JSON.stringify([thread.id, membership]);
-      if (scope !== key) {
-        scope = key;
+    opening(thread, row, membership, copiedThrough = through, topicNewest = thread.newest) {
+      // A concurrent page may have closed a gap only in the old view.
+      if (thread.id === rootId) through = Math.min(through, copiedThrough);
+      if (thread.id !== rootId || membership !== revision) {
+        // A move in another thread invalidates the pages, but it cannot
+        // certify a sparse preview. Keep the confirmed upper edge when
+        // re-reading this thread under the new membership.
+        through = thread.id === rootId ? Math.min(through, thread.newest) : thread.newest;
+        rootId = thread.id;
+        revision = membership;
         previous.clear();
         pages.clear();
+        checked = undefined;
       }
-      const [root, ...replies] = thread.messages;
+      const [root, ...replies] = pageOrder(thread.messages, rootId);
       head = root.seq;
-      const cursor = row ? row.message_cursor : thread.newest + 1;
-      // If the ordinary preview didn't fit, Core gives an exclusive
-      // cursor above the newest reply. It has no card to attach to yet.
+      // A thread pushed out of the preview can still have new replies.
+      // Probe through this opening's topic boundary once. A replacement
+      // that didn't copy the result must prove the missing tail again.
+      if (!row) {
+        tail = topicNewest > thread.newest && !(checked?.end === topicNewest && checked.last === thread.newest)
+          ? topicNewest + 1 : null;
+        return;
+      }
+      const cursor = row.message_cursor;
       tail = cursor > thread.newest ? cursor : null;
       connect(replies.filter(item => item.seq >= (cursor ?? 0)), cursor ? null : head);
     },
+    // Keep the old upper edge through every overlapping refresh until a
+    // contiguous page covers it. Older history stays under manual control.
+    get through() { return through; },
+    arrivals(thread, breaks) {
+      if (thread.newest <= through && !(tail > through + 1)) return [];
+      const rows = breaks.filter(gap => gap.cursor > through);
+      if (!rows.length) through = thread.newest;
+      return rows;
+    },
     loaded(cursor, items, more) {
       const last = connect(items, more ? null : head);
-      if (last != null) {
+      // An upper bound is not a message. Never certify a future reply
+      // that happens to receive this sequence number.
+      if (cursor === tail) {
+        checked = { end: cursor - 1, last };
+        tail = null;
+      } else if (last != null) {
         previous.set(cursor, last);
         // Keep a numeric boundary per page, never the evicted records.
         // The dossier endpoint reads backwards. These boundaries let a
         // reader walking down fetch the next page beside the lower edge.
         pages.set(cursor, last);
       }
-      if (cursor === tail) tail = null;
     },
     breaks(messages) {
       const held = new Set(messages.map(item => item.seq));
       for (const seq of previous.keys()) if (!held.has(seq)) previous.delete(seq);
+      const ordered = pageOrder(messages, rootId);
       const gaps = [];
       const add = (left, right, end) => {
         if ((previous.get(end) ?? pages.get(end)) === left.seq) return;
         let cursor = end;
-        for (const [mark, last] of pages) {
-          if (mark < cursor && last > left.seq) cursor = mark;
+        // Only manual paging walks forward from an older edge. Recovery
+        // reads backwards, including when an old snapshot needs a replay.
+        if (end <= through && end !== tail) {
+          for (const [mark, last] of pages) {
+            if (mark < cursor && last > left.seq) cursor = mark;
+          }
         }
+        // Keyboard navigation and bylines follow the visible row.
+        if (ordered !== messages) right = messages[messages.indexOf(left) + 1];
         gaps.push({ left: left.id, right: right?.id, cursor });
       };
-      for (let i = 1; i < messages.length; ++i) add(messages[i - 1], messages[i], messages[i].seq);
-      if (tail) add(messages.at(-1), null, tail);
+      for (let i = 1; i < ordered.length; ++i) add(ordered[i - 1], ordered[i], ordered[i].seq);
+      if (tail) add(ordered.at(-1), null, tail);
       return gaps;
     },
   };
@@ -14371,21 +14447,35 @@ function historyGaps() {
 
 // A topic badge may include other threads. Only a count for this root
 // can replace the lower bound while the New range is incomplete.
-function dividerCount(thread, preview, gaps) {
-  const { count, messages, newAt } = thread;
-  // The rail tracks live totals. Only the opening snapshot belongs to
-  // this divider, even if a new message arrives during the first fill.
+function dividerCount(thread, preview, gaps, arriving = false) {
+  const { count, messages, newAt, boundary } = thread;
+  // Keep a proven count while a further update invalidates only our
+  // knowledge of the new tail. Never subtract messages on read receipts.
+  function label(value, partial = false) {
+    if (boundary) {
+      boundary.high = Math.max(boundary.high ?? 0, value);
+      value = boundary.high;
+    }
+    return partial ? value + '+' : value;
+  }
+  // The opening count covers only the initial range. Add later replies
+  // independently, including any revealed by a subsequent history page.
   if (thread.boundary && !('total' in thread.boundary)) thread.boundary.total = preview?.unread;
-  const total = thread.boundary ? thread.boundary.total : preview?.unread;
-  if (Number.isSafeInteger(total) && total >= count &&
-      (preview.reply_total == null || total <= preview.reply_total + 1)) return total;
-  if (preview?.reply_total === messages.length - 1) return count;
+  const opening = thread.boundary ? thread.boundary.total : preview?.unread;
+  const later = boundary?.later?.size ?? 0;
+  const total = Number.isSafeInteger(opening) ? opening + later : null;
+  const valid = total != null && total >= count && (preview?.reply_total == null || total <= preview.reply_total + 1);
+  // A live gap may start just before the first visible new reply. It can
+  // straddle the divider even when every gap after that card is closed.
+  if (arriving) return label(count, true);
+  if (valid && (!later || !gaps.size)) return label(total);
+  if (preview?.reply_total === messages.length - 1) return label(count);
   let started = false;
   for (const item of messages) {
     if (item.id === newAt) started = true;
-    if (started && gaps.has(item.id)) return count + '+';
+    if (started && gaps.has(item.id)) return label(count, true);
   }
-  return count;
+  return label(count);
 }
 
 // Attention previews need not be neighbours. Until the page arrives,
@@ -14425,11 +14515,24 @@ function admitHistory(views, page, root, cursor) {
   return page.next_cursor;
 }
 
+// The history count can include own and retracted replies. It is never
+// the count of new messages. Give the entire failure row one touch target.
+function showArrival(button, retry) {
+  if (button.textContent === (retry ? 'Messages didn’t load Retry' : 'Loading messages')) return;
+  button.textContent = retry ? 'Messages didn’t load ' : 'Loading messages';
+  if (retry) {
+    const action = button.ownerDocument.createElement('strong');
+    action.textContent = 'Retry';
+    button.append(action);
+  }
+}
+
 function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
-  const buttons = new Map();
+  const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
+  let arrival, retry = false, lastCursor, membership;
   const win = doc.defaultView;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
@@ -14483,6 +14586,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     // Confirm the held window against the new reader snapshot before
     // painting. Never transplant old text or private fields into it.
     const prior = current;
+    // A live page can finish while these named reads are pending. Only
+    // the IDs copied at this point can carry its proof to the new view.
+    if (prior) copiedThrough.set(views, gaps.through);
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
@@ -14501,8 +14607,18 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
     const gapAfter = new Set(breaks.map(row => row.left));
-    thread?.drawNew?.(dividerCount(thread, preview, gapAfter));
-    if (!fill && breaks.length && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
+    // A live opening can jump over several pages. Walk backwards from
+    // the last break until it overlaps the thread we had already read.
+    const fresh = thread ? gaps.arrivals(thread, breaks) : [];
+    const arriving = new Set(fresh.map(row => row.left));
+    const latest = fresh.at(-1);
+    thread?.drawNew?.(dividerCount(thread, preview, gapAfter, !!latest));
+    if (!latest) retry = false;
+    if (latest && !arrival && !retry) {
+      if (lastCursor != null && latest.cursor >= lastCursor) retry = true;
+      else void catchUp(latest);
+    }
+    if (!latest && !fill && breaks.length && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
         (restart || breaks.some(touchesNew))) {
       fill = 'pending';
       const before = epoch;
@@ -14513,8 +14629,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       }));
     }
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
-    const rows = unreadBreaks(breaks, current.messages, current.reader, fill,
+    const rows = unreadBreaks(breaks.filter(gap => !arriving.has(gap.left)), current.messages, current.reader, fill,
       id => cards.get(id)?.classList.contains('unread'));
+    if (latest) rows.push(latest);
     holes = rows;
     const keep = new Set();
     for (const [index, gap] of rows.entries()) {
@@ -14527,8 +14644,14 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       }
       button.id = index ? '' : 'earlier';
       button.dataset.after = gap.left;
-      button.disabled = !!loading;
-      button.textContent = 'Load more messages';
+      button.disabled = !!loading || gap === latest && !retry;
+      if (gap === latest) {
+        button.setAttribute('aria-live', 'polite');
+        showArrival(button, retry);
+      } else {
+        button.removeAttribute('aria-live');
+        button.textContent = 'Load more messages';
+      }
       button.onclick = () => earlier(gap);
       const left = cards.get(gap.left);
       if (left.nextElementSibling !== button) left.after(button);
@@ -14539,8 +14662,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, gaps: gapAfter,
-      newAt: thread?.newAt, open: () => rows.length && earlier(rows[0], true) });
+    fold(current, source, target, { buttons, gaps: gapAfter, arriving,
+      newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
+      open: () => rows.length && earlier(rows[0], true) });
   }
   function update(views, opening, initial) {
     const target = initial ? place.resume?.id || messageId || place.replyId : null;
@@ -14556,9 +14680,12 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       // are still missing. Retire the old request, then use the new cursor.
       const restart = fill === 'pending' && root === thread?.id;
       if (fill === 'pending') fill = undefined;
+      if (root !== thread?.id || membership !== views.membershipRevision) retry = false;
+      membership = views.membershipRevision;
+      lastCursor = undefined;
       root = thread?.id;
       ++epoch;
-      if (thread) gaps.opening(thread, row, views.membershipRevision);
+      if (thread) gaps.opening(thread, row, membership, copiedThrough.get(views), views.newest);
       layout(thread, target, restart);
       return thread;
     }, initial, target);
@@ -14568,6 +14695,26 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   function admit(page, cursor) {
     const next = admitHistory(current, page, root, cursor);
     gaps.loaded(cursor, page.items, next != null);
+  }
+  async function catchUp(gap) {
+    const before = epoch;
+    arrival = gap;
+    try {
+      const page = await pageAt(gap.cursor, 'background');
+      if (before !== epoch || signal.aborted) return;
+      admit(page, gap.cursor);
+      lastCursor = gap.cursor;
+      fill = 'loaded';
+    } catch (error) {
+      if (before !== epoch || signal.aborted) return;
+      retry = true;
+      failed(error);
+    } finally {
+      // Keep one page read in flight, even as several openings replace
+      // each other. Drop stale bytes and resume from the current break.
+      arrival = undefined;
+      if (!signal.aborted) place.paint(() => layout(paint(current)));
+    }
   }
   async function fillUnread(before, cursor) {
     const active = () => !signal.aborted && before === epoch && fill === 'pending';
@@ -14586,6 +14733,13 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   }
   async function earlier(gap, fromFold = false) {
     if (loading || signal.aborted) return;
+    if (arrival && gap === holes.at(-1)) return;
+    if (retry && gap === holes.at(-1)) {
+      retry = false;
+      lastCursor = undefined;
+      place.paint(() => layout(paint(current)));
+      return;
+    }
     const before = epoch, button = buttons.get(gap.left);
     if (fill === 'pending') {
       fill = 'superseded';
@@ -14607,7 +14761,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
       }
     } finally {
       loading = null;
-      if (!signal.aborted) for (const node of buttons.values()) node.disabled = false;
+      if (!signal.aborted) for (const node of buttons.values()) {
+        node.disabled = !retry && node.hasAttribute('aria-live');
+      }
     }
   }
   return {
@@ -14901,11 +15057,11 @@ function protectedMessage(item, reader) {
     item.unread && item.author_id !== reader);
 }
 
-function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps } = {}) {
-  // Keep New at the visit's boundary while any unread or missing rows
-  // remain. A fully read, contiguous run may fold offscreen on idle.
+function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps, arriving, hasArrivals } = {}) {
+  // A reply delivered during this visit can arrive without an unread
+  // flag. An idle scroll must not hide it behind earlier history.
   const fresh = item => item.unread && item.author_id !== reader && !item.removal;
-  const keepBoundary = total !== items.length || gaps?.size || items.some(fresh);
+  const keepBoundary = hasArrivals || total !== items.length || gaps?.size || items.some(fresh);
   const firstNew = keepBoundary ? items.findIndex(item => item.id === newAt || fresh(item)) : -1;
   const keepFrom = Math.max(0, (firstNew < 0 ? items.length : firstNew) - 3);
   const hidden = new Set();
@@ -14919,7 +15075,7 @@ function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps } 
   if (gaps) for (let i = 0; i < items.length; ++i) {
     const { id } = items[i];
     if (!gaps.has(id)) continue;
-    if (firstNew >= 0 && i >= firstNew) afterNew.add(id);
+    if (arriving?.has(id) || firstNew >= 0 && i >= firstNew) afterNew.add(id);
     else earlierGap = true;
   }
   let count = total == null ? null : Math.max(total - items.length, 0) + hidden.size;
@@ -14936,24 +15092,36 @@ function foldLabel(count, expanded) {
   return (expanded ? 'Fold ' : '') + count.toLocaleString('en-US') + ' earlier messages';
 }
 
-function knownTotal(thread, row) {
+function knownTotal(thread, row, gaps) {
   const position = thread.messages[0]?.stack_position;
   if (Number.isSafeInteger(row?.reply_total)) return row.reply_total + 1;
   if (position?.root_id === thread.id && Number.isSafeInteger(position.member_count)) return position.member_count;
+  // A cursor describes the latest preview, not every card we retained.
+  if (gaps) return gaps.size ? null : thread.messages.length;
   return row?.message_cursor === null ? thread.messages.length : null;
 }
 
-// One optional count request per visible thread per visit. A late response
-// at an earlier commit must not remove a subsequently arrived reply.
+// One count read in flight. A new sparse tail invalidates the estimate,
+// even when every visible card was counted on the last opening.
 function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
   let requested = false, pending = false, total = null, through = 0, confirmed = -1;
+  let membership;
   const arrivals = [];
   return {
-    observe(thread, row, commit) {
-      const known = knownTotal(thread, row);
+    observe(thread, row, commit, { gaps } = {}) {
+      const moved = membership !== thread.membership;
+      membership = thread.membership;
+      const known = knownTotal(thread, row, gaps);
       if (known != null) {
         total = known;
         confirmed = commit;
+      } else if (gaps?.size && (thread.newest > through || moved)) {
+        // A sparse refresh reveals only some of the arrivals. Neither the
+        // old total plus those cards nor an older pending read is proof.
+        total = null;
+        confirmed = commit - 1;
+        requested = false;
+        arrivals.length = 0;
       } else if (through) {
         const arrived = thread.messages.filter(m => m.seq > through).length;
         if (arrived && total != null) total += arrived;
@@ -14963,13 +15131,15 @@ function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
       return total;
     },
     async nearby() {
-      if (requested || total != null || signal.aborted) return;
+      if (pending || requested || total != null || signal.aborted) return;
       requested = pending = true;
+      const revision = membership;
       try {
         const page = await api.view('topic_messages', {
           topic_id: topicId, dossier_id: root, exchange_layout: true, limit: 1,
         }, { readClass: 'background', signal });
-        if (signal.aborted || page.instance_id !== bootstrap.instance_id ||
+        if (signal.aborted || revision !== membership || page.instance_id !== bootstrap.instance_id ||
+            page.membership_revision != null && membership != null && page.membership_revision !== membership ||
             page.items?.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== root) ||
             !Number.isSafeInteger(page.reply_total) || page.reply_total < 0 ||
             !Number.isSafeInteger(page.commit_seq) || page.commit_seq <= confirmed) return;
@@ -14981,6 +15151,7 @@ function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
       } finally {
         pending = false;
         arrivals.length = 0;
+        if (!requested && total == null) void this.nearby();
       }
     },
   };
@@ -15258,7 +15429,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
     const state = { button, expanded: false, root };
     state.count = watchTotal({ api, bootstrap, signal, root, topicId, update(total) {
       state.total = total;
-      if (state.thread) draw(state);
+      if (state.thread) place.paint(() => draw(state));
     } });
     button.addEventListener('click', async () => {
       win.clearTimeout(timer);
@@ -15330,7 +15501,8 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
       if (count == null) near.observe(button);
     }
     for (const [id, gap] of state.page.buttons) {
-      gap.hidden = total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id));
+      gap.hidden = !state.page.arriving?.has(id) &&
+        (total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id)));
     }
     let afterHidden = false, previous;
     for (const [id, card] of cards) {
@@ -15407,10 +15579,11 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
     for (const [id, cards] of groups) {
       const state = states.get(id) ?? create(id);
       const messages = [...cards.keys()].map(key => views.messages.get(key));
-      state.thread = { id, messages, newest: Math.max(...messages.map(item => item.seq)) };
+      state.thread = { id, messages, membership: views.membershipRevision,
+        newest: Math.max(...messages.map(item => item.seq)) };
       state.cards = cards;
       state.page = page;
-      state.total = state.count.observe(state.thread, rows.get(id) ?? { message_cursor: null }, commit);
+      state.total = state.count.observe(state.thread, rows.get(id), commit, page);
       if (target && cards.has(target) && historyGroup(messages, views.reader, state.total, undefined, page).hidden.has(target)) {
         state.expanded = true;
       }

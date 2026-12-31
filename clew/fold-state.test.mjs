@@ -76,6 +76,13 @@ test('a sparse opening never adds omissions after New to earlier history', () =>
   assert.equal(historyGroup(partial, 'reader', 12, new Set(), { newAt: 'a8', gaps: new Set() }).count, 5);
 });
 
+test('an idle scroll keeps live arrivals visible even if Core has no unread marks', () => {
+  const visit = { newAt: 'a2', gaps: new Set(), hasArrivals: true };
+  assert.equal(historyGroup(items, 'reader', items.length, new Set(), visit).count, 0);
+  const later = historyGroup(items, 'reader', items.length, new Set(), { ...visit, newAt: 'a8' });
+  assert.deepEqual([...later.hidden], ['a0', 'a1', 'a2', 'a3', 'a4']);
+});
+
 test('a cleared divider stops pinning only fully read, complete history', () => {
   const visit = { newAt: 'a2', gaps: new Set() };
   assert.equal(historyGroup(items, 'reader', items.length, new Set(), visit).count, items.length - 3);

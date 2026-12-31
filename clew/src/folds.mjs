@@ -29,7 +29,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
     const state = { button, expanded: false, root };
     state.count = watchTotal({ api, bootstrap, signal, root, topicId, update(total) {
       state.total = total;
-      if (state.thread) draw(state);
+      if (state.thread) place.paint(() => draw(state));
     } });
     button.addEventListener('click', async () => {
       win.clearTimeout(timer);
@@ -101,7 +101,8 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       if (count == null) near.observe(button);
     }
     for (const [id, gap] of state.page.buttons) {
-      gap.hidden = total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id));
+      gap.hidden = !state.page.arriving?.has(id) &&
+        (total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id)));
     }
     let afterHidden = false, previous;
     for (const [id, card] of cards) {
@@ -178,10 +179,11 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
     for (const [id, cards] of groups) {
       const state = states.get(id) ?? create(id);
       const messages = [...cards.keys()].map(key => views.messages.get(key));
-      state.thread = { id, messages, newest: Math.max(...messages.map(item => item.seq)) };
+      state.thread = { id, messages, membership: views.membershipRevision,
+        newest: Math.max(...messages.map(item => item.seq)) };
       state.cards = cards;
       state.page = page;
-      state.total = state.count.observe(state.thread, rows.get(id) ?? { message_cursor: null }, commit);
+      state.total = state.count.observe(state.thread, rows.get(id), commit, page);
       if (target && cards.has(target) && historyGroup(messages, views.reader, state.total, undefined, page).hidden.has(target)) {
         state.expanded = true;
       }

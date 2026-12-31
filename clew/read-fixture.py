@@ -90,6 +90,10 @@ with TemporaryDirectory(dir=sys.argv[2]) as directory:
                 elif line.strip() == "preview":
                     board.post("meadow", "White daisies. " * 78 + "The final flower.", root)
                     send(board.ledger[-1])
+                elif line.strip() in ("burst 36", "burst 120"):
+                    for i in range(int(line.split()[1])):
+                        board.post("meadow", f"Field note {i + 1}", root)
+                    send([row["id"] for row in board.ledger if row["topic_id"] == "meadow"])
                 elif line.strip() == "remaining":
                     rows = board.view("topic_messages", {"topic_id": "meadow"})["items"]
                     send([row["seq"] for row in rows if row["unread"]])

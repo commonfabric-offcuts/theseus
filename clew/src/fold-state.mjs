@@ -5,11 +5,11 @@ export function protectedMessage(item, reader) {
     item.unread && item.author_id !== reader);
 }
 
-export function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps } = {}) {
-  // Keep New at the visit's boundary while any unread or missing rows
-  // remain. A fully read, contiguous run may fold offscreen on idle.
+export function historyGroup(items, reader, total, pinned = new Set(), { newAt, gaps, arriving, hasArrivals } = {}) {
+  // A reply delivered during this visit can arrive without an unread
+  // flag. An idle scroll must not hide it behind earlier history.
   const fresh = item => item.unread && item.author_id !== reader && !item.removal;
-  const keepBoundary = total !== items.length || gaps?.size || items.some(fresh);
+  const keepBoundary = hasArrivals || total !== items.length || gaps?.size || items.some(fresh);
   const firstNew = keepBoundary ? items.findIndex(item => item.id === newAt || fresh(item)) : -1;
   const keepFrom = Math.max(0, (firstNew < 0 ? items.length : firstNew) - 3);
   const hidden = new Set();
@@ -23,7 +23,7 @@ export function historyGroup(items, reader, total, pinned = new Set(), { newAt, 
   if (gaps) for (let i = 0; i < items.length; ++i) {
     const { id } = items[i];
     if (!gaps.has(id)) continue;
-    if (firstNew >= 0 && i >= firstNew) afterNew.add(id);
+    if (arriving?.has(id) || firstNew >= 0 && i >= firstNew) afterNew.add(id);
     else earlierGap = true;
   }
   let count = total == null ? null : Math.max(total - items.length, 0) + hidden.size;
@@ -40,24 +40,36 @@ export function foldLabel(count, expanded) {
   return (expanded ? 'Fold ' : '') + count.toLocaleString('en-US') + ' earlier messages';
 }
 
-export function knownTotal(thread, row) {
+export function knownTotal(thread, row, gaps) {
   const position = thread.messages[0]?.stack_position;
   if (Number.isSafeInteger(row?.reply_total)) return row.reply_total + 1;
   if (position?.root_id === thread.id && Number.isSafeInteger(position.member_count)) return position.member_count;
+  // A cursor describes the latest preview, not every card we retained.
+  if (gaps) return gaps.size ? null : thread.messages.length;
   return row?.message_cursor === null ? thread.messages.length : null;
 }
 
-// One optional count request per visible thread per visit. A late response
-// at an earlier commit must not remove a subsequently arrived reply.
+// One count read in flight. A new sparse tail invalidates the estimate,
+// even when every visible card was counted on the last opening.
 export function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
   let requested = false, pending = false, total = null, through = 0, confirmed = -1;
+  let membership;
   const arrivals = [];
   return {
-    observe(thread, row, commit) {
-      const known = knownTotal(thread, row);
+    observe(thread, row, commit, { gaps } = {}) {
+      const moved = membership !== thread.membership;
+      membership = thread.membership;
+      const known = knownTotal(thread, row, gaps);
       if (known != null) {
         total = known;
         confirmed = commit;
+      } else if (gaps?.size && (thread.newest > through || moved)) {
+        // A sparse refresh reveals only some of the arrivals. Neither the
+        // old total plus those cards nor an older pending read is proof.
+        total = null;
+        confirmed = commit - 1;
+        requested = false;
+        arrivals.length = 0;
       } else if (through) {
         const arrived = thread.messages.filter(m => m.seq > through).length;
         if (arrived && total != null) total += arrived;
@@ -67,13 +79,15 @@ export function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
       return total;
     },
     async nearby() {
-      if (requested || total != null || signal.aborted) return;
+      if (pending || requested || total != null || signal.aborted) return;
       requested = pending = true;
+      const revision = membership;
       try {
         const page = await api.view('topic_messages', {
           topic_id: topicId, dossier_id: root, exchange_layout: true, limit: 1,
         }, { readClass: 'background', signal });
-        if (signal.aborted || page.instance_id !== bootstrap.instance_id ||
+        if (signal.aborted || revision !== membership || page.instance_id !== bootstrap.instance_id ||
+            page.membership_revision != null && membership != null && page.membership_revision !== membership ||
             page.items?.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== root) ||
             !Number.isSafeInteger(page.reply_total) || page.reply_total < 0 ||
             !Number.isSafeInteger(page.commit_seq) || page.commit_seq <= confirmed) return;
@@ -85,6 +99,7 @@ export function watchTotal({ api, bootstrap, signal, topicId, root, update }) {
       } finally {
         pending = false;
         arrivals.length = 0;
+        if (!requested && total == null) void this.nearby();
       }
     },
   };
