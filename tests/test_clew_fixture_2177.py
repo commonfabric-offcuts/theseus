@@ -10,6 +10,7 @@ import re
 import selectors
 import subprocess
 import sys
+import struct
 from tempfile import TemporaryDirectory
 import unittest
 from urllib.parse import urlsplit
@@ -100,6 +101,99 @@ class IsolatedBoard(unittest.TestCase):
                         self.assertIn(update["id"], json.dumps(after["feed"]))
                 self.assertEqual(list(root.iterdir()), [sentinel])
                 self.assertEqual(sentinel.read_text(), "untouched")
+
+
+    def test_fresh_command_rewinds_only_created_data_and_retires_token(self):
+        with TemporaryDirectory() as scratch, started(scratch, "--paired") as (child, ready):
+            token = re.search(rb'name="aim-next-session" content="([^"]+)"', request(ready["origin"], "/")[1])[1].decode()
+            child.stdin.write("trail\n")
+            child.stdin.flush()
+            update = read_line(child)
+            self.assertEqual(update["body"], ready["nextBody"])
+            child.stdin.write("fresh\n")
+            child.stdin.flush()
+            again = read_line(child)
+            self.assertEqual(again["instance"], ready["instance"])
+            self.assertEqual(again["nextBody"], ready["nextBody"])
+            self.assertNotEqual(request(again["origin"], "/api/bootstrap", token)[0], 200)
+            token = re.search(rb'name="aim-next-session" content="([^"]+)"', request(again["origin"], "/")[1])[1].decode()
+            view = {"name": "topic_opening", "args": {"topic_id": "trail"}}
+            status, data = request(again["origin"], "/api/view", token, view)
+            self.assertEqual(status, 200)
+            self.assertNotIn(update["id"].encode(), data)
+
+
+class TopicSamples(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("shapes", ROOT / "tools" / "clew_shapes.py")
+        cls.shapes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.shapes)
+
+    def setUp(self):
+        self.row = dict.fromkeys(self.shapes.FIELDS, 0)
+        self.row.update(whole=1, chars=220, lines=7, longest_line=65, kind="agent", intent="none",
+                        gap_s=None, table_rows=3, bold_runs=1, links=1)
+        self.data = dict.fromkeys(self.shapes.HEADER, 0)
+        self.data.update(messages=1, rows=[self.row])
+
+    def test_numeric_only_sizes_intervals_and_structures(self):
+        with TemporaryDirectory() as tmp:
+            for name in self.shapes.NAMES.values():
+                (Path(tmp) / (name + ".json")).write_text(json.dumps(self.data))
+            topics = dict(self.shapes.samples(Path(tmp), False))
+            self.assertEqual(len(topics["harbor"]), 11230)
+            self.assertEqual(topics["harbor"][11229][0], 11229)
+            self.assertEqual(len(topics["orchard"]), 2)
+            table = self.shapes.markdown(topics["orchard"][0][1])
+            self.assertEqual((len(table), len(table.splitlines())), (116623, 450))
+            self.assertEqual(sum(line.startswith("|") for line in table.splitlines()), 434)
+            message = self.shapes.markdown(topics["trail"][0][1])
+            self.assertIn("| --- | --- |", message)
+            self.assertIn("[map](#bay)", message)
+            self.assertEqual((len(message), max(map(len, message.splitlines()))), (220, 65))
+        for changes in ({"words": "unexpected"}, {"kind": "name"}, {"whole":0}, {"chars": True},
+                        {"attachments": -1}, {"pictures":1}, {"thread": -1}, {"gap_s": -1}, {"capped": 1}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.shapes.check(dict(self.row, **changes), True)
+        with self.assertRaises(ValueError):
+            self.shapes.check(self.row, False)
+        with TemporaryDirectory() as tmp:
+            (Path(tmp) / "ordinary.json").symlink_to("does-not-exist")
+            with self.assertRaises(OSError):
+                self.shapes.load_sample(Path(tmp), "trail")
+
+    def test_synthetic_media_dimensions_and_size(self):
+        for width, height in [(270,900), (960,320)]:
+            content = self.shapes.picture(8192, width, height)
+            self.assertEqual(len(content), 8192)
+            self.assertEqual(struct.unpack(">II", content[16:24]), (width, height))
+
+    def test_core_readback_preserves_gaps_edits_and_makes_late_pictures(self):
+        with TemporaryDirectory() as tmp:
+            rows = [self.row]
+            for _ in range(4):
+                rows.append(dict(self.row, chars=255, gap_s=19, is_reply=1, quote_lines=1, lines=9, edited=1))
+            root = Path(tmp)
+            for name in self.shapes.NAMES.values():
+                (root / (name + ".json")).write_text(json.dumps(dict(self.data, messages=len(rows), rows=rows)))
+            with started(root, "--shapes", str(root), "--sample-only") as (_, ready):
+                origin = ready["origin"]
+                token = re.search(rb'name="aim-next-session" content="([^"]+)"', request(origin, "/")[1])[1].decode()
+                def read(name, **args):
+                    status, data = request(origin, "/api/view", token, {"name": name, "args": args})
+                    self.assertEqual(status, 200)
+                    return json.loads(data)
+                items = read("topic_messages", topic_id="trail", cursor=0, limit=25)["items"]
+                self.assertEqual(len(items), 5)
+                self.assertEqual(items[-1]["sent_ms"] - items[0]["sent_ms"], 76000)
+                self.assertTrue(items[-1]["edited_ms"])
+                self.assertEqual(items[-1]["reply_to"], items[0]["id"])
+                self.assertEqual(len(items[-1]["attachments"]), 2)
+                self.assertTrue(all(a["name"].startswith("late-sample-") for a in items[-1]["attachments"]))
+                body = read("source", kind="message", id=items[-1]["id"])["body"]
+                self.assertEqual((len(body), len(body.splitlines())), (255, 9))
 
 
 if __name__ == "__main__":
