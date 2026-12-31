@@ -15959,6 +15959,9 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     menus.light(card);
   }
   let width, frame, layout = 0;
+  // Keep the kind of fold when the reader opens it. On reload the
+  // replacement card has no previous measurement to tell us its kind.
+  const isOpen = choice => choice === false || choice === 'open-intro';
   function opened(fold) {
     return { ...fold, lines: null, label: 'Fold' };
   }
@@ -16043,14 +16046,14 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
   }
   function apply(card, item, allowFold, pending) {
     if (item.acts?.starred || item.id === target || item.id === revealed) return display(card);
-    const manual = single.get(item.id), open = manual === false;
+    const manual = single.get(item.id), open = isOpen(manual);
     const automatic = manual === undefined && !item.acts?.folded;
     if (automatic && (doc.documentElement.hasAttribute('data-expanded') ||
         protectedMessage(item, bootstrap.actor) || item.author_id === bootstrap.actor)) return display(card);
     // Leave newly read or unpinned words in place until off screen.
     if (card.hidden || (!open && !allowFold && !card.dataset.foldLines)) return;
     const words = wordsOf(card), previous = old.get(card);
-    const intro = automatic || manual === 'intro' || (open && !!previous?.intro);
+    const intro = automatic || manual === 'intro' || manual === 'open-intro';
     if (previous && previous.layout === layout && previous.first === words.firstChild &&
         open === !previous.lines && intro === previous.intro) return;
     const firstParagraph = intro && markIntro(words);
@@ -16071,15 +16074,15 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
       // An opened one-line message loses its Fold button at a wider
       // width. Its saved choice still matters when it wraps again.
       const cards = Array.from(host.querySelectorAll('.message-card:not([hidden])'))
-        .filter(card => old.get(card) || single.get(card.dataset.id) === false);
-      if (cards.length) room.place.paint(() => {
-        const pending = [];
-        for (const card of cards) {
-          const item = items.get(card.dataset.id);
-          if (item && !item.removal && !item.withheld) apply(card, item, false, pending);
-        }
-        finish(pending);
-      });
+        .filter(card => old.get(card) || isOpen(single.get(card.dataset.id)));
+      // reading-place already watches card sizes. Starting a new paint
+      // here would replace its saved line with a transient resize position.
+      const pending = [];
+      for (const card of cards) {
+        const item = items.get(card.dataset.id);
+        if (item && !item.removal && !item.withheld) apply(card, item, false, pending);
+      }
+      finish(pending);
     });
   });
   resize.observe(host);
@@ -16112,7 +16115,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
         card.focus({ preventScroll: true });
       }
     }
-    single.set(item.id, fold.lines === 'intro' ? 'intro' : folding);
+    single.set(item.id, fold.intro ? (folding ? 'intro' : 'open-intro') : folding);
     pin(card, fold, top);
   }
   // The menu and double-click share this path. Escape must also work

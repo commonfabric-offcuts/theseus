@@ -555,6 +555,14 @@ async function checkDisclosure(browser, origin, width) {
       await page.keyboard.press('x');
       assert.equal(await fold(0).getAttribute('data-label'), '11 more lines');
     }
+    await press(fold(0));
+    await capture('intro-open');
+    await visits.reload();
+    await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+    assert.equal(await fold(0).getAttribute('aria-expanded'), 'true');
+    await press(fold(0));
+    assert.equal(await card(0).getAttribute('data-fold-lines'), 'intro');
+    assert.equal(await fold(0).getAttribute('data-label'), '11 more lines');
     assert.deepEqual(visits.failures(), []);
   } finally {
     await page.close();
