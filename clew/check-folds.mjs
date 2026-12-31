@@ -62,6 +62,7 @@ export async function checkFolds(browser, origin) {
   for (const width of [1440, 1280, 390]) {
     const phone = width === 390;
     await checkDisclosure(browser, origin, width);
+    await checkBlocks(browser, origin, width);
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 980 },
       hasTouch: phone, reducedMotion: width === 1440 ? 'no-preference' : 'reduce' });
     page.setDefaultTimeout(5000);
@@ -531,10 +532,24 @@ async function checkDisclosure(browser, origin, width) {
     await words(4).evaluate(el => el.scrollIntoView({ block: 'center' }));
     await frames();
     await capture('two-paragraphs');
+    // Answer and subject controls follow the mapped words in the same
+    // bubble. Their heights must not inflate the count of hidden text.
+    await words(4).evaluate(el => {
+      for (const kind of ['message-answered-in', 'message-subject']) {
+        const link = document.createElement('a');
+        link.className = kind + ' md-block';
+        link.href = '#details';
+        link.textContent = 'Details';
+        el.append(link);
+      }
+    });
     await card(4).evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
     await page.keyboard.press('x');
     assert.equal(await fold(4).getAttribute('data-label'), '1 more line');
+    const actions = words(4).locator('.message-answered-in, .message-subject');
+    assert.equal(await actions.evaluateAll(nodes => nodes.filter(el => el.getClientRects().length).length), 0);
     await press(fold(4));
+    assert.equal(await actions.evaluateAll(nodes => nodes.filter(el => el.getClientRects().length).length), 2);
     await words(1).evaluate(el => el.scrollIntoView({ block: 'center' }));
     await frames();
     const y = (await words(1).boundingBox()).y;
@@ -589,6 +604,94 @@ async function checkDisclosure(browser, origin, width) {
     await press(fold(0));
     assert.equal(await card(0).getAttribute('data-fold-lines'), 'intro');
     assert.equal(await fold(0).getAttribute('data-label'), '11 more lines');
+    assert.deepEqual(visits.failures(), []);
+  } finally {
+    await page.close();
+  }
+}
+
+// The same two-line preview must work with different line heights,
+// padding, borders and wrapping. Check what is hidden against the open text.
+async function checkBlocks(browser, origin, width) {
+  const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 980 }, hasTouch: width === 390 });
+  page.setDefaultTimeout(6000);
+  const visits = watchPage(page);
+  const table = '| Dock | Note |\n| --- | --- |\n| East | Open |\n| West | Closed |\n| South | ';
+  const samples = [
+    '```\nconst ready = true;\n```',
+    '```\none\ntwo\nthree\nfour\n```',
+    table + 'Open |',
+    table + 'Wait for a call from the morning crew before unloading the first boat. |',
+    '```\none\ntwo\n```',
+    '```\n' + 'const order = 123; '.repeat(15) + '\n```',
+  ];
+  try {
+    await page.route(origin + '/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
+      const response = await route.fetch(), json = await response.json();
+      const { feed } = json;
+      feed.items = feed.items.sort((a, b) => a.seq - b.seq).slice(0, samples.length);
+      const root = feed.items[0].id;
+      for (const [i, item] of feed.items.entries()) {
+        Object.assign(item, { author_id: 'reader', author_kind: 'human', body: samples[i], reply_to: i ? root : null,
+          reply_basis: null, attachments: [], acts: {}, unread: false, preview: false,
+          stack_position: { ...item.stack_position, root_id: root, name: null } });
+      }
+      feed.newest_seq = feed.items.at(-1).seq;
+      feed.dossiers = [{ root_id: root, reply_total: samples.length - 1, message_cursor: null }];
+      await route.fulfill({ response, json });
+    });
+    await visits.goto(origin + '/clew/?topic=orchard');
+    const cards = page.locator('#messages > .message-card');
+    await cards.nth(3).locator('.md-table').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [i, body] of samples.entries()) {
+      const card = cards.nth(i);
+      const block = card.locator(body.startsWith('|') ? '.md-table' : '.md-pre');
+      const visibleLines = () => block.evaluate(el => {
+        const words = el.closest('.message-words');
+        const bottom = words.getBoundingClientRect().top + words.clientHeight;
+        const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), tops = new Set();
+        for (let node; (node = text.nextNode());) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects()) if (rect.width && rect.bottom <= bottom + .5) tops.add(Math.round(rect.top));
+        }
+        return tops.size;
+      });
+      const lines = await visibleLines();
+      if (i === 3 && width === 390) assert(lines > 4, 'expected a wrapped table cell');
+      else if (i < 3) assert.equal(lines, i ? 4 : 1);
+      await card.evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+      const fold = card.locator('.message-fold');
+      await page.keyboard.press('x');
+      if (i === 0 || i === 5) {
+        assert.equal(lines, 1);
+        if (i === 5) assert(await block.evaluate(el => el.scrollWidth > el.clientWidth));
+        assert.equal(await fold.count(), 0, 'one line of code has nothing to hide');
+        continue;
+      }
+      const label = lines === 2 ? '1 more line' : (lines - 2) + ' more lines';
+      assert.equal(await fold.getAttribute('data-label'), label, body);
+      assert.equal(await visibleLines(), lines === 2 ? 1 : 2, 'fit the preview above the disclosure for ' + body);
+      if (i === 4) {
+        assert.equal(lines, 2);
+        assert(await card.locator('.fence-copy').evaluate(button => {
+          const words = button.closest('.message-words');
+          return button.getBoundingClientRect().bottom <= words.getBoundingClientRect().top + words.clientHeight;
+        }), 'a one-line preview clipped Copy');
+      }
+      await page.keyboard.press('x');
+      assert.equal(await visibleLines(), lines, 'restore every line');
+      await page.keyboard.press('x');
+      assert.equal(await fold.getAttribute('data-label'), label, body);
+    }
+    if (process.env.CLEW_PICTURES) {
+      await cards.last().evaluate(el => el.blur());
+      await page.screenshot({ path: join(process.env.CLEW_PICTURES,
+        browser.browserType().name() + '-blocks-' + width + '.png') });
+    }
     assert.deepEqual(visits.failures(), []);
   } finally {
     await page.close();

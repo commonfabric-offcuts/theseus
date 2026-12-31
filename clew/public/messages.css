@@ -400,12 +400,34 @@ html { overflow-anchor: none; }
   background: color-mix(in srgb, var(--peer), var(--ground) 40%);
   pointer-events: none;
 }
-.message-card[data-fold-lines] .message-words :is(.message-picture, .md-image, .message-file),
-.message-words.measuring-fold :is(.message-picture[data-picture], .message-file, .message-more) { display: none; }
+.message-card[data-fold-lines] .message-words :is(.message-picture, .md-image, .message-file, .message-answered-in, .message-subject),
+.message-words.measuring-fold :is(.message-picture[data-picture], .message-file, .message-answered-in, .message-subject, .message-more) { display: none; }
 /* Exclude spacing from the natural line count, preserving text widths. */
 .message-card .message-words.measuring-fold > :is(.md-list, .md-quote, .md-image) { margin-block: 0; }
 .message-words.measuring-fold > .md-quote { line-height: 24px; }
 .message-words.measuring-fold .paragraph-break { height: 0; }
+/* Use the same line boxes for counting and clipping. Keep horizontal
+   insets so wrapped table cells have the same width as when open. */
+.message-words.measuring-fold :is(.md-fence, .md-table-wrap),
+.message-card[data-fold-lines] .message-words :is(.md-fence, .md-table-wrap) { margin-block: 0; }
+.message-words.measuring-fold :is(.md-pre, .md-table th, .md-table td),
+.message-card[data-fold-lines] .message-words :is(.md-pre, .md-table th, .md-table td) {
+  padding-block: 0;
+  border-block: 0;
+  line-height: 24px;
+}
+/* WebKit counts table cells separately toward the line clamp. Keep
+   the table together and let the existing height clip it by row. */
+.message-card[data-fold-lines] .message-words :where(.md-table-wrap) {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+}
+/* A horizontal scrollbar is not another line of text. */
+.message-words.measuring-fold :is(.md-pre, .md-table-wrap) { overflow-x: hidden; }
+.message-card[data-fold-lines] .message-words :is(.md-pre, .md-table-wrap) { scrollbar-width: none; }
+/* A two-line fence can fold to one line. Fit its copy icon in that line. */
+.message-card[data-fold-lines] .message-words .fence-copy { top: 0; padding: 3px; }
 .message-fold {
   display: flex;
   align-items: center;

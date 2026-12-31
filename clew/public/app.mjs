@@ -16006,7 +16006,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     return !!words.querySelector('.after-intro');
   }
   function prepare(card, words, intro, open = false, automatic = false) {
-    // Exclude attachments and preview controls from the line height.
+    // Exclude attachments, actions and preview controls from the line height.
     const ids = new Set();
     for (const node of words.querySelectorAll('.message-picture[data-picture]')) ids.add(node.dataset.picture);
     const pictures = ids.size;
@@ -16178,7 +16178,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
   }, { signal });
   host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
   host.addEventListener('pointerleave', () => { hovered = null; }, { signal });
-  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .message-picture, .message-file, .md-code, .md-pre, .md-table-wrap');
+  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .message-picture, .message-file, .message-answered-in, .md-code, .md-pre, .md-table-wrap');
   host.addEventListener('click', event => {
     const card = cardAt(event.target);
     if (!card || event.defaultPrevented) return;
