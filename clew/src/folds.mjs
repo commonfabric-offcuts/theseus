@@ -30,11 +30,20 @@ export function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
       state.total = total;
       if (state.thread) draw(state);
     } });
-    button.addEventListener('click', () => {
+    button.addEventListener('click', async () => {
+      win.clearTimeout(timer);
       state.expanded = !state.expanded;
       draw(state, 'press');
       place.settled();
-      if (state.expanded && !state.hidden.size) void state.page.open();
+      if (!state.expanded || state.hidden.size || state.opening) return;
+      // A newly opened gap has no visible history until the read
+      // lands. A manual close or reopen still wins during that read.
+      state.opening = true;
+      try { await state.page.open(); }
+      finally {
+        state.opening = false;
+        win.clearTimeout(timer);
+      }
     });
     states.set(root, state);
     return state;
@@ -116,7 +125,7 @@ export function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
     timer = win.setTimeout(() => {
       if (single.busy()) return;
       for (const state of states.values()) {
-        if (!state.thread) continue;
+        if (!state.thread || state.opening) continue;
         const { cards, hidden, button } = state;
         const inView = new Set();
         for (const id of state.shown) {
