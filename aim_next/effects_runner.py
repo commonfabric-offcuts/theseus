@@ -35,6 +35,23 @@ _ATTEMPT_ID = re.compile(r'a-[0-9a-f]{32}')
 _PIN_BINDING_CODES = frozenset(('ROUTE_PIN_MISSING', 'ROUTE_PIN_MISMATCH', 'ROUTE_PIN_INVALID',
                                 'INVALID_ROUTE_DESTINATION', 'INVALID_ARGUMENT', 'INVALID_ACTOR',
                                 'AUTHORITY_CHANGED', 'INVALID_BINDING'))
+# Only these literal names and codes may reach the runner log. Arguments,
+# exception messages and arbitrary attributes can include private data.
+_CORE_CALLS = frozenset({
+    'acquire_runner', 'resume_runner', 'renew_runner', 'runner_schedule', 'claim_wakes', 'finish_wake',
+    'record_runner_child', 'record_machine_health', 'record_checks_poll', 'claim_owner_signal',
+    'finish_owner_signal', 'begin_hosted_observation', 'end_hosted_child', 'end_hosted_turn',
+    'hosted_child_ready', 'hosted_controls', 'hosted_prompt_for_start', 'hosted_prompt_start_replied',
+    'hosted_recovery', 'hosted_seat_claim', 'hosted_seat_endings', 'hosted_seat_late_thread',
+    'hosted_seat_retire', 'hosted_seat_route', 'hosted_seat_route_refuse', 'hosted_seat_step',
+    'hosted_turn_seen', 'open_hosted_turns', 'publish_queue_hosted_routes', 'record_wake_read',
+    'record_hosted_child', 'record_hosted_connector_health', 'record_hosted_quota', 'hosted_rollout_page',
+    'reserve_hosted_rollout',
+})
+_CORE_REFUSALS = frozenset({'INVALID_ARGUMENT', 'NOT_FOUND', 'REVISION_CONFLICT', 'INVALID_GUARD', 'GUARD_NOT_DRAINED'})
+_CORE_CODES = _CORE_REFUSALS | _PIN_BINDING_CODES | {
+    'DATABASE_BUSY', 'LEASE_TOO_SHORT', 'RUNNER_STATE_INVALID', 'RUNNER_STORAGE_ERROR',
+}
 _HOSTED_BINDING_CODES = _PIN_BINDING_CODES | wake_diagnostics.BINDING_CODES | work_context.BINDING_ERRORS
 
 
@@ -62,7 +79,7 @@ class Clock:
 
 
 class LoopFault(Exception):
-    def __init__(self, reason='storage_failure', child=None, detail=None, refusal=None):
+    def __init__(self, reason='storage_failure', child=None, detail=None, refusal=None, core=None):
         self.reason = reason
         # cleanup_failed: the (pid, started_at) whose group cleanup was not
         # confirmed, and the fixed code of the step that did not confirm it.
@@ -70,6 +87,15 @@ class LoopFault(Exception):
         # Exact refusal retained only at the calling boundary, never emitted
         # as arbitrary text in runner diagnostics or Health.
         self.refusal = refusal
+        self.core = core or {}
+
+
+class _RegistrationFault(wake_adapter.AdapterFault):
+    # The adapter reaps the child before returning this fixed fault. A failure
+    # to confirm cleanup must still take precedence over the registration.
+    def __init__(self, fault):
+        super().__init__('child_registration_failed')
+        self.fault = fault
 
 
 class HostedBindingFault(LoopFault):
@@ -275,7 +301,18 @@ class EffectsLoop:
                     and getattr(error, 'code', None) == 'DATABASE_BUSY' and getattr(error, 'retryable', False) is True):
                 # Skipping optional maintenance after a confirmed rollback does not stop wakes.
                 return {"status": "busy", "instance_id": self.profile.instance_id}
-            raise LoopFault(self._pin_reason(error)) from error
+            raise self._core_failure(name, error) from error
+
+    @staticmethod
+    def _core_failure(call, error):
+        if type(error) is not RunnerError:
+            return LoopFault(EffectsLoop._pin_reason(error))
+        code = error.code
+        if type(code) is not str or code not in _CORE_CODES:
+            code = 'UNKNOWN'
+        if type(call) is not str or call not in _CORE_CALLS:
+            call = 'unknown'
+        return LoopFault(EffectsLoop._pin_reason(error), core={'core_call': call, 'core_code': code})
 
     def _success(self, action):
         if self.busy_counts[action]:
@@ -283,9 +320,9 @@ class EffectsLoop:
         self.busy_counts[action] = 0
         self.gates[action] = 0.0
 
-    def _preclaim(self, action, operation):
+    def _preclaim(self, action, call, *args, **kwargs):
         try:
-            result = self._storage(operation)
+            result = self._storage(lambda: getattr(self.store, call)(*args, **kwargs))
         except Exception as error:
             # A hosted claim stays outstanding while its RPC runs; renewals and
             # schedule reads go on beside it with the same pacing.
@@ -299,6 +336,8 @@ class EffectsLoop:
             if (action in ('claim','renew') and getattr(error,'code',None)=='LEASE_TOO_SHORT'
                     and self._cleanup_known(error)):
                 raise ShortLease() from error
+            if type(error) is RunnerError:
+                raise self._core_failure(call, error) from error
             raise LoopFault() from error
         self._success(action)
         return self._response(result)
@@ -318,12 +357,12 @@ class EffectsLoop:
 
     def _acquire(self):
         templates = self.seats.template_options() if self.seats is not None else []
-        def operation():
-            if self.resume_version is not None:
-                return self.store.resume_runner(self.guard,self.resume_version,lease_ms=RUNNER_LEASE_MS,
-                                                reason=self.resume_reason,seat_templates=templates)
-            return self.store.acquire_runner(self.guard,lease_ms=RUNNER_LEASE_MS,seat_templates=templates)
-        value = self._preclaim('acquire',operation)
+        if self.resume_version is not None:
+            value = self._preclaim('acquire', 'resume_runner', self.guard, self.resume_version,
+                                   lease_ms=RUNNER_LEASE_MS, reason=self.resume_reason, seat_templates=templates)
+        else:
+            value = self._preclaim('acquire', 'acquire_runner', self.guard,
+                                   lease_ms=RUNNER_LEASE_MS, seat_templates=templates)
         if value is None: return None
         if value.get('status')=='paused':
             return self._result('paused',pause_saved=True)
@@ -347,7 +386,7 @@ class EffectsLoop:
 
     def _renew(self):
         try:
-            value = self._preclaim('renew',lambda:self.store.renew_runner(self.guard,self.token,lease_ms=RUNNER_LEASE_MS))
+            value = self._preclaim('renew', 'renew_runner', self.guard, self.token, lease_ms=RUNNER_LEASE_MS)
         except ShortLease:
             self.force_renew = True
             self.gates['renew'] = self.clock.monotonic()+1
@@ -368,7 +407,7 @@ class EffectsLoop:
             options['source_directory'] = self.seats.directory if self.seats else self.profile.db_path.parent / 'hosted-runner'
         if self.owner_signal is not None:
             options['signal_sender_revisions'] = self.owner_signal.revisions
-        value = self._preclaim('schedule', lambda: self.store.runner_schedule(self.routed, **options))
+        value = self._preclaim('schedule', 'runner_schedule', self.routed, **options)
         if value is None: return
         if (value.get('state') not in ('idle','running','paused','stopped','exited')
                 or not _integer(value.get('version'))
@@ -412,16 +451,18 @@ class EffectsLoop:
             if due is not None:
                 self.reconcile_at = min(self.reconcile_at, self.clock.monotonic() + max(0, due - wall) / 1000)
 
-    def _finish(self, claim, outcome, turn=None, reason=None, from_turn=None, *, connector_failure=None):
+    def _settle_wake(self, claim, outcome, **fields):
         try:
-            result = self._response(self._storage(lambda:self.store.finish_wake(
-                self.guard,self.token,claim['claim_token'],outcome,turn=turn,reason=reason,from_turn=from_turn,
-                **({'connector_failure': connector_failure} if connector_failure is not None else {})),
-                retry_while_leased=True))
+            return self._response(self._storage(lambda: self.store.finish_wake(
+                self.guard, self.token, claim['claim_token'], outcome, **fields), retry_while_leased=True))
         except LoopFault:
             raise
         except Exception as error:
-            raise LoopFault(self._pin_reason(error)) from error
+            raise self._core_failure('finish_wake', error) from error
+
+    def _finish(self, claim, outcome, turn=None, reason=None, from_turn=None, *, connector_failure=None):
+        result = self._settle_wake(claim, outcome, turn=turn, reason=reason, from_turn=from_turn,
+                                   **({'connector_failure': connector_failure} if connector_failure is not None else {}))
         stale = result.get('status') == 'stale'
         if not stale and result.get('status') != 'settled':
             raise LoopFault()
@@ -643,8 +684,11 @@ class EffectsLoop:
         raise LoopFault('lease_lost')
 
     def _register(self, claim, pid, started_at):
-        return self._response(self._storage(lambda:self.store.record_runner_child(
-            self.guard,self.token,claim['claim_token'],pid,started_at)),'recorded')
+        try:
+            return self._response(self._storage(lambda: self.store.record_runner_child(
+                self.guard, self.token, claim['claim_token'], pid, started_at)), 'recorded')
+        except RunnerError as error:
+            raise _RegistrationFault(self._core_failure('record_runner_child', error)) from error
 
     def _check_claim_binding(self, claim):
         try:
@@ -689,6 +733,8 @@ class EffectsLoop:
                     result = wake_adapter.run_route(route,claim,self.guard,
                         owner_lease_until_ms=self.lease,
                         record_child=lambda pid,started_at:self._register(claim,pid,started_at))
+                except _RegistrationFault as error:
+                    raise error.fault from error
                 except wake_adapter.AdapterFault as error:
                     if str(error)=='cleanup_unconfirmed':
                         raise LoopFault('cleanup_failed',child=error.child,
@@ -712,9 +758,7 @@ class EffectsLoop:
                 or (result.outcome=='accepted' and result.exit_code != 0)
                 or (result.outcome=='queued' and result.exit_code != wake_adapter.QUEUED_EXIT)):
             raise LoopFault()
-        settled = self._response(self._storage(lambda:self.store.finish_wake(
-            self.guard,self.token,claim['claim_token'],result.outcome,reason=result.reason),
-            retry_while_leased=True))
+        settled = self._settle_wake(claim, result.outcome, reason=result.reason)
         stale = settled.get('status') == 'stale'
         if not stale and settled.get('status') != 'settled':
             raise LoopFault()
@@ -730,6 +774,10 @@ class EffectsLoop:
     @staticmethod
     def _pin_reason(error):
         code = getattr(error, 'code', None)
+        # INVALID_ARGUMENT at broker preflight is still a binding failure.
+        # A guarded Core act rejecting its arguments says nothing about the pin.
+        if type(error) is RunnerError and type(code) is str and code in _CORE_REFUSALS:
+            return 'core_call_refused'
         if type(code) is str and code in _PIN_BINDING_CODES:
             return 'route_binding_changed'
         return 'storage_failure'
@@ -757,8 +805,8 @@ class EffectsLoop:
     def _claim(self):
         options = {'queue_hint': True} if self.hosted else {}
         try:
-            value = self._preclaim('claim',lambda:self.store.claim_wakes(
-                self.guard,self.token,self.routed,limit=1,lease_ms=20000,**options))
+            value = self._preclaim('claim', 'claim_wakes', self.guard, self.token, self.routed,
+                                   limit=1, lease_ms=20000, **options)
         except ShortLease:
             self.short_at = self.clock.monotonic()+(1 if self.short_seen else 0)
             self.short_seen = True
@@ -783,13 +831,16 @@ class EffectsLoop:
             self.read_floor = self.clock.monotonic()+1
         return None
 
-    def _fault(self, reason, child=None, detail=None, fault=None):
+    def _fault(self, reason, child=None, detail=None, fault=None, core=None):
         diagnosed = {} if fault is None else dict(fault=fault)
         if self.token is None:
-            return self._result('startup_failed',reason=reason,pause_saved=False,**diagnosed)
+            return self._result('startup_failed',reason=reason,pause_saved=False,**diagnosed,**(core or {}))
         # The pause names the child it waits on, so whoever resumes it (a person,
         # or the supervisor once that group is gone) checks the right group.
         named = dict(diagnosed, **({} if child is None else dict(child=child)))
+        # Keep the persisted fault schema unchanged. The bounded call details
+        # belong to the event and result, including when saving the pause fails.
+        diagnosed.update(core or {})
         said = dict(reason=reason,**({} if detail is None else dict(detail=detail)),
                     **({} if child is None else dict(child_pid=child[0])), **diagnosed)
         try:
@@ -830,8 +881,7 @@ class EffectsLoop:
     def _machine_tick(self, now):
         sample = self.machine_sampler()
         revision = self.owner_signal.revisions.get(owner_signal.RECIPIENT) if self.owner_signal else None
-        result = self._preclaim('machine', lambda: self.store.record_machine_health(
-            self.guard, self.token, sample, revision))
+        result = self._preclaim('machine', 'record_machine_health', self.guard, self.token, sample, revision)
         if result is None:
             return None
         stopped = self._paused_or_lost(result)
@@ -872,8 +922,7 @@ class EffectsLoop:
             if not self.checks_poll.finished(now, wall):
                 return None
             watch, conclusion = self.checks_poll.watch, self.checks_poll.conclusion
-        result = self._preclaim("checks", lambda: self.store.record_checks_poll(
-            self.guard, self.token, watch, conclusion))
+        result = self._preclaim('checks', 'record_checks_poll', self.guard, self.token, watch, conclusion)
         if result is None:
             return None
         stopped = self._paused_or_lost(result)
@@ -898,8 +947,7 @@ class EffectsLoop:
 
     def _signal_tick(self, now, wall):
         if self.signal_batch is None:
-            result = self._preclaim('signal', lambda: self.store.claim_owner_signal(
-                self.guard, self.token, self.owner_signal.revisions))
+            result = self._preclaim('signal', 'claim_owner_signal', self.guard, self.token, self.owner_signal.revisions)
             if result is None:
                 return None
             stopped = self._paused_or_lost(result)
@@ -924,8 +972,8 @@ class EffectsLoop:
             if self.signal_outcome is None:
                 self.signal_poll_at = now + 1
                 return None
-        result = self._preclaim('signal', lambda: self.store.finish_owner_signal(
-            self.guard, self.token, batch['id'], batch['attempt'], self.signal_outcome))
+        result = self._preclaim('signal', 'finish_owner_signal', self.guard, self.token,
+                                batch['id'], batch['attempt'], self.signal_outcome)
         if result is None:
             return None
         stopped = self._paused_or_lost(result)
@@ -1059,7 +1107,7 @@ class EffectsLoop:
                     self.stop_after_host_close = True
                     return self._result('stopped', stop_recorded=False)
                 return self._stopped()
-            return self._fault(error.reason,error.child,error.detail,safe_fault(error))
+            return self._fault(error.reason,error.child,error.detail,safe_fault(error),error.core)
         except codex_host.HostFault as error:
             if error.reason in ('runner_lease_lost', 'seat_runner_paused'):
                 return self._result('paused', pause_saved=True) if error.reason == 'seat_runner_paused' else self._result('ownership_lost', pause_saved=False)

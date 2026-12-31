@@ -387,6 +387,59 @@ class EffectsRunnerCase(unittest.TestCase):
             now += delay; expected.append(now)
         self.assertEqual(times, expected)
 
+    def check_core_pause(self, result, call, code, reason):
+        self.assertEqual((result['status'], result['reason']), ('paused', reason))
+        self.assert_pause(reason)
+        paused, = [row for row in self.trace if row['event'] == 'paused']
+        for row in (paused, result):
+            self.assertEqual((row['core_call'], row['core_code']), (call, code))
+        self.assertNotIn('PRIVATE', json.dumps([result, self.trace, self.store.runner_status()]))
+
+    def test_2185_refused_hosted_settlement_names_only_the_call_and_code(self):
+        from aim_next.health import runner_why
+        with mock.patch.object(self.store, 'finish_wake', side_effect=RunnerError('INVALID_ARGUMENT', 'PRIVATE turn')):
+            result, _, _ = self.hosted_binding_loop()
+        self.check_core_pause(result, 'finish_wake', 'INVALID_ARGUMENT', 'core_call_refused')
+        self.assertFalse(any(row['event'] == 'route_binding_fault' for row in self.trace))
+        self.assertEqual(runner_why(self.store.view('owner', 'health', {})['runner']), 'Core refused a runner call')
+
+    def test_2185_hosted_call_keeps_a_real_route_refusal(self):
+        with mock.patch.object(self.store, 'record_wake_read', side_effect=RunnerError('ROUTE_PIN_MISMATCH', 'PRIVATE pin')):
+            result, _, _ = self.hosted_binding_loop()
+        self.check_core_pause(result, 'record_wake_read', 'ROUTE_PIN_MISMATCH', 'route_binding_changed')
+
+    def test_2185_schedule_failure_keeps_storage_reason(self):
+        with mock.patch.object(self.store, 'runner_schedule', side_effect=RunnerError('RUNNER_STORAGE_ERROR', 'PRIVATE path')):
+            result = self.loop()
+        self.check_core_pause(result, 'runner_schedule', 'RUNNER_STORAGE_ERROR', 'storage_failure')
+
+    def test_2185_refused_child_registration_is_reported_after_cleanup(self):
+        self.create_topic()
+        with mock.patch.object(self.store, 'record_runner_child', side_effect=RunnerError('INVALID_ARGUMENT', 'PRIVATE pid')):
+            result = self.loop()
+        self.check_core_pause(result, 'record_runner_child', 'INVALID_ARGUMENT', 'core_call_refused')
+        self.assertTrue(result['cleanup_confirmed'])
+
+    def test_2185_unknown_codes_and_methods_cannot_supply_log_text(self):
+        with mock.patch.object(self.store, 'runner_schedule', side_effect=RunnerError('PRIVATE', 'PRIVATE')):
+            result = self.loop()
+        self.check_core_pause(result, 'runner_schedule', 'UNKNOWN', 'storage_failure')
+        with mock.patch.object(self.store, 'PRIVATE', create=True, side_effect=RunnerError('INVALID_ARGUMENT', 'PRIVATE')):
+            with self.assertRaises(self.api().LoopFault) as caught:
+                self.runner._core('PRIVATE')
+        self.assertEqual(caught.exception.core, {'core_call': 'unknown', 'core_code': 'INVALID_ARGUMENT'})
+
+    def test_2185_unsaved_pause_keeps_the_original_call_and_code(self):
+        self.create_topic()
+        with mock.patch.object(self.store, 'finish_wake', side_effect=RunnerError('INVALID_ARGUMENT', 'PRIVATE turn')), \
+                mock.patch.object(self.store, 'pause_runner', side_effect=RunnerError('RUNNER_STORAGE_ERROR', 'PRIVATE db')):
+            result = self.loop()
+        self.assertEqual(result['status'], 'fatal_unsaved')
+        unsaved, = [row for row in self.trace if row['event'] == 'pause_unsaved']
+        for row in (unsaved, result):
+            self.assertEqual((row['core_call'], row['core_code']), ('finish_wake', 'INVALID_ARGUMENT'))
+        self.assertNotIn('PRIVATE', json.dumps([result, self.trace]))
+
     def test_actual_broker_registers_settles_once_and_never_acknowledges(self):
         self.api(); self.create_topic()
         self.send_next(); self.send_next()

@@ -1028,7 +1028,7 @@ class Runner:
     def pause_runner(self, guard, runner_token, reason_code, child=None, fault=None):
         """child, for cleanup_failed only: (pid, started_at) of the broker whose
         group cleanup was not confirmed, recorded with the pause itself."""
-        if reason_code not in ("cleanup_failed", "route_binding_changed", "storage_failure", "operator_pause"):
+        if reason_code not in ("cleanup_failed", "route_binding_changed", "core_call_refused", "storage_failure", "operator_pause"):
             raise RunnerError("INVALID_ARGUMENT", "Use a bounded runner pause reason")
         if fault is not None:
             try:

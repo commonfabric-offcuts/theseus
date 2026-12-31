@@ -342,6 +342,38 @@ class BuilderWakeCase(QueueWakeFixture):
         claim, = self.claims()
         self.assertEqual(claim["builder_wake"]["kind"], "restart")
 
+    def test_2185_restart_arriving_during_an_older_claim_settles_without_pausing_the_runner(self):
+        from aim_next.effects_runner import EffectsLoop, LoopFault
+        self.committed(self.command("message.post", {
+            "body": "Waiting for the earlier wake.", "intent": "tell", "addressees": [BUILDER],
+        }, {"topic_id": "t-queue"}))
+        self.now += 31000
+        self.start_runner()
+        earlier, = self.claims()
+        self.assertNotIn("builder_wake", earlier)
+        events = []
+        loop = EffectsLoop(SimpleNamespace(instance_id="test-instance"), self.store, self.guard,
+                           SimpleNamespace(stopped=False), {}, selected_executable=None, emit=events.append)
+        loop.token, loop.outstanding = self.token, earlier
+        self.end_after_reattach(observed=False)
+        # A restart without Core's supersession receipt is still refused.
+        with self.assertRaises(LoopFault) as caught:
+            loop._hosted_settled("unavailable", None, "builder_restart_pending")
+        self.assertEqual(caught.exception.reason, "core_call_refused")
+        self.assertEqual(caught.exception.core, {"core_call": "finish_wake", "core_code": "INVALID_ARGUMENT"})
+        self.assertIs(loop.outstanding, earlier)
+        observed = loop._core("begin_hosted_observation", BUILDER, self.destination, earlier["claim_token"], False)
+        self.assertEqual(observed["status"], "restart_pending")
+        loop._hosted_settled("unavailable", None, "builder_restart_pending")
+        self.assertIsNone(loop.outstanding)
+        self.assertEqual(events, [{"event": "settled", "outcome": "unavailable"}])
+        self.assertEqual(self.sql("SELECT state FROM runner_state"), [("running",)])
+        resume, = self.claims()
+        self.assertEqual(resume["builder_wake"]["kind"], "restart")
+        self.assertTrue(resume["builder_wake"]["with_deliveries"])
+        self.hand(resume, "restart-with-inbox")
+        self.assertEqual(self.claims(), [])
+
     def test_a_fresh_start_rechecks_a_cutoff_discovered_during_attach(self):
         self.committed(self.command("message.post", {
             "body": "Pending while the previous turn is still open.", "intent": "tell", "addressees": [BUILDER],
