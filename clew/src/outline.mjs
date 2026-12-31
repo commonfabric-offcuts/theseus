@@ -189,7 +189,15 @@ export function mountOutline(session, signal, expired) {
   const rail = get('outline'), retry = get('retry-topics'), more = get('more-topics');
   const links = new Map(), join = connector(get('topic-scroll'), signal), { close, reveal } = panels(signal);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [];
+  let menus, choices = [], summary;
+  function paintCounts() {
+    const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
+    for (const button of rail.querySelectorAll('button[data-folder]')) {
+      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
+      text(button.lastChild, count ? String(count) : '');
+      button.classList.toggle('fresh', !!count);
+    }
+  }
   const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
     JSON.stringify([row.parentFolder, row.id]);
   const directory = mountOutcomes(session, signal, id => {
@@ -275,7 +283,8 @@ export function mountOutline(session, signal, expired) {
         if (item.folder) {
           link.dataset.folder = item.folder.id;
           link.setAttribute('aria-expanded', String(item.expanded));
-          text(link, item.folder.name);
+          if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
+          text(link.firstChild, item.folder.name);
         } else if (item.more) {
           link.dataset.more = item.more;
           text(link, 'More topics');
@@ -286,6 +295,7 @@ export function mountOutline(session, signal, expired) {
         text(get('outcome-name').firstChild, name);
         if (!current || reading === list.id) breadcrumb();
       }
+      paintCounts();
       more.hidden = !hasMore;
       if (pointing && !rail.matches(':hover')) pointing = false;
       pending = pointing ? items : null;
@@ -306,6 +316,10 @@ export function mountOutline(session, signal, expired) {
   retry.addEventListener('click', list.refresh, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
+    summaryCounts(id, collect) {
+      summary = collect ? { id, collect } : null;
+      paintCounts();
+    },
     bindMenus(next, visit) {
       menus = next;
       menus.topics(choices);

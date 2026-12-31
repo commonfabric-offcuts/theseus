@@ -219,7 +219,7 @@ async function open(timing, write, replyTo) {
     const start = async () => {
       const { mountSummary } = await import('./summary.mjs');
       if (signal.aborted) return;
-      reload = mountSummary(session, summary, signal, failed);
+      reload = mountSummary(session, summary, signal, failed, outline.summaryCounts);
       return reload();
     };
     let loading;

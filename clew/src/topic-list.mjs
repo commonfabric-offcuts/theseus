@@ -226,6 +226,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       }
     });
     return { controller, refresh, get id() { return workspace; },
+      get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
         let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
@@ -266,5 +267,6 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
+    get names() { return current?.names; },
   };
 }

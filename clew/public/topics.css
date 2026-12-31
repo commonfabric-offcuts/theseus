@@ -121,6 +121,8 @@
 #outline span, #people span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #outline small, #people small { margin-left: auto; font-size: 13px; }
 #outline small:empty { display: none; }
+#outline [data-folder] { display: flex; align-items: center; gap: 10px; }
+#outline [data-folder] span { white-space: normal; }
 #outline .ask, #clew :is(#current-thread, #threads, #all-threads) strong.ask {
   justify-self: start;
   width: fit-content;

@@ -81,7 +81,11 @@ async function exercise(browser, { origin, conversation, ask, latest }, width, p
     assert.deepEqual(await find('#summary h2').allTextContents(), ['Asks you', 'New since you looked']);
     assert.equal(await find('#latest-title').textContent(), 'Latest in Island garden');
     const rows = find('#summary > a');
-    assert.equal(await rows.count(), unread.length + 1);
+    assert.equal(await rows.count(), unread.length);
+    assert.equal(await find('#summary a[data-topic=harbor]').count(), 1);
+    await attached('#outline [data-folder][aria-expanded=false] small');
+    assert.equal(await find('#outline [data-folder] small').textContent(), '1');
+    assert.equal(await find('#outline [data-topic-id=trail]').count(), 0);
     assert.equal(await rows.first().getAttribute('href'), '/clew/?topic=harbor&message=' + ask);
     assert.equal(await rows.nth(1).getAttribute('href'), '/clew/?topic=trail&message=' + latest);
     assert.match(await rows.nth(1).textContent(), /The steps by the river/);
@@ -113,6 +117,9 @@ async function exercise(browser, { origin, conversation, ask, latest }, width, p
     await ready(conversation);
     await topics();
     await attached('#outline [data-conversation][aria-current=page]');
+    await page.mouse.move(1, 1);
+    if (!phone) assert.equal(await find('#outline [data-conversation]').evaluate(
+      row => getComputedStyle(row).backgroundColor), 'rgba(0, 0, 0, 0)');
     await capture('conversation');
     assert.equal(await find('#outcome-name[aria-current]').count(), 0);
     await press('#outcome-name');

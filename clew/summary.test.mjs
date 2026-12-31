@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summaryData } from './src/summary.mjs';
+import { summaryData, folderUnread } from './src/summary.mjs';
 
 const bootstrap = { actor: 'reader', limits: { page_max: 8 } };
 const row = (id, latest_seq, unread = 0) => ({ workspace_id: 'garden', id, title: id, latest_seq,
@@ -41,6 +41,25 @@ test('Only open asks to this reader appear, including asks on already read topic
   assert.deepEqual(data.news, []);
   const blank = await collect(() => ({ items: [] }));
   assert.deepEqual([blank.latest, blank.asks, blank.news], [[],[],[]]);
+});
+
+test('Single unread Ask appears only once without dropping its count or hiding other news', async () => {
+  const item = (n, unread, message_id) => ({
+    ...row('pier' + n, n, unread), asks: [{ actor_id: 'reader', message_id }],
+  });
+  const data = await collect(() => ({ items: [item(3, 1, 'm3'), item(4, 2, 'm4'), item(5, 1, 'm1')] }));
+  assert.equal(data.unread, 4);
+  assert.equal(data.news.length, 3);
+  assert.deepEqual(data.other.map(r => r.id), ['pier5', 'pier4']);
+});
+
+test('Closed folders count unread descendants once across aliases and skip Done', () => {
+  const folders = new Map([['outer', { parent_id: null }], ['inner', { parent_id: 'outer' }]]);
+  const counts = folderUnread([
+    { home: 'inner', aliases: ['outer'], unread: 2 }, { home: 'outer', unread: 1 },
+    { home: 'inner', unread: 5, state: 'done' }, { unread: 3 },
+  ], folders);
+  assert.deepEqual([...counts], [['inner', 2], ['outer', 3]]);
 });
 
 test('Summary refuses stale or malformed rows, invalid conversations and repeated cursors', async () => {

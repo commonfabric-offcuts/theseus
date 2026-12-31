@@ -39,8 +39,28 @@ async function summaryData(read, id, { actor, limits }) {
   const asks = latest.flatMap(row => (row.asks ?? [])
     .filter(ask => ask.actor_id === actor && ask.message_id && !ask.until_ms && !ask.checking)
     .map(ask => ({ row, ask }))).sort((a, b) => b.ask.since_ms - a.ask.since_ms);
-  return { workspace, news, asks, latest: latest.filter(row => row.latest_message),
+  const shown = new Set(asks.map(({ ask }) => ask.message_id));
+  const other = news.filter(row => row.unread > 1 || !shown.has(row.latest_message?.id));
+  return { workspace, news, asks, other, latest: latest.filter(row => row.latest_message),
     unread: news.reduce((total, row) => total + row.unread, 0) };
+}
+
+// Use the same unread snapshot as the total. Count each topic once in
+// each enclosing folder even when several aliases share an ancestor.
+function folderUnread(news, folders) {
+  const counts = new Map();
+  for (const row of news) {
+    if (row.state === 'done') continue;
+    const seen = new Set();
+    for (let id of [row.home, ...row.aliases ?? []]) {
+      while (folders.has(id) && !seen.has(id)) {
+        seen.add(id);
+        counts.set(id, (counts.get(id) ?? 0) + row.unread);
+        id = folders.get(id).parent_id;
+      }
+    }
+  }
+  return counts;
 }
 
 const get = id => document.getElementById(id);
@@ -74,7 +94,7 @@ function entry(row, ask) {
   a.append(line, node('span', words || 'Open topic'));
   return a;
 }
-function paint({ workspace, news, asks, latest, unread }, summary, side) {
+function paint({ workspace, news, asks, other, latest, unread }, summary, side) {
   const focused = document.activeElement;
   const previous = focused?.closest('#summary, #latest');
   const title = workspace.title;
@@ -95,8 +115,8 @@ function paint({ workspace, news, asks, latest, unread }, summary, side) {
     fragment.append(node('h2', 'Asks you'));
     for (const { row, ask } of asks) fragment.append(entry(row, ask));
   }
-  fragment.append(node('h2', 'New since you looked'));
-  for (const row of news) fragment.append(entry(row));
+  if (other.length || !news.length) fragment.append(node('h2', 'New since you looked'));
+  for (const row of other) fragment.append(entry(row));
   if (!news.length) fragment.append(node('p', 'You’re all caught up.'));
   const heading = node('h2', 'Latest in ' + title);
   heading.id = 'latest-title';
@@ -110,7 +130,7 @@ function paint({ workspace, news, asks, latest, unread }, summary, side) {
   }
 }
 
-function mountSummary({ api, bootstrap }, id, signal, failed) {
+function mountSummary({ api, bootstrap }, id, signal, failed, setCounts) {
   const summary = get('summary'), side = get('latest');
   const read = async (name, args) => {
     const result = await api.view(name, args, { signal, readClass: 'background' });
@@ -123,6 +143,7 @@ function mountSummary({ api, bootstrap }, id, signal, failed) {
       const data = await summaryData(read, id, bootstrap);
       signal.throwIfAborted();
       paint(data, summary, side);
+      setCounts(id, folders => folderUnread(data.news, folders));
       get('messages').removeAttribute('aria-busy');
       get('reader-status').textContent = '';
       get('retry').hidden = true;
@@ -148,6 +169,7 @@ function mountSummary({ api, bootstrap }, id, signal, failed) {
   }
   dialog.addEventListener('close', restore, { signal });
   signal.addEventListener('abort', () => {
+    setCounts(id, null);
     dialog.close();
     restore();
     dialog.remove();
@@ -159,4 +181,4 @@ function mountSummary({ api, bootstrap }, id, signal, failed) {
   return refresh;
 }
 
-export { mountSummary, summaryData };
+export { folderUnread, mountSummary, summaryData };
