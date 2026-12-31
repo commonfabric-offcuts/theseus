@@ -110,8 +110,135 @@ async function signIn(browser, origin, stamp) {
   }
 }
 
+// Externally supplied instrumentation remains outside the application.
+async function exercise(browser, origin, probe, nextBody) {
+  const context = await browser.newContext({ colorScheme: 'dark' });
+  const page = await context.newPage();
+  const errors = [], socketEvents = [];
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('websocket', socket => socket.on('framereceived', () => socketEvents.push(true)));
+  const card = '#messages .message-card[data-id]';
+  const link = id => '#outline a[data-topic-id="' + id + '"]';
+  // waitForFunction uses eval under some Playwright versions. Keep the real CSP.
+  const observed = async check => {
+    const deadline = Date.now() + 8000;
+    while (!await page.evaluate(check)) {
+      if (Date.now() > deadline) throw Error('Probe did not settle.');
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done())));
+    }
+  };
+  const opened = async id => {
+    await page.locator('#clew[data-topic="' + id + '"] ' + card).first().waitFor();
+    await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+    await page.locator(link(id) + '[aria-current=page]').waitFor();
+    const count = await page.locator(card).count();
+    const set = await page.evaluate(() => window[Symbol.for('theseus.topicWorkingSet')]());
+    assert.equal(set.fullRecords, count);
+    assert(count > 0 && count <= set.budget);
+    assert.deepEqual(set.loaded.sort(), (await page.locator(card).evaluateAll(nodes => nodes.map(n => n.dataset.id))).sort());
+    return count;
+  };
+  try {
+    await page.goto(origin + '/clew/?topic=trail');
+    const trail = await opened('trail');
+    if (probe) await page.evaluate(probe, { topic: 'orchard', link: link('orchard'), box: '#inline-writing-body',
+      card, fold: '#messages button.stack-run' });
+    const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+    await page.locator(link('orchard')).click();
+    const orchard = await opened('orchard');
+    assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin);
+    if (probe) {
+      await observed(() => window.speedtest.shown != null);
+      await page.evaluate(body => window.speedtest.arm(body, false), nextBody);
+    }
+    const frames = socketEvents.length;
+    host.stdin.write('orchard\n');
+    const change = JSON.parse((await lines.next()).value);
+    assert.equal(change.body, nextBody);
+    const entry = page.locator(card + '[data-id="' + change.id + '"]');
+    await entry.waitFor();
+    assert((await entry.textContent()).includes(change.body));
+    assert(socketEvents.length > frames, 'Missing live notification');
+    const marks = await page.evaluate(() => performance.getEntriesByType('mark').map(m => m.name)
+      .filter(name => name.startsWith('speedtest:')));
+    if (probe) {
+      await observed(() => window.speedtest.updates.length === 1);
+      const state = await page.evaluate(() => window.speedtest.snapshot());
+      assert.deepEqual(marks, ['speedtest:opening-read-answered', 'speedtest:first-message-shown']);
+      assert(!state.fault && state.answer >= state.press && state.shown >= state.answer);
+      assert.equal(state.updates[0].id, change.id);
+    } else {
+      assert.deepEqual(marks, []);
+    }
+    await page.goBack();
+    await opened('trail');
+    assert.equal(await entry.count(), 0);
+    await page.goForward();
+    await opened('orchard');
+    await entry.waitFor();
+    await page.goto(origin + '/clew/?topic=orchard&message=' + encodeURIComponent(change.id));
+    await opened('orchard');
+    await entry.waitFor();
+    await page.goto(origin + '/clew/');
+    await page.locator(link('harbor')).waitFor();
+    await page.locator(link('harbor')).click();
+    const harbor = await opened('harbor');
+    assert.equal(await entry.count(), 0);
+    // Hold an actual decoded response across the next navigation. This
+    // deliberately ignores the transport abort to exercise the visit guard.
+    await page.evaluate(() => {
+      const json = Response.prototype.json;
+      Response.prototype.json = async function(...args) {
+        const value = await json.apply(this, args);
+        if (value?.topic_id === 'orchard' && value.feed) {
+          Response.prototype.json = json;
+          await new Promise(resolve => { window.releaseOpening = resolve; });
+        }
+        return value;
+      };
+    });
+    await page.locator(link('orchard')).click();
+    await observed(() => typeof window.releaseOpening === 'function');
+    await page.locator(link('trail')).click();
+    await opened('trail');
+    await page.evaluate(() => {
+      window.releaseOpening();
+      return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    });
+    assert.equal(await page.locator('#clew').getAttribute('data-topic'), 'trail');
+    assert.equal(await entry.count(), 0);
+
+    // Simulate a people session in this synthetic client only. A cross-tab
+    // identity notice must retire the entire page, including its writer.
+    await page.route(origin + '/api/bootstrap', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({ response, json: { ...data, person: true } });
+    });
+    await page.goto(origin + '/clew/?topic=trail');
+    await opened('trail');
+    await page.evaluate(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theseus-people-session-change' }));
+    });
+    await page.locator('#load-error').waitFor();
+    assert.equal(await page.locator('#messages > *, #reply > *, #outline > *').count(), 0);
+    assert(!await page.evaluate(() => Boolean(window[Symbol.for('theseus.topicWorkingSet')])));
+    assert.deepEqual(errors, []);
+    return { trail, orchard, harbor, marks, live: true, lateRead: 'ignored', identityChange: 'cleared',
+      nextBody: change.nextBody };
+  } catch (error) {
+    console.error(errors, await page.locator('body').innerText().then(text => text.slice(0, 250)),
+      await page.locator('#reply').getAttribute('data-journal'), await page.evaluate(() => window.speedtest?.fault));
+    throw error;
+  } finally {
+    await context.close();
+  }
+}
+
 try {
-  const { origin, build, topics, instance } = JSON.parse((await lines.next()).value);
+  const probe = process.env.CLEW_PROBE && (await import(process.env.CLEW_PROBE)).installProbe;
+  let { origin, build, topics, instance, nextBody } = JSON.parse((await lines.next()).value);
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.match(instance, /^synthetic-/);
   for (const engine of [chromium, webkit]) {
@@ -120,7 +247,9 @@ try {
       const today = await visit(browser, origin, build, false);
       const clew = await visit(browser, origin, build, true);
       await signIn(browser, origin, clew.stamp);
-      console.log(JSON.stringify({ signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
+      const reader = await exercise(browser, origin, probe, nextBody);
+      nextBody = reader.nextBody;
+      console.log(JSON.stringify({ reader, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
     } finally {
       await browser.close();
     }

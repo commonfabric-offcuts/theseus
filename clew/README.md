@@ -1,6 +1,6 @@
 # Clew entry on the isolated branch
 
-Open `/clew/?topic=trail` on the disposable fixture. Piece 4 is deliberately empty.
+Open `/clew/?topic=trail` on the disposable fixture. Select a topic on the page to switch without reloading.
 The server loads `clew/public/` into its own immutable snapshot beside `web/`.
 Only the two document addresses `/clew` and `/clew/` select that page. Its
 scripts and styles use `/b/<Clew stamp>/`. The default entry and `/api/build`
@@ -22,13 +22,32 @@ Edit `clew/src/` for JavaScript and commit the generated entry files in
 `../../web/` at build time. Put new files, styles and any adaptations under
 `clew/`. Adding modules to `web/` can invalidate the original startup archive.
 
+## Reader
+
+The page owns a session and one cancellable visit. The session follows the
+shared commit feed. Each visit reads a confirmed sparse opening, uses the
+bounded message model, and can fetch one linked message by ID. A new content
+commit during a read queues one further read. Reader changes retire the live
+connection, visible records and journal. A switch retires the visit.
+
+The code-copy formatter imports two navigation hooks. Rollup resolves just
+that import to `src/format-visit.mjs` so the original router and build watcher
+stay out of Clew. All imported Web sources stay unchanged. The build refuses
+either original entry module and the original router.
+
+`src/cards.mjs` owns the text-only message list. `src/reply.mjs` opens the
+journal for the incoming visit and closes it on abort. The future reply
+editor receives the host, session, topic, editor state, signal and refresh
+function there. Its writer survives content refreshes.
+
 ## Check in a disposable checkout
 
 Use the normal machine admission tool for checks. From the checkout root, run
 
 ```sh
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
-node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
+node --test clew/reader.test.mjs
+CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
 Set `FIXTURE` to the absolute path of the isolated launcher
@@ -44,6 +63,13 @@ rejects it on Clew. Each JSON line reports external script and CSS request
 counts, decoded body bytes and encoded body bytes from Content-Length.
 Headers, inline scripts, HTML and API responses are excluded. These are
 cold asset measurements. Opening latency needs the separate paired driver.
+
+On Clew the check also switches among the three topics, posts a synthetic
+reply through the fixture, verifies WebSocket delivery, follows a message
+link, uses Back and Forward, releases a late read and simulates a cross-tab
+identity change. With `CLEW_PROBE` it checks the first two external marks
+and the retained count. The reply-ready mark needs an enabled editor and a
+real keystroke. The separate timing comparison needs the opening-record build.
 
 The phone interaction uses a stub credential and synthetic responses. The HTTP
 tests exercise the real people listener with disposable sessions, including

@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { admitOpening, reader, topics, workingSet } from './src/reader.mjs';
+import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
+
+const bootstrap = { instance_id: 'board', actor: 'reader', limits: { page_max: 20 } };
+const message = seq => ({ id: 'id-' + seq, topic_id: 'a', seq, author_id: 'smith', body: 'body ' + seq });
+function opening(commit = 4) {
+  return { header: { topic: { id: 'a', title: 'A' }, participants: [] }, commit,
+    feed: { topic_id: 'a', instance_id: 'board', next_cursor: 'dossiers', relevant_versions: { topic: 1 },
+      newest_seq: 4, items: [message(1), message(4)] } };
+}
+
+function setup(read, extra = {}) {
+  const painted = [], controller = new AbortController();
+  const refresh = reader({ bootstrap, topicId: 'a', signal: controller.signal,
+    read, changed: update => painted.push(update), ...extra });
+  return { refresh, painted, controller };
+}
+
+test('a sparse opening leaves a gap and never treats a dossier cursor as a message cursor', () => {
+  const views = admitOpening(bootstrap, 'a', opening());
+  const set = workingSet(views, 2);
+  assert.deepEqual(set.loaded, ['id-1', 'id-4']);
+  assert.equal(set.fullRecords, 2);
+  assert.equal(set.runs, 2);
+  assert.equal(views.newest, 4);
+  assert.equal(views.olderCursor, null);
+});
+
+test('reject another instance, wrong topic, future row or inconsistent order before rendering', async () => {
+  for (const corrupt of [
+    o => { o.feed.instance_id = 'other'; },
+    o => { o.header.topic.id = 'b'; },
+    o => { o.feed.items[0].topic_id = 'b'; },
+    o => { o.feed.newest_seq = 3; },
+    o => { o.feed.items.reverse(); },
+    o => { o.commit = undefined; },
+  ]) {
+    const answer = opening();
+    corrupt(answer);
+    const { refresh, painted } = setup(async () => answer);
+    await assert.rejects(refresh());
+    assert.deepEqual(painted, []);
+  }
+});
+
+test('a burst of commits during a read coalesces and a later old snapshot cannot replace the newest', async () => {
+  const first = Promise.withResolvers();
+  const classes = [];
+  const { refresh, painted } = setup(async (_api, _bootstrap, _topic, options) => {
+    classes.push(options.readClass);
+    return classes.length === 1 ? first.promise : opening(classes.length === 2 ? 6 : 5);
+  });
+  const started = refresh();
+  assert.equal(refresh(), started);
+  assert.equal(refresh(), started);
+  first.resolve(opening());
+  await started;
+  await refresh();
+  assert.deepEqual(classes, ['foreground', 'background', 'background']);
+  assert.deepEqual(painted.map(p => [p.opening.commit, p.initial]), [[4, true], [6, false]]);
+});
+
+test('leaving during the first read drops the answer and any queued live refresh', async () => {
+  const answer = Promise.withResolvers();
+  let calls = 0;
+  const { refresh, painted, controller } = setup(() => { calls++; return answer.promise; });
+  const started = refresh();
+  refresh();
+  controller.abort();
+  answer.resolve(opening());
+  await started;
+  assert.equal(calls, 1);
+  assert.deepEqual(painted, []);
+});
+
+test('load a missing linked message by ID and cancel when leaving during the second read', async () => {
+  for (const leave of [true, false]) {
+    const extra = { messageId: 'id-2', api: { view(name, args, { signal }) {
+      assert.equal(name, 'topic_messages');
+      assert.deepEqual(args, { topic_id: 'a', message_ids: ['id-2'] });
+      assert.equal(signal, controller.signal);
+      if (leave) controller.abort();
+      return { ...opening().feed, items: [message(2)], next_cursor: null };
+    } } };
+    const { refresh, painted, controller } = setup(async () => opening(), extra);
+    await refresh();
+    if (leave) assert.deepEqual(painted, []);
+    else assert.equal(painted[0].views.messages.get('id-2').body, 'body 2');
+  }
+});
+
+test('the topic list is bounded to the confirmed board and workspace', async () => {
+  const api = { async view(name, args) {
+    assert.equal(args.limit, 20);
+    if (name === 'workspaces') return { instance_id: 'board', items: [{ id: 'w' }] };
+    assert.equal(args.workspace_id, 'w');
+    return { instance_id: 'board', items: [{ id: 'a', workspace_id: 'w', title: 'A' },
+      { id: 'b', workspace_id: 'other', title: 'B' }] };
+  } };
+  assert.deepEqual((await topics(api, bootstrap)).map(topic => topic.id), ['a']);
+});
+
+test('the formatter gets native events and clears held text on navigation', () => {
+  const target = new EventTarget();
+  let clicks = 0, left = 0;
+  listen(target, 'click', () => { clicks++; }, { once: true });
+  const stop = shell.follow({ begin() { left++; } });
+  target.dispatchEvent(new Event('click'));
+  target.dispatchEvent(new Event('click'));
+  leaveFormattedText();
+  stop();
+  leaveFormattedText();
+  assert.deepEqual([clicks, left], [1, 1]);
+});

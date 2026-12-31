@@ -11,7 +11,16 @@
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
-  <main id="clew"></main>
+  <main id="clew">
+    <header>
+      <nav id="outline" aria-label="Topics"></nav>
+      <h1 id="topic-title">Clew</h1>
+    </header>
+    <p id="reader-status" role="status"></p>
+    <button id="retry" type="button" hidden>Retry</button>
+    <section id="messages" aria-labelledby="topic-title"></section>
+    <div id="reply"></div>
+  </main>
   <p id="load-error" role="alert" hidden>Clew couldn’t load. <a href="">Reload the page</a></p>
 </body>
 </html>
