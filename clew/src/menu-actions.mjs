@@ -47,7 +47,12 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       } else tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
       if (topics) void list();
       void refresh();
-      if (answer.status === 'committed') return answer.result;
+      if (answer.status === 'committed') {
+        if (request.kind === 'topic_pin.set') {
+          window.dispatchEvent(new CustomEvent('clew:pins', { detail: request.target.topic_id }));
+        }
+        return answer.result;
+      }
     } catch {
       if (current()) tell(attempts.has(scope) ? 'Unconfirmed. Choose the same action to check it again.' : 'Couldn’t verify that action.');
     } finally { flights.delete(scope); }

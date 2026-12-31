@@ -2999,7 +2999,7 @@ function route(from, y, turn, top, to) {
 function connector(rail, signal) {
   const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcomes');
   const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
-  const panel = get$1('thread-panel');
+  const panel = get$1('thread-panel'), pinRail = get$1('pins-rail');
   const held = get$1('held'), heldTitle = held.querySelector('.held-title span');
   const normalLine = get$1('topic-connector'), heldLine = get$1('held-connector');
   const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
@@ -3041,8 +3041,9 @@ function connector(rail, signal) {
     }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  pinRail.addEventListener('pins-layout', schedule, { signal });
   const size = new ResizeObserver(schedule);
-  for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
+  for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
   // A short list can move without resizing when the name field opens.
   size.observe(get$1('topic-form'));
   // A rename can change the first line end without resizing the heading.
@@ -3523,6 +3524,21 @@ function shownTime(ms, now = clock$1.now(), relativeYesterday = true) {
 const dayLabels = new WeakMap();
 function paintDayLabel(label, ms, now) {
   label.dataset.timeDay = dayStart(ms) === dayStart(now) ? 'today' : 'dated';
+}
+
+// A shown time as a <time> element: its words follow the day (repaintTimes).
+function timeNode(ms, doc, { dateYesterday = false, dayLabel } = {}) {
+  const node = doc.createElement('time');
+  node.dataset.ms = String(ms);
+  if (dateYesterday) node.dataset.dateYesterday = '';
+  node.dateTime = new Date(ms).toISOString();
+  const now = clock$1.now();
+  node.textContent = shownTime(ms, now, !dateYesterday);
+  if (dayLabel) {
+    dayLabels.set(node, dayLabel);
+    paintDayLabel(dayLabel, ms, now);
+  }
+  return node;
 }
 
 function shownTimeRange(from, to) {
@@ -11372,6 +11388,33 @@ function interactiveHTML(source, doc = globalThis.document, original = '```html\
   return block;
 }
 
+// Cover text is literal. Consume every kind of fence so an html-looking line
+// inside a different fence never becomes a document. Keep untouched CRLFs.
+function literalHTMLNodes(text, doc = globalThis.document, renderChart = null, literal = (doc, words) => doc.createTextNode(words)) {
+  const lines = [...text.matchAll(/[^\n]*(?:\n|$)/g)].filter(line => line[0]);
+  const nodes = []; let at = 0;
+  const words = line => line[0].replace(/\r?\n$/, '');
+  for (let i = 0; i < lines.length; i++) {
+    const fence = fenceOpen(words(lines[i]), lines[i + 1] ? words(lines[i + 1]) : '');
+    if (!fence || fence.end >= 0) continue;
+    let j = i + 1, end = -1;
+    for (; j < lines.length; j++) if ((end = fenceEnd(words(lines[j]), fence)) >= 0) break;
+    const html = fence.lang.toLowerCase() === 'html';
+    const chart = renderChart && fence.info.toLowerCase() === 'theseus-chart';
+    if (end >= 0 && (html || chart)) {
+      const start = lines[i].index, finish = lines[j].index + words(lines[j]).length;
+      if (at < start) nodes.push(literal(doc, text.slice(at, start), at));
+      const payloadStart = lines[i].index + lines[i][0].length;
+      const payload = text.slice(payloadStart, lines[j].index + end).replace(/\r?\n$/, '');
+      nodes.push(html ? interactiveHTML(payload, doc, text.slice(start, finish)) : renderChart(payload, doc, payloadStart));
+      at = finish;
+    }
+    i = j;
+  }
+  if (at < text.length || !nodes.length) nodes.push(literal(doc, text.slice(at), at));
+  return nodes;
+}
+
 // ---- Words and where each of their characters is in the message
 
 // Text read from a message, with the place in the message of each character.
@@ -13558,9 +13601,17 @@ let runtime = null;
 const requests = new Map(), painters = new WeakMap();
 const configureCoverRefresh = provider => { runtime = provider; };
 const authorityKey = value => JSON.stringify([value?.authority_id, value?.authority_epoch]);
-const storageKey = (binding, target) => `aim-next-${'cover' }-refresh:${JSON.stringify([binding.instance_id, binding.actor, target.id])}`;
-const commandKind = target => 'stack.cover_refresh' ;
-const revisionField = target => 'cover_revision' ;
+const storageKey = (binding, target) => `aim-next-${target.type === 'cover' ? 'cover' : 'message'}-refresh:${JSON.stringify([binding.instance_id, binding.actor, target.id])}`;
+const commandKind = target => target.type === 'cover' ? 'stack.cover_refresh' : 'message.refresh';
+const revisionField = target => target.type === 'cover' ? 'cover_revision' : 'message_revision';
+
+function mayAskForUpdate(item, viewer) {
+  const author = item?.author_id ?? item?.author;
+  return Boolean(item && item.author_kind === 'agent' && typeof author === 'string' && author && author !== viewer);
+}
+const messageTarget = item => ({ type: 'message', id: item.id ?? item.source_ref?.id,
+  revision: item.revision ?? item.current_revision ?? 1,
+  refresh: item.acts?.message_refresh, refresh_revision: item.acts?.message_refresh_revision ?? 0 });
 
 // Exported so focused contracts exercise the very same door used by both UIs.
 function refreshRequest(doc, target) {
@@ -13617,7 +13668,7 @@ function refreshRequest(doc, target) {
       retire(local.request); local.error = '';
     }
     // A late request response cannot revive activity after ordinary edited words arrived.
-    const pending = refresh?.state === 'pending' && true;
+    const pending = refresh?.state === 'pending' && !(target.type === 'message' && local.targetRevision > refresh.observed_revision);
     // An unrelated edit does not confirm the send. Keep the controls
     // disabled for as long as send() must reject a second activation.
     return { refresh, pending, busy: Boolean(local.sending), error: local.error, sendingAt: local.sending?.at };
@@ -13687,6 +13738,39 @@ function refreshRequest(doc, target) {
     }
   };
   return { key, state, send };
+}
+
+const writtenCover = cover => Boolean(cover && (cover.by !== null || cover.stands || cover.payload));
+const coverTarget = cover => ({ type: 'cover', first: !writtenCover(cover), id: cover.root_id, revision: cover.revision,
+  refresh: cover.refresh, refresh_revision: cover.refresh_revision });
+
+// The panel and its menu share one request, including a send started on
+// another copy. Use the press time until Core supplies the request time.
+function pinUpdateButton(doc, target, isCover, existing, current) {
+  const request = refreshRequest(doc, isCover ? coverTarget(target) : messageTarget(target));
+  if (!request) return null;
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'topic-pin-update';
+  button.dataset.coverRefresh = request.key;
+  button.onclick = () => !button.disabled && current(button) && request.send();
+  const draw = () => {
+    const { refresh, pending, busy, sendingAt, error } = request.state();
+    button.disabled = pending || busy;
+    const at = pending ? refresh.at_ms : sendingAt;
+    if (button.disabled && Number.isFinite(at)) {
+      if (button.querySelector('time')?.dataset.ms === String(at)) return;
+      const stamp = timeNode(at, doc);
+      stamp.title = datedTime(at);
+      button.replaceChildren('Asked · ', stamp);
+    } else {
+      const words = button.disabled ? 'Asked' : error ? 'Not sent · Try again' : 'Ask for update';
+      if (button.textContent !== words) button.replaceChildren(words);
+    }
+  };
+  painters.set(button, draw);
+  draw();
+  return button;
 }
 
 // Scroll only the local cover, never the document underneath it.
@@ -17007,6 +17091,99 @@ function requestSearch(origin = searchOrigin()) {
   });
 }
 
+const pinLayouts = new Map();
+
+function offerPins(signal, { topicId, workspaceId, place }) {
+  const rail = get('pins-rail'), entry = get('open-pins');
+  page.querySelector('.topic-tabs [data-more]')?.after(entry);
+  const saved = pinLayouts.get(topicId);
+  if (saved) rail.style.minHeight = saved.height + 'px';
+  rail.hidden = entry.hidden = false;
+  const { api, bootstrap } = session;
+  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
+  const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
+  const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
+  let pins, opening, summary, version = 0;
+  const showCount = pieces => {
+    entry.textContent = 'Pinned' + (pieces.length ? ' ' + pieces.length : '');
+  };
+  async function readSummary() {
+    const stamp = ++version;
+    const result = checkedView(await api.view('topic_pins', { topic_id: topicId },
+      { signal, readClass: 'background', whileBusy: current }), bootstrap.instance_id);
+    if (!current() || stamp !== version) return;
+    if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
+    summary = result.pins;
+    showCount(summary);
+    pins?.update(summary);
+  }
+  signal.addEventListener('abort', () => {
+    rail.hidden = entry.hidden = true;
+    rail.style.minHeight = '';
+    entry.textContent = 'Pinned';
+    busy(false);
+  }, { once: true });
+  async function open(button) {
+    if (opening || !current()) return;
+    try {
+      if (!pins) {
+        busy(true);
+        opening = import('./pinned-pieces.mjs');
+        const module = await opening;
+        signal.throwIfAborted();
+        pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
+          initialPins: summary, compactOpen: saved?.compact ?? false,
+          onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
+          remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
+          navigate: (topic, message) => {
+            const destination = new URL('/clew/', location.href);
+            destination.searchParams.set('topic', topic);
+            if (message) destination.searchParams.set('message', message);
+            return navigate(destination.href);
+          } });
+      }
+      if (button) await pins.toggle(button);
+    } catch {
+      if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
+    } finally {
+      opening = null;
+      if (!signal.aborted) busy(false);
+    }
+  }
+  for (const button of buttons) button.addEventListener('click', () => {
+    const team = button.closest('#team-list');
+    if (!team) { void open(button); return; }
+    // Team moves the shared tab row and owns a history entry. Leave it
+    // through its Feed action before opening the pinned gallery.
+    const closed = new MutationObserver(() => {
+      if (!team.hidden) return;
+      closed.disconnect();
+      void open(button);
+    });
+    closed.observe(team, { attributes: true, attributeFilter: ['hidden'] });
+    signal.addEventListener('abort', () => closed.disconnect(), { once: true });
+    team.querySelector('.open-feed').click();
+  }, { signal });
+  window.addEventListener('clew:pins', event => {
+    if (event.detail === topicId) void readSummary().catch(() => {});
+  }, { signal });
+  // Wait for both the writer and a painted frame, including after a
+  // failed draft open. A reader can still use the plain button meanwhile.
+  const ready = new MutationObserver(() => {
+    if (reply.dataset.journal !== 'ready') return;
+    ready.disconnect();
+    const cancel = afterPaint(window, () => {
+      if (!current() || version || opening || pins) return;
+      void readSummary().then(() => {
+        if (current() && saved && rail.getBoundingClientRect().width) return open();
+      }).catch(() => {}); // The plain button can retry on demand.
+    });
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  ready.observe(reply, { attributeFilter: ['data-journal'] });
+  signal.addEventListener('abort', () => ready.disconnect(), { once: true });
+}
+
 function leave() {
   closeSearch();
   rememberPlace = null;
@@ -17124,6 +17301,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
+    if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
     room.commit = opening.commit;
     currentMessages = views.messages;
@@ -17441,4 +17619,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { RecoveryJournal as $, initials as A, faceTone as B, drawWords as C, mountReply as D, fenceOpen as E, fenceEnd as F, opaquePersonId as G, paintActorChoice as H, appendOutside as I, sourceSpan as J, atomicLinkSpan as K, inlineSpanAt as L, listIndentColumns as M, hasBlockMarker as N, parseBlocks as O, caretRangeOf as P, cells as Q, paintEdges as R, inheritSourceSpan as S, markSourceDecoration as T, drawnText as U, formatWords as V, caretPosition as W, literalTextAt as X, imageTypes as Y, rejectedPaste as Z, WRITING_FIELDS as _, listLineParts as a, imageBarrier as a0, editorKey as a1, restoreEditor as a2, Editor as a3, EditorSession as a4, Uploads as a5, WaitingWrites as a6, isBusy as a7, SharedReadTiming as a8, unconfirmed as a9, timingCall as aa, pngPicture as ab, shownSize as ac, shownTime as ad, afterPaint as ae, RuntimeAuthority as af, actorId as ag, actorName as ah, nameForId as ai, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rememberReturn as n, orderOf as o, pendingReturn as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, rails as u, threadId as v, menuRouteHash as w, dossierMenuRoute as x, sourcePosition as y, rangeOf as z };
+export { markSourceDecoration as $, pendingReturn as A, rememberReturn as B, rails as C, threadId as D, menuRouteHash as E, dossierMenuRoute as F, sourcePosition as G, rangeOf as H, initials as I, faceTone as J, drawWords as K, mountReply as L, fenceOpen as M, fenceEnd as N, opaquePersonId as O, paintActorChoice as P, appendOutside as Q, sourceSpan as R, atomicLinkSpan as S, inlineSpanAt as T, listIndentColumns as U, hasBlockMarker as V, parseBlocks as W, caretRangeOf as X, cells as Y, paintEdges as Z, inheritSourceSpan as _, listLineParts as a, drawnText as a0, formatWords as a1, caretPosition as a2, imageTypes as a3, rejectedPaste as a4, WRITING_FIELDS as a5, RecoveryJournal as a6, imageBarrier as a7, editorKey as a8, restoreEditor as a9, Editor as aa, EditorSession as ab, Uploads as ac, WaitingWrites as ad, isBusy as ae, SharedReadTiming as af, unconfirmed as ag, timingCall as ah, pngPicture as ai, shownSize as aj, shownTime as ak, afterPaint as al, RuntimeAuthority as am, actorId as an, actorName as ao, nameForId as ap, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, glyph as j, attemptOf as k, laterMenu as l, mountAsk as m, mayReact as n, reactionChips as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, label as s, reactionsOf as t, thumbed as u, orderOf as v, arrangeItems as w, moved as x, toSave as y, same$1 as z };

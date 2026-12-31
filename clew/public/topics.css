@@ -439,3 +439,15 @@
   #topic-form { margin-inline: 76px 14px; }
   #topic-name { min-height: 44px; }
 }
+
+/* Reserve two digits so a late count cannot wrap the tabs. */
+#open-pins { min-width: 5.25em; text-align: left; white-space: nowrap; }
+#open-pins, #pins-rail button {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--read);
+}
+#pins-rail .pins-bar { display: flex; justify-content: space-between; }
+#pins-rail [data-pins="small"] { color: var(--ink); font-weight: 650; }

@@ -53,13 +53,14 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     const menus = result.output.find(chunk => chunk.fileName === 'menus.mjs');
     const create = result.output.find(chunk => chunk.fileName === 'create.mjs');
     const panel = result.output.find(chunk => chunk.fileName === 'for-you.mjs');
+    const pins = result.output.find(chunk => chunk.fileName === 'pinned-pieces.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
     const edit = result.output.find(chunk => chunk.fileName === 'room-edit.mjs');
     const search = result.output.find(chunk => chunk.fileName === 'search.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 8 : 1) ||
-        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,menus.mjs,reading-room.mjs,search.mjs' : '') ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 9 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,menus.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs' : '') ||
         (app && (!create || create.dynamicImports.length || create.imports.length ||
           create.facadeModuleId !== fileURLToPath(new URL('./src/create.mjs', import.meta.url)) ||
           !panel || panel.dynamicImports.length || panel.imports.join() !== name ||
@@ -68,6 +69,8 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
           search.facadeModuleId !== fileURLToPath(new URL('./src/search.mjs', import.meta.url)) ||
           !edit || edit.dynamicImports.length || edit.imports.join() !== name ||
           edit.facadeModuleId !== fileURLToPath(new URL('./src/room-edit.mjs', import.meta.url)) ||
+          !pins || pins.dynamicImports.length || pins.imports.join() !== name ||
+          pins.facadeModuleId !== fileURLToPath(new URL('./src/pinned-pieces.mjs', import.meta.url)) ||
           !reader || reader.dynamicImports.join() !== edit.fileName || reader.imports.join() !== name ||
           reader.facadeModuleId !== fileURLToPath(new URL('./src/reading-room.mjs', import.meta.url)) ||
           !menus || !catalog || menus.imports.join() !== name ||

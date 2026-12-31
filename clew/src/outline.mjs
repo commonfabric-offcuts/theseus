@@ -58,7 +58,7 @@ function route(from, y, turn, top, to) {
 function connector(rail, signal) {
   const line = get('topic-line'), title = get('topic-title'), outcome = get('outcomes');
   const thread = get('thread-line'), name = get('thread-title'), active = get('current-thread');
-  const panel = get('thread-panel');
+  const panel = get('thread-panel'), pinRail = get('pins-rail');
   const held = get('held'), heldTitle = held.querySelector('.held-title span');
   const normalLine = get('topic-connector'), heldLine = get('held-connector');
   const draft = get('new-thread-title'), writing = get('writing-thread');
@@ -100,8 +100,9 @@ function connector(rail, signal) {
     }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  pinRail.addEventListener('pins-layout', schedule, { signal });
   const size = new ResizeObserver(schedule);
-  for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get('overview-title')]) size.observe(node);
+  for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get('overview-title')]) size.observe(node);
   // A short list can move without resizing when the name field opens.
   size.observe(get('topic-form'));
   // A rename can change the first line end without resizing the heading.
