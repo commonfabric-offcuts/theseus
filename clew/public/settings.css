@@ -43,6 +43,8 @@
 #settings a:hover strong { text-decoration: underline; text-underline-offset: 4px; }
 @media (max-width: 1199px) {
   .show-settings #phone-nav { z-index: 4; }
+  /* A draft behind Settings cannot obscure For you on this page. */
+  #clew:not([data-panel]) > #settings:not([hidden]) ~ #for-you { display: flex; }
   /* Scroll the entire list above For you, including the links' hit areas. */
   #settings {
     inset: calc(46px + max(4px, env(safe-area-inset-top))) 0 calc(54px + max(14px, env(safe-area-inset-bottom)));

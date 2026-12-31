@@ -44,6 +44,12 @@ async function exercise(engine, browser, width, origin, arrive) {
   const show = async () => {
     if (phone) await press(await find('.held-back').isVisible() ? find('.held-back') :
       find('#phone-nav [aria-controls=topic-panel]'));
+    if (phone && !resources.length) {
+      await frames();
+      const box = await you.boundingBox();
+      assert(box.x < 16 && box.y > 770 && box.width >= 44 && box.height >= 44);
+      await capture('topics');
+    }
     await press(you);
     await sheet.waitFor();
     await frames();
@@ -103,16 +109,29 @@ async function exercise(engine, browser, width, origin, arrive) {
     assert(await find('#messages').evaluate(el => el.inert));
     await hide('topic');
     const text = 'The map of the orchard is ready.';
+    // Settle the draft's own autosave before checking for commands from Settings.
+    const saved = page.waitForResponse(response => response.url() === origin + '/api/command' &&
+      response.request().postDataJSON().kind === 'draft.save');
     await writer.fill(text);
+    assert((await saved).ok());
     await writer.evaluate(el => { window.savedWriter = el; el.setSelectionRange(7, 10); });
-    await page.waitForTimeout(300);
+    await frames();
     const position = () => writer.evaluate(el => [el === window.savedWriter, el.value, el.selectionStart, el.selectionEnd,
       el.getBoundingClientRect().top, document.activeElement === el]);
     const before = await position();
     await show();
     await sheet.evaluate(el => el.scrollTop = el.scrollHeight);
     await frames();
+    const action = find('#for-you');
+    assert(await action.isVisible());
+    if (phone) {
+      const last = await sheet.getByRole('link').last().boundingBox();
+      assert(last.y + last.height <= (await action.boundingBox()).y);
+    }
     await capture('links');
+    await press(action);
+    await press(overlay.getByRole('button', { name: 'Close For you' }));
+    await overlay.waitFor({ state: 'hidden' });
     await hide('back');
     assert.deepEqual(await position(), before);
     await page.goForward();
@@ -171,6 +190,7 @@ async function exercise(engine, browser, width, origin, arrive) {
     const y = await top();
     assert.equal(await find('#clew header.held-header').count(), 0);
     assert.equal(await find('.held-topic').isVisible(), !phone);
+    assert.equal(await find('#held-more').isVisible(), !phone);
     const tint = async () => {
       const words = page.locator('.message-words > [data-start][data-end]').filter({ hasText: 'June 8' }).first();
       await words.hover();
@@ -232,7 +252,13 @@ async function exercise(engine, browser, width, origin, arrive) {
         await press(you);
         await sheet.waitFor();
         assert(await find('#all-threads').evaluate(el => el.inert));
+        assert.equal(await find('#for-you').evaluate(el => el.inert), false);
+        await page.reload();
+        await find('#clew[data-topic=garden] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+        await sheet.waitFor();
+        assert.equal(await sheet.evaluate(el => el.inert), false);
         await page.keyboard.press('Escape');
+        await find('#all-threads').waitFor();
         await sheet.waitFor({ state: 'hidden' });
         assert(await find('#messages').evaluate(el => el.inert));
         assert.equal(await find('#all-threads').evaluate(el => el.inert), false);

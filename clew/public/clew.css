@@ -233,7 +233,8 @@ button:enabled, a[href] { cursor: pointer; }
      its controls when the desktop header takes over. */
   .held-header ~ #held:not([hidden]) ~ #thread-head > * { visibility: hidden; }
   .held-header ~ #held #held-connector { display: block; }
-  .held-header ~ #held #held-more {
+  .held-header ~ #held #held-more,
+  :root[data-shrink] #held #held-more {
     display: block;
     position: relative;
     flex: none;

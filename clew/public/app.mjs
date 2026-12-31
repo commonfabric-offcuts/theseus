@@ -4745,7 +4745,8 @@ function settingsPage(page, signal, session, outline, dismiss) {
   const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
   const button = doc.getElementById('you'), host = doc.getElementById('settings');
   const phone = doc.querySelector('#phone-nav [aria-controls=topic-panel]');
-  let active, behind, restore, next, wasInert;
+  const list = doc.getElementById('all-threads'), forYou = doc.getElementById('for-you');
+  let active, behind, restore, next, uncovered;
   function hide() {
     if (!active) return;
     active.stop?.();
@@ -4753,7 +4754,7 @@ function settingsPage(page, signal, session, outline, dismiss) {
     outline.close();
     doc.documentElement.classList.remove('show-settings');
     host.hidden = true;
-    host.inert = wasInert;
+    for (const node of uncovered) node.inert = true;
     host.replaceChildren();
     button.setAttribute('aria-expanded', 'false');
     button.removeAttribute('aria-busy');
@@ -4761,8 +4762,12 @@ function settingsPage(page, signal, session, outline, dismiss) {
     const resume = next;
     next = null;
     if (!signal.aborted) {
-      const fallback = button.getClientRects().length ? button : phone;
-      (restore?.isConnected && restore.getClientRects().length ? restore : fallback).focus({ preventScroll: true });
+      if (Boolean(history.state?.clewThreads) !== !list.hidden) {
+        list.dispatchEvent(new Event('restore'));
+      } else {
+        const fallback = button.getClientRects().length ? button : phone;
+        (restore?.isConnected && restore.getClientRects().length ? restore : fallback).focus({ preventScroll: true });
+      }
       resume?.();
     }
   }
@@ -4783,8 +4788,8 @@ function settingsPage(page, signal, session, outline, dismiss) {
     }
     button.setAttribute('aria-expanded', 'true');
     button.setAttribute('aria-busy', 'true');
-    wasInert = host.inert;
-    host.inert = false;
+    uncovered = [host, forYou].filter(node => node.inert);
+    for (const node of uncovered) node.inert = false;
     behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
       !['phone-nav', 'for-you'].includes(node.id) && !node.inert);
     for (const node of behind) node.inert = true;
@@ -10069,7 +10074,9 @@ function overview(doc, signal, paint) {
   for (const button of controls) button.addEventListener('click', () => open(button), { signal });
   back.addEventListener('click', dismiss, { signal });
   list.addEventListener('dismiss', dismiss, { signal });
-  list.addEventListener('restore', () => show(Boolean(history.state?.clewThreads)), { signal });
+  list.addEventListener('restore', () => {
+    if (available) show(Boolean(history.state?.clewThreads));
+  }, { signal });
   doc.addEventListener('keydown', event => {
     if (list.hidden || event.defaultPrevented || event.isComposing || event.key !== 'Escape' || page.dataset.panel || event.target.closest('dialog[open]')) return;
     event.preventDefault();
@@ -10104,7 +10111,8 @@ function overview(doc, signal, paint) {
     close.hidden = !active;
     if (!available) {
       available = true;
-      if (history.state?.clewThreads) show(true);
+      // On reload, only the top page can own focus and cover the feed.
+      if (history.state?.clewThreads && !history.state?.clewSettings) show(true);
     }
   };
 }

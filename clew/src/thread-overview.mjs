@@ -44,7 +44,9 @@ export function overview(doc, signal, paint) {
   for (const button of controls) button.addEventListener('click', () => open(button), { signal });
   back.addEventListener('click', dismiss, { signal });
   list.addEventListener('dismiss', dismiss, { signal });
-  list.addEventListener('restore', () => show(Boolean(history.state?.clewThreads)), { signal });
+  list.addEventListener('restore', () => {
+    if (available) show(Boolean(history.state?.clewThreads));
+  }, { signal });
   doc.addEventListener('keydown', event => {
     if (list.hidden || event.defaultPrevented || event.isComposing || event.key !== 'Escape' || page.dataset.panel || event.target.closest('dialog[open]')) return;
     event.preventDefault();
@@ -79,7 +81,8 @@ export function overview(doc, signal, paint) {
     close.hidden = !active;
     if (!available) {
       available = true;
-      if (history.state?.clewThreads) show(true);
+      // On reload, only the top page can own focus and cover the feed.
+      if (history.state?.clewThreads && !history.state?.clewSettings) show(true);
     }
   };
 }

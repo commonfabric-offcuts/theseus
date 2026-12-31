@@ -6,7 +6,8 @@ export function settingsPage(page, signal, session, outline, dismiss) {
   const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
   const button = doc.getElementById('you'), host = doc.getElementById('settings');
   const phone = doc.querySelector('#phone-nav [aria-controls=topic-panel]');
-  let active, behind, restore, next, wasInert;
+  const list = doc.getElementById('all-threads'), forYou = doc.getElementById('for-you');
+  let active, behind, restore, next, uncovered;
   function hide() {
     if (!active) return;
     active.stop?.();
@@ -14,7 +15,7 @@ export function settingsPage(page, signal, session, outline, dismiss) {
     outline.close();
     doc.documentElement.classList.remove('show-settings');
     host.hidden = true;
-    host.inert = wasInert;
+    for (const node of uncovered) node.inert = true;
     host.replaceChildren();
     button.setAttribute('aria-expanded', 'false');
     button.removeAttribute('aria-busy');
@@ -22,8 +23,12 @@ export function settingsPage(page, signal, session, outline, dismiss) {
     const resume = next;
     next = null;
     if (!signal.aborted) {
-      const fallback = button.getClientRects().length ? button : phone;
-      (restore?.isConnected && restore.getClientRects().length ? restore : fallback).focus({ preventScroll: true });
+      if (Boolean(history.state?.clewThreads) !== !list.hidden) {
+        list.dispatchEvent(new Event('restore'));
+      } else {
+        const fallback = button.getClientRects().length ? button : phone;
+        (restore?.isConnected && restore.getClientRects().length ? restore : fallback).focus({ preventScroll: true });
+      }
       resume?.();
     }
   }
@@ -44,8 +49,8 @@ export function settingsPage(page, signal, session, outline, dismiss) {
     }
     button.setAttribute('aria-expanded', 'true');
     button.setAttribute('aria-busy', 'true');
-    wasInert = host.inert;
-    host.inert = false;
+    uncovered = [host, forYou].filter(node => node.inert);
+    for (const node of uncovered) node.inert = false;
     behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
       !['phone-nav', 'for-you'].includes(node.id) && !node.inert);
     for (const node of behind) node.inert = true;
