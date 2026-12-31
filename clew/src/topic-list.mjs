@@ -3,17 +3,26 @@
 // access or ending the session can retire it.
 import { checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { reloader } from '../../web/live.mjs';
-import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
+import { folderState, folderTree, outlineRows } from './folders.mjs';
+import { orderOf } from '../../web/outline-order.mjs';
 
 const valid = (row, workspace) => row?.workspace_id === workspace &&
   typeof row.id === 'string' && row.id && typeof row.title === 'string';
 
-export async function topicPage(read, workspace, limit, cursor) {
-  const page = await read('workspace_topics', { workspace_id: workspace, limit, ...(cursor && { cursor }) });
+async function topicPage(read, workspace, limit, cursor, folder, selected, flat) {
+  const args = { workspace_id: workspace, limit, ...(cursor && { cursor }) };
+  const page = await read('workspace_topics', flat ? args : { ...args, order_scope: 'level',
+    ...(folder ? { folder_id: folder } : { scope: 'root' }),
+    ...(!folder && !cursor && selected && { selected_topic_id: selected }) });
+  // Match the existing outline. A partial folder tree would hide every
+  // topic in an omitted folder. Fall back to the complete, flat projection.
+  if (!flat && !folder && !cursor && page.folders_truncated)
+    return topicPage(read, workspace, limit, cursor, folder, selected, true);
   const rows = [page.conversation_topic, ...page.items].filter(item => valid(item, workspace));
   if (page.next_cursor != null && (!page.next_cursor || typeof page.next_cursor !== 'string' ||
       page.next_cursor === cursor || !page.items.length)) throw Error('Invalid topic continuation.');
-  return { rows, next: page.next_cursor, order: orderOf(page)?.ids };
+  return { rows, next: page.next_cursor, order: orderOf(page, true),
+    folders: flat ? [] : page.folders, flat, selected: page.selected_home };
 }
 
 // Core projects changed rows in the same snapshot as the workspace and
@@ -21,29 +30,41 @@ export async function topicPage(read, workspace, limit, cursor) {
 // Re-read a page for membership/order changes or a private wait without
 // a projection. Unrelated work and notebook changes only advance cursors.
 function patch(snapshot, answer, keys) {
-  const rows = answer.topics.length ? new Map(snapshot.rows) : snapshot.rows;
-  const changed = new Set();
+  const levels = new Map(snapshot.levels), changed = new Set();
   for (const row of answer.topics) {
     if (!valid(row, snapshot.id)) throw Error('Invalid topic update.');
-    const old = rows.get(row.id);
-    if (!old) {
-      if (!row.archived && row.state !== 'done' && (!snapshot.next ||
-          row.list_position >= snapshot.last)) return null;
-      continue;
+    let found = false;
+    for (const [id, page] of levels) {
+      const old = page.rows.get(row.id);
+      if (!old) continue;
+      if (row.list_position !== old.list_position || 'home' in row && row.home !== old.home ||
+          row.archived || row.state === 'done') return null;
+      found = true;
+      if (page === snapshot.levels.get(id)) levels.set(id, { ...page, rows: new Map(page.rows) });
+      // Changes omit the personal folder placement. Only a folder event
+      // or a fresh level page can invalidate the saved home and aliases.
+      levels.get(id).rows.set(row.id, { ...old, ...row });
     }
-    if (row.list_position !== old.list_position || row.archived || row.state === 'done') return null;
-    rows.set(row.id, row);
+    if (!found && row.kind !== 'conversation' && !row.archived && row.state !== 'done') {
+      const home = levels.get(row.home ?? null);
+      if (home && (!home.next || row.list_position >= home.last)) return null;
+    }
     changed.add(row.id);
   }
   for (const { resource_kind: kind, resource_id: id } of keys) {
-    if (kind === 'topic_order' && id === snapshot.id) return null;
-    if (['waiting', 'whisper', 'topic'].includes(kind) && rows.has(id) && !changed.has(id)) return null;
+    if (kind === 'folder' || kind === 'topic_order' && id === snapshot.id) return null;
+    if (['waiting', 'whisper', 'topic'].includes(kind) && !changed.has(id) &&
+        [...levels.values()].some(page => page.rows.has(id))) return null;
   }
-  return changed.size ? { ...snapshot, rows } : snapshot;
+  return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-export function topicList({ api, bootstrap, paint, failed, busy }) {
+export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first,
+  folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
+  // Keep only recently visited outcomes in this session. Revalidate both
+  // scopes before showing any saved rows, even when Back was immediate.
+  const recent = new Map();
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
@@ -52,32 +73,56 @@ export function topicList({ api, bootstrap, paint, failed, busy }) {
       signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };
-    let snapshot, checkpoints, more = false, requested = 1;
+    let { snapshot, checkpoints } = recent.get(workspace) ?? {};
+    let more, disclosure = 0, painted = false;
+    const requested = new Map();
+    if (snapshot) {
+      disclosure = snapshot.disclosure + 1;
+      for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
+    }
     const info = async () => {
       const { workspace: found } = await read('workspace', { workspace_id: workspace });
       if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
       return found.title;
     };
-    const pages = async (title, previous) => {
+    const pages = async (id, previous) => {
       const rows = new Map(previous?.rows);
-      let next = previous?.next, order, last;
-      for (let page = previous?.loaded ?? 0; page < requested; page++) {
-        const part = await topicPage(read, workspace, limit, next);
+      let next = previous?.next, order, last, root = previous?.root, loaded = previous?.loaded ?? 0;
+      const count = requested.get(id) ?? 1;
+      do {
+        const part = await topicPage(read, workspace, limit, next, id, selected?.(), root?.flat ?? false);
+        if (!loaded) root = part;
         for (const row of part.rows) rows.set(row.id, row);
         order = part.order;
         next = part.next;
         last = part.rows.at(-1)?.list_position;
-        if (!next) { requested = page + 1; break; }
-      }
-      return { id: workspace, title, rows, next, order, last, loaded: requested };
+        loaded++;
+      } while (next && loaded < count);
+      requested.set(id, loaded);
+      return { rows, next, order, last, loaded, root };
     };
+    async function roots() {
+      const page = await pages(null);
+      const { folders: rows = [], selected: home } = page.root;
+      return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
+        levels: new Map([[null, page]]) };
+    }
+    async function expand(next, id = null) {
+      for (const row of next.tree.get(id)) {
+        if (!folders.open(row.id)) continue;
+        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(row.id));
+        await expand(next, row.id);
+      }
+    }
     async function update() {
       if (!workspace) {
-        const first = (await read('workspaces', { limit: 1 })).items[0];
-        if (!first) return paint([], '', false);
-        workspace = first.id;
+        const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
+        signal.throwIfAborted();
+        if (!choice) return paint([], '', false);
+        workspace = choice.id;
       }
       let next = snapshot, saved;
+      const observed = [];
       if (!checkpoints) {
         // Obtain a baseline before loading, so a commit during either read
         // is covered by the queued refresh, even across a topic switch.
@@ -86,7 +131,7 @@ export function topicList({ api, bootstrap, paint, failed, busy }) {
         const answer = await read('changes', { windows, limit });
         const baseline = windows.map(({ scope }, i) =>
           scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        const [title, loaded] = await Promise.all([info(), pages('')]);
+        const [title, loaded] = await Promise.all([info(), roots()]);
         next = { ...loaded, title };
         saved = baseline;
       } else {
@@ -111,24 +156,35 @@ export function topicList({ api, bootstrap, paint, failed, busy }) {
             if (page.has_more) cursors.push(page.continuation);
             else finished.push(page.checkpoint);
           }
+          observed.push(...keys);
           renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
           if (next) next = patch(next, answer, keys);
         }
         if (renamed) title = await info();
-        if (!next) next = await pages(title);
+        if (!next) next = { ...await roots(), title };
         else if (next.title !== title) next = { ...next, title };
         saved = finished;
       }
-      if (more && next.next) {
-        requested = next.loaded + 1;
-        next = await pages(next.title, next);
+      const requestedMore = more;
+      const revision = disclosure;
+      const page = next.levels.get(requestedMore);
+      if (page?.next || next.disclosure !== revision) {
+        next = { ...next, disclosure: revision, levels: new Map(next.levels) };
+        if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
+        await expand(next);
       }
       signal.throwIfAborted();
+      if (revision !== disclosure) return;
+      changes?.(observed);
       checkpoints = saved;
-      more = false;
-      if (next !== snapshot) {
+      if (more === requestedMore) more = undefined;
+      recent.delete(workspace);
+      recent.set(workspace, { snapshot: next, checkpoints });
+      if (recent.size > 4) recent.delete(recent.keys().next().value);
+      if (!painted || next !== snapshot) {
+        painted = true;
         snapshot = next;
-        paint(arrangeItems([...next.rows.values()], next.order), next.title, !!next.next);
+        paint(outlineRows(next.tree, next.levels, folders), next.title, !!next.levels.get(null).next);
       }
     }
     const refresh = reloader(async () => {
@@ -149,22 +205,45 @@ export function topicList({ api, bootstrap, paint, failed, busy }) {
       }
     });
     return { controller, refresh, get id() { return workspace; },
-      more() { more = true; return refresh(); } };
+      path(id) {
+        if (!snapshot) return '';
+        let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
+        for (const level of snapshot.levels.values()) {
+          if (level.rows.has(id)) {
+            home = level.rows.get(id).home;
+            break;
+          }
+        }
+        const path = [];
+        // Parent links were validated by folderTree, including the depth cap.
+        for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
+        return [snapshot.title, ...path].join(' / ');
+      },
+      more(id) { more = id; return refresh(); },
+      toggle(id) {
+        if (!snapshot?.tree.has(id)) return;
+        folders.set(id, !folders.open(id));
+        disclosure++;
+        return refresh();
+      } };
   }
-  function clear() {
+  function retire() {
     current?.controller.abort();
     current = null;
     paint([], '', false);
   }
   return {
-    clear,
+    clear() { recent.clear(); retire(); },
     show(workspace) {
       if (current && (!workspace || current.id === workspace)) return;
-      if (current) clear();
+      if (current) retire();
       current = start(workspace);
       return current.refresh();
     },
+    path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
-    more: () => current?.more(),
+    more: (id = null) => current?.more(id),
+    toggle: id => current?.toggle(id),
+    get id() { return current?.id; },
   };
 }

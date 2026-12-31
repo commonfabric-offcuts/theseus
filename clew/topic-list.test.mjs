@@ -48,7 +48,7 @@ test('one bounded read serves repeated visits and a queued update while the firs
     },
   });
   const first = list.show();
-  assert.deepEqual(await started.promise, { workspace_id: 'w', limit: 20 });
+  assert.deepEqual(await started.promise, { workspace_id: 'w', limit: 20, scope: 'root', order_scope: 'level' });
   list.show('w');
   list.refresh();
   gate.resolve();
@@ -146,4 +146,47 @@ test('only a membership or saved order change requires a new list, not a draft o
   assert.deepEqual(errors, []);
   assert.equal(paints.length, 4);
   assert.deepEqual(paints.at(-1)[0].map(item => item.id), ['a','c']);
+});
+
+test('returning to an outcome checks both scopes before reusing levels and clearing drops the cache', async () => {
+  const blocked = Promise.withResolvers(), resume = Promise.withResolvers();
+  const { list, paints, reads, errors } = setup({
+    page: ({ workspace_id }) => ({ items: [row(workspace_id, 0, workspace_id)] }),
+    async changes(windows) {
+      blocked.resolve(windows.map(w => w.scope.kind));
+      await resume.promise;
+      return { windows: windows.map(w => windowPage(w, [], 11)), topics: [row('w', 2)] };
+    },
+  });
+  await list.show('w');
+  await list.show('other');
+  const returning = list.show('w');
+  assert.deepEqual(await blocked.promise, ['workspace','actor']);
+  assert.deepEqual(paints.at(-1)[0], []);
+  resume.resolve();
+  await returning;
+  assert.deepEqual(paints.at(-1)[0], [row('w',2)]);
+  assert.equal(reads(), 2);
+  list.clear();
+  await list.show('w');
+  assert.equal(reads(), 3);
+  assert.deepEqual(errors, []);
+});
+
+test('a truncated tree uses a flat list from the first page through the last cursor', async () => {
+  const { list, calls, paints, errors } = setup({
+    page(args) {
+      if (args.scope) return { items: [row()], folders_truncated: true, folders: [] };
+      return args.cursor ? { items: [row('c')] } : { items: [row(),row('b')], next_cursor: 'older' };
+    },
+  });
+  await list.show('w');
+  await list.more();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(calls.filter(call => call.name === 'workspace_topics').map(call => call.args), [
+    { workspace_id: 'w', limit: 20, scope: 'root', order_scope: 'level' },
+    { workspace_id: 'w', limit: 20 },
+    { workspace_id: 'w', limit: 20, cursor: 'older' },
+  ]);
+  assert.deepEqual(paints.at(-1)[0].map(row => row.id), ['a','b','c']);
 });

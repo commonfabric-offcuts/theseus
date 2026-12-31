@@ -1,3 +1,4 @@
+import { threadList } from './thread-list.mjs';
 import { gather, ordered, stackName } from '../../web/stack-order.mjs';
 import { parseBlocks, inlineWords } from '../../web/message-format.mjs';
 import { messagePreview } from '../../web/message-preview.mjs';
@@ -82,27 +83,30 @@ export function threadInfo(group, sizes) {
   return time.format(latest.sent_ms) + arrivals;
 }
 
-function showThread(row, group, sizes) {
-  if (!group) return row.replaceChildren();
-  const doc = row.ownerDocument;
-  if (!row.firstChild) row.append(doc.createElement('span'), doc.createElement('small'));
-  text(row.firstChild, group.title);
-  text(row.lastChild, threadInfo(group, sizes));
-  row.classList.toggle('fresh', group.count > 0);
-  row.title = group.title;
+function threadRow(group, sizes) {
+  const [time, arrivals] = threadInfo(group, sizes).split('\n');
+  const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
+  const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
+  return { id: group.id, title: group.title, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
-export function mountThreads(host, signal) {
+// Only keep display fields from additional pages. They never join the
+// reader's working set or advance its sparse message cursors.
+function previewRows(page, reader) {
+  const sizes = new Map(page.dossiers.map(row => [row.root_id,
+    row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  const groups = threadsOf({ reader, messages: page.items });
+  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes));
+}
+
+export function mountThreads(host, signal, session) {
   const doc = host.ownerDocument;
-  const nav = doc.getElementById('threads'), title = doc.getElementById('thread-title');
+  const title = doc.getElementById('thread-title');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
-  const current = doc.getElementById('current-thread');
-  const links = new Map();
+  const list = threadList(doc, signal, session, previewRows);
   let active, boundary;
   signal.addEventListener('abort', () => {
-    nav.replaceChildren();
-    current.removeAttribute('title');
-    current.textContent = title.textContent = people.textContent = '';
+    title.textContent = people.textContent = '';
     title.hidden = people.hidden = end.hidden = true;
     end.replaceChildren();
     delete host.dataset.threadId;
@@ -113,28 +117,9 @@ export function mountThreads(host, signal) {
     if (!thread || active !== thread.id) boundary = null;
     active = thread?.id;
     host.dataset.threadId = active ?? '';
-    const choices = groups.filter(group => group !== thread);
-    const retained = new Set(choices.map(group => group.id));
-    for (const [key, link] of links) if (!retained.has(key)) {
-      link.remove();
-      links.delete(key);
-    }
-    let next = nav.firstElementChild;
-    for (const group of choices) {
-      let link = links.get(group.id);
-      if (!link) {
-        link = doc.createElement('a');
-        link.dataset.threadId = group.id;
-        link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: group.id });
-        links.set(group.id, link);
-      }
-      showThread(link, group, views.threadSizes);
-      if (link !== next) nav.insertBefore(link, next);
-      next = link.nextElementSibling;
-    }
+    list(views, groups.map(group => threadRow(group, views.threadSizes)), active);
     title.hidden = people.hidden = !thread;
     end.hidden = !thread || !!thread.count;
-    showThread(current, thread, views.threadSizes);
     if (!thread) return null;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));

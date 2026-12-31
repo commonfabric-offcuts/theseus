@@ -1,3 +1,4 @@
+import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
@@ -105,7 +106,12 @@ async function open(timing) {
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
     if (!initial) return;
-    void outline.show(views.topic.workspace_id);
+    // List reads must not compete with the first message. A rapid Back
+    // or another visit can retire this run before its first painted frame.
+    const cancel = afterPaint(window, () => {
+      if (!signal.aborted) outline.show(views.topic.workspace_id);
+    });
+    signal.addEventListener('abort', cancel, { once: true });
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
@@ -152,11 +158,14 @@ async function navigate(href) {
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
       outline.close();
+      const list = get('all-threads');
+      if (!list.hidden && href) list.dispatchEvent(new Event('dismiss'));
       if (location.href !== visitURL) history.pushState(null, '', visitURL);
     }
     return;
   }
   if (life.signal.aborted || step !== navigation) return;
+  if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(null, '', href);
   void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
@@ -175,13 +184,21 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   });
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-    if (link.origin !== location.origin || link.pathname !== '/clew/' || link.target || link.hasAttribute('download')) return;
+    if (link.origin !== location.origin || link.pathname !== '/clew/' &&
+        !(link.dataset.person && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
     void navigate(link.href);
   }, { signal });
-  window.addEventListener('popstate', () => navigate(), { signal });
+  window.addEventListener('popstate', () => {
+    // The thread list has its own history entry within a visit. No new
+    // opening, journal handoff or scroll reset when going Back to the reader.
+    const list = get('all-threads');
+    if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
+      list.dispatchEvent(new Event('restore'));
+    } else void navigate();
+  }, { signal });
   get('retry').addEventListener('click', refresh, { signal });
   page.dataset.ready = 'true';
   navigate();

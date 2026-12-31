@@ -138,6 +138,18 @@ test('ten unrelated commits advance both windows together, then one local reply 
   assert.deepEqual(painted.map(p => p.opening.commit), [4, 15]);
 });
 
+test('editor receipts alone leave the opening intact, even for a draft keyed to the current topic', async () => {
+  let reads = 0;
+  const api = { view(_name, { cursor }) {
+    const items = cursor.scope.kind === 'actor' ? [key('draft', 'id-1', 5), key('dossier_draft', 'a', 6), key('yours', 'id-4', 7)] : [];
+    return changes(cursor, items, 7);
+  } };
+  const { refresh } = setup(async () => opening(4 + 2 * reads++), { api });
+  await refresh();
+  await refresh();
+  assert.equal(reads, 1);
+});
+
 test('private changes on a later page still refresh the reader without a topic version change', async () => {
   for (const [kind, id] of [['whisper', 'a'], ['edit', 'id-1'], ['removal', 'id-4'], ['edit_placement', 'a/id-1']]) {
     let reads = 0;

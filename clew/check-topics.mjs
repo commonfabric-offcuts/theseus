@@ -82,6 +82,9 @@ async function exercise(browser, origin, width, post) {
     const trailTitle = await link('trail').evaluate(node => node.title || node.textContent);
     const box = page.locator('#inline-writing-body');
     let geometry;
+    const overview = await page.locator('#all-threads').count();
+    const threads = overview ? '#phone-nav [aria-controls=all-threads]' : '[aria-controls=thread-panel]';
+    const back = overview ? '#back-to-thread' : '#thread-panel .panel-back';
     if (phone) {
       await topics.tap();
       await page.locator('#topic-panel').waitFor();
@@ -90,13 +93,15 @@ async function exercise(browser, origin, width, post) {
         links.every(link => link.getBoundingClientRect().height >= 44)));
       await picture('topics');
       await page.locator('#topic-panel .panel-back').tap();
-      await page.locator('[aria-controls=thread-panel]').tap();
-      await page.locator('#thread-panel').waitFor();
-      geometry = await page.locator('#current-thread, #threads a').evaluateAll(rows =>
-        rows.map(row => row.getBoundingClientRect().height));
-      assert(geometry.length >= 2 && geometry.every(height => height === 44), JSON.stringify(geometry));
+      await page.locator(threads).tap();
+      await page.locator(overview ? '#all-threads' : '#thread-panel').waitFor();
+      geometry = await page.locator(overview ? '#day-list a' : '#current-thread, #threads a').evaluateAll(rows =>
+        rows.map(row => ({ height: row.getBoundingClientRect().height, preview: !!row.querySelector('p') })));
+      assert(geometry.length >= 2 && geometry.every(({ height, preview }) =>
+        overview && preview ? height > 44 : height === 44), JSON.stringify(geometry));
       await picture('threads');
-      await page.locator('#thread-panel .panel-back').tap();
+      await page.locator(back).tap();
+      if (overview) await page.locator('#all-threads').waitFor({ state: 'hidden' });
       assert.equal(await page.locator('#messages').evaluate(n => n.inert), false);
     }
     await picture('orchard');
@@ -137,6 +142,15 @@ async function exercise(browser, origin, width, post) {
     const place = await visible();
     const top = await page.evaluate(() => scrollY);
     assert(top > 0);
+    if (overview) {
+      await touch(page.locator(phone ? threads : '#thread-heading button'));
+      await page.locator('#all-threads').waitFor();
+      await page.goBack();
+      await page.locator('#all-threads').waitFor({ state: 'hidden' });
+      await frame();
+      assert.deepEqual(await visible(), place, 'Thread list Back moved the reading line');
+      assert.equal(await box.inputValue(), draft);
+    }
     const opening = confirm('trail', async () => {
       await press('trail');
       await blocked.promise;
@@ -157,10 +171,14 @@ async function exercise(browser, origin, width, post) {
     if (!phone) await page.locator('#topic-line[d]').waitFor({ state: 'attached' });
     await picture('trail');
     if (phone) {
-      await page.locator('[aria-controls=thread-panel]').tap();
-      assert.equal(await page.locator('#current-thread').evaluate(row => row.getBoundingClientRect().height), 44);
+      await page.locator(threads).tap();
+      const row = page.locator(overview ? '#day-list [aria-current]' : '#current-thread');
+      const height = await row.evaluate(el => el.getBoundingClientRect().height);
+      if (overview && await row.locator('p').count()) assert(height > 44);
+      else assert.equal(height, 44);
       await picture('short-thread');
-      await page.locator('#thread-panel .panel-back').tap();
+      await page.locator(back).tap();
+      if (overview) await page.locator('#all-threads').waitFor({ state: 'hidden' });
     }
     await confirm('orchard', () => page.goBack());
     assert.equal(await box.inputValue(), draft);
@@ -241,6 +259,14 @@ async function exercise(browser, origin, width, post) {
     assert.equal(await box.inputValue(), writing);
     assert.equal(await current.getAttribute('data-topic-id'), 'trail');
     assert.equal(page.url(), prior);
+    if (overview) {
+      await touch(page.locator(phone ? threads : '#thread-heading button'));
+      await touch(page.locator('#day-list a').first());
+      await page.locator('#all-threads').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#reply').evaluate(n => n.inert), false);
+      assert.equal(await box.inputValue(), writing);
+      assert.equal(page.url(), prior);
+    }
     assert.equal(receipts.length, 6);
     assert.deepEqual(errors, []);
     return { width, tap:phone, switchReads, orderReads: lists() - switchReads, openings, receipts: receipts.length, top, geometry, badge: [before, updated.unread, marked.unread] };

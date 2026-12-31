@@ -1,3 +1,4 @@
+import { mountOutcomes } from './outcomes.mjs';
 import { topicList } from './topic-list.mjs';
 
 const get = id => document.getElementById(id);
@@ -41,10 +42,7 @@ function firstLine(node) {
 
 function route(from, y, turn, top, to) {
   const start = 'M' + from + ' ' + y;
-  if (Math.abs(y - top) < 24) {
-    return start + ' C' + turn + ' ' + y + ' ' + turn + ' ' + top + ' ' + to + ' ' + top;
-  }
-  const radius = Math.max(0, Math.min(9, turn - from, to - turn));
+  const radius = Math.max(0, Math.min(9, Math.abs(top - y) / 2, turn - from, to - turn));
   const bend = Math.sign(top - y) * radius;
   return start + ' H' + (turn - radius) +
     ' Q' + turn + ' ' + y + ' ' + turn + ' ' + (y + bend) + ' V' + (top - bend) +
@@ -53,26 +51,28 @@ function route(from, y, turn, top, to) {
 
 // A single animation frame measures both paths without touching message rows.
 function connector(rail, signal) {
-  const line = get('topic-line'), title = get('topic-title'), outcome = get('outcome-mark');
+  const line = get('topic-line'), title = get('topic-title'), outcome = get('outcomes');
   const thread = get('thread-line'), name = get('thread-title'), active = get('current-thread');
   const panel = get('thread-panel');
   let current, frame;
   function topicPath() {
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const head = title.getBoundingClientRect(), start = outcome.getBoundingClientRect();
+    const target = get('all-threads').hidden ? title : get('overview-title');
+    const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
-    if (!row?.width || !start.width || y < box.top || y > box.bottom || head.bottom < 0) return;
+    if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
+        start.bottom > outcome.getBoundingClientRect().bottom || y < box.top || y > box.bottom || head.bottom < 0) return;
     const end = current.firstChild.getBoundingClientRect().right + 9;
-    const top = head.top + parseFloat(getComputedStyle(title).lineHeight) / 2;
+    const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
     return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + 23) +
       ' ' + route(end, y, box.right - 11, top, head.left - 10);
   }
   function threadPath() {
-    const box = panel.getBoundingClientRect();
-    if (!box.width || name.hidden) return;
+    const box = panel.getBoundingClientRect(), clip = get('threads').getBoundingClientRect();
+    if (!box.width || name.hidden || !get('all-threads').hidden) return;
     const from = firstLine(name), to = firstLine(active.firstElementChild);
     if (!from || !to || from.y < 0 || from.y > innerHeight ||
-        to.y < Math.max(0, box.top) || to.y > Math.min(innerHeight, box.bottom)) return;
+        to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
     return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
   }
   function draw() {
@@ -86,12 +86,13 @@ function connector(rail, signal) {
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const size = new ResizeObserver(schedule);
-  for (const node of [rail, title, outcome, panel, name, active, title.parentElement]) size.observe(node);
+  for (const node of [rail, title, outcome, panel, name, active, title.parentElement, get('overview-title')]) size.observe(node);
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
-  for (const node of [name, active]) words.observe(node, { childList: true, characterData: true, subtree: true });
-  for (const node of [window, rail, panel]) node.addEventListener('scroll', schedule, { signal, passive: true });
+  for (const node of [name, active, get('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
+  for (const node of [window, rail, panel, outcome, get('threads'), get('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
   window.addEventListener('resize', schedule, { signal });
+  get('all-threads').addEventListener('toggle', schedule, { signal });
   document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });
   signal.addEventListener('abort', () => {
     words.disconnect();
@@ -111,7 +112,7 @@ function connector(rail, signal) {
 function panels(signal) {
   const page = get('clew'), narrow = matchMedia('(max-width: 1199px)');
   const phone = get('phone-nav');
-  const targets = [get('topic-panel'), get('thread-panel')];
+  const targets = [get('topic-panel')];
   const content = [...page.children].filter(node => node.tagName !== 'HEADER');
   const body = [...content, ...[...page.querySelector('header').children].filter(node => !targets.includes(node))];
   let open;
@@ -127,7 +128,7 @@ function panels(signal) {
   }
   phone.addEventListener('click', event => {
     const button = event.target.closest('[aria-controls]');
-    if (!button || !narrow.matches) return;
+    if (button?.getAttribute('aria-controls') !== 'topic-panel' || !narrow.matches) return;
     open = button;
     const panel = get(button.getAttribute('aria-controls'));
     page.dataset.panel = panel.id;
@@ -152,10 +153,22 @@ function panels(signal) {
 
 export function mountOutline(session, signal, expired) {
   const rail = get('outline'), retry = get('retry-topics'), more = get('more-topics');
-  const links = new Map(), join = connector(rail, signal), close = panels(signal);
-  let selected, current, pending, pointing = false;
+  const links = new Map(), join = connector(get('topic-scroll'), signal), close = panels(signal);
+  let selected, current, pending, pointing = false, reading;
+  const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
+    JSON.stringify([row.parentFolder, row.id]);
+  const directory = mountOutcomes(session, signal, id => {
+    pending = null;
+    pointing = false;
+    void list.show(id);
+  }, () => join(selected), expired);
+  function breadcrumb() {
+    const path = list.path(current);
+    text(get('topic-path'), path);
+    if (!get('all-threads').hidden) text(get('overview-path'), path);
+  }
   function mark(id) {
-    const link = links.get(id);
+    const link = id && [...links.values()].find(node => node.dataset.topicId === id);
     if (selected !== link) {
       selected?.removeAttribute('aria-current');
       selected = link;
@@ -168,7 +181,7 @@ export function mountOutline(session, signal, expired) {
     const focused = document.activeElement;
     let before = rail.firstElementChild;
     for (const item of items) {
-      const link = links.get(item.id);
+      const link = links.get(key(item));
       if (link !== before) rail.insertBefore(link, before);
       before = link.nextElementSibling;
     }
@@ -183,24 +196,49 @@ export function mountOutline(session, signal, expired) {
     if (pending) order(pending);
     pending = null;
   }, { signal });
-  const list = topicList({ ...session,
+  rail.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    pointing = false;
+    pending = null;
+    if (button.dataset.folder) void list.toggle(button.dataset.folder);
+    if (button.dataset.more) void list.more(button.dataset.more);
+  }, { signal });
+  const list = topicList({ ...session, selected: () => current,
+    first: directory.first, changes: directory.changed,
     paint(items, name, hasMore) {
-      const ids = new Set(items.map(item => item.id));
+      const ids = new Set(items.map(key));
       for (const [id, link] of links) if (!ids.has(id)) {
         link.remove();
         links.delete(id);
       }
       for (const item of items) {
-        if (!links.has(item.id)) {
-          const link = makeLink(item.id);
-          links.set(item.id, link);
+        const id = key(item);
+        let link = links.get(id);
+        if (!link) {
+          if (item.folder || item.more) {
+            link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'rail-heading';
+          } else link = makeLink(item.id);
+          links.set(id, link);
           rail.append(link);
         }
-        describe(links.get(item.id), item);
+        link.style.setProperty('--depth', String(item.depth ?? 0));
+        if (item.folder) {
+          link.dataset.folder = item.folder.id;
+          link.setAttribute('aria-expanded', String(item.expanded));
+          text(link, item.folder.name);
+        } else if (item.more) {
+          link.dataset.more = item.more;
+          text(link, 'More topics');
+        } else describe(link, item);
       }
-      text(get('outcome-name'), name);
-      text(get('outcome-mark'), name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase());
-      text(get('topic-path'), name);
+      if (name) {
+        directory.select(list.id);
+        text(get('outcome-name'), name);
+        if (!current || reading === list.id) breadcrumb();
+      }
       more.hidden = !hasMore;
       pending = pointing ? items : null;
       if (!pointing) order(items);
@@ -218,11 +256,12 @@ export function mountOutline(session, signal, expired) {
     },
   });
   retry.addEventListener('click', list.refresh, { signal });
-  more.addEventListener('click', list.more, { signal });
+  more.addEventListener('click', () => list.more(), { signal });
   return {
     select(id) {
       close();
       current = id;
+      if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text(get('topic-path'), '');
       mark(id);
       if (selected) {
         text(get('topic-title'), selected.title);
@@ -237,8 +276,17 @@ export function mountOutline(session, signal, expired) {
     clear() {
       close();
       list.clear();
+      directory.clear();
+      text(get('topic-path'), '');
       retry.hidden = true;
     },
-    close, show: list.show, refresh: list.refresh,
+    close,
+    show(id) {
+      reading = id;
+      directory.select(id);
+      if (list.id === id) breadcrumb();
+      return list.show(id);
+    },
+    refresh: list.refresh,
   };
 }

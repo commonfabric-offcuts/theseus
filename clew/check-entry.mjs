@@ -373,10 +373,13 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await entry.waitFor();
     await verifiedOpening(await linked, stamp, 'cold');
     const root = await page.locator('#messages').getAttribute('data-thread-id');
-    const alternative = page.locator('#threads a').first();
+    const overview = await page.locator('#all-threads').count();
+    const alternative = page.locator(overview ? '#day-list a:not([aria-current])' : '#threads a').first();
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('[aria-controls=thread-panel]').click();
-    assert.equal(await alternative.evaluate(a => a.getBoundingClientRect().height), 44);
+    await page.locator(overview ? '#phone-nav [aria-controls=all-threads]' : '[aria-controls=thread-panel]').click();
+    const height = await alternative.evaluate(a => a.getBoundingClientRect().height);
+    if (overview && await alternative.locator('p').count()) assert(height > 44);
+    else assert.equal(height, 44);
     const otherRoot = await alternative.getAttribute('data-thread-id');
     assert(otherRoot && otherRoot !== root);
     const threadOpen = openingReport(page, origin, 'switch', 'orchard');

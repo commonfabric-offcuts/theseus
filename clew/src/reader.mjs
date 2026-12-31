@@ -19,6 +19,8 @@ export function admitOpening(bootstrap, topicId, opening) {
   // A sparse preview can prove a lower bound without reading old replies.
   views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  views.threadCounts = page.counts;
+  views.threadCursor = page.next_cursor;
   views.newest = page.newest_seq;
   views.topic = opening.header.topic;
   views.participants = opening.header.participants;
@@ -52,7 +54,10 @@ function followOpening(api, bootstrap, live, topicId, signal) {
             if (page.items.some(item => ['topic', 'workspace'].includes(item.resource_kind)) ||
                 !page.has_more && page.covered_versions.topic !== version) return null;
           } else if (page.items.some(({ resource_id: id, resource_kind: kind }) =>
-            id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/'))) return null;
+            // The editor owns draft receipts. Clew displays no note or
+            // saved-reply marker ("yours") in its feed or thread lists.
+            !['draft', 'dossier_draft', 'yours'].includes(kind) &&
+            (id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/')))) return null;
           if (!page.has_more) {
             next.push(page.checkpoint);
             break;
