@@ -131,7 +131,8 @@ committed receipt opens the thread. Back returns to the previous reply target.
 
 ## Shared writing
 
-`src/new-thread.mjs` holds one journal lease across editor switches.
+`src/new-thread.mjs` holds a lease for the current thread and opens a separate
+topic lease on demand for New thread. A quick Close and reopen reuses it.
 `src/reply.mjs` mounts one field at a time. While writing,
 `#reply[data-reply-target]` identifies the message that must stay readable.
 A refresh retains this message separately from the initial scroll target.
@@ -362,7 +363,9 @@ its own session and opens the ordinary journal. Its fragment identifies a
 tab-local handoff. The two windows exchange only account and thread IDs,
 the journal pointer, selection offsets and a reading anchor. The browser
 lock protects the saved text and files. If storage opens after the writer
-has retired, the original visit immediately releases that lock.
+has retired, the original visit immediately releases that lock. The page
+remembers each thread’s writer ID in session storage so a sibling thread’s
+local file can reopen even while its save is waiting for the server.
 
 Use `node clew/check-thread-window.mjs FIXTURE SCRATCH [CHECKOUT]` with the
 disposable board and browser settings above. Set `CLEW_PICTURES` to an

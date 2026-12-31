@@ -175,7 +175,7 @@ async function open(timing, write, replyTo, transfer) {
     }
     if (!messageId) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    writer = mountWriting(reply, { ...session, topicId, transfer, editor: opening.editor, signal, refresh,
+    writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {

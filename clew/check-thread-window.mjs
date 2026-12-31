@@ -73,6 +73,86 @@ async function delayedChild(browser, origin) {
   } finally { gate.resolve(); await context.close(); }
 }
 
+// A sibling's local text and file must survive whether it was first drafted
+// before the pop-out or while the other thread was in its window.
+async function siblingFile(browser, origin, before) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage(), release = Promise.withResolvers();
+  context.setDefaultTimeout(7000);
+  const ready = p => p.locator('#reply[data-journal=ready] textarea');
+  const filename = 'second-thread.txt';
+  const savedFile = page.getByRole('button', { name: 'Remove ' + filename });
+  if (before) {
+    // A previous people sign-in may have left a single, account-wide
+    // return writer. It must not tie the two threads together again.
+    await page.addInitScript(() => {
+      const get = Storage.prototype.getItem, writer = crypto.randomUUID();
+      Storage.prototype.getItem = function (key) {
+        if (key.startsWith('aim-next-recovery-person-return:')) return writer;
+        return get.call(this, key);
+      };
+    });
+    await context.route(origin + '/api/bootstrap', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), person: true } });
+    });
+  }
+  async function pop() {
+    // Opening the row addresses the root. An unpinned visit can address
+    // its newest reply instead, so write on the very target being moved.
+    await ready(page).fill('First thread.');
+    await page.locator('#thread-title').press('Enter');
+    const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
+    await ready(child).waitFor();
+    await page.locator('#show-window').waitFor();
+    assert.equal(await ready(child).inputValue(), 'First thread.');
+    return child;
+  }
+  async function visit(id) {
+    await page.locator('#threads a[data-thread-id="' + id + '"]').click();
+    await page.locator('#messages[data-thread-id="' + id + '"]').waitFor();
+    await ready(page).waitFor();
+  }
+  try {
+    await page.goto(origin + '/clew/?topic=orchard');
+    await ready(page).waitFor();
+    const root = await page.locator('#messages').getAttribute('data-thread-id');
+    const id = await page.locator('#threads a:not([data-thread-id="' + root + '"])').first().getAttribute('data-thread-id');
+    let child;
+    if (!before) child = await pop();
+    await visit(id);
+    const body = 'This second draft has a local file.';
+    const blocked = page.waitForRequest(req => req.url() === origin + '/api/command' &&
+      req.postDataJSON().kind === 'draft.save' && req.postDataJSON().args.body === body);
+    await page.route(origin + '/api/command', async route => {
+      if (route.request().postDataJSON().kind !== 'draft.save') return route.continue();
+      await release.promise;
+      await route.abort().catch(() => {});
+    });
+    await ready(page).fill(body);
+    await page.locator('#reply input[type=file]').setInputFiles({
+      name: filename, mimeType: 'text/plain', buffer: Buffer.from('Local to B') });
+    // The intermediate “Ready to continue upload” is not a confirmed file.
+    const confirmed = page.getByText(filename + ' · Ready', { exact: true });
+    await confirmed.waitFor();
+    await blocked;
+    if (before) {
+      await visit(root);
+      child = await pop();
+      await visit(id);
+      assert.deepEqual([await ready(page).inputValue(), await savedFile.count()], [body, 1]);
+    }
+    await child.locator('#bring-back').click();
+    await page.locator('#messages[data-thread-id="' + root + '"]').waitFor();
+    await ready(page).waitFor();
+    assert.equal(await ready(page).inputValue(), 'First thread.');
+    assert.equal(await savedFile.count(), 0);
+    await visit(id);
+    assert.deepEqual([await ready(page).inputValue(), await savedFile.count()], [body, 1]);
+    await confirmed.waitFor();
+  } finally { release.resolve(); await context.close(); }
+}
+
 async function lateOpen(browser, origin, retry) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
@@ -249,7 +329,7 @@ async function check(browser, origin, width) {
     await ready(page);
     await page.locator('#outline [aria-current=page]').waitFor({ state: 'attached' });
     const root = await page.locator('#messages').getAttribute('data-thread-id');
-    const files = p => p.getByText('field.txt · Ready', { exact: false }).last().waitFor();
+    const files = p => p.getByText('field.txt · Ready', { exact: true }).waitFor();
     await box(page).fill('The blue boat');
     await page.locator('#reply input[type=file]').setInputFiles({
       name: 'field.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic attachment') });
@@ -284,6 +364,11 @@ async function check(browser, origin, width) {
     await photo(child, 'top');
     await child.evaluate(() => scrollTo(0, 350));
     await child.locator('#held .held-line').waitFor();
+    const center = async selector => child.locator(selector).evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.top + rect.height / 2;
+    });
+    assert(Math.abs(await center('#held .held-title') - await center('#bring-back')) <= 1.5);
     await photo(child, 'scrolled');
     await child.locator('#window-actions').click();
     await child.locator('[role=menu] [data-command=tab]').waitFor();
@@ -392,12 +477,14 @@ try {
         assert.match(instance, /^synthetic-/);
         const result = await check(browser, origin, width);
         await delayedChild(browser, origin);
+        await siblingFile(browser, origin, false);
+        await siblingFile(browser, origin, true);
         const storage = await lateOpen(browser, origin, process.argv.includes('--retry'));
         await phone(browser, origin);
         await signIn(browser, origin, false);
         await signIn(browser, origin, true);
         console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), builds, ...result, storage,
-          slowPopup: true, phone: true, heldSend: true, changedAccount: true }));
+          slowPopup: true, siblingFile: true, priorFile: true, phone: true, heldSend: true, changedAccount: true }));
       }
     } finally {
       await browser.close();

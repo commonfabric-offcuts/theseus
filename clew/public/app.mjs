@@ -15992,33 +15992,41 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
   let target = selection.id, confirmAnswer;
   const canStart = !start.hidden;
+  const leases = new Map();
   let journal, owner, keep, leaving = false, switching = false, creating = false, offset;
   signal.addEventListener('abort', () => {
     owner?.abort();
-    if (journal) Promise.allSettled(journal.queues.values()).then(() => journal.close());
+    for (const lease of leases.values()) {
+      Promise.allSettled(lease.queues.values()).then(() => lease.close());
+    }
     start.hidden = true;
     delete page.dataset.newThread;
   }, { once: true });
 
-  // Keep a single lease across editor changes, including a quick
-  // Close and reopen before a picture or an autosave has reached Core.
-  async function openLease() {
+  // A popup takes the whole writer lock, including any other draft on it.
+  // Keep replies in different threads on distinct writers from the outset.
+  // New thread has a topic-wide writer, opened only when used.
+  async function openLease(root) {
     const win = {
       get sessionStorage() { return window.sessionStorage; },
       performance,
       addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
     };
-    const expected = options.transfer?.writer;
-    const key = 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, topicId]);
-    // The parent can open another thread before the child has even
-    // bootstrapped. Don't let it reclaim a lease in transit to the child.
-    if (!expected && options.windows?.reserved(win.sessionStorage.getItem(key))) {
+    const expected = !creating && options.transfer?.writer;
+    // openJournal uses this argument only for the tab's return hint.
+    // The editor, its persisted keys and all reads still use the real topic.
+    const returnScope = root ? [topicId, root] : topicId;
+    const key = 'aim-next-return-writing:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, returnScope]);
+    // The generic sign-in hint can name the same writer for every new
+    // thread. Seed a fresh thread hint in that case, before taking a lock.
+    const hint = win.sessionStorage.getItem(key);
+    if (!expected && (root && bootstrap.person && !hint || options.windows?.reserved(hint))) {
       win.sessionStorage.setItem(key, crypto.randomUUID());
     }
     for (let attempt = 0; ; attempt++) {
       if (expected) win.sessionStorage.setItem(key, expected);
       journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
-        topicId, person: Boolean(bootstrap.person), win });
+        topicId: returnScope, person: Boolean(bootstrap.person), win });
       if (signal.aborted) return journal.close();
       if (!expected || journal.writerId === expected) break;
       // A normal tab may start another writer. A move must resume the
@@ -16029,6 +16037,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       await new Promise(resolve => setTimeout(resolve, 80));
       if (signal.aborted) return;
     }
+    leases.set(root, journal);
     try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
   }
 
@@ -16084,7 +16093,9 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
         host.textContent = 'No public message to reply to in this thread.';
         return;
       }
-      if (!journal) await openLease();
+      const root = create ? null : options.threadId ?? null;
+      journal = leases.get(root);
+      if (!journal) await openLease(root);
       if (signal.aborted) return;
       keep = await mountReply(host, {
         ...options, journal, shortcut, signal: owner.signal,
@@ -16329,7 +16340,7 @@ async function open(timing, write, replyTo, transfer) {
     }
     if (!messageId) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    writer = mountWriting(reply, { ...session, topicId, transfer, editor: opening.editor, signal, refresh,
+    writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {

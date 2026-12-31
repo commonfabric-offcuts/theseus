@@ -366,7 +366,7 @@ button:enabled, a[href] { cursor: pointer; }
   #messages, #thread-end, #reading-adjust, #reading-space, #reply) { display: none; }
 #clew[data-thread-window] #thread-title { min-height: 25px; margin: 0 100px 0 0; padding: 0 44px 0 0; }
 #clew[data-thread-window] #thread-title::after { top: 12px; }
-#clew[data-thread-window] .held-line { min-height: 56px; padding-right: 136px; }
+#clew[data-thread-window] .held-line { min-height: 62px; padding-right: 136px; }
 #window-actions { display: none; }
 #clew[data-thread-window] #window-actions {
   display: flex;
