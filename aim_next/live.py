@@ -121,6 +121,9 @@ class LiveFeed:
         self.runner_pid = None  # the runner process whose exit this feed asked the kernel for
         self.health_due = health_due
         self.due_told = None  # the moment Core has been asked to settle
+        # Publish before watching the directory so startup cannot itself
+        # look like a WAL creation to the feed's first wait.
+        self.pages = LivePages(self.db_path, max_streams)
         self.stop_read, self.stop_write = os.pipe()
         self.watch = None
         try:
@@ -131,7 +134,6 @@ class LiveFeed:
             self._close_pipe()
             raise
         self.thread = threading.Thread(target=self._run, name="theseus-live-feed", daemon=True)
-        self.pages = LivePages(self.db_path, max_streams)
         self.thread.start()
 
     def _read_seq(self):
@@ -401,7 +403,7 @@ class LiveFeed:
                 self.wakers[read] = write, page
                 if self.ended is not None:
                     os.write(write, b"!")
-            if page:
+            if page and not self.stopped:
                 self.pages.publish(self.pages.active + 1)
         return read
 
@@ -413,7 +415,8 @@ class LiveFeed:
             os.close(write)
             if page:
                 self.slots.release()
-                self.pages.publish(self.pages.active - 1)
+                if not self.stopped:
+                    self.pages.publish(self.pages.active - 1)
 
     def stop(self):
         """End the feed and every stream.
@@ -429,6 +432,11 @@ class LiveFeed:
             if self.detached:
                 self.ended = "stopped"
                 self._wake_all()
+        # Finish any count publication before returning. An old handler
+        # disconnecting later must not overwrite a restarted server's count.
+        with self.pages.lock:
+            if self.pages.active:
+                self.pages.publish(0)
         if self.detached:
             return
         os.write(self.stop_write, b"!")

@@ -218,3 +218,15 @@ class LivePagesTests(unittest.TestCase):
                         self.assertEqual(self.feed.session_snapshot(seq, person, reader, read), initial)
                     self.assertEqual(self.feed.session_snapshot(seq, person, reader, read), updated)
                     self.assertEqual(read.call_count, 2)
+
+    def test_a_late_disconnect_cannot_overwrite_the_restarted_servers_count(self):
+        from aim_next import live_pages
+        old = self.feed.subscribe()
+        try:
+            self.feed.stop()
+            self.assertEqual(self.counts(), dict(active=0, peak_today=1, limit=40))
+            restarted = live_pages.LivePages(self.case.path, 40)
+            restarted.publish(2)
+        finally:
+            self.feed.unsubscribe(old)
+        self.assertEqual(self.counts(), dict(active=2, peak_today=2, limit=40))
