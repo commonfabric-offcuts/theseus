@@ -38,6 +38,7 @@ async function check(browser, width, { origin, instance, ask }) {
   const picture = async state => {
     if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, state].join('-') + '.png') });
   };
+  let questions, heldPage, heldRefresh;
   let slow = false, failure = false, empty = false, panel = false;
   const deliveries = Array.from({ length: 60 }, (_, n) => ({
     id: 'delivery-' + n, state: 'pending', recipient_id: 'reader', reasons: ['addressed'],
@@ -70,7 +71,18 @@ async function check(browser, width, { origin, instance, ask }) {
           name === 'for_you' && !args.window) return route.continue();
       let value = { items: [], count: 0 };
       if (name === 'topic') value = { topic: { id: args.topic_id, workspace_id: args.topic_id === 'orchard' ? 'w' : 'other' } };
-      if (name === 'deliveries') {
+      if (questions && name === 'for_you') {
+        const start = Number(args.cursor ?? 0);
+        const end = start + 6;
+        value = { items: questions.slice(start, end), count: questions.length,
+          next_cursor: end < questions.length ? end : null };
+        const gate = start ? heldPage : heldRefresh;
+        if (gate) {
+          gate.started.resolve();
+          await gate.release.promise;
+        }
+      }
+      if (!questions && name === 'deliveries') {
         const offset = Number(args.cursor ?? 0);
         requests.push(offset);
         if (failure && offset === 40) value = { error: { code: 'STALE_CURSOR' } };
@@ -141,7 +153,7 @@ async function check(browser, width, { origin, instance, ask }) {
       failure = true;
       await press(more);
       await idle();
-      assert.equal(await more.innerText(), "Couldn't load more. Try again");
+      assert.equal(await more.innerText(), 'Couldn’t load more. Try again');
       assert.equal(await rows.count(), 40);
       if (!local) await picture('failed');
       failure = false;
@@ -167,6 +179,62 @@ async function check(browser, width, { origin, instance, ask }) {
     await rows.nth(39).waitFor();
     assert.deepEqual(requests, [20, 40, 60, 80]);
     assert(await more.isHidden());
+    // Hold page two as returned before six newer Asks arrive. The live
+    // refresh must confirm the displaced page and leave its first link focused.
+    await press(overlay.locator('.for-you-close'));
+    const question = n => ({ topic_id: 'orchard', topic_title: 'Community orchard', workspace_id: 'w',
+      wait: { kind: 'ask', message_id: 'ask-' + n, ask_id: 'ask-' + n, author_id: 'maple',
+        sent_ms: 1700000000000 - n * 60000, text: 'Water plot ' + n + '?', revision: 1,
+        can_choose: true, options: ['Yes', 'No'] } });
+    questions = Array.from({ length: 12 }, (_, n) => question(n + 1));
+    const asks = overlay.locator('article.for-you-ask');
+    const seventh = overlay.locator('[data-message="ask-7"] a').first();
+    await press(trigger);
+    await asks.nth(5).waitFor();
+    await idle();
+    const gate = () => ({ started: Promise.withResolvers(), release: Promise.withResolvers() });
+    heldPage = gate();
+    heldRefresh = gate();
+    const started = gate => Promise.race([gate.started.promise,
+      wait(5000, null, { ref: false }).then(() => { throw Error('Expected a panel read'); })]);
+    try {
+      await more.focus();
+      await page.keyboard.press('Enter');
+      await started(heldPage);
+      questions.unshift(...Array.from({ length: 6 }, (_, n) => question(n - 5)));
+      await page.evaluate(() => window.changeCount());
+      heldPage.release.resolve();
+      await started(heldRefresh);
+      assert(await focus(seventh));
+      const top = (await seventh.boundingBox()).y;
+      heldRefresh.release.resolve();
+      await idle();
+      assert.equal(await asks.count(), 18, 'A refresh dropped the just-opened page');
+      assert.deepEqual(await asks.evaluateAll(nodes => nodes.map(node => node.dataset.message)),
+        questions.map(item => item.wait.message_id));
+      assert(await focus(seventh));
+      assert(Math.abs((await seventh.boundingBox()).y - top) <= 1, 'Newer Asks moved the focused link');
+      assert(await more.isHidden());
+      questions = questions.filter(item => item.wait.message_id !== 'ask-8');
+      await page.evaluate(() => window.changeCount());
+      await overlay.locator('[data-message="ask-8"]').waitFor({ state: 'detached' });
+      await idle();
+      assert.equal(await asks.count(), 17);
+      assert(await focus(seventh));
+      // Known growth can span more than three full pages before the
+      // first overlap. A withdrawal must stay gone during that replay.
+      questions.unshift(...Array.from({ length: 36 }, (_, n) => question(n - 41)));
+      await page.evaluate(() => window.changeCount());
+      await asks.nth(52).waitFor({ state: 'attached' });
+      await idle();
+      assert.deepEqual(await asks.evaluateAll(nodes => nodes.map(node => node.dataset.message)),
+        questions.map(item => item.wait.message_id));
+      assert(await focus(seventh));
+      console.log(JSON.stringify({ engine, width, inserted: [6, 36], removed: 1, focused: 'ask-7' }));
+    } finally {
+      heldPage.release.resolve();
+      heldRefresh.release.resolve();
+    }
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error({ engine, width, errors, requests, count: await rows.count(), button: await more.allTextContents() });

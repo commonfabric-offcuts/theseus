@@ -136,14 +136,19 @@ from the visible root messages. These dates describe the original post.
 ## For you
 
 Show more keeps its place while loading. Live count changes wait for the
-page and trigger one quiet refresh of the pages already fetched. Press the
-same button to retry a failed page. Clew checks the visible pages again
-before following a fresh cursor. A page with only duplicates or rows from
-another outcome can advance automatically, up to three empty pages per press.
+page and trigger one quiet refresh of the pages already fetched. When new
+Asks arrive above the reading position, the refresh follows the fresh
+cursor to recheck displaced rows. It allows for growth in the Ask count and
+stops after three extra pages without overlap, so a withdrawn row cannot
+cause an open-ended search. Press the same button to retry a failed page.
+Clew checks the visible pages again before following a fresh cursor. A page
+with only duplicates or rows from another outcome can advance automatically,
+up to three empty pages per press.
 
 The paging check uses 60 synthetic deliveries in both scopes and delays
-panel reads by two seconds. Set `CLEW_PICTURES` to an existing directory
-to save the loading and retry states.
+panel reads by two seconds. It also inserts six Asks during a page request,
+withdraws one, and inserts another 36 while checking order and focus. Set
+`CLEW_PICTURES` to an existing directory to save the loading and retry states.
 
 ## Reply
 

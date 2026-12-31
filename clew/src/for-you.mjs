@@ -380,7 +380,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
 
   function reconcile(items, replace) {
     let firstNew;
-    const keep = new Set();
+    const keep = new Set(), previous = new Map();
     for (const row of items) {
       const id = key(row);
       keep.add(id);
@@ -389,6 +389,13 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       if (!entry) {
         const fresh = mount(row);
         firstNew ??= fresh.node;
+        if (replace) {
+          // Insert arrivals in server order without moving a surviving
+          // node. Moving a focused link or an open editor blurs it.
+          const prior = previous.get(row.kind);
+          if (prior) prior.after(fresh.node);
+          else groups.get(row.kind).list.prepend(fresh.node);
+        }
       } else if (entry.stamp !== stamp(row) && reply?.entry === entry) {
         entry.status.textContent = 'This message changed. Your draft is kept.';
       } else if (entry.stamp !== stamp(row) && !working(entry)) {
@@ -401,6 +408,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         if (focus >= 0) (fresh.node.querySelectorAll('a, button:not([hidden])')[focus] ?? dismiss)
           .focus({ preventScroll: true });
       }
+      if (replace) previous.set(row.kind, rows.get(id).node);
     }
     if (replace) {
       for (const [id, entry] of rows) {
@@ -419,6 +427,8 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     }
   }
 
+  let displayedWaitCount;
+
   // A refresh replays the raw pages already fetched, including any that
   // disappeared after filtering. A null cursor on either stream means done.
   async function batch(page, start, depth) {
@@ -426,14 +436,39 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       const items = [];
       let count;
       if (start && cursor == null) return { items, next_cursor: null };
-      for (let index = 0; index < depth; index++) {
+      // A burst of arrivals can push the page just opened past its old
+      // boundary. Follow only this stream until the displayed rows have
+      // been rechecked. Never splice saved content into a fresh result.
+      const pending = new Set();
+      if (!start && depth > 1 && scope === displayedScope) {
+        const sections = name === 'for_you' ? [asks, ready] : [arrivals];
+        for (const { list } of sections) {
+          for (const node of list.children) pending.add(node.dataset.message);
+        }
+      }
+      // Allow for known growth ahead of us, then stop after three
+      // unmatched extra pages. A withdrawn row may never recur. Don't
+      // commit a speculative page unless it reaches a previously seen row.
+      let accepted = 0, next = null, misses = 0, growth = 0;
+      for (let index = 0; index < depth || (pending.size && misses < 3); index++) {
         const part = await page(name, { ...args, ...(cursor != null && { cursor }) });
+        const before = pending.size;
+        for (const item of part.items) pending.delete(item.wait?.message_id ?? item.message?.id);
         items.push(...part.items);
         count = part.count;
+        if (index === 0 && name === 'for_you' && count > displayedWaitCount) {
+          growth = count - displayedWaitCount;
+        }
         cursor = part.next_cursor ?? null;
+        if (index < depth || pending.size < before) {
+          accepted = items.length;
+          next = cursor;
+          misses = 0;
+        } else if (!part.items.length || items.length > growth) misses++;
         if (cursor == null) break;
       }
-      return { items, next_cursor: cursor, count };
+      items.length = accepted;
+      return { items, next_cursor: next, count };
     }
     const [waiting, news, schedule] = await Promise.all([
       walk('for_you', waitArgs(), start?.wait),
@@ -486,7 +521,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     // Anchor to a visible row that survives the refresh. One of the
     // rows above it may grow or disappear, even across group boundaries.
     let anchor, before;
-    if (replace && overlay.scrollTop > 0) {
+    if (replace && (overlay.scrollTop > 0 || pages > 1)) {
       const top = head.getBoundingClientRect().bottom, bottom = overlay.getBoundingClientRect().bottom;
       for (const row of items) {
         const rect = rows.get(key(row))?.node.getBoundingClientRect();
@@ -526,6 +561,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       if (replace || pageFailed) {
         const result = await readWindow(page, null, pages);
         requestSignal.throwIfAborted();
+        displayedWaitCount = result.count;
         if (!scope) updateWaitCount(result.count);
         cursors = result.next;
         pages = result.depth;
@@ -554,7 +590,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     } finally {
       if (reading === request) {
         reading = null;
-        more.textContent = pageFailed ? "Couldn't load more. Try again" : 'Show more';
+        more.textContent = pageFailed ? 'Couldn’t load more. Try again' : 'Show more';
         more.removeAttribute('aria-disabled');
         panel.removeAttribute('aria-busy');
         if (refreshPending && !requestSignal.aborted) void load(true, true);
