@@ -69,12 +69,28 @@ async function check(browser, origin, width) {
     return stats;
   }
   try {
+    // Pinned pieces reads one count after the writer is ready. The menu
+    // must not issue another pin read before the first interaction.
+    await page.addInitScript(() => {
+      const fetch = window.fetch;
+      window.pinStarts = [];
+      window.fetch = function (url, init) {
+        if (typeof init?.body === 'string' && init.body.includes('"topic_pins"')) {
+          window.pinStarts.push(document.getElementById('reply')?.dataset.journal);
+        }
+        return fetch.apply(this, arguments);
+      };
+    });
     await page.goto(origin + '/clew/?topic=orchard');
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
     await page.locator('#outline [aria-current=page]').waitFor({ state: 'attached' });
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('.fold-menu, [role=menu], .wiki-filing, .message-bar, .message-actions').count(), 0, 'No menu DOM before pressing');
-    assert(!reads.some(row => row.name === 'topic_pins'), 'No pin reads before interaction');
+    const countsPins = await page.locator('#open-pins').count() === 1;
+    if (countsPins) await page.waitForFunction(() => window.pinStarts.length > 0);
+    assert.deepEqual(await page.evaluate(() => window.pinStarts), countsPins ? ['ready'] : []);
+    assert.deepEqual(reads.filter(row => row.name === 'topic_pins').map(row => row.args.topic_id),
+      countsPins ? ['orchard'] : []);
     assert.deepEqual([...catalogs, ...roomAssets], []);
     const card = cards.nth(1), next = cards.nth(2);
     const id = await card.getAttribute('data-id'), other = await next.getAttribute('data-id');
