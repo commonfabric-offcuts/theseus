@@ -94,9 +94,11 @@ test('For you rereads the topic on reopening and discards an earlier answer', as
   assert.equal(picker.members()[0].name, 'New');
 });
 
-test('a handle added on a later team page while the list is open invalidates the pick', async () => {
+for (const [pat, token, newcomer] of [
+  [{ actor_id: 'p-' + 'a'.repeat(32), name: 'Pat', kind: 'human' }, 'Pat', 'pat'],
+  [{ actor_id: 'pat', kind: 'agent' }, 'pat', 'Pat'],
+]) test(`a late team member ${newcomer} invalidates the displayed @${token} on pick`, async () => {
   const doc = miniDocument(), field = doc.createElement('textarea');
-  const pat = { actor_id: 'p-' + 'a'.repeat(32), name: 'Pat', kind: 'human' };
   const header = { topic: { id: 'garden', workspace_id: 'outcome' }, participants: [pat] };
   Object.assign(field, { ownerDocument: doc, value: '@pa', selectionStart: 3, selectionEnd: 3 });
   field.focus();
@@ -107,18 +109,19 @@ test('a handle added on a later team page while the list is open invalidates the
     mentionTopic: () => header,
     api: { async view(name, { workspace_id, cursor }) {
       calls.push([name, workspace_id, cursor]);
-      return { instance_id: 'test', items: cursor ? [{ actor_id: 'pat' }] : [pat],
+      return { instance_id: 'test', items: cursor ? [{ actor_id: newcomer }] : [pat],
         next_cursor: collide && !cursor ? 'second' : null };
     } },
   });
   assert.deepEqual(picker.members(), []);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(picker.members()[0].preferName, true);
+  assert.deepEqual(tokens(header.participants, [pat]), [token]);
+  assert.equal(picker.members()[0].id, pat.actor_id);
   collide = true;
   picker.query = picker.current();
   picker.paint = id => { repainted = id; };
   picker.insert = () => assert.fail('inserted a stale mention');
-  await picker.pick({ isConnected: true, dataset: { actorId: pat.actor_id, label: 'Pat', token: 'Pat' } });
+  await picker.pick({ isConnected: true, dataset: { actorId: pat.actor_id, label: token, token } });
   assert.equal(repainted, pat.actor_id);
   assert.equal(field.value, '@pa');
   assert.equal(calls.length, 3);
@@ -134,4 +137,35 @@ test('even a public fallback must be one complete unambiguous handle', () => {
   for (const id of ['all.', 'Here...', 'everyone.', 'pat.', 'pat,other', 'pat @all', 'pat!']) {
     assert.deepEqual(tokens([agent(id)], []), [], id);
   }
+});
+
+test('an older team check cannot insert after another choice or a dismissal', async () => {
+  const doc = miniDocument(), field = doc.createElement('textarea');
+  Object.assign(field, { ownerDocument: doc, value: '@', selectionStart: 1, selectionEnd: 1 });
+  field.focus();
+  const checks = [], inserted = [];
+  const participants = [{ actor_id: 'pat' }, { actor_id: 'sam' }];
+  const picker = mountMentions(field, {
+    signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
+    mentionTopic: () => ({ topic: { id: 'garden', workspace_id: 'outcome' }, participants }),
+    api: { view: () => new Promise(resolve => checks.push(() => resolve({
+      instance_id: 'test', items: participants, next_cursor: null,
+    }))) },
+  });
+  const row = id => ({ isConnected: true, dataset: { actorId: id, token: id, label: id } });
+  picker.insert = text => inserted.push(text);
+  picker.query = picker.current();
+  const first = picker.pick(row('pat')), second = picker.pick(row('sam'));
+  checks[0]();
+  await first;
+  assert.deepEqual(inserted, []);
+  checks[1]();
+  await second;
+  assert.deepEqual(inserted, ['@sam ']);
+  picker.query = picker.current();
+  const dismissed = picker.pick(row('pat'));
+  picker.close();
+  checks[2]();
+  await dismissed;
+  assert.deepEqual(inserted, ['@sam ']);
 });

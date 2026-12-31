@@ -145,16 +145,19 @@ async function exercise(browser, width, surface, board) {
     await page.keyboard.type('@wo');
     await rows.first().waitFor();
     await page.keyboard.press('Enter');
+    await list.waitFor({ state: 'hidden' });
     assert.equal(await field.inputValue(), 'Please ask @worker ');
     await page.keyboard.type('@am');
     await rows.first().waitFor();
     await page.keyboard.press('Tab');
+    await list.waitFor({ state: 'hidden' });
     assert.equal(await field.inputValue(), 'Please ask @worker @amber ');
     await page.keyboard.type('@');
     await rows.first().waitFor();
     assert.equal(await rows.count(), 12);
     if (phone) await rows.first().tap();
     else await rows.first().click();
+    await list.waitFor({ state: 'hidden' });
     assert(await focused(), 'the first tap must leave focus in the editor');
     assert.equal(await field.inputValue(), 'Please ask @worker @amber @' + first + ' ');
     assert.equal(await list.count(), 0);
@@ -169,6 +172,7 @@ async function exercise(browser, width, surface, board) {
       await rows.first().waitFor();
       assert.equal(await rows.count(), 1);
       await page.keyboard.press('Enter');
+      await list.waitFor({ state: 'hidden' });
       assert.equal(await field.inputValue(), 'Try @worker, please');
       assert.equal(await field.evaluate(el => el.selectionStart), 11);
       await field.fill('@');

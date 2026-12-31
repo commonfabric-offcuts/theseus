@@ -161,18 +161,18 @@ class InlineMentions extends MentionPick {
   }
   close() {
     super.close();
-    this.snapshot = null;
+    this.snapshot = this.check = null;
   }
   async pick(row) {
-    // For you has no live topic subscription. Verify its displayed row
-    // again, and check every name token against current team membership.
-    if (!this.mentionTopic || row.dataset.token !== row.dataset.actorId) {
-      const query = this.query;
-      const latest = await this.readRoster().catch(() => null);
-      if (query !== this.query || !row.isConnected) return;
-      if (!latest) return this.close();
-      this.snapshot = latest;
-    }
+    // Someone joining the outcome can shadow even a public handle.
+    // A later choice, edit, dismissal or repaint supersedes this check.
+    const query = this.query;
+    const check = this.check = this.readRoster();
+    const latest = await check.catch(() => null);
+    if (this.check !== check || query !== this.query || !row.isConnected) return;
+    this.check = null;
+    if (!latest) return this.close();
+    this.snapshot = latest;
     super.pick(row);
   }
   async readRoster() {
