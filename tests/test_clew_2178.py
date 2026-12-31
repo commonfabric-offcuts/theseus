@@ -68,12 +68,35 @@ class ClewPages(unittest.TestCase):
             if headers.get('Content-Encoding') == 'gzip':
                 body = gzip.decompress(body)
             self.assertEqual(body, clew.files[name])
-            self.assertNotIn(b'startup-app.mjs', body)
+            # The timing recorder looks for this resource by name. The
+            # independent entry test checks actual requests in both engines.
+            self.assertNotRegex(body, rb'''(?:import|export|from)\s*\(?\s*['"][^'"]*startup-app\.mjs''')
             self.assertNotIn(b'fixture-session', body)
         for path in (prefix + 'index.html', prefix + 'startup-app.mjs', '/clew/index.html',
                      '/clew/src/app.mjs', '/clew.css', '/b/wrong/clew.css'):
             self.assertEqual(self.local_page(path)[0], 404, path)
         self.assertEqual(old, self.local_page('/')[2])
+
+    def test_page_hint_is_bounded_and_cannot_bypass_either_listener(self):
+        hint = ('X-AIM-Page', 'clew')
+        for headers in ([], [hint], [hint, hint], [('X-AIM-Page', 'other')]):
+            status, _, body = self.request(self.local, '/api/bootstrap',
+                                           host=self.local.authority, extra=headers)
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertEqual(data['build'], self.local.build.stamp)
+            if headers == [hint]:
+                self.assertEqual(data['clew_build'], self.local.clew_build.stamp)
+            else:
+                self.assertNotIn('clew_build', data)
+        self.assertNotEqual(self.request(self.local, '/api/bootstrap', host=self.local.authority,
+                                         token=False, extra=[hint])[0], 200)
+        self.assertNotEqual(self.call('/api/bootstrap', authorization='fixture-session', extra=[hint])[0], 200)
+        cookie = self.seed_session('alice', 33)
+        bearer = people.bearer(self.people.people_bearer_key, cookie.split('.')[0])
+        status, _, raw = self.call('/api/bootstrap', cookie=cookie, authorization=bearer, extra=[hint])
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)['clew_build'], self.local.clew_build.stamp)
 
     def test_phone_sign_in_before_page_or_session_probe(self):
         self.people.csp += "; object-src 'none'"

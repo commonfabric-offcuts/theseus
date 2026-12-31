@@ -1,10 +1,11 @@
 import { reloader } from '../../web/live.mjs';
 import { readFailure } from '../../web/freshness.mjs';
+import { ClewOpening, observeVisibility } from './opening.mjs';
 import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { mountCards } from './cards.mjs';
-import { mountReply } from './reply.mjs';
+import { mountReply, holdReply, replyTarget } from './reply.mjs';
 
 const get = id => document.getElementById(id);
 const page = get('clew'), rail = get('outline'), messages = get('messages'), reply = get('reply');
@@ -12,11 +13,14 @@ const status = get('reader-status'), title = get('topic-title');
 const retryTopics = get('retry-topics');
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
-let visit, session, reload;
+const visibility = observeVisibility(document, window, life.signal);
+let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
+let visit, session, reload, keepReply, visitURL, navigation = 0;
 
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
+  keepReply = null;
   reload = null;
   retryTopics.hidden = true;
   retryTopics.disabled = false;
@@ -30,13 +34,17 @@ function leave() {
   title.textContent = document.title = 'Clew';
 }
 
-function expired() {
-  if (life.signal.aborted) return;
-  life.abort();
+function unavailable() {
   leave();
   rail.replaceChildren();
   page.hidden = true;
   get('load-error').hidden = false;
+}
+
+function expired() {
+  if (life.signal.aborted) return;
+  life.abort();
+  unavailable();
 }
 
 function links(items, current) {
@@ -50,12 +58,18 @@ function links(items, current) {
   }));
 }
 
-async function open() {
+async function open(timing) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
   visit = new AbortController();
+  visitURL = location.href;
   const { signal } = visit;
+  api.openingTiming = timing;
+  if (!get('load-error').hidden) {
+    get('load-error').hidden = true;
+    page.hidden = Boolean(api.peopleChecking);
+  }
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
@@ -63,7 +77,16 @@ async function open() {
   const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
   const failed = error => {
     if (signal.aborted) return;
+    // A denied destination ends the visit, not the authenticated session.
+    // Clear it synchronously. Only this opening can report until Back or
+    // another navigation replaces it. Losing access after paint still expires.
+    if (!page.dataset.topic && readFailure(error).kind === 'forbidden' && error?.status !== 401) {
+      unavailable();
+      timing?.report(session, life.signal, null, error);
+      return;
+    }
     if (denied(error)) return expired();
+    timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
     status.textContent = 'Couldn’t refresh this topic.';
     get('retry').hidden = false;
@@ -97,11 +120,16 @@ async function open() {
     await list();
     return;
   }
+  const selection = replyTarget(bootstrap, topicId, messageId);
   const paint = mountCards(messages, signal);
-  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
+  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
+    const restore = !initial && holdReply(reply);
+    if (initial) timing?.burstAnswered();
     paint(views, initial && messageId);
+    if (initial && views.messages.size) timing?.cardsShown(topicId);
+    if (restore) restore();
     window[inspection] = () => workingSet(views, messages.childElementCount);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
@@ -110,8 +138,15 @@ async function open() {
     if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh }).catch(() => {
-      if (!signal.aborted) reply.dataset.journal = 'unavailable';
+    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+      views, selection, commit: opening.commit }).then(keep => {
+      if (!signal.aborted) keepReply = keep;
+      timing?.report(session, signal, opening);
+    }, error => {
+      timing?.report(session, signal, null, error);
+      if (signal.aborted) return;
+      reply.dataset.journal = 'unavailable';
+      reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
     });
   } });
   const confirmed = () => {
@@ -130,26 +165,40 @@ async function open() {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-function navigate() {
-  void open().catch(error => { if (error?.name !== 'AbortError') expired(); });
+async function navigate(href) {
+  const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
+  const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
+  cold = null;
+  const step = ++navigation;
+  if (keepReply && !await keepReply()) {
+    // Back and Forward have already changed the address. Keep it paired
+    // with the visible draft if the device could not retain the writing.
+    if (step === navigation && !life.signal.aborted && location.href !== visitURL) {
+      history.pushState(null, '', visitURL);
+    }
+    return;
+  }
+  if (life.signal.aborted || step !== navigation) return;
+  if (href) history.pushState(null, '', href);
+  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-connect({ token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden; },
+connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
-  rail.addEventListener('click', event => {
-    const link = event.target.closest('a[data-topic-id]');
+  page.addEventListener('click', event => {
+    const link = event.target.closest('#outline a[data-topic-id], #messages a.message-link');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (link.origin !== location.origin || link.pathname !== '/clew/' || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
-    history.pushState(null, '', link.href);
-    navigate();
+    void navigate(link.href);
   }, { signal });
-  window.addEventListener('popstate', navigate, { signal });
+  window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
   page.dataset.ready = 'true';
   navigate();

@@ -1,6 +1,7 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
 import { checkMessages } from './check-messages.mjs';
+import { checkRefusal } from './check-refusal.mjs';
 import { checkControls, checkStyle } from './check-style.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -22,6 +23,39 @@ const host = spawn('/usr/bin/python3', ['-IB', fixture, '--checkout', checkout, 
 const exited = once(host, 'exit');
 const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
 
+// Confirm what the authenticated server accepted. No timings are
+// synthesized in the application or in the externally injected probe.
+function openingReport(page, origin, kind, topic) {
+  return page.waitForResponse(response => {
+    if (response.url() !== origin + '/api/command') return false;
+    const body = response.request().postDataJSON();
+    return body.kind === 'performance.record' && body.args.records.some(row =>
+      row.kind === 'topic_open' && row.opening === kind && row.topic_id === topic);
+  }, { timeout: 10000 });
+}
+
+async function verifiedOpening(response, stamp, kind) {
+  const receipt = await response.json();
+  const request = response.request().postDataJSON();
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+  assert.equal(receipt.recorded, true);
+  assert.equal(receipt.operation_id, request.operation_id);
+  const row = request.args.records.find(row => row.kind === 'topic_open');
+  assert.equal(row.page, 'clew');
+  assert.equal(row.build, stamp);
+  assert.equal(row.opening, kind);
+  assert(row.reads.some(read => read.view === 'topic_opening' && read.transport.tries >= 1));
+  assert.equal(row.reads.some(read => read.view === 'bootstrap'), kind === 'cold');
+  assert.equal(typeof row.cards_shown_ms, 'number');
+  assert(row.burst_ms <= row.cards_shown_ms && row.cards_shown_ms <= row.first_card_ms);
+  assert(Object.hasOwn(row, 'visible_at_start') && Object.hasOwn(row, 'hidden_ms'));
+  if (kind === 'switch') {
+    assert.equal(row.visible_at_start, true);
+    assert.equal(row.hidden_ms, 0);
+  }
+  return { kind, stamp, committed: true, visibility: row.visible_at_start, hidden: row.hidden_ms, cards: true };
+}
+
 async function visit(browser, origin, build, clew) {
   const context = await browser.newContext({ colorScheme: 'dark' });
   try {
@@ -32,6 +66,7 @@ async function visit(browser, origin, build, clew) {
       const url = new URL(request.url());
       if (/\.(?:m?js|css)$/.test(url.pathname)) requests.push(request);
     });
+    const opening = clew && openingReport(page, origin, 'cold', 'trail');
     const response = await page.goto(origin + (clew ? '/clew/' : '/') + '?topic=trail');
     assert.equal(response.status(), 200);
     assert.equal(response.headers()['cache-control'], 'no-store');
@@ -64,7 +99,26 @@ async function visit(browser, origin, build, clew) {
       assert.notEqual(stamp, build);
       assert(paths.every(path => path.startsWith('/b/' + stamp + '/')));
     } else assert.equal(stamp, build);
-    return { stamp, totals, assets };
+    const record = clew ? await verifiedOpening(await opening, stamp, 'cold') : undefined;
+    if (clew) {
+      const reports = [];
+      await page.route(origin + '/api/bootstrap', async route => {
+        const response = await route.fetch();
+        const data = await response.json();
+        assert.equal(data.clew_build, stamp);
+        await route.fulfill({ response, json: { ...data, clew_build: build } });
+      });
+      page.on('request', request => {
+        if (request.url() === origin + '/api/command' &&
+            request.postDataJSON().kind === 'performance.record') reports.push(true);
+      });
+      await page.reload();
+      await page.locator('#clew[data-topic="trail"] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(reports, [], 'A different build must not receive an opening report.');
+      assert.deepEqual(errors, []);
+    }
+    return { stamp, totals, assets, record };
   } finally {
     await context.close();
   }
@@ -114,7 +168,7 @@ async function signIn(browser, origin, stamp) {
 }
 
 // Externally supplied instrumentation remains outside the application.
-async function exercise(browser, origin, probe, nextBody) {
+async function exercise(browser, origin, probe, nextBody, stamp) {
   const context = await browser.newContext({ colorScheme: 'dark' });
   const page = await context.newPage();
   const errors = [], socketEvents = [];
@@ -175,8 +229,10 @@ async function exercise(browser, origin, probe, nextBody) {
     if (probe) await page.evaluate(probe, { topic: 'orchard', link: link('orchard'), box: '#inline-writing-body',
       card, fold: '#messages button.stack-run' });
     const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+    const switching = openingReport(page, origin, 'switch', 'orchard');
     await page.locator(link('orchard')).click();
     const orchard = await opened('orchard');
+    const record = await verifiedOpening(await switching, stamp, 'switch');
     assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin);
     if (probe) await observed(() => window.speedtest.shown != null);
     // Wait for ten distinct notifications to be classified, so a silent
@@ -237,24 +293,41 @@ async function exercise(browser, origin, probe, nextBody) {
       await observed(() => window.speedtest.updates.length === 1);
       const state = await page.evaluate(() => window.speedtest.snapshot());
       assert.deepEqual(marks, ['speedtest:opening-read-answered', 'speedtest:first-message-shown']);
+      assert.equal(state.committed, true);
+      assert.equal(state.record.build, stamp);
+      assert.equal(state.record.page, 'clew');
+      assert.equal(state.returned, orchard);
+      assert(state.maxLoaded >= orchard);
+      record.returned = state.returned;
+      record.maxLoaded = state.maxLoaded;
       assert(!state.fault && state.answer >= state.press && state.shown >= state.answer);
       assert.equal(state.updates[0].id, change.id);
     } else {
       assert.deepEqual(marks, []);
     }
+    // Observe each receipt before leaving the document. A full navigation
+    // can cancel a real upload even after the destination has painted.
+    const back = openingReport(page, origin, 'switch', 'trail');
     await page.goBack();
     await opened('trail');
     assert.equal(await entry.count(), 0);
+    await verifiedOpening(await back, stamp, 'switch');
+    const forward = openingReport(page, origin, 'switch', 'orchard');
     await page.goForward();
     await opened('orchard');
     await entry.waitFor();
+    await verifiedOpening(await forward, stamp, 'switch');
+    const linked = openingReport(page, origin, 'cold', 'orchard');
     await page.goto(origin + '/clew/?topic=orchard&message=' + encodeURIComponent(change.id));
     await opened('orchard');
     await entry.waitFor();
+    await verifiedOpening(await linked, stamp, 'cold');
     await page.goto(origin + '/clew/');
     await page.locator(link('harbor')).waitFor();
+    const selected = openingReport(page, origin, 'switch', 'harbor');
     await page.locator(link('harbor')).click();
     const harbor = await opened('harbor');
+    await verifiedOpening(await selected, stamp, 'switch');
     assert.equal(await entry.count(), 0);
     // Hold an actual decoded response across the next navigation. This
     // deliberately ignores the transport abort to exercise the visit guard.
@@ -269,26 +342,57 @@ async function exercise(browser, origin, probe, nextBody) {
         return value;
       };
     });
+    const outcomes = [];
+    const observe = request => {
+      if (request.url() !== origin + '/api/command') return;
+      const body = request.postDataJSON();
+      if (body.kind === 'performance.record') {
+        for (const row of body.args.records) if (row.kind === 'topic_open') outcomes.push(row.topic_id);
+      }
+    };
+    page.on('request', observe);
     await page.locator(link('orchard')).click();
     await observed(() => typeof window.releaseOpening === 'function');
+    const winner = openingReport(page, origin, 'switch', 'trail');
     await page.locator(link('trail')).click();
     await opened('trail');
+    await verifiedOpening(await winner, stamp, 'switch');
     await page.evaluate(() => {
       window.releaseOpening();
       return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
     });
+    page.off('request', observe);
+    assert.deepEqual(outcomes, ['trail']);
     assert.equal(await page.locator('#clew').getAttribute('data-topic'), 'trail');
     assert.equal(await entry.count(), 0);
 
-    // Simulate a people session in this synthetic client only. A cross-tab
-    // identity notice must retire the entire page, including its writer.
+    // A same-token session check can reveal a different build. Simulate
+    // this on loopback before retiring the writer on an identity change.
+    let changedBuild = false;
     await page.route(origin + '/api/bootstrap', async route => {
       const response = await route.fetch();
       const data = await response.json();
-      await route.fulfill({ response, json: { ...data, person: true } });
+      assert.equal(data.clew_build, stamp);
+      await route.fulfill({ response, json: { ...data, person: true,
+        clew_build: changedBuild ? data.build : stamp } });
     });
+    const beforeChange = openingReport(page, origin, 'cold', 'trail');
     await page.goto(origin + '/clew/?topic=trail');
     await opened('trail');
+    await verifiedOpening(await beforeChange, stamp, 'cold');
+    changedBuild = true;
+    const renewal = page.waitForResponse(origin + '/api/bootstrap');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await renewal;
+    await page.locator('#clew').waitFor();
+    outcomes.length = 0;
+    page.on('request', observe);
+    await page.locator(link('orchard')).click();
+    await opened('orchard');
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    page.off('request', observe);
+    assert.deepEqual(outcomes, [], 'A renewed build must not receive the old module’s record.');
     await page.evaluate(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'theseus-people-session-change' }));
     });
@@ -296,7 +400,7 @@ async function exercise(browser, origin, probe, nextBody) {
     assert.equal(await page.locator('#messages > *, #reply > *, #outline > *').count(), 0);
     assert(!await page.evaluate(() => Boolean(window[Symbol.for('theseus.topicWorkingSet')])));
     assert.deepEqual(errors, []);
-    return { trail, orchard, harbor, marks, scope, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', identityChange: 'cleared',
+    return { trail, orchard, harbor, marks, record, scope, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', changedBuild: 'silent', identityChange: 'cleared',
       nextBody: change.nextBody };
   } catch (error) {
     console.error(errors, await page.locator('body').innerText().then(text => text.slice(0, 250)),
@@ -320,9 +424,10 @@ try {
       await signIn(browser, origin, clew.stamp);
       const style = await checkStyle(browser, origin, clew.stamp);
       const messages = await checkMessages(browser, origin);
-      const reader = await exercise(browser, origin, probe, nextBody);
+      const refusals = await checkRefusal(browser, origin, clew.stamp);
+      const reader = await exercise(browser, origin, probe, nextBody, clew.stamp);
       nextBody = reader.nextBody;
-      console.log(JSON.stringify({ reader, style, messages, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
+      console.log(JSON.stringify({ reader, refusals, style, messages, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
     } finally {
       await browser.close();
     }

@@ -43,10 +43,48 @@ either original entry module and the original router.
 refresh the day dividers. A new arrival leaves other messages’ links and
 formatted text in place. The time links open that message in Clew.
 `public/messages.css` places the time in the desktop gutter or in the
-phone byline and uses the shared column insets and palette. `src/reply.mjs` opens the
-journal for the incoming visit and closes it on abort. The future reply
-editor receives the host, session, topic, editor state, signal and refresh
-function there. Its writer survives content refreshes.
+phone byline and uses the shared column insets and palette.
+
+## Reply
+
+Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
+field resumes the last reply in this tab or addresses the newest available
+public message. An empty topic uses its topic draft. Tap the compact field
+to expand it. Text wraps and grows from two lines, including restored text.
+Enter inserts a line break and Command-Enter sends. Paste images or pick files.
+Use Check confirmation and Continue upload to recover interrupted attachments.
+Close or Escape keeps the draft. Check send looks up an interrupted submission.
+
+`src/reply.mjs` keeps one field and journal for the visit. While writing,
+`#reply[data-reply-target]` identifies the message that must stay readable.
+A refresh retains this message separately from the initial scroll target.
+The host stays in the document flow, including when the keyboard shrinks
+the visual viewport. No input or scroll event redraws the feed. Ordinary
+topic and timestamp clicks and history navigation first keep the last edit
+locally. A retired visit releases its writer without waiting for the network.
+
+`src/writer.mjs` uses the shared Editor, EditorSession, Uploads and recovery
+journal. The browser keeps the selected message ID per board, user and topic.
+Writing, attachments and operation IDs stay in their existing stores.
+Whispers and saved choices that this public field cannot display require
+the full editor.
+
+## Opening records
+
+Clew uses the shared opening recorder. It starts a cold visit before bootstrap
+and a switch on navigation. The first card mark follows insertion into the
+message list. Completion waits for the reply journal. A superseded visit
+cannot finish. A visit without a topic has no opening to report.
+
+When Core refuses a destination, clear the view and writer immediately.
+The authenticated session can send one refusal record without the destination
+or success milestones. A new visit, expired session or changed authority
+cancels that report.
+
+Clew labels its diagnostic reads with `X-AIM-Page: clew`. The authenticated
+bootstrap returns an extra `clew_build` only for this page. A record requires
+that stamp to match the running module and the latest confirmed session.
+The label grants no access and does not change the read sharing key.
 
 ## Middle column
 
@@ -61,7 +99,8 @@ Use the normal machine admission tool for checks. From the checkout root, run
 
 ```sh
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
-node --test clew/reader.test.mjs
+node --test clew/*.test.mjs
+node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -92,8 +131,20 @@ WebSocket and covers a busy first read and topic list. It follows a message
 link, uses Back and Forward, releases a late read and simulates a cross-tab
 identity change. With `CLEW_PROBE` it checks the first two external marks
 and the retained count. The reply-ready mark needs an enabled editor and a
-real keystroke. The separate timing comparison needs the opening-record build.
+real keystroke. Check the actual recording receipts for cold visits and
+switches, including history navigation and linked messages. A mismatched
+stamp and a superseded visit must produce no record.
 
 The phone interaction uses a stub credential and synthetic responses. The HTTP
 tests exercise the real people listener with disposable sessions, including
 invalid and duplicate cookies, passive probes and alternating people.
+
+The reply check uses fresh placeholder boards in Chromium and WebKit.
+It tests taps, a reduced viewport, the last line of a long message, 30 keys
+around a live arrival, an edit in the same turn as a topic switch with the
+previous save receipt delayed, draft growth and restoration, image paste,
+file attachment and removal, a simulated refusal, and two real sends. The
+second send loses its receipt and must recover without an extra post.
+Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
+styles and capture all three widths. The reduced viewport represents
+keyboard space. Hardware keyboard tests and speed comparisons run separately.

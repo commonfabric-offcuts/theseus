@@ -250,7 +250,15 @@ function readCauseLabel(data, cause) {
 }
 
 // Own-action observations. No ambient "last action", writing, or awaited report.
+const copy$5 = value => structuredClone(value);
+const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
+const reportMs = value => Math.round(value * 1000) / 1000;
 const id$1 = () => crypto.randomUUID();
+
+// Use the same notTaken kind as the card, without reporting its error text.
+function timingFailure(kind) {
+  return kind === 'unconfirmed' ? 'unknown' : kind === 'unreached' ? 'transport' : 'refused';
+}
 
 function timingCall(timing, method, ...args) {
   try { return timing?.[method]?.(...args); } catch { return undefined; }
@@ -284,11 +292,425 @@ class SharedReadTiming {
   }
 }
 
+// One pending diagnostic envelope, including its original authority, survives an
+// uncertain report. Session/token renewal does not change that fingerprint.
+function actionReporter({ instanceId, send, authority }) {
+  let saved = null;
+  return (records, operation) => {
+    if (saved?.operation_id !== operation) {
+      const { authority_id, authority_epoch } = authority();
+      saved = { v: 1, instance_id: instanceId, operation_id: operation, kind: 'performance.record', target: {},
+        expected: { authority: { authority_id, authority_epoch } }, args: { records: copy$5(records) } };
+    }
+    return send(copy$5(saved));
+  };
+}
+
+const openingReadLimit = 96;
+const openingStarViews = new Set(['stars', 'memory_stars', 'image_stars', 'outline_star_pages']);
+const openingStarQuietMs = 350;
+const openingStarLimitMs = 1500;
+const openingNow = () => performance.now();
+const openingFrame = callback => requestAnimationFrame(callback);
+
+function browserKind(agent) {
+  if (/Firefox|FxiOS/.test(agent)) return 'firefox';
+  if (/Edg|Chrome|CriOS|Chromium/.test(agent)) return 'chromium';
+  if (/Safari|WebKit/.test(agent)) return 'webkit';
+  return 'other';
+}
+
+function deviceKind(agent) {
+  if (/iPad|Tablet/.test(agent) || /Android/.test(agent) && !/Mobile/.test(agent)) return 'tablet';
+  return /Mobile|iPhone|Android/.test(agent) ? 'phone' : 'desktop';
+}
+
+function taskTime(start, end, Observer, later) {
+  const supported = Observer?.supportedEntryTypes ?? [];
+  const kind = supported.includes('long-animation-frame') ? 'long-animation-frame'
+    : supported.includes('longtask') ? 'longtask' : null;
+  const task = { source: kind, busy_ms: kind ? 0 : null, script_ms: null, layout_ms: null };
+  if (!kind) return Promise.resolve(task);
+  return new Promise(resolve => {
+    let observer;
+    const entries = [];
+    try {
+      observer = new Observer(list => entries.push(...list.getEntries()));
+      observer.observe({ type: kind, buffered: true });
+    } catch {
+      observer?.disconnect();
+      resolve({ ...task, source: null, busy_ms: null });
+      return;
+    }
+    later(() => {
+      entries.push(...(observer.takeRecords?.() ?? []));
+      observer.disconnect();
+      for (const entry of entries) {
+        const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(start, entry.startTime);
+        if (!(overlap > 0)) continue;
+        task.busy_ms += overlap;
+        if (Array.isArray(entry.scripts)) {
+          task.script_ms ??= 0;
+          task.layout_ms ??= 0;
+          for (const script of entry.scripts) {
+            const from = script.startTime;
+            const elapsed = Math.min(end, from + script.duration) - Math.max(start, from);
+            if (!(elapsed > 0)) continue;
+            const layout = Math.min(elapsed, script.forcedStyleAndLayoutDuration || 0);
+            task.script_ms += elapsed - layout;
+            task.layout_ms += layout;
+          }
+        }
+      }
+      resolve(task);
+    });
+  });
+}
+
+class OpeningReadTransport {
+  constructor(clock) {
+    this.clock = clock;
+    this.row = {
+      tries: 0, aim_admission_ms: null, admission_samples: 0, aim_store_ms: null, store_samples: 0,
+      busy: {}, busy_waits: 0, busy_wait_ms: 0, refused: 0, failed: 0,
+    };
+  }
+
+  dispatch() { this.row.tries++; }
+
+  openingCache(header) {
+    if (typeof header !== 'string' || header.length > 27) return;
+    const pairs = header.split(' ').map(value => value.split('/'));
+    if (pairs.length > 2 || !pairs.every(pair => pair.length === 2 &&
+        ['hit', 'miss', 'bypass'].includes(pair[0]) && ['hit', 'miss', 'mixed', 'bypass'].includes(pair[1]))) return;
+    this.cachePasses = pairs.map(([front, exchange]) => ({ front, exchange }));
+  }
+
+  server(metric, ms) {
+    const samples = metric === 'aim_admission' ? 'admission_samples' : 'store_samples';
+    const duration = metric + '_ms';
+    this.row[samples]++;
+    this.row[duration] = reportMs(finite((this.row[duration] ?? 0) + ms));
+  }
+
+  busy(code) { this.row.busy[code] = (this.row.busy[code] ?? 0) + 1; }
+
+  failure(kind) { this.row[kind]++; }
+
+  wait() {
+    const start = this.clock();
+    this.row.busy_waits++;
+    return () => {
+      this.row.busy_wait_ms = reportMs(finite(this.row.busy_wait_ms + this.clock() - start));
+    };
+  }
+}
+
+function documentPhases(nav, elapsed) {
+  const span = (start, end) => Number.isFinite(start) && Number.isFinite(end) &&
+    start >= 0 && end >= start && end - start <= elapsed ? end - start : null;
+  return {
+    document_dns_ms: span(nav?.domainLookupStart, nav?.domainLookupEnd),
+    document_connect_ms: span(nav?.connectStart, nav?.connectEnd),
+    document_tls_ms: nav?.secureConnectionStart > 0 ? span(nav.secureConnectionStart, nav.connectEnd) : null,
+    document_request_start_ms: span(nav?.startTime, nav?.requestStart),
+    document_response_start_ms: span(nav?.startTime, nav?.responseStart),
+    document_response_end_ms: span(nav?.startTime, nav?.responseEnd),
+  };
+}
+
+// The first module in the document may be look.mjs. Use the exact immutable
+// URLs from this navigation, never another build's hints or a later ?place run.
+function startupTiming(timing, build, end) {
+  if (!/^[0-9a-f]{20}$/.test(build)) return;
+  let dir;
+  try { dir = new URL('.', timing.scriptUrl); } catch { return; }
+  if (dir.pathname !== '/b/' + build + '/') return;
+  const bytes = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const entry = url => {
+    const resource = timing.perf?.getEntriesByName?.(url, 'resource')?.[0];
+    // A later fetch can reuse a missing startup URL while the report drains.
+    for (const time of [resource?.startTime, resource?.responseEnd]) {
+      if (Number.isFinite(time) && (time < timing.start || time > end)) return null;
+    }
+    return resource;
+  };
+  const finish = resource => {
+    const time = resource?.responseEnd;
+    return Number.isFinite(time) && time >= timing.start && time <= end ? time - timing.start : null;
+  };
+  const chunk = name => {
+    const item = entry(dir.href + name);
+    return { transfer_bytes: bytes(item?.transferSize), encoded_bytes: bytes(item?.encodedBodySize),
+      response_end_ms: finish(item) };
+  };
+  const app = chunk('app.mjs'), startup_app = chunk('startup-app.mjs');
+  const marks = [app.response_end_ms, startup_app.response_end_ms];
+  for (const url of timing.dependencies) {
+    if (url.startsWith(dir.href)) marks.push(finish(entry(url)));
+  }
+  return { build, prefetch: timing.prefetch, app, startup_app,
+    dependencies_end_ms: marks.includes(null) ? null : Math.max(...marks) };
+}
+
+const visibilityLimit = 64;
+
+// The shell already hears visibility changes, including while a switch waits
+// for writing to settle. No opening registers a listener or needs to outlive
+// its page. If the start has fallen outside this short history, leave it unknown.
+class OpeningVisibility {
+  constructor(doc, win) {
+    this.doc = doc;
+    this.changes = [];
+    const perf = win?.performance;
+    try {
+      if (win?.PerformanceObserver?.supportedEntryTypes?.includes('visibility-state')) {
+        for (const entry of perf.getEntriesByType('visibility-state').slice(-visibilityLimit))
+          this.record(entry.startTime, entry.name);
+      }
+    } catch { this.changes.length = 0; }
+    // A current reading cannot fill in an unobserved part of a cold load.
+    const at = perf?.now?.();
+    if (this.changes.length && this.changes.at(-1).state !== doc.visibilityState) this.record(at, null);
+    this.record(at, doc.visibilityState);
+  }
+
+  record(at, state) {
+    if (!Number.isFinite(at) || at < 0) { this.changes.length = 0; return; }
+    if (at < this.changes.at(-1)?.at) this.changes.length = 0;
+    if (state !== 'visible' && state !== 'hidden') state = null;
+    if (state === this.changes.at(-1)?.state) return;
+    this.changes.push({ at, state });
+    if (this.changes.length > visibilityLimit) this.changes.shift();
+  }
+
+  visibleAt(start) {
+    const state = this.changes.findLast(change => change.at <= start)?.state;
+    return state == null ? null : state === 'visible';
+  }
+
+  hiddenDuring(start, end) {
+    let visible = this.visibleAt(start), from = start, hidden = 0;
+    if (visible == null || end < start) return null;
+    for (const { at, state } of this.changes) {
+      if (at <= start || at > end) continue;
+      if (state == null) return null;
+      if (!visible) hidden += at - from;
+      visible = state === 'visible';
+      from = at;
+    }
+    if (this.doc.visibilityState !== (visible ? 'visible' : 'hidden')) return null;
+    return Math.min(end - start, hidden + (visible ? 0 : end - from));
+  }
+}
+
+class TopicOpeningTiming {
+  constructor(kind, { prefetch = null, doc, visibility, clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
+    perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
+    Object.assign(this, { kind, clock, paint, later, perf, Observer, agent, prefetch });
+    const modules = 'script[type="module"][src], link[rel="modulepreload"][href]';
+    this.dependencies = Array.from(doc?.head?.querySelectorAll?.(modules) ?? [], node => node.src || node.href);
+    this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
+    this.visibility = visibility;
+    this.visibleAtStart = visibility?.visibleAt(this.start) ?? null;
+    this.reads = [];
+    this.waits = {};
+    this.pending = 0;
+    this.dropped = 0;
+    this.starReads = 0;
+    this.busyFallbacks = 0;
+    this.pendingStars = 0;
+  }
+
+  starRequest(view) {
+    if (openingStarViews.has(view)) return this.beginStarWork();
+  }
+
+  trackStarWork(work) {
+    const finished = this.beginStarWork();
+    if (finished) void work.then(finished, finished);
+  }
+
+  beginStarWork() {
+    if (this.starsDone) return;
+    this.pendingStars++;
+    this.starActivity?.();
+    return () => {
+      this.pendingStars--;
+      this.starActivity?.();
+    };
+  }
+
+  starAttempt(view) {
+    if (!this.starsDone && openingStarViews.has(view)) this.starReads++;
+  }
+
+  settleStars(started, current) {
+    return new Promise(resolve => {
+      let quiet;
+      const finish = count => {
+        clearTimeout(limit);
+        clearTimeout(quiet);
+        this.starsDone = true;
+        this.starActivity = null;
+        resolve(count);
+      };
+      const limit = setTimeout(() => finish(null), openingStarLimitMs);
+      started.then(active => {
+        if (this.starsDone) return;
+        if (!active) { finish(null); return; }
+        this.starActivity = () => {
+          clearTimeout(quiet);
+          if (!this.pendingStars) quiet = setTimeout(
+            () => finish(current() ? this.starReads : null), openingStarQuietMs);
+        };
+        this.starActivity();
+      }, () => finish(null));
+    });
+  }
+
+  read(view, trigger = 'initial', transport, started = this.clock()) {
+    if (this.finished) return;
+    if (this.reads.length >= openingReadLimit) { this.dropped++; return; }
+    const row = { view, trigger, start_ms: started - this.start, end_ms: null,
+      ...(transport && { transport }) };
+    if (this.reads.at(-1)?.start_ms > row.start_ms) {
+      const before = this.reads.findLastIndex(each => each.start_ms <= row.start_ms);
+      this.reads.splice(before + 1, 0, row);
+    } else this.reads.push(row);
+    this.pending++;
+    return (ended = this.clock()) => {
+      row.end_ms = ended - this.start;
+      if (--this.pending === 0) this.drained?.();
+    };
+  }
+
+  transportRead(view, trigger, foreground, openingRetry) {
+    if (this.finished) return;
+    const started = this.clock();
+    const transport = new OpeningReadTransport(this.clock);
+    let end, ended, captured = false;
+    const capture = () => {
+      if (captured) return;
+      captured = true;
+      end = this.read(view, trigger, transport.row, started);
+      if (ended !== undefined) end?.(ended);
+    };
+    transport.observeRetry = retry => {
+      if (!retry || this.finished) return;
+      const ms = retry(this);
+      if (ms === undefined || transport.row.display_retry_ms !== undefined) return;
+      transport.row.display_retry_ms = reportMs(finite(ms));
+      capture();
+    };
+    transport.end = () => {
+      ended = this.clock();
+      if (view === 'topic_opening' && transport.cachePasses &&
+          transport.row.tries === 1 && transport.row.store_samples === 1) {
+        transport.row.cache_passes = transport.cachePasses;
+      }
+      end?.(ended);
+    };
+    if (foreground) capture();
+    transport.observeRetry(openingRetry);
+    return captured && !end ? undefined : transport;
+  }
+
+  busyFallback() { if (!this.finished) this.busyFallbacks++; }
+
+  modulesRan(scriptUrl, at = this.clock()) {
+    this.scriptTime = at;
+    this.scriptUrl = scriptUrl;
+  }
+
+  cardsShown(topicId) {
+    if (this.firstCard) return;
+    this.cardsTime = this.clock();
+    this.firstCard = new Promise(resolve => this.paint(() => this.paint(() => {
+      const at = this.clock();
+      this.hiddenMs = this.visibleAtStart == null ? null : this.visibility.hiddenDuring(this.start, at);
+      if (topicId) globalThis[Symbol.for('theseus.dossierMilestone')]?.(topicId, 'first_card', this.start, at);
+      resolve(at);
+    })));
+  }
+
+  burstAnswered() { this.burstTime ??= this.clock(); }
+
+  span(name) {
+    const start = this.clock();
+    let ended = false;
+    return () => {
+      if (ended || this.finished) return;
+      ended = true;
+      this.waits[name] = (this.waits[name] ?? 0) + Math.max(0, this.clock() - start);
+    };
+  }
+
+  finish({ topicId, messageCount, build, serverBuild, confirmedBuild, send, actions, current,
+    starsStarted, starsCurrent = current, outcome }) {
+    if (this.finished) return;
+    this.finished = true;
+    const ready = this.clock();
+    if (!outcome && topicId) globalThis[Symbol.for('theseus.dossierMilestone')]?.(topicId, 'ready', this.start, ready);
+    const stars = starsStarted ? this.settleStars(starsStarted, starsCurrent) : null;
+    const publish = async () => {
+      if (!current()) return;
+      const firstCard = !outcome && this.firstCard ? await this.firstCard : null;
+      if (!current()) return;
+      const end = Math.max(ready, firstCard ?? ready);
+      const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
+      const nav = this.kind === 'cold' ? this.perf?.getEntriesByType('navigation')[0] : null;
+      const script = this.scriptUrl ? this.perf?.getEntriesByName(this.scriptUrl, 'resource').at(-1) : null;
+      const startup = this.kind === 'cold' && build === serverBuild ? startupTiming(this, build, ready) : null;
+      const drained = this.pending ? new Promise(resolve => {
+        const timer = setTimeout(resolve, 1500);
+        this.drained = () => { clearTimeout(timer); resolve(); };
+      }) : null;
+      const [tasks, starReads] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), stars, drained]);
+      if (!current()) return;
+      const row = {
+        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(),
+        ...(outcome && { outcome }), topic_id: outcome ? null : topicId,
+        messages: outcome ? 0 : messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
+        started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
+        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd),
+        script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
+        script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
+        burst_ms: outcome ? null : elapsed(this.burstTime), ready_ms: outcome ? null : elapsed(ready),
+        reads: copy$5(this.reads), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
+        star_reads: starReads, busy_fallbacks: this.busyFallbacks,
+      };
+      // Renewal can report a rollback while paint, reads or stars are pending.
+      // Older Core rejects the whole report if any new keys are present.
+      const cacheReads = row.reads.filter(read => read.transport?.cache_passes);
+      const sameBuild = build && build !== 'unversioned' &&
+        build === serverBuild && build === confirmedBuild?.();
+      if (this.kind === 'cold' && sameBuild) {
+        Object.assign(row, documentPhases(nav, row.elapsed_ms));
+        if (startup) row.startup = startup;
+      }
+      // Reserve space for number formatting under Core's 48 KiB limit.
+      const room = sameBuild && JSON.stringify(row).length <= 47 * 1024;
+      if (cacheReads.length && (outcome || !room)) {
+        for (const read of cacheReads) delete read.transport.cache_passes;
+      }
+      if (room) {
+        row.visible_at_start = this.visibleAtStart;
+        row.hidden_ms = firstCard == null ? null : this.hiddenMs;
+        row.cards_shown_ms = firstCard == null ? null : elapsed(this.cardsTime);
+      }
+      if (actions) await actions.reportOpening(row, send);
+      else await send(row);
+    };
+    this.later(() => publish().catch(() => {}));
+  }
+}
+
 // Response-local decoding only. Core supplies every root, cover and revision.
 const POSITION_FORMAT = 'root-table-v1';
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const copy = value => JSON.parse(JSON.stringify(value));
+const copy$4 = value => JSON.parse(JSON.stringify(value));
 const refused = () => { throw Error('The dossier positions could not be confirmed.'); };
 const offeredPositionFormat = answer =>
   Array.isArray(answer?.read_formats?.dossier_positions) &&
@@ -310,11 +732,11 @@ function expandPositions(answer) {
     if (!object(position) || position.root_id !== root || !own(position, 'cover') ||
         position.cover !== null && (!object(position.cover) || position.cover.root_id !== root)) refused();
     used.add(root);
-    const expanded = { ...row, stack_position: copy(position) };
+    const expanded = { ...row, stack_position: copy$4(position) };
     delete expanded.stack_position_ref;
     if (object(row.acts) && own(row.acts, 'cover_ref')) {
       if (row.acts.cover_ref !== root || row.id !== root || own(row.acts, 'cover') || position.cover === null) refused();
-      expanded.acts = { ...row.acts, cover: copy(position.cover) };
+      expanded.acts = { ...row.acts, cover: copy$4(position.cover) };
       delete expanded.acts.cover_ref;
     }
     return expanded;
@@ -501,6 +923,18 @@ function isBusy(value) {
   }
   return false;
 }
+// A change's attempt that ended with no word from Theseus on whether it was
+// recorded: no answer of Theseus's own (the connection dropped, an answer that
+// could not be read, a wait given up on, or a failure that is no attempt's), or
+// its answer that it could not confirm the attempt (REQUEST_UNCONFIRMED). Any
+// other answer of Theseus's (a busy lane, a refused session, a refusal before
+// Core read it) is that this attempt was not taken. Such a change may have been
+// made, so it is never said to be unsaved, and what sends it again sends it as
+// it was made, under the same operation: Core answers with what it recorded.
+function unconfirmed(error) {
+  const answer = attemptOf(error)?.details;
+  return !answer || answer.error?.code === 'REQUEST_UNCONFIRMED';
+}
 // The wire explanation is for clients. Keep the code for recovery, but
 // give both error.message and callers that copy details.error safe words.
 // Only describe the visible resource. Never print a path, arguments or an
@@ -536,6 +970,24 @@ const readMessage = name => 'Couldn’t refresh ' + (readSubject(name) ??
 function publicAnswer(body, view) {
   if (body?.error?.code !== 'REQUEST_UNCONFIRMED') return body;
   return { ...body, error: { ...body.error, message: view ? readMessage(view) : 'Theseus couldn’t confirm the request.' } };
+}
+// What became of a change Core did not commit, from its attempt's failure
+// (error) or Core's receipt, as every act on a card says it (stack-feed.mjs):
+// 'unreached', no Theseus answered (a lost connection, which lines.mjs says
+// while it lasts); 'unconfirmed', Theseus could not confirm it; 'busy' and
+// 'restarted', Theseus answered that it took nothing; 'conflict', it changed
+// on another tab or device; 'refused', any other refusal, with its own words
+// (why). Only an unreached failure is a connection's.
+function notTaken({ error = null, receipt = null }) {
+  const plain = words => String(words ?? '').trim().replace(/[.;:]+$/, '');
+  if (receipt) {
+    if (receipt.status === 'retryable') return { kind: 'busy' };
+    return receipt.error?.code === 'REVISION_CONFLICT' ? { kind: 'conflict' } : { kind: 'refused', why: plain(receipt.error?.message) };
+  }
+  if (isBusy(error)) return { kind: 'busy' };
+  if (sessionRefused(attemptOf(error))) return { kind: 'restarted' };
+  if (unconfirmed(error)) return { kind: unreached(error) ? 'unreached' : 'unconfirmed' };
+  return attemptOf(error)?.details?.error?.code === 'REVISION_CONFLICT' ? { kind: 'conflict' } : { kind: 'refused', why: plain(error?.message) };
 }
 // Something has answered since the failure at at. The clock only goes
 // forward, so this stays true: what that failure said is over for good.
@@ -1705,222 +2157,6 @@ class RevisionTargets {
   }
 }
 
-// A restarted server hands out a new session, and the open page's old one is
-// refused everywhere (reads, saves, the live feed). The page's own address
-// carries the server's current session, as a Reload would read it, so the page
-// reads it again and goes on with the same writing, lists and Reader.
-//
-// renew() settles 'renewed' when the page now holds a newer session, 'current'
-// when the session it holds is the server's, and null when the server cannot
-// be reached or offers no session for this instance and person (so nothing
-// changed). Renewals asked for while one runs share it.
-
-const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
-// The server writes the token HTML-escaped (Python's html.escape with quotes).
-const ESCAPED = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'" };
-
-const peopleSignInPage = html => html.includes('<meta name="theseus-sign-in" content="required">');
-
-function sessionIn(html) {
-  const found = /<meta name="aim-next-session" content="([^"]*)">/.exec(html);
-  const token = found?.[1].replace(/&(?:amp|lt|gt|quot|#x27);/g, entity => ESCAPED[entity]);
-  return token && token !== PLACEHOLDER ? token : null;
-}
-
-class SessionRenewal {
-  // adopted(token) is told each newer session the page takes, after api and live hold it.
-  constructor({ api, live = () => null, bootstrap, makeApi, adopted = () => {}, unavailable = () => {},
-    fetcher = (...args) => globalThis.fetch(...args), personChange = () => 0 }) {
-    Object.assign(this, { api, live, bootstrap, makeApi, adopted, unavailable, fetcher, personChange });
-    this.running = null;
-  }
-  renew({ signal, ...options } = {}) {
-    if (signal?.aborted) return Promise.resolve(null);
-    if (!this.running) {
-      const deadline = new Deadline(options.passiveSession ? 5000 : 10000, 'The session check did not finish.');
-      const abort = () => deadline.controller.abort();
-      signal?.addEventListener('abort', abort, { once: true });
-      const connection = this.api.connectionFence;
-      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).then(result => {
-        if (result) this.api.connectionAnswered?.(this.bootstrap, connection);
-        return result;
-      }).catch(error => {
-        if (!deadline.signal.aborted) throw error;
-        return null;
-      }).finally(() => {
-        signal?.removeEventListener('abort', abort);
-        this.running = null;
-      });
-    }
-    return this.running;
-  }
-  async read({ passiveSession, signal, onRefused } = {}) {
-    const change = this.personChange();
-    const options = { signal, ...(passiveSession ? { passiveSession, readClass: 'background' } : {}) };
-    if (this.bootstrap.person) {
-      const current = this.api.token;
-      try {
-        const answer = await this.makeApi(current).bootstrap(options);
-        return signal?.aborted ? null : this.confirm(answer, current, change);
-      } catch (error) {
-        if (signal?.aborted || !sessionRefused(error) || change !== this.personChange()) return null;
-        onRefused?.();
-      }
-    }
-    let token, html;
-    try {
-      const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
-        headers: { 'X-AIM-Session-Check': passiveSession ? 'passive' : 'active' } });
-      if (!response.ok) return null;
-      html = await response.text();
-      token = sessionIn(html);
-    } catch { return null; }
-    if (signal?.aborted || change !== this.personChange()) return null;
-    if (!token) {
-      if (this.bootstrap.person && peopleSignInPage(html)) this.unavailable('signed-out');
-      return null;
-    }
-    // The server answered with its session (api.mjs contact).
-    answered();
-    if (token === this.api.token && !this.bootstrap.person) return 'current';
-    // The new session must speak for the same instance and person before any
-    // writing or read goes through it.
-    try {
-      const answer = await this.makeApi(token).bootstrap(options);
-      return signal?.aborted ? null : this.confirm(answer, token, change);
-    }
-    catch { return null; }
-  }
-  confirm(answer, token, change) {
-    if (change !== this.personChange()) return null;
-    if (!answer?.instance_id || !answer.actor || answer.error) return null;
-    if (answer.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor ||
-        (this.bootstrap.person && !answer.person)) {
-      if (this.bootstrap.person) this.unavailable('other-person');
-      return null;
-    }
-    if (this.api.peopleCheck) this.api.peopleCheck.confirmedAuthority = answer.authority ?? null;
-    if (token === this.api.token) return 'current';
-    this.api.adoptReadFormats?.(answer);
-    this.api.token = token;
-    const live = this.live();
-    if (live) live.token = token;
-    this.adopted(token, answer);
-    return 'renewed';
-  }
-}
-
-const notice = 'theseus-people-session-change';
-const pendingPrefix = notice + ':pending:';
-
-function readPeopleSessionMarker(win) {
-  try {
-    const storage = win.localStorage;
-    const value = storage.getItem(notice);
-    let pending = false, recheckAt = null;
-    for (let index = 0; index < storage.length; index++) {
-      const key = storage.key(index);
-      if (!key?.startsWith(pendingPrefix)) continue;
-      const deadline = Number(storage.getItem(key));
-      pending = true;
-      if (Number.isFinite(deadline) && deadline > 0) recheckAt = recheckAt === null ? deadline : Math.min(recheckAt, deadline);
-    }
-    return { value, pending, recheckAt };
-  } catch {
-    return undefined;
-  }
-}
-
-function samePeopleSessionMarker(left, right) {
-  return left?.value === right?.value && left?.pending === right?.pending && left?.recheckAt === right?.recheckAt;
-}
-
-function isPeopleSessionChange(event) {
-  return event.key === null || event.key === notice || Boolean(event.key?.startsWith(pendingPrefix));
-}
-
-// Only the authenticated listener can establish a reader. Never carry the
-// old reader's DOM, live connection or writer across a change of identity.
-async function connect({ token, signal, refresh, expired, cover }) {
-  if (!token) throw Error('Missing session.');
-  const marker = readPeopleSessionMarker(window);
-  const api = new Api(token);
-  const bootstrap = await api.bootstrap({ signal });
-  if (!bootstrap?.instance_id || !bootstrap.actor || !bootstrap.authority || bootstrap.error) {
-    throw Error('Reader unavailable.');
-  }
-  signal.throwIfAborted();
-  const person = Boolean(bootstrap.person);
-  if (person && (marker?.pending || !samePeopleSessionMarker(marker, readPeopleSessionMarker(window)))) {
-    throw Error('Reader changed while opening.');
-  }
-  let live;
-  const renewal = new SessionRenewal({ api, bootstrap, live: () => live,
-    makeApi: fresh => new Api(fresh), unavailable: expired, adopted: () => live?.reopen() });
-  live = liveOffered(bootstrap) ? new Live({ token, initialSeq: bootstrap.transport.live.seq,
-    renewing: () => Boolean(renewal.running) }) : null;
-  const confirm = async () => {
-    if (signal.aborted) return null;
-    if (person) {
-      api.peopleChecking = true;
-      cover(true);
-    }
-    const result = await renewal.renew({ signal, passiveSession: true }).catch(() => null);
-    if (signal.aborted) return null;
-    if (!result) {
-      if (person) expired();
-      return null;
-    }
-    if (person && !document.hidden) {
-      api.peopleChecking = false;
-      cover(false);
-    }
-    return result;
-  };
-  api.live = live;
-  api.refused = confirm;
-  live?.listen(event => {
-    if (signal.aborted) return;
-    if (event.kind === 'refused') void confirm();
-    else if (refreshesContent(event)) {
-      api.invalidateViews();
-      if (!document.hidden) refresh();
-    }
-  });
-  const wake = async () => {
-    if (document.hidden) {
-      if (person) {
-        api.peopleChecking = true;
-        cover(true);
-      }
-      return;
-    }
-    if ((person && !await confirm()) || signal.aborted || document.hidden) return;
-    live?.wake();
-    refresh();
-  };
-  if (person) window.addEventListener('storage', event => {
-    if (isPeopleSessionChange(event)) expired();
-  }, { signal });
-  document.addEventListener('visibilitychange', wake, { signal });
-  window.addEventListener('online', wake, { signal });
-  const poll = setInterval(() => {
-    if (!document.hidden && !live?.connected) refresh();
-  }, 15000);
-  signal.addEventListener('abort', () => {
-    clearInterval(poll);
-    live?.stop();
-    follow(null);
-    api.signedOut = true;
-    api.peopleChecking = false;
-    api.invalidateViews();
-  }, { once: true });
-  if (person && document.hidden) wake();
-  follow(live);
-  live?.start();
-  return { api, bootstrap, live };
-}
-
 // The small glyphs a menu's items show beside their words (items 602 and 601,
 // docs/links.md, "A message's menu"): each a line drawing in the text's own
 // colour, silent to a screen reader, which hears the item's words instead.
@@ -2332,8 +2568,42 @@ function detailRanges(text, options) {
   });
 }
 
+// Writing comparisons exclude save counters, slot identity and caret hints.
+// Image identities come from a canonical reference or captured byte digest;
+// a file name alone is never evidence that two images differ (or match).
+function writingValue(draft) {
+  if (typeof draft?.body !== 'string') return null;
+  const addressees = draft.addressees ?? [];
+  return { body: draft.body, attachments: (draft.attachments ?? []).map(r => ({ id: r.id })),
+    quotes: draft.quotes ?? [], addressees, intent: draft.intent ?? null,
+    whisper: draft.whisper === false && !addressees.length ? null : draft.whisper ?? null, reply_to: draft.reply_to ?? null, exchange_id: draft.exchange_id ?? null,
+    opening: draft.opening ?? null, ...(draft.wiki_subject ? { wiki_subject: draft.wiki_subject } : {}) };
+}
+
+// Client ownership is independent of the server's reusable draft slot.
+const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const fileAttachmentType = file => imageTypes.has(file.type) ? file.type
+  : file.type === 'application/pdf' || /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream';
+const pair = a => ({ authority_id: a?.authority_id, authority_epoch: a?.authority_epoch });
+const samePin = (a, b) => Boolean(a?.authority_id && a?.authority_epoch && a.authority_id === b?.authority_id && a.authority_epoch === b?.authority_epoch);
 const ownsBytes = snapshot => snapshot?.uploadState?.entries?.some(e => e.bytes_ref) === true;
+const uploadWork = editor => Boolean(editor.uploadOpaque || editor.uploadState && !editor.passiveImages || editor.imageReservation || editor.imageBusy);
+const refusedAtDraft = (item, draft) => !item.detached && !item.correctedBy && item.status === 'refused' &&
+  item.receipt?.kind === 'submission.prepare' && (draft === undefined || Boolean(draft &&
+    item.snapshot.id === draft.id && item.snapshot.generation === draft.generation && item.snapshot.revision === draft.revision));
 const known = (object, keys) => object && Object.keys(object).every(k => keys.includes(k));
+function currentImages(editor) {
+  return (Array.isArray(editor.uploadState?.entries) ? editor.uploadState.entries : []).filter(e => e?.owner?.kind === 'cycle' && e.owner.id === editor.clientCycleId && e.selected);
+}
+// A later selection can finish first. Insert ahead of it, keeping existing
+// references in their original order.
+function insertAttachment(refs, id, selectedIds) {
+  const later = selectedIds.slice(selectedIds.indexOf(id) + 1);
+  const next = refs.findIndex(ref => later.includes(ref.id));
+  const result = [...refs];
+  result.splice(next < 0 ? result.length : next, 0, { id });
+  return result;
+}
 function readableUploads(snapshot) {
   try {
   const s = snapshot?.uploadState;
@@ -2356,20 +2626,582 @@ function readableUploads(snapshot) {
         ['captured', 'prepared', 'begin-unknown', 'begun', 'publish-unknown', 'ready', 'refused', 'authority-blocked'].includes(a.phase)));
   } catch { return false; }
 }
+// Refused clipboard data has no bytes or journal row. Its warning belongs
+// only to the writing that was active when the paste was attempted.
+function rejectedPaste(editor) {
+  const failed = editor?.rejectedPaste;
+  return failed && failed.cycle === editor.clientCycleId ? failed : null;
+}
+const openingCheck = 'Checking for interrupted sends and files.';
+function imageBarrier(editor) {
+  if (editor.context.kind === 'note') return null;
+  if (rejectedPaste(editor)) return 'Remove the failed paste before sending.';
+  if (editor.openingRecovery === 'checking') return openingCheck;
+  if (editor.openingRecovery === 'retry') return 'Could not check for interrupted sends or files. Retry before sending.';
+  if (editor.imageStorageError) return 'The image change is not saved on this device. Retry before sending.';
+  if (editor.adopting || editor.imageReservation || editor.imageBusy) return 'Finish or cancel the image action before sending.';
+  if (editor.uploadOpaque) return 'The saved image state needs review.';
+  if (!editor.uploadState) return editor.draft.attachments?.length ? 'The attachment list needs review before sending.' : null;
+  if (!readableUploads({ format: 2, uploadState: editor.uploadState, clientCycleId: editor.clientCycleId })) return 'The saved image state needs review.';
+  const selected = currentImages(editor), refs = editor.draft.attachments ?? [];
+  for (const e of selected) {
+    if (!e.ready_descriptor || e.ready_descriptor.state !== 'ready' || e.ready_descriptor.media_revision !== 2 ||
+        e.association?.cycle_id !== editor.clientCycleId || e.association.media_id !== e.ready_descriptor.media_id || e.local_error) {
+      const kind = e.attempts[e.choice]?.role === 'file' ? 'file' : 'image';
+      return `Finish or remove the ${kind} ${e.file?.name ?? e.ready_descriptor?.name ?? 'attachment'} before sending.`;
+    }
+  }
+  const ids = refs.map(r => r.id);
+  if (new Set(ids).size !== ids.length || selected.length !== ids.length ||
+      ids.some(id => selected.filter(e => e.association?.media_id === id).length !== 1)) return 'The attachment list needs review before sending.';
+  return null;
+}
+function freezeImages(editor, submission) {
+  const cycle = editor.clientCycleId;
+  submission.clientCycleId = cycle;
+  if (editor.uploadState) {
+    const selected = currentImages(editor);
+    const links = submission.snapshot.attachments.map(ref => ({ selection_id: selected.find(e => e.association.media_id === ref.id).selection_id, media_id: ref.id }));
+    editor.uploadState.submission_links[submission.id] = { cycle_id: cycle, refs: links };
+    for (const e of selected) { e.owner = { kind: 'submission', id: submission.id }; e.version++; }
+    editor.uploadState.revision++;
+  }
+  editor.clientCycleId = crypto.randomUUID();
+  if (editor.uploadState) editor.uploadState.client_cycle_id = editor.clientCycleId;
+}
 
+// The draft itself contains named Markdown links and attachment IDs. The tab
+// remembers which lines to draw as chips and where to read a shared thumbnail.
+// A missing or stale hint must never remove typed words.
+const hints = new WeakMap();
+// Keep inline code in typed prose from reaching into a tile name and
+// changing which @mentions count. Remove exactly this break with the chips.
+const linkBreak = '\n\n';
+
+// Keep a tile name literal even when it contains Markdown. Both the label
+// and the destination can contain @names, which must never change To.
+function linkLine({ name, url }) {
+  const label = (name.replace(/[\r\n\u2028\u2029]+/gu, ' ').trim() || url)
+    .replace(/[\\[\]*_~<>@|\x60]/gu, '\\$&');
+  const target = url.replace(/[\\()@\x60]/gu, '\\$&');
+  return '[' + label + '](' + target + ')';
+}
+
+function presentation(editor) {
+  const { draft, key } = editor;
+  let state = hints.get(draft);
+  if (state) return state;
+  const storageKey = 'aim-next.knowledge-draft.' + key;
+  state = { storageKey, links: [], sources: {} };
+  hints.set(draft, state);
+  if (draft.generation && editor.sourceRef?.kind === 'topic' && (draft.body || draft.attachments?.length)) {
+    try {
+      const saved = JSON.parse(globalThis.sessionStorage?.getItem(storageKey) ?? 'null');
+      if (saved?.id === draft.id && saved.generation === draft.generation) {
+        if (Array.isArray(saved.links) && saved.links.every(link =>
+          ['page', 'link'].includes(link.kind) && typeof link.name === 'string' &&
+          typeof link.url === 'string' && /^https?:\/\/[^\s]+$/i.test(link.url))) state.links = saved.links;
+        state.sources = saved.sources ?? {};
+      }
+    } catch { /* Plain words and attachment IDs are always in the draft. */ }
+  }
+  return state;
+}
+
+function remember(editor, state) {
+  const { id, generation } = editor.draft;
+  const { storageKey, links, sources } = state;
+  try {
+    if (links.length || Object.keys(sources).length)
+      globalThis.sessionStorage?.setItem(storageKey, JSON.stringify({ id, generation, links, sources }));
+    else globalThis.sessionStorage?.removeItem(storageKey);
+  } catch { /* The chip can still be shown until the tab reloads. */ }
+}
+
+function knowledgeLinks(editor) {
+  const state = presentation(editor);
+  if (state.links.length) {
+    const tail = withLinks('', state.links);
+    const { body } = editor.draft;
+    if (body !== tail && !body.endsWith(linkBreak + tail)) state.links = [];
+  }
+  return state.links;
+}
+
+// The successor draft is drawn empty while the receipt is in flight.
+// Keep chip metadata on this submission only, outside the saved payload.
+const submittedLinks = new WeakMap();
+function freezeKnowledgeLinks(editor, item) {
+  const links = hints.get(editor.draft)?.links;
+  if (links?.length) submittedLinks.set(item, links);
+}
+
+function restoreKnowledgeLinks(editor, item) {
+  const links = submittedLinks.get(item);
+  if (!links) return;
+  const state = presentation(editor);
+  state.links = links;
+  if (knowledgeLinks(editor).length) remember(editor, state);
+}
+
+function withLinks(words, links) {
+  return [words, links.map(linkLine).join('\n')].filter(Boolean).join(linkBreak);
+}
+
+function rememberCarrier(editor, id, source) {
+  const state = presentation(editor);
+  state.sources[id] = source;
+  remember(editor, state);
+}
+
+function mediaCarrier(editor, id) {
+  const source = presentation(editor).sources[id];
+  return source?.kind === 'message' && typeof source.id === 'string' && source.id
+    ? { kind: 'message', id: source.id } : undefined;
+}
+
+// Private writing state. DOM, transport and persistence are separate owners.
+const copy$3 = value => structuredClone(value);
+const emptyWriting = () => ({ body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 } });
+// Older pending sends can be confirmed without these visible-draft fields.
+const visibleDossier = item => item.sourceRef?.kind === 'topic' && Number.isSafeInteger(item.snapshot?.reply_through);
 // Writing that can move to another editor, with the values used to empty it.
 // The Wiki subject belongs to its original topic draft.
 const NO_WRITING = { mention_exclusions: null, body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null, caret: { start: 0, end: 0 } };
 const WRITING_FIELDS = Object.freeze(Object.keys(NO_WRITING));
-[...WRITING_FIELDS, 'wiki_subject', 'pencil_destination'];
+const DRAFT_FIELDS = [...WRITING_FIELDS, 'wiki_subject', 'pencil_destination'];
+const noWriting = () => copy$3(NO_WRITING);
+
+// Keep the chosen way to send in the two fields Core reads from a draft.
+function addressingChoice(choice) {
+  if (choice === 'whisper') return { whisper: true, intent: null };
+  return { whisper: false, intent: choice };
+}
+
+// The first attachment counts as writing. A Send waiting for that attachment
+// must expect the same names and intent as the edit that attaches it.
+function offeredAddressing(draft, offered, addressing) {
+  return {
+    addressees: [...offered, ...draft.addressees.filter(name => !offered.includes(name))],
+    ...(addressing && draft.intent == null && draft.whisper == null ? addressingChoice(addressing.intent) : {}),
+  };
+}
+
+// Whether there is anything to send: words (a quote is words in the field) or
+// an image. With nothing written Send is dimmed, 👍 stands beside it, and the
+// quiet line shows no Draft. Who the reply goes to, how it asks and where it
+// is posted are choices about the writing, not writing, so however a name
+// reaches the reply (offered, moved with it, or chosen) none of these change.
+const written = draft => Boolean(draft.body.trim() || draft.attachments.length);
 // Whether a reply or note holds anything the person wrote or chose. Core keeps
 // the same rule: only writing holds on to the Notebook revision it is about.
 const holdsWriting = draft => Boolean(draft && (draft.body || draft.attachments?.length || draft.quotes?.length ||
   draft.addressees?.length || draft.wiki_subject || draft.pencil_destination || ['reply_to', 'exchange_id', 'opening'].some(name => draft[name] != null)));
+// Names a reply took from its offer go back to being offered when nothing else
+// is written (Editor.offerAddressees).
+const reoffer = (draft, offered) => {
+  if (draft.addressees.length && draft.addressees.every(name => offered?.includes(name)) && !holdsWriting({ ...draft, addressees: [] })) draft.addressees = [];
+};
+
+function topicCompositionError(context, sourceRef, draft) {
+  if (context.sourceRef?.kind !== 'topic') return null;
+  const canonical = ref => ref?.kind === 'topic' && ref.id === context.topicId &&
+    Object.keys(ref).length === 2 && typeof ref.id === 'string' && Boolean(ref.id);
+  if (context.kind !== 'reply' || !canonical(context.sourceRef) || !canonical(sourceRef) ||
+      Object.hasOwn(draft, 'source_ref') && !canonical(draft.source_ref) ||
+      Object.hasOwn(draft, 'topic_id') && draft.topic_id !== context.topicId ||
+      ['reply_to', 'exchange_id', 'opening'].some(field => Object.hasOwn(draft, field)) ||
+      !Array.isArray(draft.quotes) || draft.quotes.length) {
+    return 'This saved topic message has a different destination or reply fields. Its writing is kept; review it before continuing.';
+  }
+  return null;
+}
 
 function editorKey({ instanceId, actor, sourceRef, topicId, kind = 'reply' }) {
   if (!instanceId || !actor || !sourceRef?.kind || !sourceRef?.id) throw new Error('An editor needs its instance, actor and stable source identity.');
   return JSON.stringify([instanceId, actor, kind, sourceRef.kind, sourceRef.id, kind === 'note' ? null : topicId ?? null]);
+}
+
+function keyAction(event, { context, menuActive = false, quoteArmed = false, writingEmpty = false } = {}) {
+  if (event.isComposing || event.keyCode === 229 || menuActive || event.key !== 'Enter') return 'native';
+  if (event.repeat && (event.metaKey || event.altKey)) return 'native';
+  if (context === 'note') return event.metaKey ? 'save-note' : 'newline';
+  // Editing a sent message (docs/message-edit.md): ⌘ Return saves the edit.
+  if (context === 'edit') return event.metaKey ? 'save-edit' : 'newline';
+  if (event.metaKey && event.shiftKey && writingEmpty && ['reader', 'reply'].includes(context)) return 'return-gallery';
+  if (event.metaKey) return event.shiftKey ? 'send-stay' : 'send-return';
+  if (event.altKey && context === 'reply') return 'send-stay';
+  if (!event.shiftKey && quoteArmed &&
+      (context === 'reader' || context === 'reply' && !event.ctrlKey)) return 'quote';
+  return context === 'reader' ? 'native' : 'newline';
+}
+
+class Editor {
+  constructor(context, draft) {
+    // New topics are server-owned openings (opening.mjs), never a prepared submission.
+    if (context?.sourceRef?.kind === 'new_topic') throw new Error('A new topic is written as an opening, not in a reply editor.');
+    this.context = copy$3(context);
+    this.key = editorKey(context);
+    this.sourceRef = copy$3(draft?.source_ref ?? context.sourceRef);
+    this.draft = { ...emptyWriting(), ...copy$3(draft ?? {}) };
+    this.clientCycleId = crypto.randomUUID();
+    this.localVersion = 0;
+    this.ackVersion = 0;
+    this.submissions = [];
+    this.conflict = null;
+    this.journalError = null;
+    this.validateComposition();
+  }
+
+  validateComposition() {
+    const message = topicCompositionError(this.context, this.sourceRef, this.draft);
+    if (message) this.conflict = { error: { code: 'INVALID_TOPIC_COMPOSITION', message }, attempted: copy$3(this.draft) };
+    return !message;
+  }
+
+  get retryNotice() {
+    return this.restoredVersion === this.localVersion && this.holdsReplyWriting &&
+      this.submissions.some(item => item.restoredVersion === this.localVersion && item.receipt?.error?.code === 'SEND_NOT_RECEIVED');
+  }
+  get dirty() { return this.localVersion > this.ackVersion; }
+  get visibleReply() {
+    return this.context.kind === 'reply' && ['message', 'topic'].includes(this.sourceRef.kind) && Number.isSafeInteger(this.draft.reply_through);
+  }
+  get dossierSendPending() {
+    return this.sourceRef.kind === 'topic' && this.submissions.some(item => !item.detached &&
+      visibleDossier(item) && ['preparing', 'prepared'].includes(item.status) &&
+      !(item.prepareReceipt?.result?.seq < this.draft.reply_through));
+  }
+  get holdsReplyWriting() {
+    return written(this.draft) || this.draft.quotes.length > 0 || currentImages(this).length > 0;
+  }
+  startReplyWriting() {
+    if (this.visibleReply && !this.holdsReplyWriting) {
+      this.replyEdit = { through: this.draft.reply_through, commit: this.observedReplyCommit?.() ?? null };
+    }
+  }
+  get sendConflict() {
+    return this.conflict && !(this.visibleReply && this.conflict.error?.code === 'REVISION_CONFLICT');
+  }
+  get canNavigateAfterSend() {
+    const latest = this.submissions.at(-1);
+    return Boolean(latest && !latest.detached && latest.preparationConfirmed === true);
+  }
+
+  // The Notebook revision the person is reading. Writing keeps the revision it
+  // was started on. A reply or note with nothing in it, saved as it stands
+  // (on opening, once an emptied one is saved, once a sent one's place is
+  // empty), is about the revision in front of the person. A refused
+  // preparation left its writing in Core's slot, so the slot keeps its
+  // revision while it still holds that writing: until the refusal is prepared
+  // again, or new writing is saved or sent in its place.
+  read(ref) { this.reading = copy$3(ref); this.follow(); }
+  follow() {
+    const ref = this.reading, pinned = this.sourceRef;
+    if (ref?.kind !== 'memory' || pinned?.kind !== 'memory' || ref.id !== pinned.id || ref.revision === pinned.revision) return;
+    if (this.dirty || this.conflict || holdsWriting(this.draft) || this.imageReservation || this.imageBusy || this.uploadOpaque ||
+        this.uploadState?.entries?.some(entry => entry.selected) ||
+        this.submissions.some(item => item.status === 'preparing' && !item.detached || refusedAtDraft(item, this.draft))) return;
+    this.pin(ref);
+  }
+  pin(ref) {
+    this.sourceRef = copy$3(ref);
+    if (Object.hasOwn(this.draft, 'source_ref')) this.draft.source_ref = copy$3(ref);
+  }
+
+  // Who a reply goes to unless the person says otherwise: the author of the
+  // message it answers. They are offered while the reply holds nothing, become
+  // its recipients with the first thing written, and are dropped when the
+  // person removes them. Writing kept from before keeps its own recipients.
+  // A reply that names only who it is offered to, with nothing else written,
+  // holds nothing: once all that was written is gone (typed and deleted, a
+  // quote or image removed, or so saved before), those names are offered again,
+  // as before the first word, so the empty reply is empty everywhere.
+  offerAddressees(names) { this.offered = [...names]; reoffer(this.draft, this.offered); }
+  offerAddressing(names, intent) {
+    this.offerAddressees(names);
+    const applied = holdsWriting(this.draft);
+    if (applied) this.edit({ addressees: names, ...addressingChoice(intent) });
+    this.addressingOffer = { names: this.offered, intent, applied };
+  }
+  dismissAddressingOffer() {
+    this.offerAddressees([]);
+    // Fold the sheet without turning an automatically addressed draft into
+    // a deliberate choice. The same editor owns the writing back in Feed.
+    if (!this.addressingOffer?.applied) this.addressingOffer = null;
+  }
+  declineAddressee(name) { if (this.offered) this.offered = this.offered.filter(item => item !== name); }
+  get offeredAddressees() {
+    return holdsWriting(this.draft) ? [] : (this.offered ?? []).filter(name => !this.draft.addressees.includes(name));
+  }
+
+  // Writing moved here whole from another place reaches whoever it names:
+  // a name offered here that it does not name is declined, not added to it.
+  receive(writing) {
+    if (this.offered) this.offered = this.offered.filter(name => writing.addressees.includes(name));
+    this.edit(writing);
+  }
+
+  edit(patch) {
+    const offered = this.offeredAddressees;
+    if (this.addressingOffer && ['addressees', 'intent', 'whisper'].some(field => Object.hasOwn(patch, field))) {
+      this.addressingOffer = null;
+      this.offerAddressees([]);
+    }
+    const addressing = this.addressingOffer;
+    const editsReply = this.visibleReply && (Object.hasOwn(patch, 'body') && patch.body !== this.draft.body ||
+      Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes') || Object.hasOwn(patch, 'wiki_subject'));
+    // An edit to already saved or recovered writing keeps its original start.
+    if (editsReply) this.startReplyWriting();
+    // Only writing fields may be changed by user input, never its identity.
+    for (const field of DRAFT_FIELDS) {
+      if (field === 'pencil_destination' && patch[field] === null) delete this.draft[field];
+      else if (Object.hasOwn(patch, field)) this.draft[field] = copy$3(patch[field]);
+    }
+    if (offered.length && holdsWriting(this.draft)) {
+      const choice = offeredAddressing(this.draft, offered, addressing);
+      Object.assign(this.draft, choice);
+      if (Object.hasOwn(choice, 'intent')) addressing.applied = true;
+    }
+    if (addressing?.applied && this.draft.addressees.every(name => addressing.names.includes(name)) &&
+        !holdsWriting({ ...this.draft, addressees: [] })) {
+      this.draft.addressees = [];
+      this.draft.intent = null;
+      this.draft.whisper = null;
+      addressing.applied = false;
+      if (!this.offered.length) this.addressingOffer = null;
+    }
+    reoffer(this.draft, this.offered);
+    if (editsReply && !this.holdsReplyWriting) this.replyEdit = null;
+    this.localVersion += 1;
+  }
+
+  saveTicket(operationId) {
+    if (!this.validateComposition()) return null;
+    if ((this.context.kind !== 'note' && !this.draft.generation) || this.conflict) return null;
+    return { operationId, key: this.key, localVersion: this.localVersion, draft: copy$3(this.draft), sourceRef: copy$3(this.sourceRef) };
+  }
+
+  matches(receipt, operationId, kind) {
+    return receipt?.recorded === true && receipt.instance_id === this.context.instanceId && receipt.operation_id === operationId && receipt.kind === kind;
+  }
+
+  acceptSave(ticket, receipt, { bindDraft = true } = {}) {
+    if (!ticket || ticket.key !== this.key) return false;
+    const kind = this.context.kind === 'note' ? 'note.save' : 'draft.save';
+    if (!this.matches(receipt, ticket.operationId, kind)) return false;
+    // Send may have opened local B while A's earlier autosave was in flight.
+    // Only a still-preparing A may absorb that acknowledgement. Once its
+    // preparation is recorded, its source revision is fixed and B owns saves.
+    const pending = bindDraft && kind === 'draft.save' && this.submissions.find(item =>
+      item.status === 'preparing' && !item.detached && item.snapshot.id === ticket.draft.id &&
+      item.snapshot.generation === ticket.draft.generation);
+    const target = bindDraft ? (pending ? pending.snapshot : this.draft) : copy$3(ticket.draft);
+    if (ticket.draft.id !== target.id || ticket.draft.generation !== target.generation) return false;
+    if (receipt.status === 'rejected') {
+      const conflict = { error: copy$3(receipt.error), attempted: copy$3(ticket.draft) };
+      if (pending) pending.saveConflict = conflict;
+      else if (bindDraft) this.conflict = conflict;
+      return false;
+    }
+    if (receipt.status !== 'committed') return false;
+    const result = receipt.result ?? {};
+    const revision = kind === 'note.save' ? result.note_revision : result.draft_revision;
+    if (!Number.isInteger(revision) || revision < (target.revision ?? 0)) return false;
+    const note = kind === 'note.save', id = note ? result.note_id : result.draft_id;
+    if (typeof id !== 'string' || !id || !note && (typeof result.generation !== 'string' || !result.generation)) return false;
+    // Concurrent first saves start with provisional identities. The recorded
+    // reply to this exact operation binds both tabs to the winning slot.
+    if (id !== target.id || !note && result.generation !== target.generation) {
+      if (ticket.draft.revision !== 0 || target.revision !== 0 || revision < 2 || id === target.id) return false;
+      // The local successor still awaits its own generation and revision.
+      if (pending && this.draft.id === target.id && this.draft.revision === null) this.draft.id = id;
+      target.id = id;
+      if (!note) target.generation = result.generation;
+    }
+    target.revision = revision;
+    if (pending) pending.savedVersion = Math.max(pending.savedVersion ?? -1, ticket.localVersion);
+    else if (bindDraft) { this.ackVersion = Math.max(this.ackVersion, ticket.localVersion); this.follow(); }
+    return true;
+  }
+
+  beginPrepare({ prepareOperationId, sendOperationId, submissionId, replySource = null, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee }) {
+    if (!this.validateComposition()) throw Error(this.conflict.error.message);
+    if (this.context.kind === 'note') throw new Error('A private note cannot be sent.');
+    const active = this.submissions.find(item => item.status === 'preparing' && !item.detached);
+    if (active) return active;
+    const barrier = imageBarrier(this);
+    if (barrier) throw new Error(barrier);
+    if (!this.draft.generation || this.sendConflict) throw new Error('Resolve the draft before preparing a send.');
+    // A message to someone says whether it asks or tells. Core takes a
+    // person's that says neither as a tell, but the page says it for them
+    // anyway, so the frozen act names its intent: a tell, unless they chose Ask.
+    // A whisper neither asks nor tells.
+    if (this.draft.addressees?.length && this.draft.whisper !== true && !['ask', 'tell', 'reply_default'].includes(this.draft.intent)) this.edit({ intent: 'tell' });
+    const submission = {
+      id: submissionId, prepareOperationId, sendOperationId, attemptedMs: Date.now(),
+      sourceRef: copy$3(this.sourceRef), topicId: this.context.topicId,
+      snapshot: copy$3(this.draft), localVersion: this.localVersion,
+      ...(this.replyEdit?.through === this.draft.reply_through && Number.isSafeInteger(this.replyEdit?.commit)
+        ? { replyEditCommit: this.replyEdit.commit } : {}),
+      ...(replySource ? { replySource: copy$3(replySource) } : {}),
+      ...(typeof replyArchiveConfirmed === 'boolean' ? { replyArchiveConfirmed } : {}),
+      ...(design ? { design: copy$3(design) } : {}),
+      ...(agentPageAddressee ? { agentPageAddressee } : {}),
+      ...(whisperAddressee ? { whisperAddressee } : {}),
+      savedVersion: this.ackVersion, saveConflict: null,
+      status: 'preparing', preparationConfirmed: false, receipt: null, presentPending: true,
+    };
+    freezeImages(this, submission);
+    freezeKnowledgeLinks(this, submission);
+    this.submissions.push(submission);
+    // A stays visible in submissions. New keystrokes have a separate local home
+    // immediately, even before the server assigns the successor generation.
+    this.draft = { ...emptyWriting(), id: this.draft.id, revision: null, generation: null };
+    this.replyEdit = null;
+    // Keep versions monotonic across writing cycles. A refused preparation
+    // retains the server slot: a late A save can share B's generation, but
+    // must never acknowledge edits made after this boundary.
+    this.ackVersion = this.localVersion;
+    return submission;
+  }
+
+  bindDraftIdentity({ id, revision, generation }) {
+    Object.assign(this.draft, { id, revision });
+    if (generation !== undefined) this.draft.generation = generation;
+    this.refreshComposeHeight?.();
+  }
+
+  acceptPreparation(receipt, { bindDraft = true } = {}) {
+    const item = this.submissions.find(entry => this.matches(receipt, entry.prepareOperationId, 'submission.prepare'));
+    if (!item || item.preparationConfirmed || item.status === 'refused') return false;
+    if (receipt.status === 'rejected') {
+      item.status = 'refused';
+      item.receipt = copy$3(receipt);
+      // No server rotation happened. A remains recoverable as a rejected
+      // snapshot; B can now be saved into the existing slot explicitly.
+      if (bindDraft) {
+        this.bindDraftIdentity(item.snapshot);
+        if (Number.isSafeInteger(item.snapshot.reply_through)) this.draft.reply_through = item.snapshot.reply_through;
+      }
+      return true;
+    }
+    const next = receipt.result?.next_draft;
+    if (receipt.status !== 'committed' || receipt.result?.submission_id !== item.id || receipt.result?.send_operation_id !== item.sendOperationId || !next?.id || !next.generation || !Number.isInteger(next.revision)) return false;
+    if (Number.isSafeInteger(item.snapshot.reply_through) && (!Number.isSafeInteger(next.reply_through) ||
+        next.reply_through !== receipt.result.seq || next.reply_through <= item.snapshot.reply_through)) return false;
+    item.preparationConfirmed = true;
+    item.blocked = null;
+    item.status = 'prepared';
+    item.prepareReceipt = copy$3(receipt);
+    // Bind the existing local B. Never replace its text with an empty server B.
+    if (bindDraft) {
+      this.bindDraftIdentity(next);
+      if (Number.isSafeInteger(next.reply_through)) {
+        this.draft.reply_through = next.reply_through;
+        if (this.conflict?.error?.code === 'REVISION_CONFLICT') this.conflict = null;
+      }
+      this.follow();
+    }
+    return true;
+  }
+
+  restoreRefused(item) {
+    if (item.status !== 'refused' || item.detached || item.restoredWriting || !item.snapshot ||
+        (!item.waitingForBox && this.localVersion !== item.localVersion) ||
+        holdsWriting(this.draft) || this.imageReservation || this.imageBusy || this.uploadOpaque ||
+        (visibleDossier(item) ? this.sendConflict : this.conflict) || this.authorityRecovery) return false;
+    for (const field of DRAFT_FIELDS) if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy$3(item.snapshot[field]);
+    restoreKnowledgeLinks(this, item);
+    this.replyEdit = this.visibleReply && item.snapshot.reply_through === this.draft.reply_through &&
+      Number.isSafeInteger(item.replyEditCommit) ? { through: this.draft.reply_through, commit: item.replyEditCommit } : null;
+    this.localVersion++;
+    delete item.waitingForBox;
+    item.restoredWriting = true;
+    this.restoredVersion = this.localVersion;
+    item.restoredVersion = this.localVersion;
+    return true;
+  }
+
+  acceptSend(receipt, { bindDraft = true } = {}) {
+    const item = this.submissions.find(entry => this.matches(receipt, entry.sendOperationId, 'message.send'));
+    if (!item || !item.preparationConfirmed || !['committed', 'rejected'].includes(receipt.status)) return false;
+    if (receipt.status === 'committed' && receipt.result?.submission_id !== item.id) return false;
+    if (receipt.status === 'committed' && visibleDossier(item)) {
+      const prepared = item.prepareReceipt?.result, next = receipt.result.next_draft;
+      if (!prepared || typeof next?.id !== 'string' || prepared.draft_revision > 0 && next.id !== prepared.draft_id ||
+          next.reply_through !== prepared.seq ||
+          !Number.isSafeInteger(next.revision) || next.revision <= prepared.draft_revision ||
+          typeof next.generation !== 'string' || next.generation === prepared.draft_generation) return false;
+      if (bindDraft && this.draft.id === prepared.draft_id && this.draft.reply_through === next.reply_through) {
+        this.bindDraftIdentity(next);
+        const remote = this.conflict?.remote;
+        if (this.conflict?.error?.code === 'REVISION_CONFLICT' && remote?.id === next.id &&
+            remote.revision === next.revision && remote.generation === next.generation) this.conflict = null;
+      }
+    }
+    item.receipt = copy$3(receipt);
+    item.status = receipt.status === 'committed' ? 'confirmed' : 'refused';
+    // A's outcome has no authority over B's writing or its save state.
+    return true;
+  }
+
+  snapshot() {
+    return copy$3({ ...this.journalExtras, format: this.uploadState || this.uploadOpaque ? 2 : 1,
+      ...(this.uploadState || this.uploadOpaque ? { clientCycleId: this.clientCycleId, uploadState: this.uploadState } : {}), key: this.key, context: this.context, sourceRef: this.sourceRef, draft: this.draft,
+      ...(Number.isSafeInteger(this.replyEdit?.commit) ? { replyEdit: this.replyEdit } : {}),
+      localVersion: this.localVersion, ackVersion: this.ackVersion, submissions: this.submissions, conflict: this.conflict });
+  }
+}
+
+function restoreEditor(context, serverDraft, journal) {
+  if (!journal) return new Editor(context, serverDraft);
+  if (![1, 2].includes(journal.format) || journal.key !== editorKey(context)) throw new Error('Recovery data belongs to a different editor.');
+  const editor = new Editor(context, serverDraft);
+  editor.submissions = copy$3(journal.submissions);
+  if (journal.format === 2) {
+    editor.uploadOpaque = !readableUploads(journal);
+    editor.clientCycleId = journal.clientCycleId;
+    editor.uploadState = copy$3(journal.uploadState);
+    editor.journalExtras = copy$3(journal);
+    for (const field of ['format', 'key', 'context', 'sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict', 'clientCycleId', 'uploadState', 'attempts', 'activeAuthority', 'authorityRecovery', 'replyEdit']) delete editor.journalExtras[field];
+  }
+  const unsettled = journal.submissions.some(item => ['preparing', 'prepared'].includes(item.status) && !item.detached);
+  const pendingSave = journal.attempts?.some(entry => entry.ticket && !entry.receipt && !entry.detached);
+  const dirty = journal.localVersion > journal.ackVersion;
+  const protectedWork = unsettled || journal.authorityRecovery || editor.uploadOpaque ||
+    journal.uploadState?.entries?.length || journal.submissions.some(item => item.waitingForBox && !item.detached);
+  const conflict = journal.conflict;
+  const oldRevision = conflict && (conflict.error?.code === 'REVISION_CONFLICT' || !conflict.error && conflict.remote);
+  const kept = dirty || pendingSave || protectedWork || conflict && !oldRevision;
+  if (kept) {
+    for (const field of ['sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict']) editor[field] = copy$3(journal[field]);
+    if (context.sourceRef.kind === 'topic' && !Number.isSafeInteger(editor.draft.reply_through) &&
+        Number.isSafeInteger(serverDraft?.reply_through)) editor.draft.reply_through = serverDraft.reply_through;
+    // Offline input still belongs to the same box. Its next save is an
+    // ordinary write. A send that rotated the slot must reconcile separately.
+    if (oldRevision && !unsettled && (!serverDraft?.revision ||
+        editor.draft.revision === 0 || editor.draft.id === serverDraft.id && editor.draft.generation === serverDraft.generation))
+      editor.conflict = null;
+  }
+  const sameRevision = serverDraft && ['id', 'generation', 'revision'].every(
+    field => serverDraft[field] === journal.draft[field]);
+  const sameSavedDraft = sameRevision && serverDraft.reply_through === journal.draft.reply_through;
+  if ((kept || sameSavedDraft) && editor.visibleReply && editor.holdsReplyWriting &&
+      journal.replyEdit?.through === editor.draft.reply_through && Number.isSafeInteger(journal.replyEdit.commit)) {
+    editor.replyEdit = copy$3(journal.replyEdit);
+  }
+  // A refused new dossier keeps the prior shared cycle even though the
+  // sending tab saw its preparation sequence. Restore only the notice for
+  // the same saved revision. Keep the server's cycle and its writing.
+  const sameDossier = sameRevision && editor.sourceRef.kind === 'topic';
+  if ((kept || sameSavedDraft || sameDossier) && editor.submissions.some(item =>
+      item.restoredWriting && item.restoredVersion === journal.localVersion)) {
+    if (!kept) editor.ackVersion = editor.localVersion = journal.localVersion;
+    editor.restoredVersion = editor.localVersion;
+  }
+  editor.validateComposition();
+  return editor;
 }
 
 const actorId = person => person.actor_id ?? person.id;
@@ -2608,6 +3440,27 @@ async function readTopicOpening(api, bootstrap, topicId, options, dismissals, me
   return confirmTopicOpening(answer, bootstrap, topicId, messageId);
 }
 
+// Record only authenticated terminal attempts. The refused destination is
+// deliberately absent, so the observation belongs solely to this reader.
+function reportFailedOpening(timing, api, bootstrap, error, current, shell) {
+  const attempt = attemptOf(error);
+  if (!timing?.reads.some(read => read.transport?.tries) || !api || !bootstrap?.actor || !bootstrap.authority ||
+      api.signedOut || !current() || sessionRefused(attempt) || attempt?.cancelled ||
+      isReadCancellation(error) || isReadCancellation(attempt?.cause)) return;
+  const status = attempt?.status;
+  const failure = readFailure(error);
+  if (['authority', 'reconnect', 'superseded'].includes(failure.kind)) return;
+  const outcome = failure.kind === 'forbidden' || status >= 400 && status < 500 ? 'refused' : 'failed';
+  const report = actionReporter({
+    instanceId: bootstrap.instance_id,
+    send: envelope => api.command(envelope),
+    authority: () => bootstrap.authority,
+  });
+  timing.finish({ outcome, build: bootstrap.build ?? 'unversioned',
+    serverBuild: bootstrap.build, confirmedBuild: () => shell?.build === bootstrap.build ? shell?.confirmedBuild : null,
+    current: () => !api.signedOut && current(), send: row => report([row], row.id) });
+}
+
 function openingPipeline(row, instance, workspace) {
   if (!row || row.error || row.instance_id !== instance || row.workspace_id !== workspace) return null;
   const pipeline = row.pipeline;
@@ -2648,6 +3501,275 @@ function confirmTopicOpening(answer, bootstrap, topicId, messageId = null) {
   } catch {
     return null;
   }
+}
+
+// Use the running module's immutable URL. The original page has its own
+// stamp at /api/build, which says nothing about this module.
+const build = new URL(import.meta.url).pathname.match(/^\/b\/([0-9a-f]{20})\/app\.mjs$/)?.[1];
+
+function observeVisibility(doc, win, signal) {
+  const visibility = new OpeningVisibility(doc, win);
+  doc.addEventListener('visibilitychange', event => {
+    visibility.record(event.timeStamp ?? win.performance.now(), doc.visibilityState);
+  }, { signal });
+  return visibility;
+}
+
+class ClewOpening extends TopicOpeningTiming {
+  constructor(kind, visibility) {
+    super(kind, { doc: document, visibility });
+    this.modulesRan(kind === 'cold' ? import.meta.url : null);
+  }
+
+  // Include failed attempts without disclosing a refused destination.
+  // The shared recorder gives up if a later session changes the build.
+  finish({ send, ...options }) {
+    super.finish({ ...options, build, send: row => send({ ...row, page: 'clew' }) });
+  }
+
+  report({ api, bootstrap, confirmedBuild }, signal, opening, error) {
+    const current = () => api.openingTiming === this && !signal.aborted && !api.signedOut && !api.peopleChecking &&
+      Boolean(build) && build === bootstrap.clew_build && build === confirmedBuild();
+    if (!current() || this.finished) return;
+    if (error) {
+      const shell = { build, get confirmedBuild() { return confirmedBuild(); } };
+      return reportFailedOpening(this, api, { ...bootstrap, build }, error, current, shell);
+    }
+    const report = actionReporter({ instanceId: bootstrap.instance_id,
+      send: envelope => api.command(envelope), authority: () => bootstrap.authority });
+    this.finish({ topicId: opening.header.topic.id, messageCount: opening.header.summary.message_count,
+      serverBuild: bootstrap.clew_build, confirmedBuild, current, send: row => report([row], row.id) });
+  }
+}
+
+// A restarted server hands out a new session, and the open page's old one is
+// refused everywhere (reads, saves, the live feed). The page's own address
+// carries the server's current session, as a Reload would read it, so the page
+// reads it again and goes on with the same writing, lists and Reader.
+//
+// renew() settles 'renewed' when the page now holds a newer session, 'current'
+// when the session it holds is the server's, and null when the server cannot
+// be reached or offers no session for this instance and person (so nothing
+// changed). Renewals asked for while one runs share it.
+
+const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
+// The server writes the token HTML-escaped (Python's html.escape with quotes).
+const ESCAPED = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'" };
+
+const peopleSignInPage = html => html.includes('<meta name="theseus-sign-in" content="required">');
+
+function sessionIn(html) {
+  const found = /<meta name="aim-next-session" content="([^"]*)">/.exec(html);
+  const token = found?.[1].replace(/&(?:amp|lt|gt|quot|#x27);/g, entity => ESCAPED[entity]);
+  return token && token !== PLACEHOLDER ? token : null;
+}
+
+class SessionRenewal {
+  // adopted(token) is told each newer session the page takes, after api and live hold it.
+  constructor({ api, live = () => null, bootstrap, makeApi, adopted = () => {}, unavailable = () => {},
+    fetcher = (...args) => globalThis.fetch(...args), personChange = () => 0 }) {
+    Object.assign(this, { api, live, bootstrap, makeApi, adopted, unavailable, fetcher, personChange });
+    this.running = null;
+  }
+  renew({ signal, ...options } = {}) {
+    if (signal?.aborted) return Promise.resolve(null);
+    if (!this.running) {
+      const deadline = new Deadline(options.passiveSession ? 5000 : 10000, 'The session check did not finish.');
+      const abort = () => deadline.controller.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      const connection = this.api.connectionFence;
+      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).then(result => {
+        if (result) this.api.connectionAnswered?.(this.bootstrap, connection);
+        return result;
+      }).catch(error => {
+        if (!deadline.signal.aborted) throw error;
+        return null;
+      }).finally(() => {
+        signal?.removeEventListener('abort', abort);
+        this.running = null;
+      });
+    }
+    return this.running;
+  }
+  async read({ passiveSession, signal, onRefused } = {}) {
+    const change = this.personChange();
+    const options = { signal, ...(passiveSession ? { passiveSession, readClass: 'background' } : {}) };
+    if (this.bootstrap.person) {
+      const current = this.api.token;
+      try {
+        const answer = await this.makeApi(current).bootstrap(options);
+        return signal?.aborted ? null : this.confirm(answer, current, change);
+      } catch (error) {
+        if (signal?.aborted || !sessionRefused(error) || change !== this.personChange()) return null;
+        onRefused?.();
+      }
+    }
+    let token, html;
+    try {
+      const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
+        headers: { 'X-AIM-Session-Check': passiveSession ? 'passive' : 'active' } });
+      if (!response.ok) return null;
+      html = await response.text();
+      token = sessionIn(html);
+    } catch { return null; }
+    if (signal?.aborted || change !== this.personChange()) return null;
+    if (!token) {
+      if (this.bootstrap.person && peopleSignInPage(html)) this.unavailable('signed-out');
+      return null;
+    }
+    // The server answered with its session (api.mjs contact).
+    answered();
+    if (token === this.api.token && !this.bootstrap.person) return 'current';
+    // The new session must speak for the same instance and person before any
+    // writing or read goes through it.
+    try {
+      const answer = await this.makeApi(token).bootstrap(options);
+      return signal?.aborted ? null : this.confirm(answer, token, change);
+    }
+    catch { return null; }
+  }
+  confirm(answer, token, change) {
+    if (change !== this.personChange()) return null;
+    if (!answer?.instance_id || !answer.actor || answer.error) return null;
+    if (answer.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor ||
+        (this.bootstrap.person && !answer.person)) {
+      if (this.bootstrap.person) this.unavailable('other-person');
+      return null;
+    }
+    if (this.api.peopleCheck) this.api.peopleCheck.confirmedAuthority = answer.authority ?? null;
+    if (token === this.api.token) return 'current';
+    this.api.adoptReadFormats?.(answer);
+    this.api.token = token;
+    const live = this.live();
+    if (live) live.token = token;
+    this.adopted(token, answer);
+    return 'renewed';
+  }
+}
+
+const notice = 'theseus-people-session-change';
+const pendingPrefix = notice + ':pending:';
+
+function readPeopleSessionMarker(win) {
+  try {
+    const storage = win.localStorage;
+    const value = storage.getItem(notice);
+    let pending = false, recheckAt = null;
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (!key?.startsWith(pendingPrefix)) continue;
+      const deadline = Number(storage.getItem(key));
+      pending = true;
+      if (Number.isFinite(deadline) && deadline > 0) recheckAt = recheckAt === null ? deadline : Math.min(recheckAt, deadline);
+    }
+    return { value, pending, recheckAt };
+  } catch {
+    return undefined;
+  }
+}
+
+function samePeopleSessionMarker(left, right) {
+  return left?.value === right?.value && left?.pending === right?.pending && left?.recheckAt === right?.recheckAt;
+}
+
+function isPeopleSessionChange(event) {
+  return event.key === null || event.key === notice || Boolean(event.key?.startsWith(pendingPrefix));
+}
+
+// Only the authenticated listener can establish a reader. Never carry the
+// old reader's DOM, live connection or writer across a change of identity.
+async function connect({ token, signal, refresh, expired, cover, timing }) {
+  if (!token) throw Error('Missing session.');
+  const marker = readPeopleSessionMarker(window);
+  const makeApi = token => new Api(token, (url, options) => {
+    if (!options.headers?.['X-AIM-Read-Cause']) return fetch(url, options);
+    return fetch(url, { ...options, headers: { ...options.headers, 'X-AIM-Page': 'clew' } });
+  });
+  const api = makeApi(token);
+  api.openingTiming = timing;
+  const bootstrap = await api.bootstrap({ signal });
+  if (!bootstrap?.instance_id || !bootstrap.actor || !bootstrap.authority || bootstrap.error) {
+    throw Error('Reader unavailable.');
+  }
+  signal.throwIfAborted();
+  const person = Boolean(bootstrap.person);
+  if (person && (marker?.pending || !samePeopleSessionMarker(marker, readPeopleSessionMarker(window)))) {
+    throw Error('Reader changed while opening.');
+  }
+  // A people session can confirm the same token on a different build.
+  // Only use a stamp after the shared identity check succeeds.
+  let live, confirmed = bootstrap.clew_build;
+  class ClewRenewal extends SessionRenewal {
+    confirm(answer, token, change) {
+      const result = super.confirm(answer, token, change);
+      if (result) confirmed = answer.clew_build;
+      return result;
+    }
+  }
+  const renewal = new ClewRenewal({ api, bootstrap, live: () => live,
+    makeApi, unavailable: expired, adopted: () => live?.reopen() });
+  live = liveOffered(bootstrap) ? new Live({ token, initialSeq: bootstrap.transport.live.seq,
+    renewing: () => Boolean(renewal.running) }) : null;
+  const confirm = async () => {
+    if (signal.aborted) return null;
+    if (person) {
+      api.peopleChecking = true;
+      cover(true);
+    }
+    const result = await renewal.renew({ signal, passiveSession: true }).catch(() => null);
+    if (signal.aborted) return null;
+    if (!result) {
+      if (person) expired();
+      return null;
+    }
+    if (person && !document.hidden) {
+      api.peopleChecking = false;
+      cover(false);
+    }
+    return result;
+  };
+  api.live = live;
+  api.refused = confirm;
+  live?.listen(event => {
+    if (signal.aborted) return;
+    if (event.kind === 'refused') void confirm();
+    else if (refreshesContent(event)) {
+      api.invalidateViews();
+      if (!document.hidden) refresh();
+    }
+  });
+  const wake = async () => {
+    if (document.hidden) {
+      if (person) {
+        api.peopleChecking = true;
+        cover(true);
+      }
+      return;
+    }
+    if ((person && !await confirm()) || signal.aborted || document.hidden) return;
+    live?.wake();
+    refresh();
+  };
+  if (person) window.addEventListener('storage', event => {
+    if (isPeopleSessionChange(event)) expired();
+  }, { signal });
+  document.addEventListener('visibilitychange', wake, { signal });
+  window.addEventListener('online', wake, { signal });
+  const poll = setInterval(() => {
+    if (!document.hidden && !live?.connected) refresh();
+  }, 15000);
+  signal.addEventListener('abort', () => {
+    clearInterval(poll);
+    live?.stop();
+    follow(null);
+    api.signedOut = true;
+    api.peopleChecking = false;
+    api.invalidateViews();
+  }, { once: true });
+  if (person && document.hidden) wake();
+  follow(live);
+  live?.start();
+  return { api, bootstrap, live, confirmedBuild: () => confirmed };
 }
 
 // The red New line in a topic ("New above"): just below the oldest message
@@ -3543,12 +4665,1737 @@ async function openJournal({ instanceId, actor, topicId = null, person = false, 
 
 structuredClone;
 
-structuredClone;
+const copy$2 = value => structuredClone(value);
+const same$1 = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && same$1(a[key], b[key]));
+};
+
+// Only the current caret is a restoration hint. Frozen tickets and attempts
+// remain exact, including their original caret and every authority pin.
+function meaningfulSnapshot(snapshot) {
+  const result = copy$2(snapshot); delete result.draft.caret; return result;
+}
+
+const actionContexts = new WeakMap();
+// The journal reduces both a dropped connection and a missing answer to
+// CONNECTION_UNKNOWN. Keep the original kind with the error in memory only.
+const attemptKinds = new WeakMap();
+const copy$1 = value => structuredClone(value);
+// What an attempt that got no recorded answer holds. A session's refusal says
+// retrying with that session cannot help; the page's next session can carry
+// the act, so it stays retryable, as a lost connection is.
+const attemptError = error => {
+  const found = copy$1(error.details?.error ?? { code: 'CONNECTION_UNKNOWN', message: error.message });
+  if (sessionRefused(error) || found.code === 'REQUEST_UNCONFIRMED') found.retryable = true;
+  if (typeof found === 'object') attemptKinds.set(found, notTaken({ error }).kind);
+  return found;
+};
+const writingFields = ['body', 'attachments', 'quotes', 'addressees', 'intent', 'whisper', 'caret', 'reply_to', 'exchange_id', 'wiki_subject', 'mention_exclusions'];
+const pencilFields = [...writingFields, 'pencil_destination'];
+const authorityPair = value => value && typeof value.authority_id === 'string' && value.authority_id &&
+  typeof value.authority_epoch === 'string' && value.authority_epoch
+  ? { authority_id: value.authority_id, authority_epoch: value.authority_epoch } : null;
+const validAuthority = value => authorityPair(value) && Object.keys(value).length === 3 &&
+  ['initial', 'complete', 'incomplete', 'unknown'].includes(value.continuity);
+const sharedWriting = draft => {
+  const value = writingValue(draft);
+  // An implicit ordinary Tell becomes explicit when Send freezes it.
+  if (value?.addressees.length && value.whisper !== true) { value.intent ??= 'tell'; value.whisper = false; }
+  return value;
+};
+const replacedReply = item => item.receipt?.kind === 'submission.prepare' && item.receipt.error?.code === 'REPLY_ALREADY_PREPARED';
+const same = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && same(a[key], b[key]));
+};
+
+const PRIOR_PUBLICATION_NOTICE = 'The earlier reply may already have been sent in history this copy does not contain. Preparing it again creates a new public act.';
+
+// One owner per running app instance, explicitly shared by all its editors.
+// A failed probe is cached too: typing is never a reason to probe again.
+class RuntimeAuthority {
+  constructor({ api, instanceId, authority, readTimeoutMs = 5000 }) {
+    if (!instanceId || !validAuthority(authority)) throw new Error('A runtime needs valid bootstrap authority.');
+    if (!Number.isFinite(readTimeoutMs) || readTimeoutMs <= 0) throw new Error('Recovery reads need a finite deadline.');
+    this.api = api; this.instanceId = instanceId; this.current = copy$1(authority);
+    this.readTimeoutMs = readTimeoutMs;
+    this.probes = new Map(); this.inflight = null;
+  }
+  // Only reads use this deadline. A late read can settle its own promise but
+  // cannot replace a later review or authorize a write.
+  read(operation) {
+    const deadline = new Deadline(this.readTimeoutMs, 'Recovery read timed out.', 'RECOVERY_READ_TIMEOUT');
+    return deadline.bound(Promise.resolve().then(() => operation({ signal: deadline.signal })));
+  }
+  probe(failedPair, { retry = false } = {}) {
+    if (this.inflight) return this.inflight;
+    const key = JSON.stringify(authorityPair(failedPair));
+    if (!retry && this.probes.has(key)) return this.probes.get(key);
+    const request = this.read(options => this.api.bootstrap(options)).then(answer => {
+      if (answer.instance_id !== this.instanceId || !validAuthority(answer.authority)) throw new Error('The current runtime authority could not be confirmed.');
+      this.current = copy$1(answer.authority); return copy$1(answer.authority);
+    });
+    this.probes.set(key, request); this.inflight = request;
+    const settled = () => { if (this.inflight === request) this.inflight = null; };
+    request.then(settled, settled);
+    return request;
+  }
+}
+
+class EditorSession {
+  constructor(editor, { api, journal, snapshot = null, authority, runtime, id = () => crypto.randomUUID(), changed = () => {}, prepared = () => {}, published = () => {}, persisted = () => {} }) {
+    if (!validAuthority(authority)) throw new Error('Establish valid bootstrap authority before opening an editor session.');
+    if (!(runtime instanceof RuntimeAuthority) || runtime.instanceId !== editor.context.instanceId) throw new Error('Editors must share their instance runtime authority.');
+    if (snapshot && snapshot.key !== editor.key) throw new Error('Recovery belongs to another editor.');
+    this.editor = editor;
+    this.api = api;
+    this.journal = journal;
+    this.id = id;
+    this.changed = changed;
+    this.prepared = prepared;
+    this.published = published;
+    this.persisted = persisted;
+    this.acknowledgedSnapshot = null;
+    this.runtime = runtime;
+    this.authority = copy$1(snapshot?.activeAuthority ?? authority);
+    this.recovery = copy$1(snapshot?.authorityRecovery ?? null);
+    if (this.recovery?.phase === 'loading') {
+      this.recovery.phase = 'error';
+      this.recovery.error = 'RECOVERY_READ_INTERRUPTED';
+      this.recovery.message = 'The recovery read was interrupted. Your writing is kept. Retry when ready.';
+    }
+    // An older tab could journal a private history copy after a peer sent.
+    // Drop only those copies. Never replay them or let them block a real send.
+    this.attempts = copy$1(snapshot?.attempts ?? []).filter(entry => entry?.envelope?.kind !== 'submission.keep_discarded_reply');
+    this.dispatchWrites = new WeakMap();
+    this.queue = null;
+    this.sends = new Map();
+    this.preparingSends = new Set();
+  }
+
+  get recovery() { return this.editor.authorityRecovery; }
+  set recovery(value) { this.editor.authorityRecovery = value; }
+
+  // A refresh can race a keystroke or a save receipt. Only replace
+  // acknowledged writing from this same slot and send cycle.
+  acceptSharedSave(remote, through) {
+    const e = this.editor, old = e.draft;
+    if (!remote || !(remote.revision > old.revision) || !same(remote.source_ref, e.sourceRef) ||
+        old.revision && (remote.id !== old.id || remote.generation !== old.generation) ||
+        e.visibleReply && through !== old.reply_through) return false;
+    if (e.dirty || this.unsettledSave()) {
+      // A later commit can arrive before the receipt for our earlier save.
+      // Read again when the local queue drains, never cache the remote body.
+      this.sharedSaveDue = true;
+      return false;
+    }
+    if (e.unavailable || e.conflict || e.journalError || this.recovery || this.sends.size ||
+        this.registered?.() === false ||
+        !same(authorityPair(this.authority), authorityPair(this.runtime.current)) ||
+        e.context.kind === 'reply' && !this.sharedReplyFence({ forSave: true })) return false;
+    const previous = currentImages(e);
+    this.sharedSaveDue = false;
+    e.draft = { body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 },
+      ...copy$1(remote), ...(e.visibleReply ? { reply_through: through } : {}) };
+    e.replyEdit = null;
+    e.localVersion++; e.ackVersion = e.localVersion;
+    if (previous.length) {
+      for (const image of previous) { image.selected = false; image.association = null; image.version++; }
+      e.uploadState.revision++;
+    }
+    this.uploads?.importRetained();
+    this.changed(e);
+    return true;
+  }
+
+  // Keep the exact local writing and cycle while checking the other device's
+  // publication. The current reply may have edits Core has never seen.
+  sharedReplyFence({ forSave = false } = {}) {
+    const e = this.editor, images = currentImages(e);
+    const visible = e.visibleReply;
+    const settledRefusal = item => item.status === 'refused' && !item.waitingForBox &&
+      (e.sourceRef.kind === 'topic' || item.restoredWriting && item.receipt?.error?.code === 'SEND_NOT_RECEIVED');
+    const imageWork = visible
+      ? imageBarrier(e) || this.uploads?.running?.size || images.some(image => !this.uploads?.pinned?.(image))
+      : uploadWork(e) || images.some(image => !e.passiveImages || image.origin !== 'retained-ref' || image.bytes_ref || image.attempts.length);
+    if (e.context.kind !== 'reply' || !e.draft.generation || (!visible && ((!forSave && !(e.draft.revision > 0)) || e.dirty)) ||
+        (visible ? e.sendConflict : e.conflict) || this.sends.size ||
+        e.unavailable || this.recovery || imageWork || this.registered?.() === false ||
+        e.submissions.some(item => item.detached || item.status !== 'confirmed' &&
+          !(visible && (replacedReply(item) || settledRefusal(item)))) ||
+        this.attempts.some(entry => entry.detached || entry.receipt?.status !== 'committed' &&
+          !(visible && (entry.envelope.kind === 'draft.save' && !entry.receipt ||
+            ['REVISION_CONFLICT', 'REPLY_ALREADY_PREPARED'].includes(entry.receipt?.error?.code) ||
+            e.submissions.some(item => item.id === entry.submissionId && settledRefusal(item))))) ||
+        !['initial', 'complete'].includes(this.authority.continuity) || !['initial', 'complete'].includes(this.runtime.current.continuity) ||
+        !same(authorityPair(this.authority), authorityPair(this.runtime.current))) return null;
+    const snapshot = meaningfulSnapshot(this.snapshot());
+    return { snapshot, cycle: e.clientCycleId, authority: authorityPair(this.authority) };
+  }
+
+  acceptSharedSend(remote, submission, fence, current = () => true, visible = null) {
+    return this.enqueue(async () => {
+      const e = this.editor, old = fence?.snapshot?.draft, latest = visible?.latest ?? submission;
+      const isCommittedSend = sent => {
+        const receipt = sent?.send_receipt;
+        return sent?.instance_id === e.context.instanceId && same(sent.source_ref, e.context.sourceRef) &&
+          sent.topic_id === e.context.topicId && same(sent.authority, fence.authority) &&
+          receipt?.instance_id === e.context.instanceId && receipt.kind === 'message.send' && receipt.status === 'committed' &&
+          receipt.operation_id === sent.send_operation_id && receipt.result?.submission_id === sent.id &&
+          typeof receipt.result?.message_id === 'string';
+      };
+      if (!current() || !fence || !same(this.sharedReplyFence(), fence) || !remote ||
+          !same(remote.source_ref, e.context.sourceRef) || !isCommittedSend(submission) ||
+          (latest !== submission && !isCommittedSend(latest))) return false;
+      if (visible) {
+        const successor = e.sourceRef.kind === 'topic' ? latest.send_receipt.result.next_draft : null;
+        const slot = e.sourceRef.kind === 'topic' ? successor?.id : latest.draft_id;
+        if (!e.visibleReply || visible.previous !== old.reply_through || visible.through <= visible.previous ||
+            remote.id !== slot || remote.generation === latest.draft_generation ||
+            remote.revision <= latest.draft_revision ||
+            (successor && (remote.generation !== successor.generation || successor.reply_through !== visible.through))) return false;
+        // A delayed refresh can span several sends. Only writing begun
+        // after the latest confirmation is still fresh. Retain its images
+        // and local draft identity. Advance to the immediate predecessor
+        // so Core must still check the notice and reject duplicate content.
+        const sentAt = latest.send_receipt.result.reply_commit_seq;
+        if (e.holdsReplyWriting && e.replyEdit?.through === visible.previous &&
+            Number.isSafeInteger(e.replyEdit.commit) && Number.isSafeInteger(sentAt) &&
+            e.replyEdit.commit >= sentAt) {
+          if (visible.predecessor > visible.previous) {
+            e.draft.reply_through = visible.predecessor;
+            e.replyEdit.through = visible.predecessor;
+            await this.persist();
+          }
+          return false;
+        }
+      } else if (remote.id !== old.id || remote.generation === old.generation || !(remote.revision > old.revision) ||
+          submission.draft_id !== old.id || submission.draft_generation !== old.generation ||
+          !same(sharedWriting(submission), sharedWriting(old)) || !(submission.draft_revision >= old.revision)) return false;
+      const prior = this.snapshot(), cycle = crypto.randomUUID(), version = e.localVersion + 1;
+      e.draft = { body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 }, ...copy$1(remote) };
+      e.replyEdit = null;
+      if (visible) {
+        e.draft.reply_through = visible.through;
+        e.conflict = null;
+        e.submissions = e.submissions.filter(item => !replacedReply(item) || item.snapshot.reply_through !== visible.previous);
+      }
+      if (e.uploadState) {
+        const ids = new Set(currentImages({ ...e, clientCycleId: fence.cycle }).map(image => image.selection_id));
+        e.uploadState.entries = e.uploadState.entries.filter(image => {
+          if (!ids.has(image.selection_id)) return true;
+          if (!visible || (!image.bytes_ref && !image.attempts.length)) return false;
+          image.selected = false; image.association = null; image.version++;
+          return true;
+        });
+        e.uploadState.client_cycle_id = cycle; e.uploadState.revision++;
+      }
+      e.clientCycleId = cycle; e.localVersion = version; e.ackVersion = version;
+      this.uploads?.importRetained();
+      const replacement = meaningfulSnapshot(this.snapshot());
+      try { await this.persist(); }
+      catch (error) {
+        // Restore the old visible writing on a failed keep, but never replace
+        // input that arrived while storage was answering.
+        if (same(meaningfulSnapshot(this.snapshot()), replacement)) {
+          for (const field of ['draft', 'localVersion', 'ackVersion', 'clientCycleId', 'uploadState', 'conflict', 'submissions', 'replyEdit']) {
+            if (Object.hasOwn(prior, field)) e[field] = copy$1(prior[field]); else if (field === 'clientCycleId') e[field] = fence.cycle; else delete e[field];
+          }
+        }
+        this.changed(e); throw error;
+      }
+      return current() && e.clientCycleId === cycle && e.localVersion === version && !e.dirty;
+    });
+  }
+
+  enqueue(task, timing) {
+    timingCall(timing, 'mark', 'session_queue');
+    const admitted = timingCall(timing, 'span', 'session_queue');
+    const next = (this.queue ?? Promise.resolve()).catch(() => {}).then(() => { admitted?.(); return task(); });
+    this.queue = next;
+    const done = () => { if (this.queue === next) this.queue = null; };
+    next.then(done, done);
+    return next;
+  }
+
+  snapshot(checkpoint = null) {
+    const attempts = copy$1(this.attempts);
+    for (const [index, entry] of this.attempts.entries()) {
+      const write = this.dispatchWrites.get(entry);
+      if (write && !write.committed && entry !== checkpoint) attempts[index].dispatched = false;
+    }
+    return { ...this.editor.snapshot(), attempts,
+      activeAuthority: copy$1(this.authority), authorityRecovery: copy$1(this.recovery) };
+  }
+
+  keepCoverReplacement(keep) {
+    return this.enqueue(async () => {
+      // Let earlier receipts settle before staging the replacement. A local
+      // keep from navigation must read the result, never the interim draft.
+      const moving = this.coverReplacement = Promise.resolve().then(keep);
+      try { return await moving; } finally { this.coverReplacement = null; }
+    });
+  }
+
+  notify() {
+    if (!this.sends.size) { this.changed(this.editor); return; }
+    if (this.noticeTimer !== undefined) return;
+    this.noticeTimer = setTimeout(() => { this.noticeTimer = undefined; this.changed(this.editor); }, 0);
+  }
+
+  async persist(timing, replaceable = false, checkpoint = null) {
+    if (this.coverReplacement) await this.coverReplacement.catch(() => {});
+    const snapshot = this.snapshot(checkpoint), meaningful = meaningfulSnapshot(snapshot);
+    const pendingDispatch = this.attempts.map(entry => entry !== checkpoint && this.dispatchWrites.get(entry));
+    const sameAuthority = () => same(authorityPair(this.authority), authorityPair(this.runtime.current));
+    if (!same$1(meaningful, this.acknowledgedSnapshot) || !sameAuthority()) this.acknowledgedSnapshot = null;
+    try {
+      let written = null;
+      // Picture transactions update the editor in the journal queue. Keep
+      // those updates while preserving the dispatch checkpoint's own attempt.
+      const withImages = Boolean(this.editor.uploadState);
+      const current = () => this.registered?.() !== false;
+      const latest = () => {
+        if (written) return written;
+        if (withImages) return written = this.snapshot(checkpoint);
+        for (const [index, write] of pendingDispatch.entries()) {
+          // Only an earlier checkpoint that actually reached disk can add
+          // its dispatch flag to the snapshot this caller queued.
+          if (write?.committed) snapshot.attempts[index].dispatched = true;
+        }
+        return written = snapshot;
+      };
+      const stamp = withImages || pendingDispatch.some(Boolean)
+        ? await this.journal.saveLatest(this.editor.key, latest, current, () => {
+          return sameAuthority() && same$1(meaningfulSnapshot(latest()), this.acknowledgedSnapshot);
+        }, timing, replaceable && this)
+        : await this.journal.save(snapshot, () => {
+          written = snapshot;
+          return sameAuthority() && same$1(meaningful, this.acknowledgedSnapshot);
+        }, timing, replaceable && this, replaceable ? current : undefined);
+      this.editor.journalError = null;
+      if (stamp && written) this.persisted(this, written);
+      return stamp;
+    } catch (error) {
+      this.editor.journalError = error.message;
+      throw error;
+    } finally { if (!this.preparingSends.size) this.notify(); }
+  }
+
+  envelope(kind, operationId, target, expected, args, authority = this.authority) {
+    return { v: 1, instance_id: this.editor.context.instanceId, operation_id: operationId, kind, target,
+      expected: { ...expected, authority: authorityPair(authority) }, args };
+  }
+
+  saveEnvelope(ticket, authority = this.authority) {
+    const note = this.editor.context.kind === 'note';
+    const args = this.replyWriting(ticket.draft, ticket.sourceRef, note ? ['body', 'caret'] : pencilFields);
+    if (!note) Object.assign(args, { topic_id: this.editor.context.topicId, generation: ticket.draft.generation });
+    return this.envelope(note ? 'note.save' : 'draft.save', ticket.operationId,
+      note ? { note_id: ticket.draft.id } : { draft_id: ticket.draft.id },
+      note ? { note_revision: ticket.draft.revision } : { draft_revision: ticket.draft.revision,
+        ...(ticket.draft.revision === 0 && Number.isSafeInteger(ticket.draft.reply_through)
+          ? { reply_through: ticket.draft.reply_through } : {}) }, args, authority);
+  }
+
+  replyWriting(draft, sourceRef, fields = writingFields) {
+    const args = { source_ref: copy$1(sourceRef) };
+    for (const field of fields) if (Object.hasOwn(draft, field)) args[field] = copy$1(draft[field]);
+    return args;
+  }
+
+  attempt(envelope, extra = {}) {
+    const existing = this.attempts.find(item => item.envelope.operation_id === envelope.operation_id);
+    if (existing) {
+      if (JSON.stringify(existing.envelope) !== JSON.stringify(envelope)) throw new Error('An operation cannot change its contents.');
+      return existing;
+    }
+    const entry = { envelope: copy$1(envelope), receipt: null, error: null, dispatched: false, ...copy$1(extra) };
+    this.attempts.push(entry);
+    return entry;
+  }
+
+  async readAuthority() {
+    return this.runtime.probe(this.authority, { retry: true });
+  }
+
+  // `pinned` is the revision the writing is about: the editor's, or a refused
+  // reply's when it is prepared again.
+  validPrivateState(state, pinned = this.editor.sourceRef) {
+    const context = this.editor.context;
+    if (state?.instance_id !== context.instanceId || !same(state.source_ref, pinned) ||
+        state.source_available !== true) return false;
+    if (context.kind !== 'note' && (state.destination?.topic_id !== context.topicId || state.destination_available !== true)) return false;
+    const remote = context.kind === 'note' ? state.note : state.draft;
+    // A saved version with nothing in it holds no revision (Core's rule), so
+    // it fits writing that has since begun on a later one.
+    const fits = same(remote?.source_ref, pinned) || remote?.source_ref?.kind === 'memory' &&
+      pinned.kind === 'memory' && remote.source_ref.id === pinned.id && !holdsWriting(remote);
+    return remote == null || (typeof remote.id === 'string' && Number.isInteger(remote.revision) && remote.revision > 0 &&
+      fits && (context.kind === 'note' || typeof remote.generation === 'string'));
+  }
+
+  async refreshRecovery(failedPair, retry = false) {
+    const review = this.recovery = { id: this.id(), failedPair: copy$1(failedPair), phase: 'loading', authority: null, remote: null,
+      message: 'The runtime changed. Your writing is kept while the current private version is read.' };
+    await this.persist();
+    if (this.recovery !== review) return null;
+    try {
+      const authority = await this.runtime.probe(failedPair, { retry });
+      if (this.recovery !== review) return null;
+      const state = await this.runtime.read(options => this.api.view('editor_state', { source_ref: this.editor.sourceRef, topic_id: this.editor.context.topicId }, options));
+      if (this.recovery !== review) return null;
+      review.authority = copy$1(authority);
+      review.remote = copy$1((this.editor.context.kind === 'note' ? state.note : state.draft) ?? null);
+      const unchanged = same(authorityPair(authority), authorityPair(failedPair));
+      review.phase = !unchanged && this.validPrivateState(state) ? 'ready' : 'blocked';
+      review.message = review.phase === 'ready'
+        ? 'Review your current writing and the saved private version before choosing to save in this runtime.'
+        : unchanged ? 'The runtime change is not confirmed yet. Your writing is kept. Retry when ready.'
+        : 'The source or destination is unavailable or changed. Your writing is kept; saving is blocked.';
+    } catch (error) {
+      if (this.recovery !== review) return null;
+      review.phase = 'error';
+      review.message = 'Could not read the current runtime and private version. Your writing is kept. Retry when ready.';
+      review.error = error.details?.error?.code ?? error.code ?? 'RECOVERY_READ_FAILED';
+    }
+    await this.persist();
+    return this.recovery === review ? review : null;
+  }
+
+  async authorityChanged(entry) {
+    if (entry.error?.code === 'AUTHORITY_CHANGED' && !this.recovery &&
+        same(entry.envelope.expected?.authority, authorityPair(this.authority))) {
+      await this.refreshRecovery(authorityPair(this.authority));
+    }
+  }
+
+  parkAuthority(failedPair, code = 'AUTHORITY_CHANGED') {
+    if (!['AUTHORITY_CHANGED', 'INVALID_BINDING', 'RESYNC_REQUIRED'].includes(code) ||
+        !same(authorityPair(failedPair), authorityPair(this.authority)) || this.recovery) return Promise.resolve(this.recovery);
+    this.recovery = { id: this.id(), failedPair: copy$1(authorityPair(failedPair)), phase: 'parked', authority: null,
+      remote: null, error: code, message: 'The runtime changed. Your writing is kept. Check recovery and retry when ready.' };
+    // The gate is synchronous. Persist does not probe or manufacture an attempt.
+    return this.persist().then(() => this.recovery);
+  }
+
+  retryAuthority() {
+    if (this.recovery?.phase === 'loading') return Promise.reject(new Error('The current recovery read is still in progress.'));
+    return this.enqueue(() => {
+      if (!this.recovery) throw new Error('There is no runtime change to review.');
+      if (this.recovery.phase === 'loading') throw new Error('The current recovery read is still in progress.');
+      return this.refreshRecovery(this.recovery.failedPair, true);
+    });
+  }
+
+  resumePrivate(reviewed, localVersion) {
+    const review = copy$1(reviewed);
+    return this.enqueue(async () => {
+      if (!review || review.phase !== 'ready' || !same(review, this.recovery) || this.editor.localVersion !== localVersion) {
+        throw new Error('Review the current versions before saving.');
+      }
+      if (this.uploads?.current().length) throw new Error('Remove the selected images from the current reply before resuming private writing in this runtime. Their earlier history is kept.');
+      // Read a fresh pair AND its remote snapshot together; never attach a new
+      // authority to a revision that belonged to the earlier review.
+      const refreshed = await this.refreshRecovery(review.failedPair, true);
+      if (!refreshed || refreshed.phase !== 'ready' || !same(refreshed.authority, review.authority) || !same(refreshed.remote, review.remote) ||
+          this.editor.localVersion !== localVersion) throw new Error('The runtime or writing changed. Review both versions again.');
+      const remote = refreshed.remote, note = this.editor.context.kind === 'note';
+      for (const entry of this.attempts) entry.detached = true;
+      for (const item of this.editor.submissions) item.detached = true;
+      this.authority = copy$1(refreshed.authority);
+      this.editor.bindDraftIdentity({ id: remote?.id ?? this.id(), revision: remote?.revision ?? 0,
+        ...(note ? {} : { generation: remote?.generation ?? this.id() }) });
+      this.editor.conflict = null;
+      this.editor.ackVersion = Math.min(this.editor.ackVersion, this.editor.localVersion - 1);
+      this.recovery = null;
+      this.editor.clientCycleId = this.id();
+      if (this.editor.uploadState) { this.editor.uploadState.client_cycle_id = this.editor.clientCycleId; this.editor.uploadState.revision++; }
+      const ticket = this.editor.saveTicket(this.id());
+      await this.persist();
+      return this.dispatch(this.attempt(this.saveEnvelope(ticket), { ticket }));
+    });
+  }
+
+  async permitsDispatch(entry) {
+    // The exact journaled envelope is the authority binding. Metadata cannot
+    // repair an old attempt. Core compares this pair atomically through COMMIT.
+    const raw = entry.envelope.expected?.authority, pinned = authorityPair(raw);
+    if (!pinned || Object.keys(raw).length !== 2 || !same(pinned, authorityPair(this.authority))) {
+      entry.error = { code: 'RECOVERY_RECONCILIATION_REQUIRED', retryable: false,
+        message: 'This attempt belongs to an earlier or unknown runtime. Check its original confirmation before continuing.' };
+      await this.persist();
+      return false;
+    }
+    return true;
+  }
+
+  returnToBox(item) {
+    const editor = this.editor;
+    if (item.waitingForBox && (editor.unavailable || !editor.draft.generation || editor.dossierSendPending ||
+        currentImages(editor).length || !same(item.authority, authorityPair(this.authority)) ||
+        !same(authorityPair(this.authority), authorityPair(this.runtime.current)) ||
+        !same(item.sourceRef, editor.sourceRef) || item.topicId !== editor.context.topicId)) return;
+    if (editor.restoreRefused(item)) {
+      this.uploads?.importRetained(item);
+      this.uploads?.validateRetained().catch(() => {});
+    }
+  }
+
+  async apply(entry, receipt, timing = actionContexts.get(entry)) {
+    // Only the current page may use this projection. Neither the recovery
+    // journal nor any later reconciliation should retain its private data.
+    let placed;
+    if (entry.envelope.kind === 'message.send' && receipt && Object.hasOwn(receipt, 'placed')) {
+      ({ placed, ...receipt } = receipt);
+    }
+    if (!this.editor.matches(receipt, entry.envelope.operation_id, entry.envelope.kind) ||
+        !['committed', 'rejected'].includes(receipt.status)) return false;
+    // Restored histories can reuse IDs, generations and revisions. Only the
+    // captured authority/branch decides whether a receipt may touch live B.
+    if (!same(entry.envelope.expected?.authority, authorityPair(this.authority))) {
+      let accepted;
+      if (entry.ticket) accepted = this.editor.acceptSave(entry.ticket, receipt, { bindDraft: false }) || receipt.status === 'rejected';
+      else if (entry.envelope.kind === 'submission.prepare') accepted = this.editor.acceptPreparation(receipt, { bindDraft: false });
+      else accepted = this.editor.acceptSend(receipt, { bindDraft: false });
+      if (!accepted) {
+        entry.error = { code: 'RECEIPT_MISMATCH', message: 'The historical answer does not match the retained attempt.', retryable: false };
+        await this.persist(timing); return false;
+      }
+      entry.receipt = copy$1(receipt); entry.error = null;
+      await this.persist(timing); return true;
+    }
+    let accepted;
+    if (entry.ticket) {
+      accepted = this.editor.acceptSave(entry.ticket, receipt);
+      const remote = this.editor.conflict?.remote;
+      const note = entry.envelope.kind === 'note.save';
+      if (accepted && remote && remote.id === entry.ticket.draft.id &&
+          remote.revision === (note ? receipt.result.note_revision : receipt.result.draft_revision) &&
+          (note || remote.generation === entry.ticket.draft.generation) &&
+          same(remote.source_ref, entry.ticket.sourceRef) &&
+          (note || same(remote.pencil_destination ?? null, entry.ticket.draft.pencil_destination ?? null)) &&
+          (note ? ['body', 'caret'] : writingFields).every(field => same(remote[field], entry.ticket.draft[field]))) {
+        // The exact committed save explains this recovery conflict. A newer
+        // remote revision or different writing still requires a human choice.
+        this.editor.conflict = null;
+      }
+      // A recorded refusal deliberately sets a conflict instead of acknowledging.
+      if (receipt.status === 'rejected') accepted = true;
+    } else if (entry.envelope.kind === 'submission.prepare') {
+      accepted = this.editor.acceptPreparation(receipt);
+    } else accepted = this.editor.acceptSend(receipt);
+    if (!accepted) {
+      entry.error = { code: 'RECEIPT_MISMATCH', message: 'The recorded answer does not match this writing. Reconciliation is required.', retryable: false };
+      return false;
+    }
+    entry.receipt = copy$1(receipt);
+    entry.error = null;
+    if (receipt.status === 'rejected' && !entry.ticket) {
+      const item = this.editor.submissions.find(item => item.id === entry.submissionId);
+      if (item && receipt.error?.code === 'SEND_NOT_RECEIVED') item.waitingForBox = true;
+      if (item) this.returnToBox(item);
+    } else if (receipt.status === 'committed' && (entry.ticket || entry.envelope.kind === 'message.send')) {
+      // The newer reply was sent or the empty box was saved. Only now
+      // return an interrupted reply that had to wait for the writing.
+      const waiting = this.editor.submissions.find(item => item.waitingForBox && !item.detached);
+      if (waiting) this.returnToBox(waiting);
+    }
+    const persisted = entry.envelope.kind === 'message.send' && receipt.status === 'committed'
+      ? timingCall(timing, 'span', 'send_persist') : null;
+    await this.persist(timing);
+    timingCall(persisted, 'call');
+    // Reconciliation can confirm publication after the original Send ended
+    // without its answer. Tell its surface only after keeping that exact fact.
+    if (entry.envelope.kind === 'message.send' && receipt.status === 'committed' && !this.recovery &&
+        same(authorityPair(this.authority), authorityPair(this.runtime.current))) {
+      const item = this.editor.submissions.find(item => item.sendOperationId === entry.envelope.operation_id);
+      if (item && !item.detached) this.published(this.editor, item, timing, placed);
+    }
+    return true;
+  }
+
+  async dispatch(entry, { retries = 1, resumePreparation = false, timing = actionContexts.get(entry) } = {}) {
+    if (timing) actionContexts.set(entry, timing);
+    timingCall(timing, 'link', entry.envelope.operation_id, entry.submissionId);
+    if (entry.receipt) return entry.receipt;
+    if (entry.detached || this.registered?.() === false) return null;
+    const privateWrite = ['draft.save', 'note.save'].includes(entry.envelope.kind) ||
+      (resumePreparation && entry.envelope.kind === 'submission.prepare');
+    if (entry.dispatched) {
+      if (!privateWrite || entry.error?.retryable === false) return null;
+      if (!await this.permitsDispatch(entry)) return null;
+      // Retry only after reading the original identity. CAS plus the unchanged
+      // operation fingerprint makes a repeated private save idempotent. Public
+      // sends wait for the background receipt check.
+      let answer;
+      try { answer = await this.api.view('operation', { operation_id: entry.envelope.operation_id }, { timing }); }
+      catch (error) {
+        entry.error = attemptError(error);
+        await this.persist(timing);
+        return null;
+      }
+      if (await this.apply(entry, answer, timing)) return entry.receipt;
+      if (answer.instance_id !== entry.envelope.instance_id || answer.operation_id !== entry.envelope.operation_id ||
+          answer.status !== 'unknown' || answer.recorded !== false || answer.error) return null;
+      entry.dispatched = false;
+    }
+    const write = { committed: false };
+    this.dispatchWrites.set(entry, write);
+    entry.dispatched = true;
+    try {
+      await this.persist(timing, false, entry);
+      write.committed = true;
+    } catch (error) {
+      entry.dispatched = false;
+      throw error;
+    } finally { this.dispatchWrites.delete(entry); }
+    // Validate the journaled act locally; no preflight read can replace Core's
+    // atomic comparison if authority changes while this write is in flight.
+    if (!await this.permitsDispatch(entry)) {
+      entry.dispatched = false;
+      await this.persist(timing);
+      return null;
+    }
+    let receipt;
+    if (this.registered?.() === false) return null;
+    try {
+      receipt = await this.api.command(copy$1(entry.envelope), {
+        timing, journaledSend: !entry.ticket, placeSent: entry.envelope.kind === 'message.send',
+        retryPrivateSave: !!entry.ticket && retries > 0,
+      });
+    } catch (error) {
+      if (this.registered?.() === false) return null;
+      entry.error = attemptError(error);
+      if (entry.ticket && error.reconnect) {
+        // CommandChecks already waited for this gap and looked up the
+        // original save. Only a scoped unknown permits the same CAS retry.
+        if (error.checkedUnknown) entry.dispatched = false;
+        await this.persist(timing);
+        return error.checkedUnknown && retries > 0
+          ? this.dispatch(entry, { retries: retries - 1, timing }) : null;
+      }
+      if (sessionRefused(error) || error.beforeDispatch) {
+        // A closed gate or refused session stopped this before Core, so the
+        // act is undelivered: it waits for the new session, as the same
+        // session would only be refused again.
+        entry.dispatched = false;
+        await this.persist(timing);
+        return null;
+      }
+      if (entry.envelope.kind === 'message.send' && error.details?.recorded === false && isBusy(error)) {
+        entry.dispatched = false;
+        await this.persist(timing);
+        return null;
+      }
+      await this.persist(timing);
+      await this.authorityChanged(entry);
+      return retries > 0 ? this.dispatch(entry, { retries: retries - 1, resumePreparation, timing }) : null;
+    }
+    // A retired editor no longer owns its journal or its page. The next
+    // owner will check this exact operation before using its result.
+    if (this.registered?.() === false) return null;
+    if (await this.apply(entry, receipt, timing)) return entry.receipt;
+    entry.error = copy$1(receipt?.error ?? { code: 'RECEIPT_MISMATCH', message: 'No matching recorded outcome was returned.', retryable: false });
+    const busy = entry.envelope.kind === 'message.send' && receipt?.recorded === false && isBusy(receipt);
+    if (busy) entry.dispatched = false;
+    await this.persist(timing);
+    if (busy) return null;
+    await this.authorityChanged(entry);
+    return retries > 0 ? this.dispatch(entry, { retries: retries - 1, resumePreparation, timing }) : null;
+  }
+
+  unsettledSave() {
+    return this.attempts.find(item => item.ticket && !item.receipt && !item.detached);
+  }
+
+  save({ switching = false } = {}) {
+    const save = async () => {
+      if (this.registered?.() === false) return null;
+      if (!switching) await this.persist();
+      if (this.recovery || this.editor.dossierSendPending) return null;
+      const prior = this.unsettledSave();
+      if (prior) await this.dispatch(prior);
+      if (this.unsettledSave() || !this.editor.dirty) return null;
+      const ticket = this.editor.saveTicket(this.id());
+      if (!ticket) return null;
+      return this.dispatch(this.attempt(this.saveEnvelope(ticket), { ticket }));
+    };
+    // On an idle editor, put the exact save ticket in the journal before
+    // the switch queues its own local keep. Other saves, preparations and
+    // receipt checks retain their place, without holding up navigation.
+    if (switching && !this.queue) {
+      const saving = save();
+      return this.enqueue(() => saving);
+    }
+    return this.enqueue(save);
+  }
+
+  send(options = {}) {
+    if (this.editor.context.kind === 'note') throw new Error('A private note cannot be sent.');
+    if (this.recovery) throw new Error('Review the runtime change before sending. Your writing is kept.');
+    if (this.uploads?.current().some(e => !this.uploads.pinned(e))) throw new Error('Review the runtime change before sending these images.');
+    const previous = this.editor.submissions.find(item => item.status === 'preparing' && !item.detached);
+    if (previous) {
+      return this.sends.get(previous.id) ?? this.start(previous, options, true);
+    }
+    if (this.editor.dossierSendPending) throw Error('Checking the earlier send. Your writing is kept.');
+    const item = this.editor.beginPrepare({ prepareOperationId: this.id(), sendOperationId: this.id(), submissionId: this.id(),
+      replySource: options.replySource, replyArchiveConfirmed: options.replyArchiveConfirmed, design: options.design,
+      agentPageAddressee: options.agentPageAddressee, whisperAddressee: options.whisperAddressee });
+    item.authority = authorityPair(this.authority);
+    // Keep the recall scope with the local submission so a later receipt can
+    // record the send after recovery. The Core envelope contains the same writing.
+    if (options.sendHistory) item.sendHistory = options.sendHistory;
+    // The page hears of the reply once it is under way, so it is never shown in doubt.
+    const sending = this.start(item, options);
+    return sending;
+  }
+
+  // Whether the reply with this id is on its way: being prepared, or sent and
+  // not yet answered.
+  underWay(id) { return this.sends.has(id); }
+
+  // Holds a send as under way until it ends, then tells the page, with it no
+  // longer under way: a reply whose send ended unconfirmed is now in doubt.
+  // Returns the send.
+  track(key, sending) {
+    this.sends.set(key, sending);
+    // An in-flight send owns its receipt check. Publish that boundary
+    // before its private continuation suppresses status paints.
+    this.changed(this.editor);
+    const settled = () => { if (this.sends.get(key) === sending) this.sends.delete(key); this.changed(this.editor); };
+    sending.then(settled, settled);
+    return sending;
+  }
+
+  timingFor(item) { return actionContexts.get(item); }
+  start(item, options, resume = false) {
+    const timing = options.timing;
+    if (timing) actionContexts.set(item, timing);
+    timingCall(timing, 'link', item.prepareOperationId, item.id);
+    timingCall(timing, 'link', item.sendOperationId, item.id);
+    // Freeze at the person's act, before any queued save or network wait.
+    this.preparingSends.add(item.id);
+    const preparing = this.enqueue(async () => {
+      try { return await this.prepare(item, resume, timing); }
+      finally { this.preparingSends.delete(item.id); }
+    }, timing);
+    return this.track(item.id, preparing.then(async ready => {
+      if (!ready || item.detached) {
+        const failure = item.detached ? 'retired' : timingFailure(attemptKinds.get(item.blocked));
+        timingCall(timing, 'finish', failure === 'unknown' || failure === 'transport' ? 'failed' : 'incomplete', failure);
+        return item;
+      }
+      if (this.registered?.() === false) { timingCall(timing, 'finish', 'incomplete', 'refused'); return item; }
+      // prepare() persisted the successor and A before this navigation hook.
+      this.prepared(this.editor, item, options);
+      await this.sendPrepared(item);
+      if (item.status !== 'confirmed') timingCall(timing, 'finish', 'incomplete', 'unknown');
+      return item;
+    }).catch(error => { timingCall(timing, 'finish', 'failed', 'unknown'); throw error; }));
+  }
+
+  // The page reaches Theseus again: its session renewed after a restart, its
+  // live feed back, or a new document. Every reply the person sent that is not
+  // yet published, and not under way, goes on under its own operations, as
+  // they asked when they pressed Send, whatever held it. Whether each act may
+  // go again is dispatch()'s rule alone: a private save or a resumed
+  // preparation after its operation is looked up, a public send only if it
+  // never reached Core, and nothing an error says no retry mends. Everything
+  // waits while a runtime change is under review. Acts under way finish
+  // first, so one held as the page reconnected is taken up too.
+  async resumeHeld(only = null) {
+    await Promise.allSettled([this.queue, ...this.sends.values()]);
+    if (this.recovery || this.registered?.() === false) return [];
+    return Promise.all(this.editor.submissions.flatMap(item => (only && only !== item) || item.detached || this.sends.has(item.id) ? []
+      : item.status === 'preparing' ? [this.start(item, { stay: true }, true)]
+        : item.status === 'prepared' ? [this.track(item.id, this.sendPrepared(item).then(() => item))] : []));
+  }
+
+  async block(item, entry, conflict = null) {
+    if (this.registered?.() === false) return false;
+    const error = conflict?.error ?? entry?.error;
+    item.blocked = { phase: entry?.envelope.kind ?? 'draft.save', operationId: entry?.envelope.operation_id,
+      code: error?.code, retryable: error?.retryable !== false,
+      message: error?.message ?? 'Waiting for this save to finish.' };
+    if (attemptKinds.has(error)) attemptKinds.set(item.blocked, attemptKinds.get(error));
+    await this.persist();
+    return false;
+  }
+
+  async prepare(item, resume = false, timing = actionContexts.get(item)) {
+    if (item.status !== 'preparing' || item.detached || this.recovery) return false;
+    item.blocked = null;
+    await this.persist(timing);
+    const expected = { draft_revision: item.snapshot.revision ?? 0 };
+    const args = { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId };
+    if (item.design) args.design = item.design;
+    if (item.agentPageAddressee) args.agent_page_addressee = item.agentPageAddressee;
+    if (item.whisperAddressee) args.whisper_addressee = item.whisperAddressee;
+    if (Number.isSafeInteger(item.snapshot.reply_through)) {
+      expected.reply_through = item.snapshot.reply_through;
+      if (Number.isSafeInteger(item.replyEditCommit)) expected.reply_edit_commit = item.replyEditCommit;
+      args.visible_reply = this.replyWriting(item.snapshot, item.sourceRef);
+    } else {
+      if (!await this.saveBeforePrepare(item, timing)) return false;
+      expected.draft_revision = item.snapshot.revision;
+      // A first save can join the peer's canonical slot. Freeze the words,
+      // ID and generation together after that save has settled.
+      args.draft_id = item.snapshot.id;
+      args.saved_reply = { ...this.replyWriting(item.snapshot, item.sourceRef), generation: item.snapshot.generation };
+    }
+    if (typeof item.replyArchiveConfirmed === 'boolean') expected.reply_archive_confirmed = item.replyArchiveConfirmed;
+    const envelope = this.envelope('submission.prepare', item.prepareOperationId,
+      { topic_id: item.topicId }, expected, args, item.authority);
+    const entry = this.attempt(envelope, { submissionId: item.id });
+    const receipt = await this.dispatch(entry, { resumePreparation: resume, timing });
+    if (!receipt) return this.block(item, entry);
+    if (receipt?.status === 'rejected' && receipt.error?.code === 'REVISION_CONFLICT') {
+      await this.readPrepareConflict(item, receipt, timing);
+    }
+    return item.preparationConfirmed;
+  }
+
+  async saveBeforePrepare(item, timing) {
+    const prior = this.unsettledSave();
+    if (prior) await this.dispatch(prior, { timing });
+    if (this.unsettledSave()) return this.block(item, this.unsettledSave());
+    if (item.saveConflict) return this.block(item, null, item.saveConflict);
+    // A click can make Tell/whisper defaults explicit without changing what
+    // Core would publish. Credit only the exact committed slot/revision and
+    // effective writing; a genuinely later edit still requires its own save.
+    const saved = [...this.attempts].reverse().find(entry => entry.ticket && !entry.detached &&
+      entry.receipt?.status === 'committed' && entry.receipt.result?.draft_id === item.snapshot.id &&
+      entry.receipt.result.generation === item.snapshot.generation &&
+      entry.receipt.result?.draft_revision === item.snapshot.revision &&
+      same(entry.ticket.sourceRef, item.sourceRef) && same(sharedWriting(entry.ticket.draft), sharedWriting(item.snapshot)));
+    if (saved) item.savedVersion = item.localVersion;
+    if (item.savedVersion < item.localVersion || !item.snapshot.revision) {
+      const ticket = { operationId: this.id(), key: this.editor.key, localVersion: item.localVersion,
+        draft: copy$1(item.snapshot), sourceRef: copy$1(item.sourceRef) };
+      const entry = this.attempt(this.saveEnvelope(ticket, item.authority), { ticket, submissionId: item.id });
+      const receipt = await this.dispatch(entry, { timing });
+      if (receipt?.status !== 'committed') return this.block(item, entry, item.saveConflict);
+    }
+    return true;
+  }
+
+  async readPrepareConflict(item, receipt, timing) {
+    // Keep the refusal before reading. A crash or busy lane cannot restart
+    // autosave over writing whose identity has yet to be confirmed.
+    const conflict = { attempted: copy$1(this.editor.draft), error: copy$1(receipt.error) };
+    this.editor.conflict = conflict;
+    await this.persist(timing); this.changed(this.editor);
+    try {
+      const state = await this.api.view('editor_state', { source_ref: item.sourceRef, topic_id: item.topicId }, { timing });
+      if (state?.error) throw Object.assign(Error(state.error.message), { details: state });
+      const d = state?.draft;
+      if (state?.instance_id !== this.editor.context.instanceId || !same(state.source_ref, item.sourceRef) ||
+          !same(state.destination, { topic_id: item.topicId ?? null }) ||
+          !(d === null || d && typeof d.id === 'string' && Number.isInteger(d.revision) && d.revision > 0 &&
+            typeof d.generation === 'string' && d.generation && same(d.source_ref, item.sourceRef))) throw Error('The saved writing identity could not be confirmed.');
+      conflict.remote = copy$1(d);
+    } catch (error) {
+      conflict.readError = copy$1(error.details?.error ?? { code: 'READ_UNKNOWN', message: error.message });
+    }
+    await this.persist(timing);
+  }
+
+  async sendPrepared(item) {
+    const timing = actionContexts.get(item);
+    if (!item.preparationConfirmed || item.status !== 'prepared' || item.detached) return null;
+    return this.dispatch(this.attempt(this.envelope('message.send', item.sendOperationId,
+      { topic_id: item.topicId }, {}, { submission_id: item.id }, item.authority), { submissionId: item.id }), { timing });
+  }
+
+  async originalPublication(item) {
+    const failure = () => new Error('The original publication could not be confirmed. Reconcile its original confirmation before preparing another reply.');
+    let receipt;
+    try {
+      receipt = await this.runtime.read(options => this.api.view('operation', { operation_id: item.sendOperationId }, options));
+    } catch { throw failure(); }
+    // Only this exact scoped answer means absent. An error or malformed answer
+    // must never become permission to publish another copy of the same writing.
+    if (same(receipt, { instance_id: this.editor.context.instanceId, operation_id: item.sendOperationId,
+      status: 'unknown', recorded: false })) return 'unknown';
+    const entry = this.attempts.find(attempt => attempt.envelope.operation_id === item.sendOperationId);
+    const validOutcome = receipt?.status === 'committed' ? !Object.hasOwn(receipt, 'error') :
+      receipt?.status === 'rejected' && typeof receipt.error?.code === 'string' && receipt.error.code.length > 0;
+    // The existing acceptance path checks the receipt identity, preparation and
+    // committed submission, and journals A without changing the current draft B.
+    if (!validOutcome || !entry || entry.envelope.kind !== 'message.send' || !await this.apply(entry, receipt)) throw failure();
+    return receipt.status;
+  }
+
+  correctPreparation(refused, reviewedRemote, reviewedLocalVersion, options = {}) {
+    const marker = Symbol('correction');
+    const sending = this.enqueue(async () => {
+      const requireUnpublished = () => {
+        if (replacedReply(refused)) throw Error('Another device prepared this reply. Check whether it was sent before writing again.');
+        const published = refused.status === 'confirmed' || (refused.receipt?.status === 'committed' && refused.receipt.kind === 'message.send');
+        if (published) throw new Error('This reply is already confirmed as published. It cannot be prepared again.');
+      };
+      requireUnpublished();
+      if (!this.editor.submissions.includes(refused) || (!refused.detached &&
+          (refused.status !== 'refused' || refused.receipt?.kind !== 'submission.prepare'))) {
+        throw new Error('Review a refused preparation or a retained historical reply before preparing it again.');
+      }
+      if (refused.correctedBy) return this.editor.submissions.find(item => item.id === refused.correctedBy);
+      if (this.editor.submissions.some(item => item.status === 'preparing' && !item.detached) || this.unsettledSave()) {
+        throw new Error('Reconcile the earlier attempt before correcting this preparation.');
+      }
+      if (this.recovery) throw new Error('Review the runtime change before preparing again.');
+      const authority = await this.readAuthority();
+      if (!same(authorityPair(authority), authorityPair(this.authority))) {
+        await this.refreshRecovery(authorityPair(this.authority));
+        throw new Error('The runtime changed. Review the current private writing before preparing again.');
+      }
+      const publication = await this.originalPublication(refused);
+      requireUnpublished();
+      if (publication === 'unknown' && (refused.detached || !same(refused.authority, authorityPair(this.authority))) && options.acknowledgePossiblePriorPublication !== true) {
+        throw new Error(PRIOR_PUBLICATION_NOTICE);
+      }
+      const state = await this.api.view('editor_state', { source_ref: refused.sourceRef, topic_id: refused.topicId });
+      requireUnpublished();
+      // The slot holds the refused reply's revision, or nothing: an emptied
+      // place may have followed a revised page since.
+      if (!this.validPrivateState(state, refused.sourceRef) || !state.draft ||
+          !same(state.draft, reviewedRemote) || this.editor.localVersion !== reviewedLocalVersion) {
+        throw new Error('Writing changed since it was reviewed. Review both versions again.');
+      }
+      // This is an explicit correction after reviewing the remote draft, never
+      // an automatic CAS retry. Keep the original refusal and current B intact.
+      await this.uploads?.validateCorrection(refused);
+      if (this.editor.localVersion !== reviewedLocalVersion) throw new Error('Writing changed while checking the earlier images. Review again.');
+      if (options.stillReviewing?.() === false) return null;
+      // The correction puts the refused writing back in the slot, about the
+      // revision it was written against, and the place goes back with it.
+      // Writing begun about another revision, or an unsaved change to the
+      // place, would be saved there about the refused writing's revision.
+      const moved = !same(this.editor.sourceRef, refused.sourceRef);
+      if (moved && (holdsWriting(this.editor.draft) || this.editor.dirty)) {
+        throw new Error('Your current writing is about another revision of this page and is kept. Send it, or clear it and let it save, before preparing the earlier reply again.');
+      }
+      const item = { ...copy$1(refused), id: this.id(), prepareOperationId: this.id(), sendOperationId: this.id(), attemptedMs: Date.now(),
+        authority: authorityPair(this.authority), replyArchiveConfirmed: options.replyArchiveConfirmed,
+        snapshot: { ...copy$1(refused.snapshot), id: state.draft.id, revision: state.draft.revision, generation: state.draft.generation },
+        savedVersion: -1, saveConflict: null, status: 'preparing', preparationConfirmed: false, receipt: null };
+      delete item.correctedBy;
+      delete item.detached;
+      delete item.restoredWriting;
+      const restored = refused.restoredWriting && this.editor.restoredVersion === reviewedLocalVersion &&
+        same(sharedWriting(this.editor.draft), sharedWriting(refused.snapshot));
+      if (restored) item.localVersion = reviewedLocalVersion;
+      refused.correctedBy = item.id;
+      this.editor.submissions.push(item);
+      // The corrected reply is on its way from here until the act ends.
+      this.track(item.id, sending);
+      if (this.editor.uploadState) {
+        const link = this.editor.uploadState.submission_links[refused.id];
+        if (link) this.editor.uploadState.submission_links[item.id] = copy$1(link);
+        this.editor.uploadState.revision++;
+      }
+      this.editor.conflict = null;
+      if (moved) this.editor.pin(refused.sourceRef);
+      this.editor.bindDraftIdentity({ id: state.draft.id, revision: null, generation: null });
+      // The server successor will be blank; even previously saved B must be
+      // saved into that new generation after exact A has been prepared.
+      if (this.editor.draft.body || this.editor.draft.attachments.length || this.editor.draft.quotes.length || this.editor.draft.addressees.length) {
+        this.editor.ackVersion = Math.min(this.editor.ackVersion, this.editor.localVersion - 1);
+      }
+      if (!await this.prepare(item)) return null;
+      // Preparing the exact restored A again consumes only that unchanged
+      // visible copy. A later B, image choice or authority change keeps its
+      // owner. The original submission's image links remain retained.
+      if (restored && this.editor.localVersion === reviewedLocalVersion &&
+          this.editor.restoredVersion === reviewedLocalVersion && !this.recovery &&
+          !this.editor.imageReservation && !this.editor.imageBusy &&
+          same(sharedWriting(this.editor.draft), sharedWriting(refused.snapshot))) {
+        for (const image of currentImages(this.editor)) { image.selected = false; image.version++; }
+        if (this.editor.uploadState) this.editor.uploadState.revision++;
+        const { id, revision, generation, reply_through } = this.editor.draft;
+        this.editor.draft = { ...noWriting(), id, revision, generation,
+          ...(Number.isSafeInteger(reply_through) ? { reply_through } : {}) };
+        this.editor.replyEdit = null;
+        this.editor.ackVersion = this.editor.localVersion;
+        delete this.editor.restoredVersion;
+        this.editor.follow();
+        await this.persist();
+      }
+      return item;
+    }).then(async item => {
+      if (item?.status === 'prepared') {
+        this.prepared(this.editor, item, options);
+        await this.sendPrepared(item);
+      }
+      return item;
+    });
+    // Track the entire act, including queued validation, without colliding with
+    // start()'s submission keys or changing the promise returned to its caller.
+    this.track(marker, sending);
+    return sending;
+  }
+
+  heldAttempt(item) {
+    // An older journal may still carry its preparation block after A advanced.
+    if (item.status === 'preparing' && item.blocked?.operationId) {
+      const attempted = this.attempts.find(entry => entry.envelope.operation_id === item.blocked.operationId && !entry.receipt);
+      if (attempted) return attempted;
+    }
+    return this.attempts.findLast(entry => entry.submissionId === item.id && !entry.receipt);
+  }
+
+  async settleMissingSend(entry, item) {
+    const original = entry.envelope;
+    const current = () => this.registered?.() && !this.recovery && !this.editor.unavailable &&
+      !entry.detached && !item.detached && item.status === 'prepared' && item.preparationConfirmed &&
+      !this.underWay(item.id) && entry.dispatched && !entry.receipt &&
+      same(authorityPair(this.runtime.current), authorityPair(this.authority)) &&
+      same(original, this.envelope('message.send', item.sendOperationId, { topic_id: item.topicId }, {}, { submission_id: item.id }));
+    if (!current()) return false;
+    // A missing receipt can race a delayed POST. Resolve the reservation
+    // atomically first, then read the original operation, whichever won.
+    if (!entry.resolutionId) {
+      entry.resolutionId = this.id();
+      await this.persist();
+    }
+    if (!current()) return false;
+    const args = { submission_id: item.id, send_operation_id: item.sendOperationId };
+    const seal = this.envelope('submission.resolve', entry.resolutionId, original.target, {}, args, original.expected.authority);
+    let result;
+    try { result = await this.api.command(seal, { journaledSend: true }); }
+    catch (error) {
+      if (current() && error.details?.error?.code === 'AUTHORITY_CHANGED')
+        await this.authorityChanged({ envelope: seal, error: error.details.error });
+      throw error;
+    }
+    if (!current()) return false;
+    if (result?.error?.code === 'AUTHORITY_CHANGED') {
+      await this.authorityChanged({ envelope: seal, error: result.error });
+      return false;
+    }
+    if (!this.editor.matches(result, entry.resolutionId, seal.kind) || result.status !== 'committed' || !same(result.result, args)) {
+      if (isBusy(result)) throw Object.assign(Error('Checking your reply.'), { details: result });
+      return false;
+    }
+    return true;
+  }
+
+  reconcile(item = null, { background = false } = {}) {
+    return this.enqueue(async () => {
+      if (background && (!this.registered?.() || this.recovery || item.detached || this.underWay(item.id))) return 'waiting';
+      const entries = item ? [this.heldAttempt(item)].filter(Boolean) : this.attempts;
+      let confirmed = false;
+      for (const entry of entries) {
+        if (entry.receipt) continue;
+        const read = options => this.api.view('operation', { operation_id: entry.envelope.operation_id }, options);
+        const lookup = () => background ? this.runtime.read(options => read({ ...options, readClass: 'background' })) : read();
+        let receipt = await lookup();
+        if (background && same(receipt, { instance_id: this.editor.context.instanceId, operation_id: entry.envelope.operation_id,
+          status: 'unknown', recorded: false })) {
+          if (entry.envelope.kind !== 'message.send') return 'resume';
+          if (await this.settleMissingSend(entry, item)) receipt = await lookup();
+        }
+        if (background && (!this.registered?.() || this.recovery || item.detached)) return 'waiting';
+        if (receipt?.error && isBusy(receipt)) throw Object.assign(Error('Confirmation is temporarily unavailable.'), { details: receipt });
+        confirmed = await this.apply(entry, receipt) || confirmed;
+      }
+      // A lookup never authorizes replay of an unconfirmed public send.
+      await this.persist();
+      return confirmed ? 'recorded' : 'unresolved';
+    });
+  }
+}
+
+// A Retina PNG can put its original screen density in pHYs, in pixels per
+// metre. Only known screen densities change the logical size.
+const screenScales = new Map([[144, 2], [192, 2], [216, 3]]);
+const PNG_PREFIX_BYTES = 64 * 1024;
+async function pngMetadata(file, bytes) {
+  let start = 0;
+  let dpi, exif = false;
+  for (let at = 33; at + 12 <= file.size;) {
+    // Ancillary chunks can precede pHYs. Skip their contents, reading the
+    // next header when the chunk runs past this window.
+    if (at - start + 21 > bytes.byteLength) {
+      start = at;
+      bytes = new DataView(await file.slice(at, at + PNG_PREFIX_BYTES).arrayBuffer());
+    }
+    const offset = at - start;
+    const length = bytes.getUint32(offset);
+    const kind = bytes.getUint32(offset + 4);
+    const next = at + 12 + length;
+    if (next > file.size || kind === 0x49444154 || kind === 0x49454e44) break;
+    if (kind === 0x70485973 && dpi === undefined) { // pHYs
+      dpi = 0;
+      if (length === 9 && bytes.getUint8(offset + 16) === 1) {
+        const across = bytes.getUint32(offset + 8);
+        if (across === bytes.getUint32(offset + 12)) dpi = across * .0254;
+      }
+    }
+    if (kind === 0x65584966) exif = true; // eXIf
+    at = next;
+  }
+  return { dpi, exif };
+}
+
+async function pngInfo(file) {
+  if (file.type && file.type !== 'image/png' && file.type !== 'image/apng') return null;
+  try {
+    const bytes = new DataView(await file.slice(0, PNG_PREFIX_BYTES).arrayBuffer());
+    if (bytes.byteLength < 33 || bytes.getUint32(0) !== 0x89504e47 || bytes.getUint32(4) !== 0x0d0a1a0a ||
+        bytes.getUint32(8) !== 13 || bytes.getUint32(12) !== 0x49484452) return null;
+    const width = bytes.getUint32(16), height = bytes.getUint32(20);
+    return width && height ? { width, height, ...await pngMetadata(file, bytes) } : null;
+  } catch { return null; }
+}
+
+// Thumbnails recognize just the known screen scales. A standalone image
+// can instead use the physical resolution directly.
+async function pngPicture(file) {
+  const info = await pngInfo(file);
+  if (!info) return null;
+  const { width, height, dpi, exif } = info;
+  return { width, height, scale: screenScales.get(Math.round(dpi)) ?? 1, exif };
+}
+
+const shownSize = (width, height, scale = 1) => ({
+  width: Math.max(1, Math.round(width / scale)), height: Math.max(1, Math.round(height / scale)),
+});
+
+const copy = structuredClone;
+const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
+const newAttempt = (role, contentType) => ({ role, media_id: crypto.randomUUID(), begin_operation_id: crypto.randomUUID(),
+  publish_operation_id: crypto.randomUUID(), content_type: contentType, phase: 'captured', begin_envelope: null,
+  publish_envelope: null, begin_response: null, publish_response: null, last_attempt_error: null, ready_descriptor: null });
+
+class Uploads {
+  constructor(session, registry, localDraft = null) {
+    this.session = session; this.editor = session.editor; this.registry = registry; this.localDraft = localDraft;
+    this.api = session.api; this.journal = session.journal;
+    this.memory = new Map(); this.pictureSizes = new WeakMap(); this.adding = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
+  }
+  valid() { return !this.registry.disposed && (this.localDraft ? this.localDraft.current() : this.registry.sessions.get(this.editor.key) === this.session); }
+  initialize() {
+    return this.editor.uploadState ??= { format: 2, revision: 0, client_cycle_id: this.editor.clientCycleId, entries: [], submission_links: {} };
+  }
+  current() { return currentImages(this.editor); }
+  find(id) { const e = this.editor.uploadState?.entries.find(e => e.selection_id === id); if (!e) throw Error('This image is not in this editor.'); return e; }
+  pending() { return Boolean(imageBarrier(this.editor)); }
+  notify() { if (this.localDraft) this.localDraft.changed(); else this.registry.changed(this.editor); }
+  schedule() { if (!this.localDraft) this.registry.schedule(this.editor); }
+  ownsSelection(e) { return this.valid() && e.selected && e.owner.kind === 'cycle' && e.owner.id === this.editor.clientCycleId; }
+  selected(e) { return this.ownsSelection(e) && !e.remove_requested && !this.removing.has(e.selection_id); }
+  pinned(e) { return samePin(e.binding.authority, this.session.authority) && samePin(e.binding.authority, this.registry.runtime.current) && !this.editor.authorityRecovery; }
+  selectionWork() {
+    const editor = this.editor;
+    if (rejectedPaste(editor) || editor.imageReservation || editor.imageStorageError || editor.uploadOpaque ||
+        editor.openingRecovery === 'checking' || editor.openingRecovery === 'retry') return null;
+    const selections = this.current();
+    const tasks = selections.map(e => this.adding.get(e.selection_id) ?? this.running.get(e.selection_id));
+    if (!tasks.some(Boolean) || selections.some((e, index) =>
+      !this.selected(e) || e.local_error || (!tasks[index] && !e.association))) return null;
+    const { lastAddition } = this;
+    return { selections, tasks: tasks.filter(Boolean),
+      unchanged: () => this.lastAddition === lastAddition && selections.every(entry => this.selected(entry)) };
+  }
+  async settleForReplyClear(clear) {
+    this.stoppingReplyUploads = true;
+    try {
+      if (this.editor.imageReservation) this.cancel(this.editor.imageReservation);
+      const tasks = this.current().map(({ selection_id: id }) => {
+        this.aborters.get(id)?.abort();
+        // Adding also owns the file's device capture. Keep that capture even
+        // when the network attempt is interrupted.
+        return this.adding.get(id) ?? this.running.get(id);
+      });
+      await Promise.allSettled(tasks);
+      return await clear();
+    } finally { this.stoppingReplyUploads = false; }
+  }
+  status(id) {
+    const e = this.find(id), a = e.attempts[e.choice];
+    if (e.remove_requested) return 'Removal pending';
+    if (e.local_error) return e.local_error;
+    if (e.origin === 'retained-ref' && !e.ready_descriptor) return 'Checking attachment';
+    if (e.bytes_state === 'memory-only') return 'Bytes not saved on this device';
+    if (!a && !e.ready_descriptor) return 'Choose Attach as download';
+    if (e.ready_descriptor) return this.selected(e) && this.editor.draft.attachments.some(r => r.id === e.association?.media_id) ? 'Ready' : 'Upload confirmed, not attached';
+    if (a.phase === 'refused') {
+      const reason = (a.publish_response ?? a.begin_response)?.error?.message;
+      return reason ? `Could not attach. Remove the image or use its recovery options. ${reason}` : 'Could not attach — check or remove the image';
+    }
+    if (a.last_attempt_error?.code === 'SERVER_BUSY') return 'Server busy';
+    const running = this.adding.has(id) || this.running.has(id);
+    return { captured: 'Preparing', prepared: 'Preparing', 'begin-unknown': running ? 'Preparing' : 'Confirmation unknown',
+      begun: 'Ready to continue upload', 'publish-unknown': running ? 'Uploading' : 'Confirmation unknown',
+      'authority-blocked': 'Runtime changed — review image' }[a.phase] ?? 'Image state needs review';
+  }
+  async transition(mutate) {
+    if (!this.valid()) throw Error('This image editor was replaced.');
+    this.editor.passiveImages = false;
+    this.editor.imageBusy = (this.editor.imageBusy ?? 0) + 1; this.notify();
+    try {
+      const result = await this.journal.transition(this.editor.key, () => this.session.snapshot(), () => {
+        mutate(); this.initialize().revision++;
+      }, () => this.valid());
+      this.editor.imageStorageError = null;
+      return result;
+    } catch (error) { this.editor.imageStorageError = error.message; throw error; }
+    finally { this.editor.imageBusy--; this.notify(); }
+  }
+  reserve(presentation) {
+    if (this.editor.uploadOpaque) throw Error('The current image state could not be read. Check recovery before adding another image.');
+    if (!this.valid() || this.editor.adopting || this.editor.imageReservation || !this.registry.isCurrent(presentation, this.editor)) throw Error('Review saved images before selecting another file.');
+    const token = { id: crypto.randomUUID(), cycle: this.editor.clientCycleId, presentation };
+    this.editor.imageReservation = token; this.notify(); return token;
+  }
+  cancel(token) { if (this.editor.imageReservation === token) { this.editor.imageReservation = null; this.notify(); } }
+  takeReservation(token, expired) {
+    const valid = this.valid() && this.editor.imageReservation === token && token.cycle === this.editor.clientCycleId && this.registry.isCurrent(token.presentation, this.editor) && !this.editor.adopting;
+    this.cancel(token);
+    if (!valid) throw Error(expired);
+  }
+  async choose(token, file, { pasted = false } = {}) {
+    this.takeReservation(token, 'That image selection has expired. Choose it again in the current reply.');
+    return file || pasted ? this.add(file, { pasted }) : null;
+  }
+  async chooseFiles(token, files) {
+    this.takeReservation(token, 'That file selection has expired. Choose it again in the current writing.');
+    return Promise.all(files.map(file => this.add(file, { fromFilePicker: true })));
+  }
+  admit(file) {
+    if (this.editor.uploadOpaque) throw Error('The current image state could not be read. Check recovery before adding another image.');
+    if (this.editor.unavailable) throw Error('The source or destination is unavailable. Your writing is kept; the image was not added.');
+    if (!this.valid() || this.editor.adopting) throw Error('Review the current image copies first.');
+    if (!(file instanceof Blob) || !Number.isInteger(file.size) || file.size < 1) throw Error('An empty image cannot be attached.');
+    const l = this.registry.bootstrap.limits;
+    if (!file.name || new TextEncoder().encode(file.name).length > l.media_name_utf8_bytes) throw Error('The image name is too long or empty.');
+    if (file.size > (imageTypes.has(file.type) ? l.image_bytes : l.media_file_bytes)) throw Error('This file exceeds the attachment size limit.');
+    this.checkCapacity(file.size);
+    const retained = (this.editor.uploadState?.entries ?? []).filter(e => e.bytes_ref || ['memory-only', 'capturing'].includes(e.bytes_state));
+    if (retained.length >= l.attachment_count || retained.reduce((n, e) => n + (e.file?.size ?? 0), file.size) > l.attachment_bytes) throw Error('Local image storage is full for this reply. Open Check recovery to inspect or discard retained files.');
+    if (!samePin(this.session.authority, this.registry.runtime.current) || this.editor.authorityRecovery) throw Error('Review the runtime change before adding an image.');
+  }
+  checkCapacity(bytes) {
+    const selected = this.current(), l = this.registry.bootstrap.limits;
+    const size = e => e.file?.size ?? e.ready_descriptor?.size_bytes;
+    if (selected.some(e => !Number.isInteger(size(e)))) throw Error('Check or remove the retained attachment before adding an image.');
+    if (selected.length >= l.attachment_count || selected.reduce((n, e) => n + size(e), bytes) > l.attachment_bytes) throw Error('The selected attachments exceed the count or combined size limit.');
+  }
+  async reuse(presentation, id, source, current) {
+    const editor = this.editor;
+    if (editor.draft.attachments.some(ref => ref.id === id)) return;
+    // Check the original message, including when someone else posted it.
+    // Reserve this cycle until the read settles so Send cannot race it.
+    const token = this.reserve(presentation);
+    let descriptor;
+    try {
+      descriptor = await this.readRetained({ id }, { readClass: 'foreground' }, source);
+    } catch (error) {
+      this.cancel(token);
+      throw error;
+    }
+    this.takeReservation(token, 'Choose the file again in the current draft.');
+    if (!current() || imageBarrier(editor) || !samePin(this.session.authority, this.registry.runtime.current))
+      throw Error('Review the current draft before adding this file.');
+    if (!descriptor) throw Error('This file is unavailable.');
+    this.checkCapacity(descriptor.size_bytes);
+    editor.edit({ attachments: [...editor.draft.attachments, { id }] });
+    rememberCarrier(editor, id, source);
+    this.useVerifiedRetained(new Map([[id, descriptor]]));
+    editor.passiveImages = false;
+    editor.uploadState.revision++;
+  }
+  async add(file, { start = true, fromFilePicker = false, pasted = false } = {}) {
+    this.lastAddition = Symbol();
+    try {
+      if (pasted && !file) throw Error('Could not read the pasted image. Try Add image.');
+      this.admit(file);
+    } catch (error) {
+      if (pasted) {
+        this.editor.rejectedPaste = { id: crypto.randomUUID(), cycle: this.editor.clientCycleId, message: error.message };
+        this.notify();
+      }
+      throw error;
+    }
+    this.editor.passiveImages = false;
+    const editor = this.editor, state = this.initialize(), selection_id = crypto.randomUUID();
+    const isImage = imageTypes.has(file.type);
+    // Keep the existing file-or-remove choice for unsupported images.
+    const attachAsFile = fromFilePicker && !file.type.startsWith('image/');
+    const attempt = isImage ? newAttempt('image', file.type)
+      : attachAsFile ? newAttempt('file', fileAttachmentType(file)) : null;
+    const entry = { selection_id, origin: 'file', binding: { instance_id: editor.context.instanceId, actor_id: editor.context.actor,
+      editor_key: editor.key, source_ref: copy(editor.sourceRef), topic_id: editor.context.topicId, captured_cycle_id: editor.clientCycleId,
+      authority: pair(this.session.authority), draft_at_selection: { id: editor.draft.id, generation: editor.draft.generation } },
+      owner: { kind: 'cycle', id: editor.clientCycleId }, version: 1, selected: true,
+      file: { name: file.name, size: file.size, type: file.type, last_modified: file.lastModified ?? 0, sha256: null },
+      bytes_ref: null, bytes_state: 'capturing', choice: attempt ? 0 : null,
+      attempts: attempt ? [attempt] : [], ready_descriptor: null, association: null };
+    // Selecting a file starts the writing even while it is still uploading.
+    editor.startReplyWriting();
+    state.entries.push(entry); state.revision++; this.memory.set(selection_id, file);
+    if (file.type !== 'image/png' && isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
+      this.rememberPictureSize(entry, bitmap.width, bitmap.height);
+      bitmap.close();
+    }).catch(() => { /* the thumbnail can still supply the size */ });
+    // The first paint already owns the capture and its upload. A send may
+    // arrive before the upload itself has entered the transport queue.
+    const task = Promise.resolve().then(async () => {
+      if (await this.capture(entry) && start && entry.choice !== null && this.selected(entry)) await this.run(entry);
+    }).finally(() => {
+      this.adding.delete(selection_id);
+      this.notify();
+    });
+    this.adding.set(selection_id, task); this.notify();
+    await task;
+    return selection_id;
+  }
+  capture(e) {
+    const capture = this.captureSelection(e);
+    this.localDraft?.trackCapture?.(capture);
+    return capture;
+  }
+  async captureSelection(e) {
+    const blob = this.memory.get(e.selection_id);
+    if (!blob) { e.local_error = 'Bytes not saved on this device — remove and choose the file again'; this.notify(); return false; }
+    const metadata = Object.fromEntries(['name', 'size', 'type', 'last_modified'].map(k => [k, e.file[k]]));
+    const bytes = { id: JSON.stringify([this.editor.key, 'upload-bytes', e.selection_id]), kind: 'upload-bytes-v1',
+      scope: JSON.stringify([this.editor.context.instanceId, this.editor.context.actor]), editorKey: this.editor.key,
+      selection_id: e.selection_id, created_by_writer: this.journal.writerId, metadata, blob };
+    try {
+      await this.journal.capture(this.editor.key, () => this.session.snapshot(), bytes, e, () => this.selected(e));
+      this.memory.delete(e.selection_id); e.local_error = null; this.notify(); return true;
+    } catch (error) {
+      if (!this.valid()) throw error;
+      e.bytes_state = 'memory-only'; e.bytes_ref = null;
+      await this.session.persist(); this.notify(); return false;
+    }
+  }
+  async bytes(e) {
+    if (!e.bytes_ref || e.bytes_state !== 'durable') throw Error('Retained image bytes are unavailable.');
+    const row = await this.journal.readBytes(this.editor.key, e.bytes_ref);
+    if (!this.valid() || row?.blob?.size !== e.file.size || ['name', 'size', 'type', 'last_modified'].some(k => row.metadata?.[k] !== e.file[k])) throw Error('Retained image bytes do not match this selection.');
+    const hash = await fileDigest(row.blob);
+    if (e.file.sha256 && e.file.sha256 !== hash) throw Error('Retained image bytes do not match their digest.');
+    return { blob: row.blob, hash };
+  }
+  // The image's bytes for its thumbnail (image-pick.mjs), without changing
+  // anything: the file as chosen, else the copy saved on this device, else the
+  // verified original read back from Theseus. Null when it is not an image.
+  async preview(id) {
+    if (rejectedPaste(this.editor)?.id === id) return null;
+    const e = this.find(id), d = e.ready_descriptor;
+    if (!imageTypes.has(e.file?.type ?? d?.content_type)) return null;
+    const held = this.memory.get(id);
+    if (held) return held;
+    if (e.bytes_ref && e.bytes_state === 'durable') return (await this.bytes(e)).blob;
+    if (!d) return null;
+    const media = await this.api.media(this.editor.context.instanceId, { id: d.media_id, name: d.name, content_type: d.content_type, size_bytes: d.size_bytes, sha256: d.sha256, inline: d.inline },
+      e.carrier);
+    return media.inline ? media.blob : null;
+  }
+  // A submitted A owns its frozen links even after the editor starts B.
+  // Previewing A never consults B's current selection or sends a command.
+  submissionEntry(item, attachment) {
+    if (!this.valid() || this.editor.uploadOpaque || item.detached || this.editor.authorityRecovery ||
+        !samePin(item.authority, this.session.authority) || !samePin(item.authority, this.registry.runtime.current)) return null;
+    const link = this.editor.uploadState?.submission_links?.[item.id]?.refs?.find(link => link.media_id === attachment.id);
+    const entry = link && this.editor.uploadState.entries.find(entry => entry.selection_id === link.selection_id);
+    const binding = entry?.binding;
+    if (!entry || binding?.instance_id !== this.editor.context.instanceId || binding.actor_id !== this.editor.context.actor ||
+        binding.editor_key !== this.editor.key || binding.topic_id !== item.topicId || !samePin(binding.authority, item.authority) ||
+        entry.ready_descriptor?.media_id !== attachment.id || !item.snapshot.attachments.some(ref => ref.id === attachment.id)) return null;
+    return entry;
+  }
+  rememberPictureSize(entry, width, height) {
+    if (width > 0 && height > 0) this.pictureSizes.set(entry, { width, height });
+  }
+  async rememberPngSize(entry, file, signal) {
+    const picture = await pngPicture(file);
+    if (!picture || signal.aborted) return;
+    // A decoder supplies the displayed axes when PNG EXIF can orient them.
+    const basis = picture.exif ? await globalThis.createImageBitmap?.(file) : picture;
+    if (!basis) return;
+    const { width, height } = shownSize(basis.width, basis.height, picture.scale);
+    if (!signal.aborted) this.rememberPictureSize(entry, width, height);
+    if (picture.exif) basis.close();
+  }
+  previewSelectionSize(id) {
+    return this.pictureSizes.get(this.find(id));
+  }
+  previewSubmissionSize(item, attachment) {
+    return this.pictureSizes.get(this.submissionEntry(item, attachment));
+  }
+  async previewSubmission(item, attachment) {
+    const entry = this.submissionEntry(item, attachment);
+    if (!entry) return null;
+    const blob = await this.preview(entry.selection_id);
+    return this.submissionEntry(item, attachment) === entry ? blob : null;
+  }
+  async prepare(e, a) {
+    const { blob, hash } = await this.bytes(e);
+    await this.transition(() => {
+      e.file.sha256 ??= hash;
+      if (!a.begin_envelope) {
+        a.begin_envelope = this.session.envelope('media.begin', a.begin_operation_id, { media_id: a.media_id }, { media_revision: 0 },
+          { name: e.file.name, content_type: a.content_type, size_bytes: e.file.size, sha256: hash, publish_operation_id: a.publish_operation_id }, e.binding.authority);
+        a.publish_envelope = this.session.envelope('media.publish', a.publish_operation_id, { media_id: a.media_id }, { media_revision: 1 }, {}, e.binding.authority);
+        a.phase = 'prepared';
+      }
+    });
+    return blob;
+  }
+  exact(r, a, kind) { return r?.instance_id === this.editor.context.instanceId && r.operation_id === a[kind + '_operation_id'] && r.kind === 'media.' + kind; }
+  unknown(r, op) { return r?.instance_id === this.editor.context.instanceId && r.operation_id === op && r.recorded === false && r.status === 'unknown' && Object.keys(r).length === 4; }
+  descriptor(r, e, a) {
+    return r?.instance_id === this.editor.context.instanceId && r.media_id === a.media_id && r.state === 'ready' && r.media_revision === 2 &&
+      r.name === e.file.name && r.content_type === a.content_type && r.size_bytes === e.file.size && r.sha256 === e.file.sha256 && typeof r.inline === 'boolean';
+  }
+  async accept(e, a, kind, response, { associate = true } = {}) {
+    if (!this.exact(response, a, kind)) throw Error('Image confirmation does not match the original operation.');
+    const committed = response.recorded === true && response.status === 'committed';
+    if (committed && (kind === 'begin' ? response.result?.media_id !== a.media_id || response.result?.media_revision !== 1 || response.result?.state !== 'pending'
+      : !this.descriptor(response.result, e, a))) throw Error('Image confirmation metadata does not match the selected file.');
+    if (!committed && (!response.error?.code || !['rejected', 'retryable'].includes(response.status))) throw Error('Image confirmation is unreadable.');
+    await this.transition(() => {
+      if (a[kind + '_response']?.recorded !== true) a[kind + '_response'] = copy(response);
+      a.last_attempt_error = null;
+      a.phase = committed ? (kind === 'begin' ? 'begun' : 'ready') : response.error.code === 'AUTHORITY_CHANGED' ? 'authority-blocked' : 'refused';
+      if (committed && kind === 'publish') {
+        a.ready_descriptor = copy(response.result);
+        if (e.attempts[e.choice] === a) e.ready_descriptor = copy(response.result);
+        if (associate && e.attempts[e.choice] === a && this.selected(e) && this.pinned(e)) {
+          e.association = { cycle_id: this.editor.clientCycleId, media_id: a.media_id };
+          const refs = this.editor.draft.attachments;
+          if (!refs.some(r => r.id === a.media_id))
+            this.editor.edit({ attachments: insertAttachment(refs, a.media_id, this.current().map(entry => entry.association?.media_id)) });
+        }
+      }
+      e.version++;
+    });
+    return committed;
+  }
+  async run(e, { retry = false } = {}) {
+    if (this.retired || this.localDraft?.leaving?.() || this.stoppingReplyUploads) return;
+    if (this.running.has(e.selection_id)) return this.running.get(e.selection_id);
+    const abort = new AbortController();
+    this.aborters.set(e.selection_id, abort);
+    const task = this.perform(e, retry, abort.signal);
+    this.running.set(e.selection_id, task); this.notify();
+    try { await task; } finally { this.running.delete(e.selection_id); this.aborters.delete(e.selection_id); this.notify(); }
+  }
+  async perform(e, retry, signal) {
+    const a = e.attempts[e.choice];
+    if (!this.selected(e) || !this.pinned(e) || !a) throw Error('This image cannot upload in the current writing cycle.');
+    if (['begin-unknown', 'publish-unknown'].includes(a.phase) && (!retry || !a.retry_allowed)) throw Error('Check the original image confirmation before retrying.');
+    const allowed = () => !this.retired && !signal.aborted && this.selected(e) && this.pinned(e);
+    try {
+      const blob = await this.prepare(e, a);
+      if (!allowed()) return;
+      if (a.role === 'image' && e.file.type === 'image/png' && !this.pictureSizes.has(e)) {
+        await waitForRead(this.rememberPngSize(e, blob, signal), signal)
+          .catch(() => { /* the loaded thumbnail can still supply the size */ });
+        if (!allowed()) return;
+      }
+      if (a.begin_response?.status !== 'committed' || a.begin_response.recorded !== true) {
+        await this.transition(() => { a.phase = 'begin-unknown'; a.retry_allowed = false; });
+        if (!allowed()) return;
+        if (!await this.accept(e, a, 'begin', await this.api.command(a.begin_envelope, { signal, whileBusy: allowed }))) return;
+      }
+      if (!allowed() || a.publish_response?.recorded === true) return;
+      // One actual publication fetch per document. An aborted fetch owns its
+      // slot until it settles; a second selection waits without changing IDs.
+      const previous = this.registry.uploadTail ?? Promise.resolve();
+      let started = false;
+      const queueWait = new AbortController();
+      const cancelQueued = () => { if (!started) queueWait.abort(signal.reason); };
+      signal.addEventListener('abort', cancelQueued, { once: true });
+      const transport = previous.catch(() => {}).then(async () => {
+        if (!allowed()) return;
+        started = true;
+        const checked = await this.bytes(e);
+        await this.transition(() => { a.phase = 'publish-unknown'; a.retry_allowed = false; });
+        if (!allowed()) return;
+        await this.accept(e, a, 'publish', await this.api.upload(a.publish_envelope, checked.blob, { signal, whileBusy: allowed }));
+      });
+      // Cancelling a queued selection releases its writer immediately. The
+      // transport queue retains its slot until the earlier publication ends.
+      this.registry.uploadTail = transport;
+      try { await waitForRead(transport, queueWait.signal); }
+      catch (error) { if (!queueWait.signal.aborted) throw error; }
+      finally { signal.removeEventListener('abort', cancelQueued); }
+      if (this.selected(e) && e.association) this.schedule();
+    } catch (error) {
+      if (!this.valid()) throw error;
+      await this.transition(() => {
+        a.last_attempt_error = { message: error.message, code: error.details?.error?.code ?? 'CONFIRMATION_UNKNOWN' };
+        if (!['begin-unknown', 'publish-unknown'].includes(a.phase)) e.local_error = error.message;
+      });
+    }
+  }
+  async check(id) {
+    const e = this.find(id), a = e.attempts[e.choice];
+    if (!this.localDraft) this.registry.cancelSave(this.editor);
+    if (e.origin === 'retained-ref') return this.checkRetained(e);
+    if (!a || this.running.has(id)) throw Error('Wait for this image attempt to finish.');
+    await this.transition(() => { a.retry_allowed = false; });
+    const publish = await this.api.view('operation', { operation_id: a.publish_operation_id });
+    if (this.unknown(publish, a.publish_operation_id)) {
+      const begin = await this.api.view('operation', { operation_id: a.begin_operation_id });
+      if (this.unknown(begin, a.begin_operation_id)) await this.transition(() => { a.retry_allowed = true; });
+      else { await this.accept(e, a, 'begin', begin, { associate: false }); await this.transition(() => { a.retry_allowed = true; }); }
+    } else await this.accept(e, a, 'publish', publish);
+  }
+  async retry(id) {
+    const e = this.find(id);
+    if (e.bytes_state === 'memory-only' && !await this.capture(e)) return;
+    if (e.choice === null) return;
+    return this.run(e, { retry: true });
+  }
+  async asDownload(id) {
+    const e = this.find(id), old = e.attempts[e.choice];
+    if (!this.selected(e) || !this.pinned(e) || this.running.has(id) || e.local_error) throw Error('This retained file cannot be attached as a download.');
+    if (old?.role === 'explicit-download') return this.retry(id);
+    if (old && (old.phase !== 'refused' || old.publish_response?.error?.code !== 'MEDIA_INVALID')) throw Error('Check the original image result before choosing a download.');
+    await this.bytes(e);
+    await this.transition(() => { e.attempts.push(newAttempt('explicit-download', 'application/octet-stream')); e.choice = e.attempts.length - 1; });
+    return this.run(e);
+  }
+  detachSelection(e) {
+    e.selected = false; e.version++;
+    delete e.remove_requested;
+    const media = e.association?.media_id ?? e.retained_ref?.id;
+    if (media && this.editor.draft.attachments.some(r => r.id === media))
+      this.editor.edit({ attachments: this.editor.draft.attachments.filter(r => r.id !== media) });
+    e.association = null;
+    if (!e.bytes_ref) { e.bytes_state = 'released'; this.memory.delete(e.selection_id); }
+  }
+
+  async remove(id) {
+    if (rejectedPaste(this.editor)?.id === id) {
+      this.editor.rejectedPaste = null;
+      this.notify();
+      return;
+    }
+    const e = this.find(id);
+    if (e.owner.kind !== 'cycle' || e.owner.id !== this.editor.clientCycleId) throw Error('An image frozen in an earlier reply cannot be removed.');
+    if (this.localDraft) {
+      if (e.bytes_state === 'capturing') throw Error('Wait for the file to be saved before removing it.');
+      if (e.bytes_ref) return this.removeLocalSelection(e);
+    }
+    await this.transition(() => this.detachSelection(e));
+    this.aborters.get(id)?.abort();
+    this.schedule();
+  }
+  // Keep the intent before deleting bytes. If cleanup is interrupted, a
+  // recovered cover still offers Remove and cannot send this selection.
+  async removeLocalSelection(entry) {
+    const { selection_id: id, bytes_ref: ref } = entry;
+    if (this.removing.has(id) || !this.ownsSelection(entry)) return;
+    this.removing.add(id);
+    this.notify();
+    try {
+      this.aborters.get(id)?.abort();
+      await this.transition(() => {
+        if (!this.ownsSelection(entry)) throw Error('The file changed before it was removed. Try again.');
+        // Capture reserves a byte pointer before committing it. If Remove
+        // cancelled that capture, there are no durable bytes to retire.
+        if (!entry.bytes_ref && entry.bytes_state === 'memory-only') {
+          this.detachSelection(entry);
+          return;
+        }
+        if (entry.bytes_ref !== ref || entry.bytes_state !== 'durable')
+          throw Error('The file changed before it was removed. Try again.');
+        entry.remove_requested = true; entry.version++;
+      });
+      if (!entry.remove_requested) return;
+      await this.running.get(id)?.catch(() => {});
+      const editor = this.editor, version = editor.localVersion, selectionVersion = entry.version;
+      const current = () => this.ownsSelection(entry) && entry.bytes_ref === ref && entry.version === selectionVersion &&
+        editor.localVersion === version && !this.running.has(id);
+      const media = entry.association?.media_id;
+      const detach = file => {
+        delete file.remove_requested;
+        Object.assign(file, { selected: false, association: null, bytes_ref: null, bytes_state: 'released',
+          discarded: true, version: file.version + 1 });
+      };
+      const release = await this.journal.releaseBytes(editor.key, () => {
+        const snapshot = this.session.snapshot();
+        detach(snapshot.uploadState.entries.find(file => file.selection_id === id));
+        snapshot.uploadState.revision++;
+        if (snapshot.draft.attachments.some(attachment => attachment.id === media)) {
+          snapshot.draft.attachments = snapshot.draft.attachments.filter(attachment => attachment.id !== media);
+          snapshot.localVersion++;
+        }
+        return snapshot;
+      }, [ref], current, () => {
+        detach(entry);
+        editor.uploadState.revision++;
+        editor.imageStorageError = null;
+        if (editor.draft.attachments.some(attachment => attachment.id === media))
+          editor.edit({ attachments: editor.draft.attachments.filter(attachment => attachment.id !== media) });
+        this.notify();
+      });
+      if (!release) throw Error('The file changed before it was removed. Try again.');
+    } finally { this.removing.delete(id); this.notify(); }
+  }
+
+  // A confirmed Notebook creation consumes the exact ready selections with
+  // its writing. One journal transition checks the caller's current writing
+  // before changing either; retained bytes keep their normal cleanup owner.
+  async consume(ids, current, clearWriting) {
+    const entries = ids.map(id => this.find(id));
+    let consumed = false;
+    await this.transition(() => {
+      if (!current() || entries.some(e => !this.selected(e) || !e.ready_descriptor || !e.association)) return;
+      for (const e of entries) { e.selected = false; e.version++; e.association = null; }
+      clearWriting(); consumed = true;
+    });
+    if (consumed) this.registry.schedule(this.editor);
+    return consumed;
+  }
+  async discard(id) {
+    const e = this.find(id);
+    if (this.selected(e) || this.running.has(id) || e.bytes_state === 'capturing') throw Error('Remove the current image and wait for its attempt before discarding retained bytes.');
+    if (!e.bytes_ref) return;
+    const bytesRef = e.bytes_ref;
+    // The guarded storage transaction deletes bytes and changes the pointer
+    // together. Memory is updated only after the strict commit.
+    const snapshot = () => { const s = this.session.snapshot(), target = s.uploadState.entries.find(x => x.selection_id === id);
+      target.bytes_ref = null; target.bytes_state = 'released'; target.discarded = true; target.version++; s.uploadState.revision++; return s; };
+    await this.journal.releaseBytes(this.editor.key, snapshot, [bytesRef], () => this.valid() && e.bytes_ref === bytesRef && !this.running.has(id) && !this.selected(e), () => {
+      e.bytes_ref = null; e.bytes_state = 'released'; e.discarded = true; e.version++; this.editor.uploadState.revision++; this.notify();
+    });
+  }
+  importRetained(restored = null) {
+    if (this.editor.uploadOpaque || !this.editor.draft.attachments.length) return;
+    if (!this.editor.uploadState) this.editor.passiveImages = true;
+    const state = this.initialize();
+    for (const ref of this.editor.draft.attachments) {
+      if (this.current().some(e => e.association?.media_id === ref.id || e.retained_ref?.id === ref.id)) continue;
+      // Keep the readable message on this selection. A submission can be
+      // previewed or retried long after its draft slot has been reused.
+      const original = restored && this.submissionEntry(restored, ref);
+      if (original?.carrier) rememberCarrier(this.editor, ref.id, original.carrier);
+      const carrier = mediaCarrier(this.editor, ref.id);
+      state.entries.push({ selection_id: crypto.randomUUID(), origin: 'retained-ref', retained_ref: copy(ref),
+        ...(carrier ? { carrier } : {}),
+        binding: { instance_id: this.editor.context.instanceId, actor_id: this.editor.context.actor, editor_key: this.editor.key,
+          source_ref: copy(this.editor.sourceRef), topic_id: this.editor.context.topicId, captured_cycle_id: this.editor.clientCycleId, authority: pair(this.session.authority) },
+        owner: { kind: 'cycle', id: this.editor.clientCycleId }, selected: true, version: 1, bytes_ref: null, bytes_state: 'released', attempts: [],
+        ready_descriptor: null, association: null });
+    }
+  }
+  async validateRetained(readOptions) {
+    if (this.editor.uploadOpaque) return;
+    this.importRetained();
+    for (const e of this.current().filter(e => e.origin === 'retained-ref' && !e.ready_descriptor && !e.local_error)) await this.checkRetained(e, { passive: true, readOptions });
+  }
+  async readRetained(ref, readOptions, source = mediaCarrier(this.editor, ref.id)) {
+    const result = await this.api.view('media', { media_id: ref.id, ...(source ? { source_ref: source } : {}) }, readOptions);
+    if (result?.instance_id !== this.editor.context.instanceId || result.media_id !== ref.id ||
+        result.state !== 'ready' || result.media_revision !== 2 || typeof result.name !== 'string' ||
+        typeof result.content_type !== 'string' || !Number.isInteger(result.size_bytes) || result.size_bytes < 1 ||
+        !/^[a-f0-9]{64}$/.test(result.sha256 ?? '') || typeof result.inline !== 'boolean' ||
+        !Object.entries(ref).every(([key, value]) => key === 'id' || result[key] === value)) return null;
+    return result;
+  }
+  acceptRetained(e, result) {
+    if (!result || !this.pinned(e)) { e.local_error = 'Retained attachment is unavailable — check or remove it'; return; }
+    e.local_error = null;
+    e.ready_descriptor = copy(result);
+    e.association = { cycle_id: this.editor.clientCycleId, media_id: result.media_id };
+  }
+  useVerifiedRetained(verified) {
+    this.importRetained();
+    for (const e of this.current().filter(entry => entry.origin === 'retained-ref')) {
+      const result = verified.get(e.retained_ref.id);
+      if (result) this.acceptRetained(e, result);
+    }
+  }
+  async checkRetained(e, { passive = false, readOptions } = {}) {
+    const version = e.version;
+    let result;
+    try { result = await this.readRetained(e.retained_ref, readOptions, e.carrier); }
+    catch (error) { if (!passive) throw error; }
+    const accept = () => {
+      if (this.selected(e) && e.version === version) this.acceptRetained(e, result);
+    };
+    // A read of an already-saved ref is derived state, not a new recovery copy.
+    if (passive) { accept(); this.notify(); }
+    else await this.transition(accept);
+  }
+  async validateCorrection(item) {
+    for (const ref of item.snapshot.attachments) {
+      const entry = this.submissionEntry(item, ref) ??
+        this.editor.uploadState?.entries.find(e => e.ready_descriptor?.media_id === ref.id);
+      const result = await this.api.view('media', { media_id: ref.id, ...(entry?.carrier ? { source_ref: entry.carrier } : {}) });
+      const expected = entry?.ready_descriptor ?? ref;
+      if (result?.instance_id !== this.editor.context.instanceId || result.media_id !== ref.id || result.state !== 'ready' || result.media_revision !== 2 ||
+          Object.entries(expected).some(([k, v]) => k !== 'id' && result[k] !== v)) throw Error('An image in the earlier reply is unavailable or changed. It has not been omitted.');
+    }
+    const current = await this.api.bootstrap();
+    if (current.instance_id !== this.editor.context.instanceId || !samePin(current.authority, this.session.authority)) throw Error('The runtime changed while checking the earlier images.');
+  }
+}
 
 // Publishing the selected files changes attachments and the draft version.
 // Only allow that change, and only for the exact selections present at Send.
 [...WRITING_FIELDS, 'wiki_subject', 'pencil_destination']
   .filter(field => field !== 'attachments' && field !== 'caret');
+
+function pasteImages(event, attach) {
+  // WebKit can include a string representation alongside the actual image file.
+  const items = [...(event.clipboardData?.items ?? [])].filter(item => item.kind === 'file' && item.type.startsWith('image/'));
+  const files = items.length ? items.map(item => item.getAsFile())
+    : [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith('image/'));
+  if (!files.length) return;
+  event.preventDefault();
+  return attach(files);
+}
+
+function namedPastedImage(file) {
+  if (file.name) return file;
+  const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[file.type] ?? 'bin';
+  return new File([file], `pasted.${extension}`, { type: file.type, lastModified: file.lastModified });
+}
+
+function imageChoices(uploads, active = true) {
+  const choices = uploads.current().map(e => {
+    const a = e.attempts[e.choice], running = uploads.running.has(e.selection_id) || uploads.adding?.has(e.selection_id) === true;
+    const state = uploads.status(e.selection_id);
+    const actions = [];
+    if (!running && !e.remove_requested) {
+      if (e.bytes_state === 'memory-only') actions.push({ label: 'Retry device save', method: 'retry' });
+      else if (e.origin === 'retained-ref' || a && !['captured', 'prepared'].includes(a.phase)) actions.push({ label: 'Check confirmation', method: 'check' });
+      if (a && (a.retry_allowed || ['captured', 'prepared', 'begun'].includes(a.phase))) actions.push({ label: ['begun', 'captured', 'prepared'].includes(a.phase) ? 'Continue upload' : 'Retry upload', method: 'retry' });
+      if ((!a || a.publish_response?.error?.code === 'MEDIA_INVALID') && e.bytes_state === 'durable' && !e.local_error) actions.push({ label: 'Attach as download', method: 'asDownload' });
+    }
+    actions.push({ label: 'Remove', method: 'remove' });
+    const name = e.file?.name ?? e.ready_descriptor?.name ?? 'Attachment';
+    const type = e.ready_descriptor?.content_type ?? a?.content_type;
+    const file = type && !imageTypes.has(type) ? { name, size: e.file?.size ?? e.ready_descriptor?.size_bytes } : null;
+    const needsAttention = !running && !e.remove_requested && Boolean(e.local_error || e.bytes_state === 'memory-only' ||
+      (!e.ready_descriptor && e.origin !== 'retained-ref') || (e.ready_descriptor && state !== 'Ready'));
+    return { id: e.selection_id, text: `${name} · ${state}`, file, needsAttention,
+      checkingRetained: e.origin === 'retained-ref' && !e.ready_descriptor,
+      rememberPictureSize: (width, height) => uploads.rememberPictureSize?.(e, width, height),
+      view: JSON.stringify([state, e.version, a?.phase, a?.retry_allowed, running, active]), actions };
+  });
+  const failed = rejectedPaste(uploads.editor);
+  if (failed) choices.push({ id: failed.id, text: 'Paste failed · ' + failed.message,
+    rejected: true, needsAttention: true, view: JSON.stringify([failed.id, active]),
+    actions: [{ label: 'Remove', method: 'remove' }] });
+  return choices;
+}
 
 // Resolve page @mentions against active participants and enabled outcome
 // members. Keep the prose and token rules in step with aim_next/addressing.py.
@@ -5181,7 +8028,7 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-function reader({ api, bootstrap, live, topicId, messageId, signal, changed, read = readTopicOpening }) {
+function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
   let state;
   async function update() {
@@ -5203,13 +8050,18 @@ function reader({ api, bootstrap, live, topicId, messageId, signal, changed, rea
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
     if (state && opening.commit <= state.commit) return;
     const views = admitOpening(bootstrap, topicId, opening);
-    if (messageId && !views.messages.has(messageId)) {
-      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [messageId] },
+    // A selected reply stays in the sparse set, even when it has aged
+    // out of the preview. Only the initial deep link moves the viewport.
+    const pinned = messageId || selection?.id;
+    if (pinned && !views.messages.has(pinned)) {
+      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
         { signal }), bootstrap.instance_id);
       if (signal.aborted) return;
-      if (page.items?.length !== 1 || page.items[0].id !== messageId ||
+      if (!messageId && page.items?.length === 0) {
+        selection.remember(null);
+      } else if (page.items?.length !== 1 || page.items[0].id !== pinned ||
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
-          !views.messages.has(messageId)) throw Error('This message is unavailable.');
+          !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
     changed({ views, opening, initial });
     state = { commit: opening.commit, version: views.topic.version, ids: new Set(views.messages.keys()),
@@ -7619,9 +10471,156 @@ function mountCards(host, signal) {
   };
 }
 
-// This owner lives for one visit, independently of message refreshes.
-// The reply box mounts here after its writer lease is available.
-async function mountReply(host, { bootstrap, topicId, signal }) {
+function replyContext(bootstrap, topicId, target) {
+  if (target && (target.topic_id !== topicId || !target.id || !target.author_id || target.whisper || target.withheld || target.removal)) {
+    throw Error('Choose an available public message to reply.');
+  }
+  return { instanceId: bootstrap.instance_id, actor: bootstrap.actor, topicId, kind: 'reply',
+    sourceRef: target ? { kind: 'message', id: target.id } : { kind: 'topic', id: topicId } };
+}
+
+// Do not open a different actor's recovery row, a private note, or a draft
+// containing choices this small public reply surface cannot show.
+async function restoreReply(context, state, journal) {
+  const { instanceId, actor, sourceRef, topicId } = context;
+  const remote = state?.draft, page = state?.submissions;
+  if (state?.error || state?.instance_id !== instanceId || !same$1(state.source_ref, sourceRef) ||
+      !same$1(state.destination, { topic_id: topicId }) || !state.source_available || !state.destination_available ||
+      page?.instance_id !== instanceId || !Array.isArray(page.items) ||
+      remote && (!remote.id || !remote.generation || !Number.isSafeInteger(remote.revision) ||
+        remote.revision < 1 || !same$1(remote.source_ref, sourceRef))) {
+    throw Error('Could not confirm the reply destination.');
+  }
+  const key = editorKey(context);
+  const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
+  if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
+  const row = await journal.own(key) ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
+  const snapshot = row?.snapshot;
+  if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||
+      snapshot?.key !== key || !same$1(snapshot.context, context) || !same$1(snapshot.sourceRef, sourceRef))) {
+    throw Error('The recovered writing belongs to another reply.');
+  }
+  const editor = snapshot ? restoreEditor(context, initial, snapshot) : new Editor(context, initial);
+  const pending = pendingReply(editor);
+  if (pending && (pending.topicId !== topicId || !same$1(pending.sourceRef, sourceRef) ||
+      pending.snapshot?.whisper || pending.snapshot?.intent === 'ask')) {
+    throw Error('Review the earlier send in the full editor.');
+  }
+  const draft = editor.draft;
+  if (draft.whisper || draft.intent === 'ask' || draft.pencil_destination || draft.wiki_subject ||
+      draft.quotes.length || draft.exchange_id || draft.reply_to && draft.reply_to !== sourceRef.id ||
+      draft.source_ref && !same$1(draft.source_ref, sourceRef) || editor.uploadOpaque) {
+    throw Error('This draft needs the full editor. Your writing is kept.');
+  }
+  return { editor, snapshot };
+}
+
+function pendingReply(editor) {
+  return editor.submissions.find(item => !item.detached && ['preparing', 'prepared'].includes(item.status));
+}
+
+// Exactly one session owns the editor's operations. A missing public receipt
+// must be looked up. Only the store may decide whether an act can continue.
+async function checkReply(session, item) {
+  const result = session.heldAttempt(item) ? await session.reconcile(item, { background: true }) : 'resume';
+  if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item) {
+    await session.resumeHeld(item);
+  }
+  return item;
+}
+
+async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
+  signal, changed, published, schedule, cancelSave, commit }) {
+  const context = replyContext(bootstrap, topicId, target);
+  const state = !target && opening ? opening : await api.view('editor_state', {
+    source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
+  }, { signal });
+  signal.throwIfAborted();
+  const { editor, snapshot } = await restoreReply(context, state, journal);
+  signal.throwIfAborted();
+  editor.observedReplyCommit = () => commit;
+  if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
+  const authority = bootstrap.authority;
+  const runtime = new RuntimeAuthority({ api, authority, instanceId: bootstrap.instance_id });
+  const session = new EditorSession(editor, { api, journal, snapshot, authority, runtime, changed, published });
+  session.registered = () => !signal.aborted;
+  session.uploads = new Uploads(session, { bootstrap, runtime, sessions: new Map([[editor.key, session]]),
+    get disposed() { return signal.aborted; }, changed, schedule, cancelSave });
+  session.uploads.importRetained();
+  return session;
+}
+
+// Only compensate a refresh while writing in view. Someone scrolling back
+// through the source should stay where they are, even with the keyboard up.
+function holdReply(host) {
+  if (!host.contains(document.activeElement)) return;
+  const box = host.querySelector('textarea');
+  const { top, bottom } = box.getBoundingClientRect();
+  const viewport = window.visualViewport, offset = viewport?.offsetTop ?? 0;
+  if (bottom <= offset || top >= offset + (viewport?.height ?? innerHeight)) return;
+  return () => {
+    const moved = box.getBoundingClientRect().top - top;
+    if (moved) window.scrollBy(0, moved);
+  };
+}
+
+function revealBox(host, field) {
+  if (document.activeElement !== field) return;
+  const viewport = window.visualViewport;
+  const top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
+  const rect = host.querySelector('.reply-box').getBoundingClientRect();
+  let { top: start, bottom: end } = rect;
+  const clearance = height >= 600 && rect.height + 120 < height ? 120 : 8;
+  if (rect.height + 2 * clearance >= height) {
+    // A long draft can span several screens. Follow the line being edited,
+    // not the end of the draft. Only measure a prefix for a non-final caret.
+    const area = field.getBoundingClientRect();
+    end = area.bottom;
+    if (field.selectionEnd !== field.value.length) {
+      const prefix = field.cloneNode();
+      prefix.removeAttribute('id');
+      prefix.style.cssText = 'position: fixed; visibility: hidden; min-height: 0; height: 0; field-sizing: fixed';
+      prefix.style.width = area.width + 'px';
+      prefix.value = field.value.slice(0, field.selectionEnd);
+      field.after(prefix);
+      end = area.top + prefix.scrollHeight;
+      prefix.remove();
+    }
+    start = end - parseFloat(getComputedStyle(field).lineHeight);
+  }
+  if (end > top + height - clearance) window.scrollBy(0, end - top - height + clearance);
+  else if (start < top) window.scrollBy(0, start - top - 8);
+}
+
+function replyTarget(bootstrap, topicId, messageId) {
+  const key = 'clew-reply:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor, topicId]);
+  let remembered;
+  try { remembered = sessionStorage.getItem(key); } catch { /* optional */ }
+  return {
+    id: messageId || remembered,
+    remember(id) {
+      if (remembered === id) return;
+      remembered = id;
+      try {
+        if (id) sessionStorage.setItem(key, id);
+        else sessionStorage.removeItem(key);
+      } catch { /* the draft still belongs to the store */ }
+    },
+  };
+}
+
+// One writer lease per visit. Read exactly the addressed message's draft.
+// Session storage keeps only a pointer, never text, file data or credentials.
+async function mountReply(host, options) {
+  const { bootstrap, topicId, signal, refresh, views, selection } = options;
+  const target = selection.id ? views.messages.get(selection.id) :
+    [...views.messages.values()].filter(item => !item.whisper && !item.withheld && !item.removal)
+      .sort((a, b) => b.seq - a.seq)[0];
+  if (selection.id && !target) {
+    selection.remember(null);
+    throw Error('This reply target is unavailable. Reload to choose a new one.');
+  }
+  signal.throwIfAborted();
   const win = {
     get sessionStorage() { return window.sessionStorage; },
     performance,
@@ -7630,8 +10629,243 @@ async function mountReply(host, { bootstrap, topicId, signal }) {
   const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
     topicId, person: Boolean(bootstrap.person), win });
   if (signal.aborted) return journal.close();
-  signal.addEventListener('abort', () => journal.close(), { once: true });
+  let session, timer, busy = false, composing = false, notice = '';
+  const cancelSave = () => clearTimeout(timer);
+  function schedule() {
+    cancelSave();
+    if (!signal.aborted) timer = setTimeout(save, 500);
+  }
+  function save() {
+    cancelSave();
+    if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.conflict) return;
+    void session.save().catch(failed).finally(changed);
+  }
+  signal.addEventListener('abort', () => {
+    cancelSave();
+    for (const upload of session?.uploads.aborters.values() ?? []) upload.abort();
+    setWriting(false);
+    // Only local writes own the lease. Holding it for a network receipt
+    // makes Back open a different writer and miss this tab's latest edit.
+    // EditorSession checks registered() before accepting a late receipt.
+    Promise.allSettled(journal.queues.values()).then(() => journal.close());
+  }, { once: true });
+  try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
+
+  function published() {
+    if (signal.aborted) return;
+    selection.remember(null);
+    notice = 'Sent.';
+    void refresh();
+  }
+  session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
+  if (signal.aborted) return;
+  const { editor, uploads } = session;
+  host.replaceChildren(document.getElementById('reply-controls').content.cloneNode(true));
+  const find = selector => host.querySelector(selector);
+  const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
+  const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
+  const recipients = find('.reply-to strong');
+  const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+  // Older phone browsers lack content-sized form controls. Keep the page
+  // as the scroller there too, without measuring on modern browsers.
+  let fitText;
+  if (!CSS.supports('field-sizing: content')) {
+    fitText = () => {
+      field.style.height = '0px';
+      field.style.height = field.scrollHeight + 'px';
+    };
+    field.addEventListener('input', fitText);
+    window.addEventListener('resize', fitText, { signal });
+    document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
+  }
+  let fileState;
+  function showFiles() {
+    const rows = imageChoices(uploads, !field.readOnly);
+    const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));
+    if (next === fileState) return;
+    fileState = next;
+    files.replaceChildren(...rows.map(({ id, text, actions, needsAttention, rejected }) => {
+      const row = document.createElement('div');
+      row.append(text);
+      const name = rejected ? 'failed paste' : text.slice(0, text.lastIndexOf(' · '));
+      for (const { method, label } of actions) {
+        if (!needsAttention && method !== 'remove') continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.disabled = field.readOnly;
+        button.setAttribute('aria-label', label + ' ' + name);
+        button.onclick = async () => {
+          if (signal.aborted || field.readOnly || !button.isConnected) return;
+          button.disabled = true;
+          notice = '';
+          try { await uploads[method](id); }
+          catch (error) { failed(error); }
+          finally { button.disabled = field.readOnly; changed(); }
+        };
+        row.append(button);
+      }
+      return row;
+    }));
+  }
+  function failed(error) {
+    notice = error.message || 'Couldn’t save this reply. Keep this page open.';
+    changed();
+  }
+  function changed() {
+    if (signal.aborted) return;
+    const pending = pendingReply(editor), locked = Boolean(busy || pending || editor.conflict || session.recovery);
+    const disabled = locked || composing || !written(editor.draft) || Boolean(uploads.pending());
+    const hideCheck = busy || !pending || Boolean(session.recovery);
+    if (field.readOnly !== locked) field.readOnly = add.disabled = locked;
+    if (send.disabled !== disabled) send.disabled = disabled;
+    if (check.hidden !== hideCheck) check.hidden = hideCheck;
+    const names = [...editor.draft.addressees, ...editor.offeredAddressees];
+    text(recipients, names.join(', ') || 'this thread');
+    text(status, session.recovery || editor.conflict ? 'This draft changed. Review it in the full editor.' :
+      editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
+      busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
+      session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
+    if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
+  }
+  function showWriting() {
+    const draft = pendingReply(editor)?.snapshot ?? editor.draft;
+    if (field.value !== draft.body) {
+      field.value = draft.body;
+      fitText?.();
+      if (draft.caret) field.setSelectionRange(draft.caret.start, draft.caret.end);
+    }
+    changed();
+  }
+  async function submit() {
+    if (busy || composing || signal.aborted) return;
+    const prior = pendingReply(editor);
+    if (!prior && send.disabled) return;
+    busy = true;
+    cancelSave();
+    changed();
+    try {
+      const item = prior ? await checkReply(session, prior) : await session.send();
+      if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your reply.';
+    } catch (error) { failed(error); }
+    finally {
+      busy = false;
+      if (!signal.aborted) {
+        showWriting();
+        if (editor.dirty && !pendingReply(editor)) schedule();
+      }
+    }
+  }
+  function setWriting(open) {
+    host.toggleAttribute('data-writing', open);
+    if (open && target) host.dataset.replyTarget = target.id;
+    else delete host.dataset.replyTarget;
+    selection.id = open ? target?.id : null;
+  }
+  function close() {
+    setWriting(false);
+    field.blur();
+    save();
+  }
+  field.addEventListener('focus', () => {
+    if (signal.aborted) return;
+    setWriting(true);
+    fitText?.();
+    requestAnimationFrame(() => revealBox(host, field));
+  });
+  // Native content sizing follows wrapping and restored text without
+  // measuring every keystroke. Only follow actual changes in line count.
+  let previousHeight;
+  const growth = new ResizeObserver(([entry]) => {
+    const height = entry.contentRect.height;
+    // WebKit can retain the old document offset after deleting many lines,
+    // then move the controls between touchend and click when focus changes.
+    if (height < previousHeight && document.activeElement === field) {
+      const end = document.documentElement.scrollHeight - document.documentElement.clientHeight;
+      if (scrollY > end) window.scrollTo(0, end);
+    }
+    if (previousHeight !== undefined && previousHeight !== height) revealBox(host, field);
+    previousHeight = height;
+  });
+  growth.observe(field);
+  signal.addEventListener('abort', () => growth.disconnect(), { once: true });
+  // Shrinking browser chrome during a scroll is not a request to jump
+  // back to the field. Only follow a keyboard covering a visible editor.
+  const viewport = window.visualViewport;
+  let lastHeight = viewport?.height;
+  viewport?.addEventListener('resize', () => {
+    const previous = lastHeight;
+    lastHeight = viewport.height;
+    if (document.activeElement !== field || lastHeight >= previous) return;
+    const rect = field.getBoundingClientRect();
+    if (rect.top < viewport.offsetTop + previous && rect.bottom > viewport.offsetTop) revealBox(host, field);
+  }, { signal });
+  field.addEventListener('input', () => {
+    if (signal.aborted || field.readOnly) return;
+    notice = '';
+    selection.remember(target?.id);
+    editor.edit({ body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } });
+    void session.persist(undefined, true).catch(failed);
+    schedule();
+    changed();
+  });
+  field.addEventListener('compositionstart', () => { composing = true; changed(); });
+  field.addEventListener('compositionend', () => { composing = false; changed(); });
+  field.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229 || composing) return;
+    if (event.key === 'Escape') { event.preventDefault(); close(); }
+    if (keyAction(event, { context: 'reply' }).startsWith('send-')) {
+      event.preventDefault();
+      if (!send.disabled) void submit();
+    }
+  });
+  add.onclick = () => picker.click();
+  field.addEventListener('paste', event => {
+    if (signal.aborted || field.readOnly) return;
+    pasteImages(event, images => {
+      selection.remember(target?.id);
+      for (const image of images) {
+        void uploads.add(image && namedPastedImage(image), { pasted: true }).catch(failed);
+      }
+    });
+  });
+  picker.onchange = () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (!signal.aborted && file && !add.disabled) {
+      selection.remember(target?.id);
+      void uploads.add(file, { fromFilePicker: true }).catch(failed);
+    }
+  };
+  find('[data-close]').onclick = close;
+  send.onclick = check.onclick = submit;
+  setWriting(Boolean(pendingReply(editor) || editor.holdsReplyWriting));
+  showWriting();
   host.dataset.journal = 'ready';
+  if (editor.dirty || session.unsettledSave()) schedule();
+  if (editor.draft.attachments.length) void uploads.validateRetained({ signal }).then(changed, failed);
+
+  // The journal can replace queued typing while this visit owns the
+  // editor. Before retiring it, put a strict write after the last edit.
+  // Navigation never waits for the network or the autosave delay.
+  return async function keepReply() {
+    try {
+      if (uploads.current().some(entry => ['capturing', 'memory-only'].includes(entry.bytes_state))) {
+        throw Error('Wait for the file to save on this device or remove it before leaving.');
+      }
+      if (editor.dirty || editor.journalError || editor.uploadState || pendingReply(editor)) {
+        let version;
+        do {
+          version = editor.localVersion;
+          await session.persist();
+        } while (!signal.aborted && version !== editor.localVersion);
+      }
+      return !signal.aborted;
+    } catch (error) {
+      failed(error);
+      return false;
+    }
+  };
 }
 
 const get = id => document.getElementById(id);
@@ -7640,11 +10874,14 @@ const status = get('reader-status'), title = get('topic-title');
 const retryTopics = get('retry-topics');
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
-let visit, session, reload;
+const visibility = observeVisibility(document, window, life.signal);
+let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
+let visit, session, reload, keepReply, visitURL, navigation = 0;
 
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
+  keepReply = null;
   reload = null;
   retryTopics.hidden = true;
   retryTopics.disabled = false;
@@ -7658,13 +10895,17 @@ function leave() {
   title.textContent = document.title = 'Clew';
 }
 
-function expired() {
-  if (life.signal.aborted) return;
-  life.abort();
+function unavailable() {
   leave();
   rail.replaceChildren();
   page.hidden = true;
   get('load-error').hidden = false;
+}
+
+function expired() {
+  if (life.signal.aborted) return;
+  life.abort();
+  unavailable();
 }
 
 function links(items, current) {
@@ -7678,12 +10919,18 @@ function links(items, current) {
   }));
 }
 
-async function open() {
+async function open(timing) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
   visit = new AbortController();
+  visitURL = location.href;
   const { signal } = visit;
+  api.openingTiming = timing;
+  if (!get('load-error').hidden) {
+    get('load-error').hidden = true;
+    page.hidden = Boolean(api.peopleChecking);
+  }
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
   messages.setAttribute('aria-busy', 'true');
@@ -7691,7 +10938,16 @@ async function open() {
   const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
   const failed = error => {
     if (signal.aborted) return;
+    // A denied destination ends the visit, not the authenticated session.
+    // Clear it synchronously. Only this opening can report until Back or
+    // another navigation replaces it. Losing access after paint still expires.
+    if (!page.dataset.topic && readFailure(error).kind === 'forbidden' && error?.status !== 401) {
+      unavailable();
+      timing?.report(session, life.signal, null, error);
+      return;
+    }
     if (denied(error)) return expired();
+    timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
     status.textContent = 'Couldn’t refresh this topic.';
     get('retry').hidden = false;
@@ -7725,11 +10981,16 @@ async function open() {
     await list();
     return;
   }
+  const selection = replyTarget(bootstrap, topicId, messageId);
   const paint = mountCards(messages, signal);
-  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
+  const read = reader({ api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
+    const restore = !initial && holdReply(reply);
+    if (initial) timing?.burstAnswered();
     paint(views, initial && messageId);
+    if (initial && views.messages.size) timing?.cardsShown(topicId);
+    if (restore) restore();
     window[inspection] = () => workingSet(views, messages.childElementCount);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
@@ -7738,8 +10999,15 @@ async function open() {
     if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal}).catch(() => {
-      if (!signal.aborted) reply.dataset.journal = 'unavailable';
+    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+      views, selection, commit: opening.commit }).then(keep => {
+      if (!signal.aborted) keepReply = keep;
+      timing?.report(session, signal, opening);
+    }, error => {
+      timing?.report(session, signal, null, error);
+      if (signal.aborted) return;
+      reply.dataset.journal = 'unavailable';
+      reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
     });
   } });
   const confirmed = () => {
@@ -7758,26 +11026,40 @@ async function open() {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-function navigate() {
-  void open().catch(error => { if (error?.name !== 'AbortError') expired(); });
+async function navigate(href) {
+  const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
+  const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
+  cold = null;
+  const step = ++navigation;
+  if (keepReply && !await keepReply()) {
+    // Back and Forward have already changed the address. Keep it paired
+    // with the visible draft if the device could not retain the writing.
+    if (step === navigation && !life.signal.aborted && location.href !== visitURL) {
+      history.pushState(null, '', visitURL);
+    }
+    return;
+  }
+  if (life.signal.aborted || step !== navigation) return;
+  if (href) history.pushState(null, '', href);
+  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-connect({ token: document.querySelector('meta[name="aim-next-session"]').content,
-  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden; },
+connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+  signal: life.signal, refresh, expired, cover: hidden => { page.hidden = hidden || !get('load-error').hidden; },
 }).then(result => {
   if (life.signal.aborted) return;
   session = result;
   const { signal } = life;
-  rail.addEventListener('click', event => {
-    const link = event.target.closest('a[data-topic-id]');
+  page.addEventListener('click', event => {
+    const link = event.target.closest('#outline a[data-topic-id], #messages a.message-link');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (link.origin !== location.origin || link.pathname !== '/clew/' || link.target || link.hasAttribute('download')) return;
     event.preventDefault();
-    history.pushState(null, '', link.href);
-    navigate();
+    void navigate(link.href);
   }, { signal });
-  window.addEventListener('popstate', navigate, { signal });
+  window.addEventListener('popstate', () => navigate(), { signal });
   get('retry').addEventListener('click', refresh, { signal });
   page.dataset.ready = 'true';
   navigate();

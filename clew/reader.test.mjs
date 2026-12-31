@@ -211,3 +211,25 @@ test('only a successful session renewal permits one repeat of an interrupted ope
     assert.equal(reads, renewed ? 2 : 1);
   }
 });
+
+test('retain the reply selected after opening when the next preview omits it', async () => {
+  let commit = 4;
+  const selection = {};
+  const api = { view(name, args) {
+    if (name === 'changes') return changes(args.cursor, [key('topic', 'a', 5)]);
+    assert.equal(name, 'topic_messages');
+    assert.deepEqual(args.message_ids, ['id-4']);
+    return { ...opening().feed, items: [message(4)], next_cursor: null };
+  } };
+  const { refresh, painted } = setup(async () => {
+    const response = opening(commit);
+    if (commit > 4) response.feed.items.pop();
+    return response;
+  }, { api, selection });
+  await refresh();
+  selection.id = 'id-4';
+  commit++;
+  await refresh();
+  assert.equal(painted[1].views.messages.get('id-4').body, 'body 4');
+  assert.equal(painted[1].initial, false);
+});

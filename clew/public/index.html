@@ -9,6 +9,7 @@
   <script src="/boot.js"></script>
   <link rel="stylesheet" href="/clew.css">
   <link rel="stylesheet" href="/messages.css">
+  <link rel="stylesheet" href="/reply.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
@@ -23,6 +24,23 @@
     <section id="messages" aria-labelledby="topic-title"></section>
     <div id="reply"></div>
   </main>
+  <template id="reply-controls">
+    <div class="reply-to">To <strong></strong></div>
+    <div class="reply-box">
+      <textarea id="inline-writing-body" rows="2" aria-label="Write a reply" placeholder="Write a reply…"></textarea>
+      <div class="reply-files"></div>
+      <div class="reply-actions">
+        <input type="file" hidden>
+        <button type="button" data-add>Add file</button>
+        <button type="button" data-close>Close</button>
+        <button type="button" data-send disabled aria-keyshortcuts="Meta+Enter">Send<span> ⌘↵</span></button>
+      </div>
+    </div>
+    <div class="reply-feedback">
+      <span role="status"></span>
+      <button type="button" data-check hidden>Check send</button>
+    </div>
+  </template>
   <p id="load-error" role="alert" hidden>Clew couldn’t load. <a href="">Reload the page</a></p>
 </body>
 </html>
