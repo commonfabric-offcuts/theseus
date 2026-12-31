@@ -6,10 +6,13 @@ export function draftNotice(session, { signal, live }, find, changed, failed, sc
   const show = find('[data-show-other]'), card = find('[data-other-card]'), copy = find('[data-copy-other]');
   const again = find('[data-check-draft]'), recover = find('[data-recover-draft]'), own = find('[data-copy-own]');
   const body = find('[data-other-text]'), count = find('[data-next-copy]');
-  let issue, checking = false, index = 0;
+  let issue, checking = false, index = 0, nextRead = 0, retry;
   const guard = replyDraft(session, signal, next => {
     if (next?.body !== issue?.body) index = 0;
-    issue = next;
+    clearTimeout(retry);
+    retry = null;
+    nextRead = next ? performance.now() + 4000 : 0;
+    issue = next && { ...next, notSent: next.notSent || issue?.notSent && next.reason !== 'sent' };
     changed();
   }, () => window.confirm('Couldn’t keep the other draft on this device. Sending will erase it. Send anyway?'));
 
@@ -22,14 +25,16 @@ export function draftNotice(session, { signal, live }, find, changed, failed, sc
     const other = issue?.reason === 'occupied';
     const texts = other ? issue.body ? [issue.body, ...stored.filter(item => item !== issue.body)] : [] : stored;
     const message = {
-      occupied: issue?.body ? 'You have another draft of this reply.' : 'You have another draft of this reply that can’t be shown here.',
+      occupied: issue?.body ? 'You have another draft here.' : 'You have another draft here that can’t be shown.',
+      limit: 'Too many messages to check. Copy your words into a new tab.',
       read: 'Couldn’t check the saved draft.',
       sending: 'Another send is still being checked.',
-      sent: 'These words were already sent. Edit them to write a new reply.',
+      sent: 'These words were already sent. Edit them to send something new.',
     }[issue?.reason];
     const kept = e.journalError ? '' : ' Yours is saved on this device.';
-    const line = locked ? '' : message ? message + (e.dirty ? kept : '') :
-      texts.length ? 'You have another draft of this reply on this device.' : '';
+    const prefix = issue?.notSent && !busy ? 'Not sent yet. ' : '';
+    const line = locked ? '' : message ? prefix + message + (e.dirty ? kept : '') :
+      texts.length ? 'You have another draft here, on this device.' : '';
     panel.hidden = !line;
     if (label.textContent !== line) label.textContent = line;
     if (index >= texts.length) index = 0;
@@ -47,7 +52,7 @@ export function draftNotice(session, { signal, live }, find, changed, failed, sc
     recover.disabled = checking || session.recovery?.phase === 'loading';
     recover.textContent = !pendingReply(e) && session.recovery?.phase === 'ready' && emptyReply(session.recovery.remote)
       ? 'Resume writing' : 'Check session';
-    own.hidden = !locked || !find('textarea').value;
+    own.hidden = !locked && issue?.reason !== 'limit' || !find('textarea').value;
     if (session.recovery) {
       if (pendingReply(e)) return 'Your session changed while sending. Your words are kept. Check the send in the full editor.';
       if (session.recovery.phase === 'ready' && !emptyReply(session.recovery.remote)) {
@@ -86,13 +91,23 @@ export function draftNotice(session, { signal, live }, find, changed, failed, sc
   // Only a paused writer needs a follow-up read. Coalesce live updates
   // and always recheck on returning to this tab.
   function recheck() {
-    if (issue && !document.hidden && !checking && issue.reason !== 'sent') schedule();
+    if (issue && !document.hidden && !checking && !['sent', 'limit'].includes(issue.reason) && !retry) {
+      retry = setTimeout(() => {
+        retry = null;
+        if (issue && !document.hidden) schedule();
+      }, Math.max(0, nextRead - performance.now()));
+    }
   }
+  signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
   const off = live?.listen(event => {
     if (event.kind === 'commit' || event.state === 'live') recheck();
   });
   if (off) signal.addEventListener('abort', off, { once: true });
   document.addEventListener('visibilitychange', recheck, { signal });
   window.addEventListener('online', recheck, { signal });
-  return { ...guard, paint };
+  async function save() {
+    if (issue && issue.reason !== 'sent' && performance.now() < nextRead) return recheck();
+    return guard.save();
+  }
+  return { ...guard, paint, save };
 }

@@ -184,7 +184,7 @@ test('first input pins the last observed commit until a new reply starts', async
 });
 
 test('a different cycle needs a matching committed public send and its actual successor', async () => {
-  const previous = { instance_id: 'island', topic_id: 'garden', source_ref: ref, send_status: 'committed',
+  const previous = { reply_through: 0, instance_id: 'island', topic_id: 'garden', source_ref: ref, send_status: 'committed',
     id: 'submission', send_operation_id: 'operation', draft_id: base.id, draft_generation: base.generation,
     draft_revision: 1, body: 'theirs', attachments: [], authority: { authority_id: 'one', authority_epoch: 'epoch' },
     send_receipt: { instance_id: 'island', kind: 'message.send', operation_id: 'operation', status: 'committed',
@@ -204,7 +204,7 @@ test('a different cycle needs a matching committed public send and its actual su
     };
     await guard.save();
     assert.deepEqual(reads.slice(1), [
-      ['submissions', { topic_id: 'garden', source_ref: ref, cursor: 6, limit: 1 }],
+      ['submissions', { topic_id: 'garden', source_ref: ref, cursor: 0, limit: 20 }],
       ['submission', { submission_id: 'submission' }],
     ]);
     if (Object.keys(patch).length) {
@@ -216,6 +216,32 @@ test('a different cycle needs a matching committed public send and its actual su
       assert.equal(e.draft.reply_through, 7);
       assert.equal(log.writes.length, 1);
     }
+  }
+});
+
+test('a missing predecessor, unfinished page or failed history read leaves the original cycle writable', async () => {
+  for (const failure of ['gap', 'limit', 'busy']) {
+    const { e, guard, session, log } = await setup();
+    log.remote = state(next);
+    log.remote.submissions.reply_through = 17;
+    session.api.view = async (name, args) => {
+      if (name === 'editor_state') return log.remote;
+      if (name === 'submissions') {
+        assert.equal(args.cursor, 0);
+        assert.equal(args.limit, 20);
+        return { instance_id: 'island', reply_through: 17, through: 17, next_cursor: failure === 'limit' ? 8 : null,
+          items: [{ id: 'a', reply_through: failure === 'gap' ? 1 : 0, send_status: 'committed', source_ref: ref, topic_id: 'garden' }] };
+      }
+      throw Error('busy');
+    };
+    await guard.send();
+    assert.equal(log.notice.reason, failure === 'limit' ? 'limit' : 'read');
+    assert.equal(log.notice.notSent, true);
+    assert.deepEqual(log.writes, []);
+    assert.equal(e.draft.body, 'mine');
+    assert.equal(e.draft.reply_through, 0);
+    e.edit({ body: 'still mine' });
+    assert.equal(e.draft.body, 'still mine');
   }
 });
 

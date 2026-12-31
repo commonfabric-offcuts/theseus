@@ -107,7 +107,7 @@ export async function mountReply(host, options) {
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
-  let session, timer, busy = false, composing = false, notice = '';
+  let session, timer, busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
     cancelSave();
@@ -290,6 +290,7 @@ export async function mountReply(host, options) {
     text(status, recovery ? recovery :
       editor.sendConflict ? 'This draft needs review. Copy your words before opening the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
+      busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
       session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
     if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
@@ -326,13 +327,13 @@ export async function mountReply(host, options) {
         await options.beforeSubmit();
         signal.throwIfAborted();
       }
-      const item = await drafts.send(prior);
+      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
       if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
     } catch (error) { failed(error); }
     finally {
-      busy = false;
+      busy = waitingForTab = false;
       if (!signal.aborted) {
         showWriting();
         if (editor.dirty && !pendingReply(editor)) schedule();

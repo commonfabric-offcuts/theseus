@@ -67,6 +67,20 @@ async function run(browser, width, surface, scenario) {
         receipts.push(response.json().then(receipt => ({ page, receipt })));
       }
     });
+    if (scenario === 'closed' && visits.length === 1) {
+      // Stop at dispatch so closing a WebKit page cannot implicitly
+      // continue an intercepted network route and publish the message.
+      await page.addInitScript(() => {
+        const original = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (url === '/api/command' && JSON.parse(options.body).kind === 'message.send') {
+            window.sendHeld = true;
+            return new Promise(() => {});
+          }
+          return original(url, options);
+        };
+      });
+    }
     await visit.goto(url);
     async function enter() {
       await page.locator('#clew[data-topic=orchard] #reply[data-journal=ready]').waitFor({ state: 'attached' });
@@ -101,7 +115,7 @@ async function run(browser, width, surface, scenario) {
     async function reload(interrupt = false) {
       // Wait for the commit's refresh to settle, even if the document
       // reached networkidle before this test action began.
-      if (!interrupt) {
+      if (!interrupt && engine === 'webkit') {
         const end = performance.now() + 8000;
         let seen;
         do {
@@ -110,11 +124,12 @@ async function run(browser, width, surface, scenario) {
           await page.waitForTimeout(200);
         } while (pending.size || seen !== activity);
       }
+      pending.clear();
       await visit.reload();
       await enter();
     }
     const photo = async label => {
-      if (!CLEW_PICTURES || scenario !== 'occupied') return;
+      if (!CLEW_PICTURES || !['occupied', 'reads'].includes(scenario)) return;
       await root.scrollIntoViewIfNeeded();
       await page.screenshot({ path: CLEW_PICTURES + '/' + [engine, width, label].join('-') + '.png' });
     };
@@ -123,13 +138,39 @@ async function run(browser, width, surface, scenario) {
   try {
     const a = await open(peer);
     if (scenario === 'conflict') await a.save(first);
+    if (scenario === 'closed') {
+      await a.fill(first);
+      const prepared = a.wait('submission.prepare');
+      await press(a.root.locator('[data-send]'));
+      await prepared;
+      await a.page.waitForFunction(() => window.sendHeld);
+      await a.page.close();
+      assert(!writes.some(r => r.kind === 'message.send'));
+    }
     const b = await open();
     const submitted = tab => writes.filter(r => r.page === tab.page && r.kind === 'submission.prepare');
     const checkText = async (tab, text) => {
       assert.equal(await tab.field.inputValue(), text);
       assert(await tab.field.isEditable());
     };
-    if (scenario === 'session') {
+    if (scenario === 'closed') {
+      await b.fill(first);
+      await press(b.root.locator('[data-send]'));
+      await b.line.filter({ hasText: /^Not sent yet/ }).waitFor();
+      await checkText(b, first);
+      assert.equal(submitted(b).length, 0);
+      await b.fill(second);
+      if (topic) {
+        await press(b.root.locator('[data-send]'));
+        await b.root.locator('[data-send]:enabled').waitFor();
+        await checkText(b, second);
+        assert.equal(submitted(b).length, 0);
+      } else {
+        await b.send();
+        assert.deepEqual(submitted(b).map(r => r.args.visible_reply.body), [second]);
+      }
+      assert(!writes.some(r => r.kind === 'submission.resolve'));
+    } else if (scenario === 'session') {
       // Restore this synthetic writer's journal from a previous runtime.
       // Leave the page, the live session and Core's receipts untouched.
       await b.save(first);
@@ -208,6 +249,28 @@ async function run(browser, width, surface, scenario) {
         await press(b.root.getByRole('button', { name: 'Done', exact: true }));
         await b.root.waitFor({ state: 'hidden' });
       }
+    } else if (scenario === 'cycles') {
+      await a.save(first);
+      const c = await open();
+      await checkText(c, first);
+      await a.send();
+      await b.save(second);
+      await b.send();
+      await c.page.bringToFront();
+      await press(c.root.locator('[data-send]'));
+      await c.root.locator('[data-send]:enabled').waitFor();
+      await checkText(c, first);
+      await c.root.getByText(/These words were already sent/).waitFor();
+      assert.equal(submitted(c).length, 0);
+      const bodies = () => writes.filter(r => r.kind === 'submission.prepare').map(r => r.args.visible_reply.body);
+      const committed = async () => (await Promise.all(receipts)).filter(r => r.receipt.status === 'committed').length;
+      assert.deepEqual(bodies(), [first, second]);
+      assert.equal(await committed(), 2);
+      await c.save(third);
+      await c.send();
+      assert.deepEqual(bodies(), [first, second, third]);
+      assert.equal(await committed(), 3);
+      console.log(JSON.stringify({ engine, surface, stale: 0, beforeEdit: 2, afterEdit: 3 }));
     } else if (scenario === 'duplicate') {
       await a.save(first);
       await a.send();
@@ -243,6 +306,28 @@ async function run(browser, width, surface, scenario) {
       await checkText(b, second);
       await b.send();
       assert.deepEqual(submitted(b).map(r => r.args.visible_reply.body), [second]);
+    } else if (scenario === 'lock') {
+      const started = Promise.withResolvers(), release = Promise.withResolvers();
+      await a.page.route(command, async route => {
+        if (route.request().postDataJSON().kind === 'message.send') {
+          started.resolve();
+          await release.promise;
+        }
+        await route.continue();
+      });
+      await a.fill(first);
+      await press(a.root.locator('[data-send]'));
+      await Promise.race([started.promise, a.page.waitForTimeout(8000).then(() => assert.fail('A did not send'))]);
+      await b.fill(second);
+      await press(b.root.locator('[data-send]'));
+      await b.root.getByText('Waiting for another tab to finish sending.').waitFor();
+      await b.line.filter({ hasText: /^Not sent yet/ }).waitFor({ timeout: 12500 });
+      assert.equal(submitted(b).length, 0);
+      await checkText(b, second);
+      const sent = a.wait('message.send');
+      release.resolve();
+      await sent;
+      await b.send();
     } else if (scenario === 'reads') {
       blocked = b.page;
       await b.fill(second);
@@ -252,8 +337,15 @@ async function run(browser, width, surface, scenario) {
       await press(b.root.locator('[data-check-draft]'));
       await b.page.waitForFunction(() => !document.querySelector('[data-check-draft]').disabled);
       assert(refused >= 2);
+      const before = refused, start = performance.now();
+      await press(b.root.locator('[data-send]'));
+      await b.root.getByText('Sending…', { exact: true }).waitFor();
+      await b.line.filter({ hasText: /^Not sent yet. Couldn’t check the saved draft/ }).waitFor({ timeout: 19000 });
+      assert(performance.now() - start >= 14500 && refused - before > 4);
       await checkText(b, second + ' More');
+      assert.equal(submitted(b).length, 0);
       assert(!writes.some(r => r.kind === 'draft.save'));
+      await b.photo('not-sent');
       blocked = null;
       await b.reload();
       await checkText(b, second + ' More');
@@ -338,7 +430,7 @@ async function run(browser, width, surface, scenario) {
       }
     }
     const published = (await Promise.all(receipts)).filter(row => row.page === b.page && row.receipt.status === 'committed');
-    assert.equal(published.length, scenario === 'resume' ? 0 : scenario === 'duplicate' ? 2 : 1);
+    assert.equal(published.length, scenario === 'resume' || scenario === 'closed' && topic ? 0 : scenario === 'duplicate' ? 2 : 1);
     assert.deepEqual(visits.flatMap(v => v.failures()), []);
     console.log(JSON.stringify({ engine, width, surface, scenario, refused, publications: published.length }));
   } catch (error) {
@@ -352,6 +444,12 @@ try {
   for (const engine of [webkit, chromium]) {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
+      await run(browser, 1440, 'reply', 'closed');
+      await run(browser, 1440, 'new-thread', 'closed');
+      await run(browser, 1440, 'reply', 'cycles');
+      await run(browser, 1440, 'new-thread', 'cycles');
+      await run(browser, 390, 'new-thread', 'reads');
+      await run(browser, 390, 'new-thread', 'lock');
       await run(browser, 390, 'for-you', 'keep');
       await run(browser, 1440, 'reader', 'keep');
       await run(browser, 1440, 'reply', 'duplicate');
@@ -364,7 +462,6 @@ try {
       }
       if (CLEW_PICTURES) await run(browser, 1280, 'new-thread', 'occupied');
       await run(browser, 390, 'new-thread', 'resume');
-      await run(browser, 390, 'new-thread', 'reads');
     } finally { await browser.close(); }
   }
 } finally { host.stdin.end(); assert.equal((await exit)[0], 0); }

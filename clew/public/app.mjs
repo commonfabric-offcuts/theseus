@@ -16879,30 +16879,53 @@ async function keepCopy(session, body) {
   return false;
 }
 
-// A successor can have arrived after another tab sent this very text. Do
-// not turn an old copy into a new publication just by changing its cycle.
-async function previousSend(read, session, remote, through, args) {
+const sameWriting = (draft, sent) => draft.body === sent.body &&
+  same$1(draft.attachments.map(a => a.id), sent.attachments.map(a => a.id));
+
+async function snapshot(read, session, item) {
   const e = session.editor;
   const { authority_id, authority_epoch } = session.authority;
-  const page = await read('submissions', { ...args, cursor: through - 1 });
-  const previous = page.items?.[0];
-  if (page.instance_id !== e.context.instanceId || page.reply_through !== through || page.through !== through ||
-      previous?.send_status !== 'committed' || !previous.id || !same$1(previous.source_ref, e.sourceRef) ||
-      previous.topic_id !== e.context.topicId) return null;
-  const sent = await read('submission', { submission_id: previous.id });
-  const receipt = sent.send_receipt;
-  const successor = receipt?.result?.next_draft;
-  const topic = e.sourceRef.kind === 'topic';
-  if (!remote || remote.id !== (topic ? successor?.id : sent.draft_id) ||
-      remote.generation === sent.draft_generation || !(remote.revision > sent.draft_revision) ||
-      topic && (remote.generation !== successor.generation || successor.reply_through !== through)) return null;
-  return sent.instance_id === e.context.instanceId && sent.id === previous.id &&
+  if (!item.id || !item.send_operation_id || !same$1(item.source_ref, e.sourceRef) ||
+      item.topic_id !== e.context.topicId) return null;
+  const sent = await read('submission', { submission_id: item.id });
+  return sent.instance_id === e.context.instanceId && sent.id === item.id &&
     typeof sent.body === 'string' && Array.isArray(sent.attachments) && sent.attachments.every(a => a?.id) &&
-    same$1(sent.authority, { authority_id, authority_epoch }) && sent.send_operation_id === previous.send_operation_id &&
-    same$1(sent.source_ref, e.sourceRef) && sent.topic_id === e.context.topicId &&
-    receipt?.instance_id === sent.instance_id && receipt.status === 'committed' &&
-    receipt.kind === 'message.send' && receipt.operation_id === previous.send_operation_id &&
-    receipt.result?.submission_id === sent.id && receipt.result.message_id ? sent : null;
+    same$1(sent.authority, { authority_id, authority_epoch }) && sent.send_operation_id === item.send_operation_id &&
+    same$1(sent.source_ref, e.sourceRef) && sent.topic_id === e.context.topicId ? sent : null;
+}
+
+// A tab can miss several complete sends. Compare the whole interval from
+// its original cycle, or leave its writing untouched. A partial page can
+// never authorize a rebind, even when the last publication looks distinct.
+async function interveningSends(read, session, remote, cursor, through, args) {
+  const e = session.editor, limit = 20;
+  const page = await read('submissions', { ...args, cursor, limit });
+  if (page.instance_id !== e.context.instanceId || page.reply_through !== through || page.through !== through ||
+      !Array.isArray(page.items) || !page.items.length || page.items.length > limit) return null;
+  if (page.next_cursor != null) return 'limit';
+  const topic = e.sourceRef.kind === 'topic', history = [];
+  let before = cursor;
+  for (const [index, item] of page.items.entries()) {
+    // Message metadata identifies the predecessor. Topic metadata also
+    // gives this submission's own sequence. Other editors may have gaps
+    // in the global sequence, so never increment a cursor by hand.
+    const after = index + 1 < page.items.length ? page.items[index + 1].reply_through : through;
+    if (item.reply_through !== before || !Number.isSafeInteger(after) || after <= before || after > through ||
+        topic && item.seq !== after || item.send_status !== 'committed') return null;
+    const sent = await snapshot(read, session, item);
+    const receipt = sent?.send_receipt;
+    if (!sent || receipt?.instance_id !== sent.instance_id || receipt.status !== 'committed' ||
+        receipt.kind !== 'message.send' || receipt.operation_id !== item.send_operation_id ||
+        receipt.result?.submission_id !== sent.id || !receipt.result.message_id) return null;
+    if (topic && receipt.result.next_draft?.reply_through !== after) return null;
+    history.push(sent);
+    before = after;
+  }
+  const last = history.at(-1), successor = last.send_receipt.result.next_draft;
+  if (!remote || remote.id !== (topic ? successor.id : last.draft_id) ||
+      remote.generation === last.draft_generation || !(remote.revision > last.draft_revision) ||
+      topic && remote.generation !== successor.generation) return null;
+  return history;
 }
 
 // The browser lock spans the scoped read AND the operation, including
@@ -16910,13 +16933,42 @@ async function previousSend(read, session, remote, through, args) {
 function replyDraft(session, signal, report, confirmLoss, locks = navigator.locks) {
   const e = session.editor;
   const args = { topic_id: e.context.topicId, source_ref: e.sourceRef, limit: 1 };
-  const read = (name, params) => session.runtime.read(options =>
-    session.api.view(name, params, { signal: AbortSignal.any([signal, options.signal]) }));
-  const lock = work => locks.request('clew-reply:' + e.key, { signal }, work);
-  const stop = (reason, body) => { report({ reason, body }); return false; };
+  async function lock(work, waiting) {
+    // A stalled tab cannot keep a second field locked forever. Only the
+    // wait for ownership can expire. Never interrupt a dispatched send.
+    const timeout = AbortSignal.timeout(15000);
+    const queued = AbortSignal.any([signal, timeout]);
+    const hint = waiting && setTimeout(() => waiting(true), 5000);
+    let acquired = false;
+    try {
+      return await locks.request('clew-reply:' + e.key, { signal: queued }, () => {
+        acquired = true;
+        clearTimeout(hint);
+        waiting?.(false);
+        return work();
+      });
+    } catch (error) {
+      if (acquired || signal.aborted || !timeout.aborted) throw error;
+      report({ reason: 'sending', notSent: Boolean(waiting) && !pendingReply(e) });
+    } finally { clearTimeout(hint); }
+  }
 
   async function ready(send, pending) {
+    const stop = (reason, body) => {
+      report({ reason, body, notSent: send && !pending && reason !== 'sent' });
+      return false;
+    };
     const local = pending?.snapshot ?? e.draft;
+    // All reads for a Send share one deadline, including the history.
+    // The first quiet retry is later than the normal recovery deadline.
+    const limit = new Deadline(send ? 15000 : session.runtime.readTimeoutMs, 'Couldn’t check the saved draft.');
+    const current = AbortSignal.any([signal, limit.signal]);
+    const read = (name, params) => {
+      current.throwIfAborted();
+      return limit.bound(session.api.view(name, params, {
+        signal: current, whileBusy: send ? () => !current.aborted : undefined,
+      }));
+    };
     let state, prior;
     try {
       const save = session.unsettledSave();
@@ -16931,18 +16983,28 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
           page?.instance_id !== e.context.instanceId || !Array.isArray(page.items) ||
           !Number.isSafeInteger(page.reply_through) || !(page.reply_through >= local.reply_through) ||
           remote !== null && (!remote?.id || !remote.generation || !Number.isSafeInteger(remote.revision))) return stop('read');
-      if (page.items.some(item => item.send_status === 'unknown' && item.id !== pending?.id)) return stop('sending');
+      const held = page.items.find(item => item.send_status === 'unknown' && item.id !== pending?.id);
+      if (held) {
+        // Message preparation already advanced the cycle. A freshly opened
+        // reply can send distinct writing without resolving the other tab’s
+        // operation. A topic draft, in contrast, is reserved until publication.
+        if (e.sourceRef.kind !== 'message' || page.reply_through !== local.reply_through ||
+            !sameSlot(local, remote) || page.next_cursor != null) return stop('sending');
+        const frozen = await snapshot(read, session, held);
+        if (!frozen || frozen.send_receipt !== null || sameWriting(local, frozen) ||
+            frozen.draft_id !== remote?.id || frozen.draft_generation === remote.generation ||
+            !(remote.revision > frozen.draft_revision)) return stop('sending');
+      }
       if (page.reply_through !== local.reply_through) {
         if (pending) return stop('sending');
-        prior = await previousSend(read, session, remote, page.reply_through, args);
+        prior = await interveningSends(read, session, remote, local.reply_through, page.reply_through, args);
+        if (prior === 'limit') return stop('limit');
         if (!prior) return stop('read');
       }
     } catch { return stop('read'); }
     if (signal.aborted || session.recovery || e.sendConflict || pendingReply(e) !== pending) return false;
     const remote = state.draft, through = state.submissions.reply_through;
-    if (prior && local.body === prior.body && same$1(local.attachments.map(a => a.id), prior.attachments.map(a => a.id))) {
-      return stop('sent');
-    }
+    if (prior?.some(sent => sameWriting(local, sent))) return stop('sent');
     if (!sameSlot(local, remote) || prior || e.conflict) {
       if (!emptyReply(remote)) {
         const body = publicText(remote, e.sourceRef);
@@ -16973,14 +17035,14 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
       // One fresh check after a recorded refusal. Never spin on a bad read.
       if (e.conflict && !e.sendConflict && !signal.aborted && await ready(false)) {
         await session.save();
-        if (e.conflict && !e.sendConflict) stop('read');
+        if (e.conflict && !e.sendConflict) report({ reason: 'read' });
       }
     }),
-    send: prior => lock(async () => {
+    send: (prior, waiting) => lock(async () => {
       if (prior) return checkReply(session, prior, () => prior.status === 'prepared' && e.sourceRef.kind === 'message' ||
         ready(true, prior));
       if (await ready(true)) return session.send();
-    }),
+    }, waiting),
     recover: () => lock(async () => {
       const review = session.recovery;
       if (review?.phase !== 'ready' || !emptyReply(review.remote) || pendingReply(e)) return session.retryAuthority();
@@ -16994,10 +17056,13 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
   const show = find('[data-show-other]'), card = find('[data-other-card]'), copy = find('[data-copy-other]');
   const again = find('[data-check-draft]'), recover = find('[data-recover-draft]'), own = find('[data-copy-own]');
   const body = find('[data-other-text]'), count = find('[data-next-copy]');
-  let issue, checking = false, index = 0;
+  let issue, checking = false, index = 0, nextRead = 0, retry;
   const guard = replyDraft(session, signal, next => {
     if (next?.body !== issue?.body) index = 0;
-    issue = next;
+    clearTimeout(retry);
+    retry = null;
+    nextRead = next ? performance.now() + 4000 : 0;
+    issue = next && { ...next, notSent: next.notSent || issue?.notSent && next.reason !== 'sent' };
     changed();
   }, () => window.confirm('Couldn’t keep the other draft on this device. Sending will erase it. Send anyway?'));
 
@@ -17010,14 +17075,16 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
     const other = issue?.reason === 'occupied';
     const texts = other ? issue.body ? [issue.body, ...stored.filter(item => item !== issue.body)] : [] : stored;
     const message = {
-      occupied: issue?.body ? 'You have another draft of this reply.' : 'You have another draft of this reply that can’t be shown here.',
+      occupied: issue?.body ? 'You have another draft here.' : 'You have another draft here that can’t be shown.',
+      limit: 'Too many messages to check. Copy your words into a new tab.',
       read: 'Couldn’t check the saved draft.',
       sending: 'Another send is still being checked.',
-      sent: 'These words were already sent. Edit them to write a new reply.',
+      sent: 'These words were already sent. Edit them to send something new.',
     }[issue?.reason];
     const kept = e.journalError ? '' : ' Yours is saved on this device.';
-    const line = locked ? '' : message ? message + (e.dirty ? kept : '') :
-      texts.length ? 'You have another draft of this reply on this device.' : '';
+    const prefix = issue?.notSent && !busy ? 'Not sent yet. ' : '';
+    const line = locked ? '' : message ? prefix + message + (e.dirty ? kept : '') :
+      texts.length ? 'You have another draft here, on this device.' : '';
     panel.hidden = !line;
     if (label.textContent !== line) label.textContent = line;
     if (index >= texts.length) index = 0;
@@ -17035,7 +17102,7 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
     recover.disabled = checking || session.recovery?.phase === 'loading';
     recover.textContent = !pendingReply(e) && session.recovery?.phase === 'ready' && emptyReply(session.recovery.remote)
       ? 'Resume writing' : 'Check session';
-    own.hidden = !locked || !find('textarea').value;
+    own.hidden = !locked && issue?.reason !== 'limit' || !find('textarea').value;
     if (session.recovery) {
       if (pendingReply(e)) return 'Your session changed while sending. Your words are kept. Check the send in the full editor.';
       if (session.recovery.phase === 'ready' && !emptyReply(session.recovery.remote)) {
@@ -17074,15 +17141,25 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
   // Only a paused writer needs a follow-up read. Coalesce live updates
   // and always recheck on returning to this tab.
   function recheck() {
-    if (issue && !document.hidden && !checking && issue.reason !== 'sent') schedule();
+    if (issue && !document.hidden && !checking && !['sent', 'limit'].includes(issue.reason) && !retry) {
+      retry = setTimeout(() => {
+        retry = null;
+        if (issue && !document.hidden) schedule();
+      }, Math.max(0, nextRead - performance.now()));
+    }
   }
+  signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
   const off = live?.listen(event => {
     if (event.kind === 'commit' || event.state === 'live') recheck();
   });
   if (off) signal.addEventListener('abort', off, { once: true });
   document.addEventListener('visibilitychange', recheck, { signal });
   window.addEventListener('online', recheck, { signal });
-  return { ...guard, paint };
+  async function save() {
+    if (issue && issue.reason !== 'sent' && performance.now() < nextRead) return recheck();
+    return guard.save();
+  }
+  return { ...guard, paint, save };
 }
 
 // A selection keeps its picture while the upload status and buttons change.
@@ -17185,7 +17262,7 @@ async function mountReply(host, options) {
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
-  let session, timer, busy = false, composing = false, notice = '';
+  let session, timer, busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
     cancelSave();
@@ -17368,6 +17445,7 @@ async function mountReply(host, options) {
     text(status, recovery ? recovery :
       editor.sendConflict ? 'This draft needs review. Copy your words before opening the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
+      busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
       session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
     if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
@@ -17404,13 +17482,13 @@ async function mountReply(host, options) {
         await options.beforeSubmit();
         signal.throwIfAborted();
       }
-      const item = await drafts.send(prior);
+      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
       if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
     } catch (error) { failed(error); }
     finally {
-      busy = false;
+      busy = waitingForTab = false;
       if (!signal.aborted) {
         showWriting();
         if (editor.dirty && !pendingReply(editor)) schedule();
