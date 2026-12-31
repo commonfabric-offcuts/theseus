@@ -231,7 +231,10 @@ button:enabled, a[href] { cursor: pointer; }
     grid-template-columns: 0 minmax(0, 1fr) 44px;
     box-shadow: 0 -1px var(--room);
   }
-  .held-header ~ #held #held-close-thread { grid-area: 1 / 1; margin-left: -34px; }
+  .held-header ~ #held #held-close-thread {
+    grid-area: 1 / 1;
+    margin-inline-start: calc(-1 * var(--thread-close-gutter));
+  }
   .held-header ~ #held .held-title {
     grid-area: 1 / 2;
     justify-self: start;

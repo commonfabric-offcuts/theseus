@@ -275,7 +275,7 @@
 @media (max-width: 760px) {
   :is(.thread-title-button, #thread-more, #held-more, #window-actions) { min-height: 44px; }
   .thread-title-button { padding-block: 9px; }
-  #thread-people { padding-inline-start: 28px; }
+  #thread-people { padding-inline-start: var(--phone-title-indent); }
 }
 #thread-people {
   margin: 4px 0 16px;

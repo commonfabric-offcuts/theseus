@@ -2,6 +2,7 @@
    Keep the reading width and insets shared with the message column. */
 #clew {
   --edge: calc((100% - clamp(656px, 100% - 624px, 900px)) / 2 + 34px);
+  --thread-close-gutter: 40px;
 }
 .clew-phone-nav, .panel-back { display: none; }
 #topic-panel, #thread-panel {
@@ -299,13 +300,13 @@
   z-index: 4;
   align-self: start;
   justify-self: start;
-  margin-left: -34px;
   width: 30px;
   height: 36px;
   font-size: 24px;
   line-height: 1;
   color: var(--read);
 }
+#close-thread { margin-inline-start: calc(-1 * var(--thread-close-gutter)); }
 #thread-panel .rail-heading, #topic-scroll .rail-heading {
   color: var(--struct);
   font-size: 11.5px;
@@ -318,6 +319,8 @@
 .show-threads { overflow: hidden; }
 .show-threads #topic-connector { z-index: 3; }
 .show-threads :is(#thread-line, #held, #topic-title, #topic-path) { visibility: hidden; }
+/* Keep the row measured while Threads covers the reader. */
+.show-threads #thread-head { opacity: 0; }
 .show-threads #clew > .held-header { background: transparent; pointer-events: none; }
 .show-threads :is(#thread-panel, #topic-panel) { pointer-events: auto; }
 #all-threads {
@@ -400,8 +403,9 @@
   #all-threads :where(#day-list, #past-list) a { margin-left: 0; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 10px; }
   #all-threads small { text-align: left; }
   #all-threads p { grid-column-start: 1; }
-  #thread-head { grid-template-columns: 28px minmax(0, 1fr) 44px; }
-  .thread-close {
+  #clew { --phone-title-indent: 40px; }
+  #thread-head { grid-template-columns: var(--phone-title-indent) minmax(0, 1fr) 44px; }
+  #close-thread {
     width: 44px;
     height: 44px;
     margin-inline-start: -14px;
