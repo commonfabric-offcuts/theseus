@@ -363,6 +363,7 @@ async function check(browser, origin, width) {
     await press('Enter');
     assert.equal(archives.length, 0);
     assert.equal(await menu.count(), 1);
+    const beforeArchive = await topic.elementHandle();
     gate.resolve();
     await choose('archive');
     const notice = page.locator('.release-toast');
@@ -373,6 +374,9 @@ async function check(browser, origin, width) {
       assert.equal(bar.y - rect.y - rect.height, 12);
     }
     await photo('archived');
+    // Archive and Undo independently replace the topic links. Waiting for
+    // just one replacement can leave Undo's refresh racing the next menu.
+    await beforeArchive.waitForElementState('hidden');
     const oldTopic = await topic.elementHandle();
     await tap(notice.getByText('Undo'));
     await oldTopic.waitForElementState('hidden');
