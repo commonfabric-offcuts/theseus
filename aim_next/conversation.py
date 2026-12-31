@@ -1541,9 +1541,9 @@ class Conversation:
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, ATTENTION_REPLIES, OPENING_CARDS, PAGE_SIZE, REPLIES,
             attention_preview_ids, collect_unread_preview,
-            chat_reply_totals, cursor_key, key, page_roots, recent_members,
+            cursor_key, key, page_roots, recent_members,
         )
-        from .edit_placement import latest_moved_reply
+        from .edit_placement import latest_moved_reply, reply_summaries
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
@@ -1555,8 +1555,9 @@ class Conversation:
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
             counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
-        sent = {}
-        members = recent_members(db, actor, topic["id"], roots[:limit], sent=sent)
+        members = recent_members(db, actor, topic["id"], roots[:limit])
+        summaries = reply_summaries(db, actor, members, context)
+        sent = {root: row for root, row in summaries.items() if row["id"] is not None}
         required = {}
         for root, replies in members.items():
             group = required[root] = [root, *(row["id"] for row in replies[:REPLIES])]
@@ -1659,17 +1660,17 @@ class Conversation:
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
             dossiers.append({"root_id": root, "message_cursor": earlier,
                              "view": handed[root]["stack_position"]["view"]})
+            if earlier is not None:
+                total = summaries[root]["reply_total"]
+                dossiers[-1]["reply_total"] = total
+                if dossiers[-1]["view"] == "chat":
+                    dossiers[-1]["earlier_count"] = total - len(shown)
             # The bounded preview can omit the middle of a long unread run.
             # Give the page its size and landing target, never the omitted text.
             if earlier and root in followups and followups[root][0] > 3 and sent[root]["id"] in handed:
                 count, (_, first), _ = followups[root]
                 dossiers[-1]["new_after_sent"] = {"sent_id": sent[root]["id"], "count": count,
                                                    "first_id": first, "through": replies[0]["seq"]}
-        chat_reply_totals(db, actor, dossiers)
-        for row in dossiers:
-            if "reply_total" in row:
-                recent = members[row["root_id"]][:REPLIES]
-                row["earlier_count"] = row["reply_total"] - sum(r["id"] in handed for r in recent)
         if roots and not dossiers:
             raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,

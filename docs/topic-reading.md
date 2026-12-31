@@ -744,7 +744,16 @@ and the same eligibility as the counts. `items` are the existing message preview
 oldest first. `dossiers` lists the admitted roots in page order, each with `root_id`
 and a `message_cursor` when more replies are available. The cursor starts from the
 contiguous recent replies, so an older preview can appear again in an earlier page.
-Clients merge these pages by message ID. `newest_seq` is the topic's latest visible message
+Clients merge these pages by message ID.
+
+In both `topic_dossiers` and the `topic_opening` feed, a dossier with a non-null
+`message_cursor` includes `reply_total`. It counts all replies visible to this
+reader under the current joins, including replies in the preview and excluding
+the root. Complete dossiers omit the field. Only Chat includes `earlier_count`,
+which subtracts the contiguous recent replies from the total. Extra previews
+outside that tail do not move the cursor or reduce the earlier count.
+
+`newest_seq` is the topic's latest visible message
 sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.
