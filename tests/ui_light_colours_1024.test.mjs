@@ -16,7 +16,10 @@ function switches(saved = new Map(), blocked = false) {
     click() { this.handlers.click(); }
     getBoundingClientRect() { return {width:120}; }
     querySelectorAll(selector) { return this.children.flatMap(n=>[n,...n.querySelectorAll('*')]).filter(n=>selector==='*'||selector==='button'&&n.tag==='button'||selector==='.look-switch-name'&&n.className==='look-switch-name'||selector.startsWith('.look-switch[')&&n.className==='look-switch'&&n.dataset.switch===selector.match(/="(.*?)"/)[1]); }
-    querySelector(s) { return this.querySelectorAll(s)[0]??null; }
+    querySelector(s) {
+      if (s === '#pref-type') return this.typeHelp ??= { textContent: 'Choose a face' };
+      return this.querySelectorAll(s)[0]??null;
+    }
   }
   const root=new Node('html');let foot=new Node('footer');root.append(foot);const observers=[];
   const doc={documentElement:root,readyState:'complete',createElement:t=>new Node(t),querySelector:s=>s==='.rail-foot'?foot:null,querySelectorAll:s=>root.querySelectorAll(s)};
@@ -24,6 +27,66 @@ function switches(saved = new Map(), blocked = false) {
   const group=(attr="lightColour")=>root.querySelectorAll(`.look-switch[data-switch="${attr}"]`)[0];
   return {root,saved,group,button:(label,attr="lightColour")=>{const b=group(attr)?.children.find(n=>n.textContent===label);assert.ok(b,`the switch has ${label}`);return b;},replaceFoot(){foot.remove();foot=new Node('footer');root.append(foot);observers.forEach(fn=>fn());return foot;}};
 }
+
+test('Type search keeps all face names and previous terms across selection and remount', () => {
+  const f = switches();
+  const names = ['System', 'Instrument Sans', 'Terminal', 'Editorial'];
+  const check = () => {
+    const terms = f.group('type').dataset.searchTerms;
+    for (const text of [...names, 'typeface', 'monospace', 'serif']) assert.ok(terms?.includes(text), text);
+  };
+  check();
+  for (const name of names) {
+    f.button(name, 'type').click();
+    check();
+    f.replaceFoot();
+    check();
+  }
+});
+
+test('Type keeps Instrument Sans on this device and System removes the override', () => {
+  const key = 'theseus-type';
+  const f = switches();
+  assert.deepEqual(f.group('type').children.map(b => b.textContent), ['System', 'Instrument Sans', 'Terminal', 'Editorial']);
+  assert.equal(f.group('type').dataset.choiceCount, '4');
+  assert.equal(f.group('highlight').dataset.choiceCount, undefined);
+  assert.equal(f.button('System', 'type').getAttribute('aria-pressed'), 'true');
+  assert.equal(f.root.dataset.type, undefined);
+  const face = f.button('Instrument Sans', 'type');
+  assert.equal(face.getAttribute('aria-description'), 'A clean sans with more character');
+  face.click();
+  f.replaceFoot();
+  assert.equal(f.button('Instrument Sans', 'type'), face);
+  assert.equal(f.group('type').parentElement.typeHelp.textContent, 'A clean sans with more character');
+  assert.equal(face.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual([...f.saved], [[key, 'instrument-sans']]);
+  const reopened = switches(f.saved);
+  assert.equal(reopened.root.dataset.uiType, 'instrument-sans');
+  assert.equal(reopened.root.dataset.type, undefined, 'avoid matching the full-page Type overrides');
+  reopened.button('Terminal', 'type').click();
+  assert.equal(reopened.root.dataset.type, 'terminal');
+  assert.equal(reopened.root.dataset.uiType, undefined);
+  reopened.button('Instrument Sans', 'type').click();
+  assert.equal(reopened.root.dataset.type, undefined);
+  assert.equal(reopened.root.dataset.uiType, 'instrument-sans');
+  assert.equal(switches().root.dataset.type, undefined);
+  reopened.button('System', 'type').click();
+  assert.equal(reopened.group('type').parentElement.typeHelp.textContent, 'Choose a face');
+  assert.equal(reopened.root.dataset.type, undefined);
+  assert.equal(reopened.root.dataset.uiType, undefined);
+  assert.equal(f.saved.has(key), false);
+  for (const value of ['terminal', 'editorial', 'unknown']) {
+    const other = switches(new Map([[key, value]]));
+    assert.equal(other.root.dataset.type, value === 'unknown' ? undefined : value);
+  }
+  const blocked = switches(new Map(), true);
+  blocked.button('Instrument Sans', 'type').click();
+  assert.equal(blocked.root.dataset.uiType, 'instrument-sans');
+  assert.equal(blocked.saved.size, 0);
+  blocked.button('System', 'type').click();
+  assert.equal(blocked.root.dataset.type, undefined);
+  assert.equal(blocked.root.dataset.uiType, undefined);
+});
 
 test('1024 Middle is the absent default and choices follow Light in order',()=>{
  const f=switches();assert.ok(f.group(),'colour choices mounted');

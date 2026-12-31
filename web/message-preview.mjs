@@ -132,6 +132,14 @@ export function messagePreview(item) {
   return previewText(item, previewLine(item));
 }
 
+// A two-line Jump bubble has room for the rest of a short paragraph.
+// Keep the folded preview's block selection, quote marks and length bound.
+export function messageParagraphPreview(item) {
+  const line = previewLine(item);
+  if (line.paragraph) line.text = plainLine(line.paragraph);
+  return previewText(item, line);
+}
+
 function visibleAttachments(item) {
   if (item?.withheld || item?.removal) return [];
   return (item?.attachments ?? []).filter(file => file && !file.removal && !item.unavailable_file_ids?.includes(file.id));
