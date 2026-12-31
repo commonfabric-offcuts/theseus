@@ -3034,7 +3034,7 @@ function connector(rail, signal) {
   function topicPath() {
     const summary = current === get$1('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
+    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
@@ -3074,12 +3074,13 @@ function connector(rail, signal) {
   for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
   // A short list can move without resizing when the name field opens.
   size.observe(get$1('topic-form'));
-  const team = get$1('team-list');
-  size.observe(team);
-  team.addEventListener('scroll', schedule, { signal, passive: true });
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
-  words.observe(team, { childList: true, characterData: true, subtree: true });
+  for (const surface of [get$1('team-list'), get$1('knowledge')]) {
+    size.observe(surface);
+    surface.addEventListener('scroll', schedule, { signal, passive: true });
+    words.observe(surface, { childList: true, characterData: true, subtree: true });
+  }
   words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
@@ -5042,7 +5043,7 @@ class PencilInput {
 
 // This entry belongs to the existing visit. Never replace the journal,
 // reader, scroll surface or an open thread list just to show preferences.
-function settingsPage(page, signal, session, outline, dismiss, restoreTeam) {
+function settingsPage(page, signal, session, outline, dismiss, restoreTab) {
   const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
   const button = doc.getElementById('you'), host = doc.getElementById('settings');
   const phone = doc.querySelector('#phone-nav [aria-controls=topic-panel]');
@@ -5063,9 +5064,9 @@ function settingsPage(page, signal, session, outline, dismiss, restoreTeam) {
     const resume = next;
     next = null;
     if (!signal.aborted) {
-      // On reload the covered Team was never mounted. Restore its history
+      // On reload the covered tab was never mounted. Restore its history
       // entry before replaying a click in the thread column.
-      restoreTeam();
+      restoreTab();
       if (Boolean(history.state?.clewThreads) !== !list.hidden) {
         list.dispatchEvent(new Event('restore'));
       } else {
@@ -10424,7 +10425,7 @@ function overview(doc, signal, paint) {
     else show(false);
   }
   function open(trigger) {
-    if (!available || signal.aborted || doc.documentElement.classList.contains('show-team')) return;
+    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge')) return;
     if (!list.hidden) return dismiss();
     restore = trigger;
     try { history.pushState({ ...history.state, clewThreads: true }, ''); }
@@ -10456,7 +10457,7 @@ function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list') && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });
@@ -16204,6 +16205,113 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
   };
 }
 
+// Knowledge has one history entry within the visit. Keep the reader and its
+// writing mounted, but stop the covered messages from earning read marks.
+function knowledgePage(page, signal, session, actions) {
+  const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
+  const host = doc.getElementById('knowledge');
+  const tabs = doc.querySelector('#topic-views .topic-tabs');
+  const button = tabs.querySelector('[data-knowledge]');
+  const topic = actions.topicId;
+  let pending, view, restore, afterClose, behind, currentTopic;
+  function hide() {
+    pending?.abort();
+    pending = view = null;
+    host.hidden = true;
+    // Move the same controls back, including any actions added at the join.
+    if (host.contains(tabs)) {
+      const holder = doc.getElementById('topic-views');
+      holder.append(tabs);
+      holder.style.removeProperty('height');
+      const feed = tabs.querySelector('.open-feed');
+      feed.setAttribute('aria-current', 'page');
+      feed.disabled = true;
+      button.disabled = false;
+      button.removeAttribute('aria-current');
+    }
+    host.replaceChildren();
+    doc.documentElement.classList.remove('show-knowledge');
+    for (const node of behind ?? []) node.inert = false;
+    behind = null;
+    button.setAttribute('aria-expanded', 'false');
+    if (!signal.aborted) {
+      restore?.focus({ preventScroll: true });
+      afterClose?.();
+    }
+    restore = afterClose = null;
+  }
+  function close(then) {
+    if (!pending || afterClose) return;
+    afterClose = then ?? (() => {});
+    if (history.state?.clewKnowledge) history.back();
+    else hide();
+  }
+  async function show(opener) {
+    if (pending || signal.aborted || session.api.peopleChecking || page.hidden || page.dataset.topic !== topic) return;
+    const owner = pending = new AbortController();
+    restore = opener;
+    actions.dismissMenus();
+    doc.documentElement.classList.add('show-knowledge');
+    if (opener) {
+      try { history.pushState({ ...history.state, clewKnowledge: true }, ''); }
+      catch { /* Feed and Escape still work without a history entry. */ }
+    }
+    button.setAttribute('aria-expanded', 'true');
+    behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
+      node.id !== 'for-you' && !node.inert);
+    for (const node of behind) node.inert = true;
+    try {
+      const module = await import('./knowledge.mjs');
+      owner.signal.throwIfAborted();
+      const opened = await module.openKnowledge(host, { ...session, ...actions, signal: owner.signal, tabs, close, topic: () => currentTopic });
+      if (!owner.signal.aborted) view = opened;
+    } catch {
+      if (owner.signal.aborted) return;
+      close(() => { doc.getElementById('reader-status').textContent = 'Couldn’t open Knowledge. Try again.'; });
+    }
+  }
+  button.addEventListener('click', () => {
+    // At integration Team owns its history entry and the very same tabs.
+    const list = button.closest('#team-list');
+    if (!list) return void show(button);
+    const left = new MutationObserver(() => {
+      if (!list.hidden) return;
+      left.disconnect();
+      void show(button);
+    });
+    left.observe(list, { attributes: true, attributeFilter: ['hidden'] });
+    signal.addEventListener('abort', () => left.disconnect(), { once: true });
+    tabs.querySelector('.open-feed').click();
+  }, { signal });
+  doc.addEventListener('keydown', event => {
+    if (!pending || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
+    event.preventDefault();
+    if (!view?.back()) close();
+  }, { signal });
+  // A column action must retire this history entry before creating another.
+  page.addEventListener('click', event => {
+    if (!pending || event.defaultPrevented) return;
+    const button = event.target.closest('#thread-heading button, button.open-team, #open-pins');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => button.click());
+  }, { capture: true, signal });
+  signal.addEventListener('abort', hide, { once: true });
+  function restoreEntry() {
+    if (history.state?.clewKnowledge) void show();
+    else if (pending) hide();
+    else return false;
+    return true;
+  }
+  return {
+    restoreEntry,
+    resume() { view?.resume(); },
+    topic(value) { currentTopic = value; view?.update(); },
+  };
+}
+
 // Team has one history entry within the visit. Keep the reader and its
 // writing mounted, but stop the covered messages from earning read marks.
 function teamPage(page, signal, session, actions) {
@@ -16212,7 +16320,6 @@ function teamPage(page, signal, session, actions) {
   const tabs = doc.querySelector('#topic-views .topic-tabs');
   const button = tabs.querySelector('.open-team');
   const topic = actions.topicId;
-  tabs.querySelector('[data-knowledge]').href = '/?' + new URLSearchParams({ topic, view: 'knowledge' });
   tabs.querySelector('[data-more]').href = '/?' + new URLSearchParams({ topic });
   let pending, view, restore, afterClose, behind;
   function hide() {
@@ -17275,7 +17382,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
-        document.documentElement.classList.contains('show-team') ||
+        document.documentElement.matches('.show-team, .show-knowledge') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -17570,7 +17677,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -17835,7 +17942,7 @@ function leave() {
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  team = teamCards = keepReply = forYou = topicWriter = null;
+  knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -17915,7 +18022,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  settings = settingsPage(page, signal, session, outline, dismissMenus, () => team?.restoreEntry());
+  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry();
+  settings = settingsPage(page, signal, session, outline, dismissMenus, restoreTab);
   if (history.state?.clewSettings) settings();
   if (!topicId) {
     offerForYou(summary || null, signal);
@@ -17935,6 +18043,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
+  if (!session.windowView) knowledge = knowledgePage(page, signal, session, { topicId, refresh, navigate, dismissMenus: menus.dismiss });
   if (!session.windowView) team = teamPage(page, signal, session, { topicId, refresh, dismissMenus: menus.dismiss,
     message: actor => writer?.message(actor), navigate: href => navigate(href) });
   const paint = mountCards(messages, signal, { ...session, refresh, place,
@@ -17969,6 +18078,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     const activity = views.topic.activity_ms;
     get('topic-views').querySelector('.topic-summary').textContent =
       activity > 0 ? 'Last ' + shownTime(activity) : '';
+    knowledge?.topic(views.topic);
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
     if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
@@ -17997,9 +18107,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
-      // On reload restore only the top page. Otherwise Team and Settings
+      // On reload restore only the top page. Otherwise a tab and Settings
       // each make the other inert, leaving the reading column blank.
-      if (!history.state?.clewSettings) team?.restoreEntry();
+      if (!history.state?.clewSettings) restoreTab();
       menus.start();
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
@@ -18200,7 +18310,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     if (page.hidden) {
       dismissMenus?.();
       forYou?.conceal();
-    } else forYou?.reveal();
+    } else {
+      forYou?.reveal();
+      knowledge?.resume();
+    }
   },
 }).then(async result => {
   if (life.signal.aborted) return;
@@ -18246,7 +18359,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
-    if (visit && location.href === visitURL && team?.restoreEntry()) return;
+    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry())) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
@@ -18305,4 +18418,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { inlineSpanAt as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, messagePreview as I, actorName as J, watchDays as K, shownTime as L, spokenTime as M, initials as N, faceTone as O, actorChoice as P, sourcePosition as Q, rangeOf as R, drawWords as S, mountReply as T, fenceOpen as U, fenceEnd as V, opaquePersonId as W, paintActorChoice as X, appendOutside as Y, sourceSpan as Z, atomicLinkSpan as _, listLineParts as a, listIndentColumns as a0, hasBlockMarker as a1, parseBlocks as a2, caretRangeOf as a3, cells as a4, paintEdges as a5, inheritSourceSpan as a6, markSourceDecoration as a7, drawnText as a8, formatWords as a9, caretPosition as aa, imageTypes as ab, rejectedPaste as ac, WRITING_FIELDS as ad, RecoveryJournal as ae, imageBarrier as af, editorKey as ag, restoreEditor as ah, Editor as ai, EditorSession as aj, Uploads as ak, WaitingWrites as al, isBusy as am, SharedReadTiming as an, unconfirmed as ao, timingCall as ap, pngPicture as aq, shownSize as ar, afterPaint as as, RuntimeAuthority as at, actorId as au, nameForId as av, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
+export { opaquePersonId as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };

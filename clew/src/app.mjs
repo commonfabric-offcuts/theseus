@@ -13,6 +13,7 @@ import { threadHistory } from './history.mjs';
 import { loadMenus, mountMenus } from './menu-load.mjs';
 import { mountFolds } from './folds.mjs';
 import { shownTime } from '../../web/times.mjs';
+import { knowledgePage } from './knowledge-load.mjs';
 import { teamPage } from './team-load.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
@@ -43,7 +44,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -308,7 +309,7 @@ function leave() {
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  team = teamCards = keepReply = forYou = topicWriter = null;
+  knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -388,7 +389,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  settings = settingsPage(page, signal, session, outline, dismissMenus, () => team?.restoreEntry());
+  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry();
+  settings = settingsPage(page, signal, session, outline, dismissMenus, restoreTab);
   if (history.state?.clewSettings) settings();
   if (!topicId) {
     offerForYou(summary || null, signal);
@@ -408,6 +410,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
+  if (!session.windowView) knowledge = knowledgePage(page, signal, session, { topicId, refresh, navigate, dismissMenus: menus.dismiss });
   if (!session.windowView) team = teamPage(page, signal, session, { topicId, refresh, dismissMenus: menus.dismiss,
     message: actor => writer?.message(actor), navigate: href => navigate(href) });
   const paint = mountCards(messages, signal, { ...session, refresh, place,
@@ -442,6 +445,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     const activity = views.topic.activity_ms;
     get('topic-views').querySelector('.topic-summary').textContent =
       activity > 0 ? 'Last ' + shownTime(activity) : '';
+    knowledge?.topic(views.topic);
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
     if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
@@ -470,9 +474,9 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
-      // On reload restore only the top page. Otherwise Team and Settings
+      // On reload restore only the top page. Otherwise a tab and Settings
       // each make the other inert, leaving the reading column blank.
-      if (!history.state?.clewSettings) team?.restoreEntry();
+      if (!history.state?.clewSettings) restoreTab();
       menus.start();
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
@@ -673,7 +677,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     if (page.hidden) {
       dismissMenus?.();
       forYou?.conceal();
-    } else forYou?.reveal();
+    } else {
+      forYou?.reveal();
+      knowledge?.resume();
+    }
   },
 }).then(async result => {
   if (life.signal.aborted) return;
@@ -719,7 +726,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
-    if (visit && location.href === visitURL && team?.restoreEntry()) return;
+    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry())) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();

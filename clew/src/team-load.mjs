@@ -6,7 +6,6 @@ export function teamPage(page, signal, session, actions) {
   const tabs = doc.querySelector('#topic-views .topic-tabs');
   const button = tabs.querySelector('.open-team');
   const topic = actions.topicId;
-  tabs.querySelector('[data-knowledge]').href = '/?' + new URLSearchParams({ topic, view: 'knowledge' });
   tabs.querySelector('[data-more]').href = '/?' + new URLSearchParams({ topic });
   let pending, view, restore, afterClose, behind;
   function hide() {

@@ -2,7 +2,7 @@ import { pencilShortcut } from '../../web/pencil-keys.mjs';
 
 // This entry belongs to the existing visit. Never replace the journal,
 // reader, scroll surface or an open thread list just to show preferences.
-export function settingsPage(page, signal, session, outline, dismiss, restoreTeam) {
+export function settingsPage(page, signal, session, outline, dismiss, restoreTab) {
   const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
   const button = doc.getElementById('you'), host = doc.getElementById('settings');
   const phone = doc.querySelector('#phone-nav [aria-controls=topic-panel]');
@@ -23,9 +23,9 @@ export function settingsPage(page, signal, session, outline, dismiss, restoreTea
     const resume = next;
     next = null;
     if (!signal.aborted) {
-      // On reload the covered Team was never mounted. Restore its history
+      // On reload the covered tab was never mounted. Restore its history
       // entry before replaying a click in the thread column.
-      restoreTeam();
+      restoreTab();
       if (Boolean(history.state?.clewThreads) !== !list.hidden) {
         list.dispatchEvent(new Event('restore'));
       } else {

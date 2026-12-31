@@ -89,8 +89,14 @@ async function exercise(engine, browser, width) {
     });
     const feedLayout = await layout();
     assert.deepEqual(feedLayout.map(row => row[0]), ['Feed','Team','Knowledge','More','Pinned']);
+    if (phone) {
+      assert(feedLayout.every(row => row[2] === feedLayout[0][2] && row[3] >= 44), 'Keep all five controls in one row');
+      assert(await find('.topic-tabs').evaluate(nav => [...nav.children].every(el => el.getBoundingClientRect().width >= 44)));
+    }
     assert.equal(await find('.topic-tabs [aria-current]').textContent(), 'Feed');
-    assert.equal(new URL(await find('.topic-tabs [data-knowledge]').getAttribute('href'), origin).searchParams.get('topic'), 'orchard');
+    assert.equal(await find('.topic-tabs button[data-knowledge]').getAttribute('aria-controls'), 'knowledge');
+    assert.equal(await find('.topic-tabs button[data-knowledge]').getAttribute('aria-expanded'), 'false');
+    assert.equal(new URL(await find('.topic-tabs [data-more]').getAttribute('href'), origin).searchParams.get('topic'), 'orchard');
     await capture('feed');
     const prior = 'Keep the pear tree draft ' + width;
     await writer.fill(prior);

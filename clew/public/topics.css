@@ -453,7 +453,7 @@
 }
 
 /* Reserve two digits so a late count cannot wrap the tabs. */
-#open-pins { min-width: 5.25em; text-align: left; white-space: nowrap; }
+#clew .topic-tabs [data-pins] { min-width: 5.25em; text-align: left; white-space: nowrap; }
 :where(#open-pins), #pins-rail button {
   min-height: 44px;
   padding: 0;
@@ -480,7 +480,7 @@
 #clew:not([data-topic]) #topic-views, #clew[data-thread-window] #topic-views { display: none; }
 #all-threads #overview-title { margin-bottom: 4px; }
 #all-threads #topic-views { margin-bottom: 48px; }
-.show-team #topic-views { visibility: hidden; }
+.show-team #topic-views, .show-knowledge #topic-views { visibility: hidden; }
 #topic-views { margin-bottom: 24px; }
 .topic-summary { color: var(--read); min-height: 1.5em; font-size: 13.5px; }
 .topic-tabs {
@@ -502,11 +502,16 @@
   text-decoration: none;
 }
 .topic-tabs .open-feed { min-width: 2.5em; }
+#clew .topic-tabs [data-knowledge] { min-width: 5.9em; }
 .topic-tabs .open-team { min-width: 2.8em; }
 #clew .topic-tabs [aria-current] { color: var(--ink); font-weight: 650; opacity: 1; }
 .topic-tabs :is(button:enabled, a):hover { color: var(--ink); text-decoration: underline; }
 @media (max-width: 760px) {
-  .topic-tabs :is(button, a) { min-height: 44px; }
+  .topic-tabs { column-gap: 10px; }
+  .topic-tabs :is(button, a) { min-height: 44px; justify-content: center; }
+  .topic-tabs :is(.open-feed, .open-team, [data-more]) { min-width: 44px; }
+  .topic-tabs .open-feed { margin-left: -4px; }
+  .topic-tabs [data-knowledge] { margin-inline: 4px; }
   #topic-views { margin-bottom: 18px; }
 }
 
