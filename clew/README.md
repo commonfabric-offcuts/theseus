@@ -43,7 +43,15 @@ either original entry module and the original router.
 refresh the day dividers. A new arrival leaves other messages’ links and
 formatted text in place. The time links open that message in Clew.
 `public/messages.css` places the time in the desktop gutter or in the
-phone byline and uses the shared column insets and palette. `src/reply.mjs` opens the
+phone byline and uses the shared column insets and palette.
+
+`src/words.mjs` renders shared passages, with copy controls for code and
+horizontal scrolling inside wide tables and blocks. Only picture attachments
+on that message are eligible for inline reads. Each row owns its verified
+object URLs until revision, removal, eviction or departure. Read more asks
+for one complete source at the displayed revision.
+
+`src/reply.mjs` opens the
 journal for the incoming visit and closes it on abort. The future reply
 editor receives the host, session, topic, editor state, signal and refresh
 function there. Its writer survives content refreshes.
@@ -61,7 +69,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 
 ```sh
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
-node --test clew/reader.test.mjs
+node --test clew/*.test.mjs
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -84,7 +92,9 @@ column at 1440, 1280 and 390 pixels. The checks measure the type, insets,
 font requests and overflow in each browser even without screenshots.
 `check-messages.mjs` also supplies fixed example bylines, times and text
 on a separate synthetic opening to measure peer and own bubbles, gaps,
-date changes, attribution and unavailable messages.
+date changes, attribution and unavailable messages. `check-words.mjs`
+tests a verified local picture, an unavailable picture, an external URL,
+a mismatched revision, a successful retry and disposal on topic change.
 
 On Clew the check also switches among the three topics, follows ten posts
 elsewhere without another opening, verifies a reply in the open topic via

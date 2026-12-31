@@ -18,7 +18,6 @@
 }
 .message-day { font-size: 16px; font-weight: 650; color: var(--ink); }
 .message-day:empty, .message-wait:empty { display: none; }
-.message-day:empty + .message-wait { width: 100%; border-top: 1px solid var(--hair); }
 .message-meta {
   position: relative;
   display: flex;
@@ -88,6 +87,7 @@
   .message-meta:not([hidden]) + .message-words { margin-top: 5px; }
 }
 
+.message-card.taken .message-link { top: 0; color: var(--read); }
 .message-card.taken .message-words {
   margin: 0;
   padding: 0;
@@ -98,3 +98,107 @@
   font-size: 14px;
   line-height: 22px;
 }
+
+@media (max-width: 760px) {
+  .message-card.taken .message-meta { float: left; margin-right: 7px; }
+  .message-card.taken .message-words { width: auto; }
+}
+
+.message-more {
+  display: block;
+  margin-top: 4px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.message-more:hover { text-decoration: underline; }
+
+/* The shared formatter owns source ranges and semantics. Clew lays out
+   each block within the text width, including at phone widths. */
+.message-words a { text-decoration: underline; text-decoration-thickness: 1px; }
+.message-words a:is(:hover, :focus-visible) { color: var(--ink); }
+.message-words .md-item {
+  display: flex;
+  gap: .5em;
+  padding-inline-start: calc(var(--md-depth, 0) * .85em);
+}
+.message-words .md-marker { flex: none; min-width: 1em; text-align: right; }
+.message-words .md-item-words { min-width: 0; }
+.message-words .md-done .md-item-words { color: var(--read); text-decoration: line-through; }
+.message-words .md-rule { border-top: 1px solid var(--ownEdge); margin-block: 12px; }
+.message-words .md-table { width: 100%; white-space: normal; }
+.message-words .md-table :is(td, th) {
+  overflow-wrap: normal;
+  vertical-align: top;
+  text-align: start;
+  padding: 6px 10px;
+}
+.message-words .md-table th { color: var(--ink); font-weight: 650; }
+.message-words .md-pre, .message-words .md-code {
+  font-family: var(--type);
+  font-size: 13.5px;
+  line-height: 1.5;
+  background: var(--room);
+  border-radius: 4px;
+  word-spacing: 0;
+}
+.message-words .md-pre { padding: 10px 12px; }
+.message-words .md-code { padding: 1px 4px; }
+.message-words .md-fence {
+  position: relative;
+  padding-right: 40px;
+  background: var(--room);
+  border-radius: 4px;
+}
+.message-words :is(.md-fence, .md-table-wrap, .md-image) { margin-block: 8px; }
+.message-words :is(.md-fence, .md-table-wrap, .md-image):first-child { margin-top: 0; }
+.message-words :is(.md-fence, .md-table-wrap, .md-image):last-child { margin-bottom: 0; }
+.message-words .fence-copy, .message-words .inline-code-copy {
+  border: none;
+  border-radius: 6px;
+  background: var(--room);
+  color: var(--read);
+  padding: 6px;
+}
+.message-words .fence-copy { position: absolute; top: 4px; right: 4px; }
+.message-words .fence-copy:hover, .message-words .inline-code-copy:hover { color: var(--ink); }
+.message-words .inline-code-click { cursor: copy; }
+.message-words :is(.fence-copy, .inline-code-copy) svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.inline-code-badge {
+  position: fixed;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--ground);
+  font-size: 14px;
+  padding: 2px 6px;
+  pointer-events: none;
+}
+.fence-copy-announcement.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.message-picture {
+  display: block;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--read);
+}
+.message-picture[data-picture] {
+  width: 360px;
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  min-height: 44px;
+  max-height: 420px;
+  overflow: hidden;
+  background: var(--room);
+  border-radius: 8px;
+}
+.message-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.message-words .md-table-wrap { word-spacing: 0; }

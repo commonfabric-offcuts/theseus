@@ -133,7 +133,9 @@ export async function checkMessages(browser, origin) {
     assert.equal(await rows.nth(7).locator('.message-wait').innerText(), '2 hr 5 min later');
     assert.equal(await rows.nth(8).locator('.message-day').innerText(), 'Today');
     assert.match(await rows.nth(8).locator('.message-wait').innerText(), /hr 6 min later$/);
-    assert.equal(await rows.nth(8).locator('.message-meta').isVisible(), false);
+    assert.equal(await rows.nth(8).locator('.message-link').isVisible(), true);
+    assert.equal(await rows.nth(8).locator('.message-face').isVisible(), false);
+    assert.equal(await rows.nth(8).locator('.message-name').isVisible(), false);
     assert.equal(await rows.nth(8).locator('.message-words').innerText(), 'maple took a message back');
     for (const width of [1440, 1280, 390]) {
       await page.setViewportSize({ width, height: 1100 });
@@ -148,6 +150,7 @@ export async function checkMessages(browser, origin) {
           rule: style(7, '.message-wait').borderTopWidth,
           dayRule: style(8, '.message-wait').borderTopWidth,
           removedHeight: box(8, '.message-words').height,
+          timeGap: box(8, '.message-words').top - box(8, '.message-link').top,
           removedColor: style(8, '.message-words').backgroundColor,
           outside: style(0, '.message-detail').fontWeight,
           spill: document.documentElement.scrollWidth - innerWidth,
@@ -156,9 +159,10 @@ export async function checkMessages(browser, origin) {
       assert.deepEqual(details.spaces, [6, 5, 5, 12, 22, 34, 48, 58, 58]);
       assert.equal(details.waitGap, 14);
       assert(details.sameLine < 3);
-      assert.equal(details.rule, '1px');
+      assert.equal(details.rule, '0px');
       assert.equal(details.dayRule, '0px');
       assert.equal(details.removedHeight, 22);
+      assert.equal(details.timeGap, 0);
       assert.equal(details.removedColor, 'rgba(0, 0, 0, 0)');
       assert.equal(details.outside, '400');
       assert.equal(details.spill, 0);

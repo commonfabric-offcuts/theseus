@@ -1,7 +1,7 @@
 import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
 import { delegationLabel, messageWriter } from '../../web/message-attribution.mjs';
 import { outsideOwner } from '../../web/outside-agent.mjs';
-import { drawPassages } from '../../web/message-format.mjs';
+import { drawWords } from './words.mjs';
 import { dayStart, nextDayStart, watchDays } from '../../web/times.mjs';
 
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -84,7 +84,7 @@ function row(doc, id, topic) {
   return { card, divider, day, wait, meta, link, time, face, name, words };
 }
 
-function paintRow(entry, item, reader, nameOf, gap) {
+function paintRow(entry, item, reader, nameOf, gap, session) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
   const unread = !own && item.unread === true;
@@ -97,7 +97,7 @@ function paintRow(entry, item, reader, nameOf, gap) {
     card.dataset.space = String(gap.space);
   }
   const hideDivider = !gap.day && !gap.wait;
-  const hideMeta = Boolean(item.removal) || gap.sameMinute;
+  const hideMeta = gap.sameMinute;
   if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
   if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
@@ -134,24 +134,34 @@ function paintRow(entry, item, reader, nameOf, gap) {
     card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
   }
   const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer)]);
+    item.removal && nameOf(writer), item.struck, item.attachments, item.preview]);
   if (entry.style === style && entry.body === item.body) return;
   entry.style = style;
   entry.body = item.body;
+  if (entry.retire) {
+    entry.retire();
+    entry.retire = null;
+    // A pending Copy release must never repaint an old revision or a removed message.
+    entry.words = words.cloneNode(false);
+    words.replaceWith(entry.words);
+  }
   if (item.removal || item.withheld) {
-    words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
+    entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    drawPassages(words, item.body, card.ownerDocument, { replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent' });
-    if (item.withdrawal) words.append('\n', item.withdrawal.note || 'Question withdrawn');
+    entry.retire = drawWords(entry.words, item, session);
   }
 }
 
 // One direct child per message. A live read can change the day boundary or
 // the byline without replacing selected text, a focused link or a code block.
-export function mountCards(host, signal) {
+export function mountCards(host, signal, session) {
   const cards = new Map();
   const doc = host.ownerDocument;
+  signal.addEventListener('abort', () => {
+    for (const entry of cards.values()) entry.retire?.();
+    cards.clear();
+  }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
     const now = Date.now();
     for (const { day, sent } of cards.values()) {
@@ -163,6 +173,7 @@ export function mountCards(host, signal) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     for (const [id, entry] of cards) if (!views.messages.has(id)) {
+      entry.retire?.();
       entry.card.remove();
       cards.delete(id);
     }
@@ -174,7 +185,7 @@ export function mountCards(host, signal) {
         entry = row(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
-      paintRow(entry, item, views.reader, nameOf, separation(item, previous, now));
+      paintRow(entry, item, views.reader, nameOf, separation(item, previous, now), session);
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
       previous = item;

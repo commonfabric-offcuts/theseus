@@ -1379,7 +1379,7 @@ const parts = what => [what].flat().filter(part => part !== '' && part !== null 
 const failure = part => typeof part?.message === 'string';
 const words = part => typeof part === 'string' || failure(part);
 
-const lineText = what => [...new Set(parts(what).filter(words).map(part => {
+const lineText$1 = what => [...new Set(parts(what).filter(words).map(part => {
   if (part.code === 'REQUEST_UNCONFIRMED' || part.details?.error?.code === 'REQUEST_UNCONFIRMED')
     return part.view ? readMessage(part.view) : 'Theseus couldn’t confirm the request.';
   if (isBusy(part) && (!part.cause || part.message === part.cause.message)) return 'Try again in a moment.';
@@ -1397,9 +1397,9 @@ function showLineVisibility(element, visible, { dismissible = true } = {}) {
   if (dismissible) finishPageNotice(element);
 }
 
-const paint = (element, given) => {
+const paint$1 = (element, given) => {
   const controls = given.filter(part => !words(part));
-  element.textContent = lineText(given);
+  element.textContent = lineText$1(given);
   if (controls.length) element.append(' ', ...controls);
   showLineVisibility(element, given.length > 0);
 };
@@ -1415,12 +1415,12 @@ const settle = (element, { given, at, refresh }) => {
   if (answeredAfter(at)) connection.delete(element);
   const shows = unanswered(at);
   if (row) {
-    row.write(shows ? lineText(given) : '');
+    row.write(shows ? lineText$1(given) : '');
     // A transient warning never owns a blocking banner on this page.
-    if (!row.local) paint(element, []);
+    if (!row.local) paint$1(element, []);
     return;
   }
-  paint(element, shows ? given : []);
+  paint$1(element, shows ? given : []);
   if (shows) element.dataset.unreached = ''; else delete element.dataset.unreached;
 };
 heard(() => { for (const [element, line] of connection) settle(element, line); });
@@ -5259,6 +5259,50 @@ function delegationLabel(item, nameOf) {
   return principal === 'tony' ? 'Tony' : nameOf(principal);
 }
 
+// What a character is to the reading of a message's words, as CommonMark
+// 0.31.2 says ("Characters and lines"): whitespace, punctuation, or part of a
+// word. The marks a line reads (message-format.mjs) and where an address or a
+// topic's id may start (links.mjs) both ask here, so a word is one thing.
+
+// Unicode whitespace: the Zs category, tab, line feed, form feed and carriage return.
+const SPACE = /^[\p{Zs}\t\n\f\r]$/u;
+// Unicode punctuation: the P (punctuation) and S (symbol) categories.
+const PUNCTUATION = /^[\p{P}\p{S}]$/u;
+const ASCII_PUNCTUATION = new Set('!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~');
+
+// The edges of the words count as whitespace, so undefined is a space.
+const isSpace = char => char === undefined || SPACE.test(char);
+const isPunctuation = char => char !== undefined && PUNCTUATION.test(char);
+// A letter, digit or any other character that runs on a word: neither space nor punctuation.
+const isWord = char => !isSpace(char) && !isPunctuation(char);
+// What a backslash escapes: ASCII punctuation, and nothing else.
+const isEscapable = char => ASCII_PUNCTUATION.has(char);
+
+// The whole character (code point) just before index k of text, or undefined at its start.
+function charBefore(text, k) {
+  if (k <= 0) return undefined;
+  const low = text.charCodeAt(k - 1);
+  return k >= 2 && low >= 0xdc00 && low <= 0xdfff && text.charCodeAt(k - 2) >= 0xd800 && text.charCodeAt(k - 2) <= 0xdbff ? text.slice(k - 2, k) : text[k - 1];
+}
+// The whole character starting at index k of text, or undefined at its end.
+function charAt(text, k) {
+  if (k >= text.length) return undefined;
+  return String.fromCodePoint(text.codePointAt(k));
+}
+
+const lineText = line => (line ?? '').replace(/\r$/, '');
+
+// A card's images (item 321): each line of its words, outside a fenced block, that holds only one of the page's
+// attachments written as an image, ![name](attachment:ID). Gives the words without those lines, and each image's
+// {name, id, line}, in order. The page's attachments hold the bytes; the line says which card shows them.
+const IMAGE_LINE = /^[ \t]*!\[([^\]\n]*)\]\(attachment:([A-Za-z0-9._-]{1,200})\)[ \t]*$/;
+// The image a line of a page names, {name, id}, when it holds only ![name](attachment:ID); null for any other line.
+// Whether the line stands outside a fenced block is the reader's to know (cardImages, imageStandIns).
+function lineImage(line) {
+  const image = IMAGE_LINE.exec(lineText(line));
+  return image && { name: image[1], id: image[2] };
+}
+
 const pending = new WeakMap();
 const flights = new WeakMap();
 const layouts = new WeakMap();
@@ -5401,37 +5445,6 @@ function feedCopyBounds(anchor, control, chatPreview) {
     }
   }
   return { left, top, right: left + width, bottom: top + height };
-}
-
-// What a character is to the reading of a message's words, as CommonMark
-// 0.31.2 says ("Characters and lines"): whitespace, punctuation, or part of a
-// word. The marks a line reads (message-format.mjs) and where an address or a
-// topic's id may start (links.mjs) both ask here, so a word is one thing.
-
-// Unicode whitespace: the Zs category, tab, line feed, form feed and carriage return.
-const SPACE = /^[\p{Zs}\t\n\f\r]$/u;
-// Unicode punctuation: the P (punctuation) and S (symbol) categories.
-const PUNCTUATION = /^[\p{P}\p{S}]$/u;
-const ASCII_PUNCTUATION = new Set('!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~');
-
-// The edges of the words count as whitespace, so undefined is a space.
-const isSpace = char => char === undefined || SPACE.test(char);
-const isPunctuation = char => char !== undefined && PUNCTUATION.test(char);
-// A letter, digit or any other character that runs on a word: neither space nor punctuation.
-const isWord = char => !isSpace(char) && !isPunctuation(char);
-// What a backslash escapes: ASCII punctuation, and nothing else.
-const isEscapable = char => ASCII_PUNCTUATION.has(char);
-
-// The whole character (code point) just before index k of text, or undefined at its start.
-function charBefore(text, k) {
-  if (k <= 0) return undefined;
-  const low = text.charCodeAt(k - 1);
-  return k >= 2 && low >= 0xdc00 && low <= 0xdfff && text.charCodeAt(k - 2) >= 0xd800 && text.charCodeAt(k - 2) <= 0xdbff ? text.slice(k - 2, k) : text[k - 1];
-}
-// The whole character starting at index k of text, or undefined at its end.
-function charAt(text, k) {
-  if (k >= text.length) return undefined;
-  return String.fromCodePoint(text.codePointAt(k));
 }
 
 const id = 'break-out-paragraphs';
@@ -7440,6 +7453,120 @@ function mark(host, added) {
   return host;
 }
 
+// A URL in the text never fetches an image. Only the message's own live
+// attachment can be read, through the authenticated, verified media API.
+function paint(host, item, { api, bootstrap }) {
+  const doc = host.ownerDocument;
+  const pictures = new Map((item.attachments ?? [])
+    .filter(file => !file.removal && isPictureAttachment(file)).map(file => [file.id, file]));
+  const used = new Set(), reads = new Map(), urls = new Set();
+  const controller = pictures.size ? new AbortController() : null;
+  const signal = controller?.signal;
+  let observer;
+  async function load(file) {
+    const media = await api.media(bootstrap.instance_id, file, { kind: 'message', id: item.id },
+      { signal, messagePicture: true, readClass: 'background' });
+    if (signal.aborted || !media.inline) return null;
+    const url = URL.createObjectURL(media.blob);
+    urls.add(url);
+    return url;
+  }
+  async function show(frame, file) {
+    const unavailable = () => { frame.textContent = file.name + ' · Picture unavailable'; };
+    try {
+      if (!reads.has(file.id)) reads.set(file.id, load(file));
+      const url = await reads.get(file.id);
+      if (signal.aborted || !frame.isConnected) return;
+      if (!url) return unavailable();
+      const image = doc.createElement('img');
+      image.alt = file.name;
+      image.decoding = 'async';
+      image.onerror = unavailable;
+      image.src = url;
+      frame.replaceChildren(image);
+    } catch {
+      if (!signal.aborted) unavailable();
+    }
+  }
+  function picture({ id, name }) {
+    const frame = doc.createElement('span'), file = pictures.get(id);
+    frame.className = 'message-picture';
+    if (!file) {
+      frame.textContent = (name || 'Image') + ' · Picture unavailable';
+      return frame;
+    }
+    if (signal?.aborted) return frame;
+    used.add(id);
+    frame.textContent = file.name;
+    frame.dataset.picture = file.id;
+    // Reserve the slot before the bytes arrive, even for older media with
+    // no dimensions. Dropping this row cancels any read and releases its URL.
+    if (Number.isSafeInteger(file.width) && file.width > 0 && Number.isSafeInteger(file.height) && file.height > 0) {
+      frame.style.aspectRatio = file.width + ' / ' + file.height;
+    }
+    observer ??= new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) if (isIntersecting && !signal?.aborted) {
+        observer.unobserve(target);
+        void show(target, pictures.get(target.dataset.picture));
+      }
+    }, { rootMargin: '300px' });
+    observer.observe(frame);
+    return frame;
+  }
+  drawPassages(host, item.body, doc, {
+    replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
+    struck: item.struck, images: { of: lineImage, node: picture },
+    afterDraw() {
+      if (signal?.aborted) return;
+      for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
+      if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
+    },
+  });
+  return () => {
+    controller?.abort();
+    observer?.disconnect();
+    for (const url of urls) URL.revokeObjectURL(url);
+  };
+}
+
+// Opening records can end mid-block. Resolve only the chosen preview. A
+// different revision belongs to the next live update, never this bubble.
+function drawWords(host, item, session) {
+  let retire = paint(host, item, session);
+  if (!item.preview) return retire;
+  const { api, bootstrap } = session;
+  const more = host.ownerDocument.createElement('button');
+  more.className = 'message-more';
+  more.type = 'button';
+  more.textContent = 'Read more';
+  host.append(more);
+  const controller = new AbortController();
+  const { signal } = controller;
+  more.addEventListener('click', async () => {
+    more.disabled = true;
+    try {
+      const source = checkedView(await api.view('source', { kind: 'message', id: item.id },
+        { signal, readClass: 'foreground' }), bootstrap.instance_id);
+      if (signal.aborted || !more.isConnected) return;
+      if (source.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
+          source.topic_id !== item.topic_id || source.revision !== item.revision ||
+          source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
+        throw Error('Message changed.');
+      }
+      retire();
+      retire = paint(host, { ...item, ...source, preview: false }, session);
+    } catch {
+      if (signal.aborted) return;
+      more.disabled = false;
+      more.textContent = 'Couldn’t load message. Try again';
+    }
+  }, { signal });
+  return () => {
+    controller.abort();
+    retire();
+  };
+}
+
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -7520,7 +7647,7 @@ function row(doc, id, topic) {
   return { card, divider, day, wait, meta, link, time, face, name, words };
 }
 
-function paintRow(entry, item, reader, nameOf, gap) {
+function paintRow(entry, item, reader, nameOf, gap, session) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
   const unread = !own && item.unread === true;
@@ -7533,7 +7660,7 @@ function paintRow(entry, item, reader, nameOf, gap) {
     card.dataset.space = String(gap.space);
   }
   const hideDivider = !gap.day && !gap.wait;
-  const hideMeta = Boolean(item.removal) || gap.sameMinute;
+  const hideMeta = gap.sameMinute;
   if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
   if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
@@ -7570,24 +7697,34 @@ function paintRow(entry, item, reader, nameOf, gap) {
     card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
   }
   const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer)]);
+    item.removal && nameOf(writer), item.struck, item.attachments, item.preview]);
   if (entry.style === style && entry.body === item.body) return;
   entry.style = style;
   entry.body = item.body;
+  if (entry.retire) {
+    entry.retire();
+    entry.retire = null;
+    // A pending Copy release must never repaint an old revision or a removed message.
+    entry.words = words.cloneNode(false);
+    words.replaceWith(entry.words);
+  }
   if (item.removal || item.withheld) {
-    words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
+    entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    drawPassages(words, item.body, card.ownerDocument, { replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent' });
-    if (item.withdrawal) words.append('\n', item.withdrawal.note || 'Question withdrawn');
+    entry.retire = drawWords(entry.words, item, session);
   }
 }
 
 // One direct child per message. A live read can change the day boundary or
 // the byline without replacing selected text, a focused link or a code block.
-function mountCards(host, signal) {
+function mountCards(host, signal, session) {
   const cards = new Map();
   const doc = host.ownerDocument;
+  signal.addEventListener('abort', () => {
+    for (const entry of cards.values()) entry.retire?.();
+    cards.clear();
+  }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
     const now = Date.now();
     for (const { day, sent } of cards.values()) {
@@ -7599,6 +7736,7 @@ function mountCards(host, signal) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     for (const [id, entry] of cards) if (!views.messages.has(id)) {
+      entry.retire?.();
       entry.card.remove();
       cards.delete(id);
     }
@@ -7610,7 +7748,7 @@ function mountCards(host, signal) {
         entry = row(doc, item.id, views.topic.id);
         cards.set(item.id, entry);
       }
-      paintRow(entry, item, views.reader, nameOf, separation(item, previous, now));
+      paintRow(entry, item, views.reader, nameOf, separation(item, previous, now), session);
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
       previous = item;
@@ -7725,7 +7863,7 @@ async function open() {
     await list();
     return;
   }
-  const paint = mountCards(messages, signal);
+  const paint = mountCards(messages, signal, session);
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';

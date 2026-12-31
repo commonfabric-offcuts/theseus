@@ -1,5 +1,6 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
+import { checkWords } from './check-words.mjs';
 import { checkMessages } from './check-messages.mjs';
 import { checkControls, checkStyle } from './check-style.mjs';
 import { spawn } from 'node:child_process';
@@ -320,9 +321,10 @@ try {
       await signIn(browser, origin, clew.stamp);
       const style = await checkStyle(browser, origin, clew.stamp);
       const messages = await checkMessages(browser, origin);
+      const words = await checkWords(browser, origin);
       const reader = await exercise(browser, origin, probe, nextBody);
       nextBody = reader.nextBody;
-      console.log(JSON.stringify({ reader, style, messages, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
+      console.log(JSON.stringify({ reader, style, messages, words, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
     } finally {
       await browser.close();
     }
