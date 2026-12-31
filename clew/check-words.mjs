@@ -8,8 +8,9 @@ const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQ
 const picture = { name: 'dot.png', id: 'media-dot', content_type: 'image/png', size_bytes: bytes.length,
   sha256: createHash('sha256').update(bytes).digest('hex'), width: 1, height: 1, inline: true };
 const long = 'a'.repeat(180);
+const address = 'https://example.org/plan/' + 'a'.repeat(450);
 const text = [
-  '[Source](https://example.org/plan) and **two tasks**.', '',
+  '[Source](' + address + ') and **two tasks**.', '',
   '- cable', '- switch', '', '| Label | Value |', '| --- | --- |', '| total | ' + long + ' |', '',
   '```text', '  ' + long, '```', '', '![Dot](attachment:media-dot)', '',
   '![Unavailable](attachment:missing)', '', '![External](https://example.org/missing.png)',
@@ -51,10 +52,14 @@ export async function checkWords(browser, origin) {
       const json = await response.json();
       instance = json.instance_id;
       const sorted = [...json.feed.items].sort((a, b) => a.seq - b.seq);
-      const first = sorted[0];
-      second = Object.assign(sorted[1], { body: preview, preview: true,
+      const [other, first] = sorted;
+      Object.assign(other, { body: '[Another plan](' + address + ') for Tuesday.', reply_to: null,
+        stack_position: { ...other.stack_position, root_id: other.id, name: null } });
+      first.reply_to = null;
+      first.stack_position = { ...first.stack_position, root_id: first.id, name: null };
+      second = Object.assign(sorted[2], { body: preview, preview: true,
         reply_to: first.id, stack_position: first.stack_position });
-      json.feed.items = [first, second];
+      json.feed.items = [other, first, second];
       json.feed.newest_seq = second.seq;
       source = first.id;
       Object.assign(first, { body: text, attachments: [picture, { ...picture, id: 'removed', removal: {} }] });
@@ -74,10 +79,11 @@ export async function checkWords(browser, origin) {
     assert.equal(await body.locator('.md-item').count(), 2);
     assert.equal(await body.locator('.md-table td').last().textContent(), long);
     assert.equal(await body.locator('.md-fence .fence-copy').count(), 1);
-    assert.equal(await body.locator('a').first().getAttribute('href'), 'https://example.org/plan');
+    assert.equal(await body.locator('a').first().getAttribute('href'), address);
     assert.match(await body.textContent(), /Unavailable · Picture unavailable/);
     assert.equal(await body.locator('img').count(), 1);
     assert.equal(await page.locator('#thread-title').innerText(), 'Source and two tasks.');
+    assert.equal(await page.locator('#threads a').innerText(), 'Another plan for Tuesday.');
     assert.match(await body.locator('.md-pre').evaluate(el => getComputedStyle(el).fontFamily), /monospace/);
     const pictureUrl = await body.locator('img').getAttribute('src');
     assert.match(pictureUrl, /^blob:/);

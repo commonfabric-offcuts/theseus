@@ -7909,6 +7909,13 @@ function delegationLabel(item, nameOf) {
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, words) => { if (node.textContent !== words) node.textContent = words; };
 
+// Extract written labels while their closing delimiters are still present.
+// messagePreview then selects the first non-quote line and applies its limit.
+function openerTitle(item) {
+  const body = withoutInlineEmphasis(item.body ?? '', { linkLabels: true });
+  return messagePreview(body === item.body ? item : { ...item, body });
+}
+
 // The open thread and the reader's saved order are separate. A reply can
 // open a thread without promoting it above its neighbours.
 function threadsOf(views) {
@@ -7918,7 +7925,7 @@ function threadsOf(views) {
     const messages = [head, ...replies];
     const name = stackName(group)?.text || head.stack_position?.name?.text;
     const excerpt = name || head.removal || head.withheld || head.id !== dossier ? '' :
-      withoutInlineEmphasis(messagePreview(head), { linkLabels: true });
+      openerTitle(head);
     const fresh = messages.filter(item => item.unread === true && !item.removal && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',

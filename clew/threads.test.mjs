@@ -41,3 +41,12 @@ test('automatic thread names read the label of a written link in either view', (
   const [thread] = list({ ...root(1, 1), body: '[Source](https://example.org/plan) and **two tasks**.' });
   assert.equal(thread.title, 'Source and two tasks.');
 });
+
+test('a URL longer than the title budget leaves its label and the words that follow', () => {
+  const body = '> Quoted first\n\n[Source](https://example.org/' + 'a'.repeat(450) + ') and **two tasks**.';
+  const [thread] = list({ ...root(1, 1), body });
+  assert.equal(thread.title, 'Source and two tasks.');
+  const [long] = list({ ...root(2, 1), body: body + ' more'.repeat(80) });
+  assert.match(long.title, /^Source and two tasks\. more.*…$/);
+  assert(long.title.length <= 200);
+});
