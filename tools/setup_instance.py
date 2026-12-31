@@ -26,10 +26,11 @@ import uuid
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from aim_next import sqlite_runtime
 from aim_next.contract import Refusal, StoreError
 from aim_next.first_start import verify_bootstrap_rules
 from aim_next.owner_signal_transport import DEFAULT_RECIPIENT
-from aim_next.profile import ProfileError, load_profile
+from aim_next.profile import ProfileError, load_profile, read_binding
 from tools import deploy, owner_signal_sender, runner_runtime
 
 
@@ -42,14 +43,16 @@ def _binding(profile):
     return profile.instance_id, str(profile.db_path), profile.binding
 
 
-def _bound_profiles(config):
+def _bound_profiles(config, *, upgrading=False):
     require(config.instance.resolve() == config.instance and config.instance.is_dir(),
             "use a canonical, existing instance directory")
     directory = config.instance.stat()
     require(directory.st_uid == os.getuid() and not directory.st_mode & 0o022,
             "the instance directory must be owned and protected from other writers")
-    server = load_profile(config.server_profile)
-    runner = load_profile(config.runner_profile)
+    # The old schema may not be readable until the stopped migration runs.
+    read = read_binding if upgrading else load_profile
+    server = read(config.server_profile)
+    runner = read(config.runner_profile)
     require(server.db_path == config.instance / "data.sqlite3" and _binding(server) == _binding(runner),
             "the deploy profiles must bind the same database in the selected instance")
     return server, runner
@@ -472,10 +475,33 @@ def boot(config_path, kind, expected_binding):
         return result
 
 
+def update(config_path):
+    """Verify an already updated standalone checkout before its stopped migration."""
+    config = deploy.load_config(config_path)
+    require(config.live.resolve() == Path(__file__).resolve().parents[1],
+            "run update from the configured checkout")
+    server, _ = _bound_profiles(config, upgrading=True)
+    require(sqlite_runtime.BINARY is not None, "install the managed SQLite runtime before updating")
+    require(not runner_runtime.git(config.live, "status", "--porcelain", "--untracked-files=no"),
+            "update needs a clean checkout")
+    revision = runner_runtime.git(config.live, "rev-parse", "HEAD").decode("ascii").strip()
+    policy = runner_runtime.policy(config, revision)
+    require(not policy["source"] or policy["kind"] == "keep",
+            "use deployment to replace the retained runner source")
+    if not policy["source"]:
+        policy["prepared_source"] = runner_runtime.prepare(config, revision)
+    deploy.check_sqlite_runtime(config, revision, policy)
+    # Preserve the admin command's binding checks, refusal codes and receipt.
+    os.execv(config.python, [config.python, "-IB", str(config.live / "bin/aim-next-admin"), "migrate",
+                             "--db", str(server.db_path), "--instance", server.instance_id,
+                             "--binding", str(config.server_profile)])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("update", help="verify SQLite and migrate a stopped standalone instance")
     setup = commands.add_parser("install")
     setup.add_argument("--launch-agents", type=Path, default=Path.home() / "Library/LaunchAgents")
     setup.add_argument("--signal-private", required=True, type=Path)
@@ -489,6 +515,8 @@ def main(argv=None):
     start.add_argument("--binding", required=True)
     args = parser.parse_args(argv)
     try:
+        if args.action == "update":
+            return update(args.config)
         if args.action == "install":
             result = {"installed": install(args.config, args.launch_agents, args.signal_private,
                                            args.signal_origin, args.seat, args.wrappers)}

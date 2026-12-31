@@ -71,7 +71,7 @@ export class TopicPanelSpace {
     if (scope !== this.scope) this.sizes.clear();
     this.scope = scope;
     const layout = () => JSON.stringify([topicId, win.innerWidth, doc.documentElement.dataset.look,
-      doc.documentElement.dataset.type]);
+      doc.documentElement.dataset.uiType ?? doc.documentElement.dataset.type]);
     const id = layout(), sizes = this.sizes.get(id) ?? {};
     this.sizes.delete(id);
     this.sizes.set(id, sizes);

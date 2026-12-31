@@ -82,7 +82,7 @@
   letter-spacing: -.065em;
   text-transform: lowercase;
 }
-.designed-swiss .designed-edition-words { font: .85rem/1.38 ui-sans-serif, system-ui, sans-serif; }
+.designed-swiss .designed-edition-words { font: .85rem/1.38 var(--look-ui, ui-sans-serif, system-ui, sans-serif); }
 .design-swiss-link {
   border-block-start: 1px solid var(--line);
   padding-block-start: .35rem;
@@ -132,7 +132,7 @@
 }
 .design-night-kicker {
   color: var(--design-accent);
-  font: 650 .8rem/1.2 ui-sans-serif, system-ui, sans-serif;
+  font: 650 .8rem/1.2 var(--look-ui, ui-sans-serif, system-ui, sans-serif);
   font-variant-caps: all-small-caps;
   letter-spacing: .09em;
 }
@@ -179,7 +179,7 @@
 .designed-riso .designed-edition-words {
   background: var(--design-ground);
   padding: .4em;
-  font: 600 .95rem/1.35 ui-sans-serif, system-ui, sans-serif;
+  font: 600 .95rem/1.35 var(--look-ui, ui-sans-serif, system-ui, sans-serif);
 }
 .design-riso-link {
   padding: .25em .5em;
