@@ -192,7 +192,7 @@ export async function openKnowledge(host, options) {
   }
   function edit(kind, preset = {}) {
     if (dismiss || !current() || !writable()) return;
-    const from = doc.activeElement, top = host.scrollTop;
+    const top = host.scrollTop;
     const previous = writes.pending();
     if (previous) {
       kind = previous.kind;
@@ -212,15 +212,27 @@ export async function openKnowledge(host, options) {
         status.textContent = publish[kind] ? 'Posted to the topic.' : 'Saved.';
         refresh();
         reload();
+      } else {
+        // Reads may have completed or a save may need confirmation while
+        // the form was showing. Restore the latest list and its action.
+        if (selected) drawFacts();
+        else draw();
       }
       index.hidden = !!selected;
       detail.hidden = !selected;
       host.scrollTop = result ? 0 : top;
-      (from?.isConnected && !result ? from : input).focus({ preventScroll: true });
+      const key = writes.pending() ? 'check' : 'add-' + kind;
+      const opener = (selected ? detail : results).querySelector('[data-key="' + key + '"]');
+      (result || !opener ? input : opener).focus({ preventScroll: !writes.pending() });
     }, current);
   }
   function add(parent, kind, short = false, preset = {}) {
-    if (writable()) button(parent, short ? kind : preset.title || action[kind], () => edit(kind, preset));
+    if (!writable()) return;
+    const opener = button(parent, short ? kind : preset.title || action[kind], () => edit(kind, preset));
+    opener.dataset.key = 'add-' + kind;
+  }
+  function checkEarlier(parent) {
+    if (writes.pending()) button(parent, 'Check earlier change', () => edit()).dataset.key = 'check';
   }
   function more(parent, list, label) {
     if (list.busy) node(parent, 'p', 'none', 'Loading ' + label + '…');
@@ -284,6 +296,7 @@ export async function openKnowledge(host, options) {
     }
     more(detail, page.facts, 'facts');
     const actions = node(detail, 'div', 'knowledge-actions');
+    checkEarlier(actions);
     if (page.topic_id === topicId) add(actions, 'Fact', false,
       { page: page.id, section: row.items[0].section || 'About', subject: row.name });
     const keeper = wiki.pages.info.wiki.keeper;
@@ -317,7 +330,7 @@ export async function openKnowledge(host, options) {
     const before = doc.activeElement;
     const previous = results.contains(before) ? before.dataset.key : null;
     results.replaceChildren();
-    if (writes.pending()) button(results, 'Check earlier change', () => edit());
+    checkEarlier(results);
     let pending = false, count = 0;
     function footer(parent, list, label) {
       if (more(parent, list, label)) pending = true;

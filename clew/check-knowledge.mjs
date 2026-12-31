@@ -34,6 +34,12 @@ async function exercise(browser, width, { origin, instance, message }) {
   const draft = page.locator('#reply[data-journal=ready] textarea');
   const tab = page.locator('#topic-views [data-knowledge]');
   const query = panel.getByRole('searchbox');
+  const capture = async state => {
+    if (process.env.CLEW_CAPTURE_DIR && browser.browserType().name() === 'webkit') {
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: join(process.env.CLEW_CAPTURE_DIR, 'webkit-' + width + '-' + state + '.png') });
+    }
+  };
   const row = panel.locator('.wkr').filter({ hasText: 'North fence' });
   const back = async () => {
     await page.goBack();
@@ -56,10 +62,28 @@ async function exercise(browser, width, { origin, instance, message }) {
     assert.equal(await tab.count(), 1, 'Missing Knowledge tab');
     assert(!reads.some(name => /^(knowledge_|memory_items|topic_links|topic_files|workspace_links)/.test(name)));
     assert(!assets.some(path => /\/knowledge\./.test(path)));
+    // Deliver the link while the form is hiding the list. No later input
+    // or network event should be needed to reveal it after dismissal.
+    const links = Promise.withResolvers();
+    await page.route(origin + '/api/view', async route => {
+      if (route.request().postDataJSON().name !== 'topic_links') return route.continue();
+      await links.promise;
+      await route.continue();
+    });
     await tab.click();
     await row.waitFor();
     assert.match(await row.innerText(), /40%/);
+    await panel.getByText('Loading links…', { exact: true }).waitFor();
+    await press('New page');
+    const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/view' &&
+      response.request().postDataJSON().name === 'topic_links');
+    links.resolve();
+    await (await read).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await press('Cancel');
     await panel.locator('.kl a[href="https://example.org/preview/garden"]').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'New page');
+    await capture('cancel');
     const titleTop = await panel.locator('h1').evaluate(el => el.getBoundingClientRect().top);
     const scrolled = await panel.evaluate(el => { el.scrollTop = 400; return el.scrollTop; });
     if (scrolled > 0) assert.equal(await panel.locator('h1').evaluate(el => el.getBoundingClientRect().top), titleTop);
@@ -87,6 +111,10 @@ async function exercise(browser, width, { origin, instance, message }) {
     await panel.locator('[name=body]').fill('In the shed.');
     await press('Save');
     await panel.getByRole('button', { name: 'Retry', exact: true }).waitFor();
+    await press('Back');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Check earlier change');
+    await capture('check');
+    await press('Check earlier change');
     await back();
     await tab.click();
     await press('Check earlier change');
