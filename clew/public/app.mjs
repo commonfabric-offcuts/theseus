@@ -16427,12 +16427,14 @@ async function open(timing, write, replyTo) {
     room.views = views;
     room.commit = opening.commit;
     currentMessages = views.messages;
+    // Remove the empty-page notice before paging anchors the first card.
+    // Otherwise the reading spacer preserves the old notice's height.
+    status.textContent = views.messages.size ? '' : 'No messages yet.';
+    notice.clear(views.messages.size > 0);
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
-    status.textContent = views.messages.size ? '' : 'No messages yet.';
-    notice.clear();
     if (!initial) return;
     offerForYou(views.topic.workspace_id, signal);
     // List reads must not compete with the first message. A rapid Back
@@ -16528,7 +16530,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
   const failure = 'Couldn’t refresh this topic.';
-  const topics = get('retry-topics');
+  const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
     const viewport = window.visualViewport;
@@ -16551,14 +16553,13 @@ function connectionNote(note) {
     }
     note.style.top = Math.max(top, y) + 'px';
   }
-  function render() {
+  function render(floating = Boolean(messages.querySelector('.message-card'))) {
     // The reader's Retry refreshes both reads. The list's own button only
     // retries the list. Leave the active control in place on repeated errors.
-    const floating = messages.querySelector('.message-card');
     const button = topicFailed ? retry : listFailed ? topics : null;
-    const next = waiting ? 'reconnecting' : floating && button;
-    retry.hidden = !topicFailed || Boolean(floating && waiting);
-    topics.hidden = !listFailed || Boolean(floating && (waiting || topicFailed));
+    const next = waiting ? 'reconnecting' : floating ? button : null;
+    retry.hidden = !topicFailed || (floating && waiting);
+    topics.hidden = !listFailed || (floating && (waiting || topicFailed));
     if (!floating && topicFailed) status.textContent = failure;
     if (showing === next) return;
     if (showing === retry) status.after(retry);
@@ -16591,11 +16592,11 @@ function connectionNote(note) {
       topicFailed = true;
       render();
     },
-    clear() {
+    clear(hasMessages) {
       // A list failure can outlast a visit or precede its first paint.
       if (!topicFailed && !listFailed) return;
       topicFailed = false;
-      render();
+      render(hasMessages);
     },
     listFailed(value) {
       if (listFailed === value) return;

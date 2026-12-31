@@ -13,7 +13,7 @@ const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_CAPTURE_DIR } = process.env;
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 const message = 'Reconnecting. What you write is kept.';
 
-// Check the empty opening, then keep a message in place through two errors.
+// Check the empty opening, then keep a message in place through three errors.
 // Opening the writer itself can scroll, so measure that case from focus.
 async function refreshFailure(browser, origin, engine, width) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
@@ -60,6 +60,8 @@ async function refreshFailure(browser, origin, engine, width) {
     await page.waitForLoadState('networkidle');
     await page.evaluate(() => document.fonts.ready);
     const card = page.locator('#messages .message-card').first();
+    const spacer = await page.locator('#reading-adjust').evaluate(el => el.getBoundingClientRect().height);
+    if (CLEW_CAPTURE_DIR) await page.screenshot({ path: join(CLEW_CAPTURE_DIR, engine + '-' + width + '-recovered.png') });
     for (const mode of ['keyboard', 'writing', 'list']) {
       if (mode === 'writing') await box.focus();
       if (mode === 'list') await box.blur();
@@ -81,6 +83,7 @@ async function refreshFailure(browser, origin, engine, width) {
       await wake();
       const action = mode === 'list' ? list : retry;
       await action.waitFor();
+      if (CLEW_CAPTURE_DIR && mode !== 'writing') await layout(action, mode + '-rest');
       if (mode !== 'writing') await action.focus();
       await settle();
       const during = await card.evaluate(el => el.getBoundingClientRect().top);
@@ -97,11 +100,12 @@ async function refreshFailure(browser, origin, engine, width) {
         delete window.readingPosition;
         return measured;
       });
-      console.log(JSON.stringify({ engine, width, mode, before, during, after, ...result, ...movement }));
+      console.log(JSON.stringify({ engine, width, mode, before, during, after, spacer, ...result, ...movement }));
+      assert(spacer < 1, 'Empty-page Retry left a gap above the first message');
       assert.equal(await note.textContent(), '');
       assert.equal(await page.locator('#reader-status').textContent(), '');
       if (mode === 'writing') assert(await box.evaluate(el => document.activeElement === el));
-      const text = mode === 'list' ? 'Topic list unavailable. Retry' : label + 'Retry';
+      const text = mode === 'list' ? 'Couldn’t refresh your topics.Retry' : label + 'Retry';
       assert.deepEqual(result, { text, target: true, clear: true, inside: true });
       assert(movement.frames > 1 && movement.peak <= .5 && Math.abs(during - before) <= .5 && Math.abs(after - before) <= .5);
     }

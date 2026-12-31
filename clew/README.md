@@ -243,8 +243,8 @@ listener. Both browsers must keep the page, cursor, draft, menu and reading
 position. A held send resumes once after identity confirmation. A sign-in
 page or different actor clears the reader and cancels that recovery. A tab
 without access to the account marker stays covered on return until checked.
-The check also fails a first opening and two refreshes. On an empty page
-Retry sits above the feed. With messages on screen the connection note holds
+The check also fails a first opening and three refreshes. On an empty page
+Retry sits above the feed and leaves no space after recovery. With messages on screen the connection note holds
 Retry clear of the writer and For you. Keyboard Retry and a successful wake
 must clear it without shifting a message by more than 0.5 px.
 Set `CLEW_CAPTURE_DIR` for 1440px and 390px pictures of both notices.
