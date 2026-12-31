@@ -317,7 +317,14 @@ async function showReader(dialog, room, host, first, signal, track) {
     try {
       const { editWords } = await import('./room-edit.mjs');
       if (current.signal.aborted) return;
-      const keep = await editWords(room, item, editing, body, current.signal, finishEdit);
+      const warning = "Your last change isn't saved yet. Try again in a moment.";
+      const clear = event => {
+        // Escape requests a leave during capture and can set this very notice.
+        if (event.key !== 'Escape' && status.textContent === warning) notice('');
+      };
+      editing.addEventListener('keydown', clear, { signal: current.signal });
+      editing.addEventListener('input', clear, { signal: current.signal });
+      const keep = await editWords(room, item, editing, body, current.signal, finishEdit, () => notice(warning));
       if (!current.signal.aborted) {
         keepEdit = keep;
         notice('');

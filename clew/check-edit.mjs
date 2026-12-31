@@ -111,6 +111,7 @@ async function checkFailedEdit(page, entry, original) {
   await entry.focus();
 }
 
+const blocked = "Your last change isn't saved yet. Try again in a moment.";
 async function checkBlockedBack(page, entry, expected) {
   const here = await page.evaluate(() => {
     const href = location.href, state = history.state;
@@ -124,6 +125,7 @@ async function checkBlockedBack(page, entry, expected) {
   });
   await page.waitForFunction(href => window.editBack === true && location.href === href, here);
   assert.equal(await entry.inputValue(), expected);
+  assert.equal(await page.locator('.room-notice').textContent(), blocked);
 }
 
 // A withdrawn Reply target can leave the thread visible without a
@@ -247,7 +249,7 @@ async function checkDraftUndo(page, entry, original, failed) {
   await page.route(url, hold);
   let restored;
   try {
-    const sent = page.waitForRequest(request => draft(request, changed));
+    const sent = page.waitForRequest(request => draft(request, changed)).catch(() => null);
     await entry.fill(changed);
     if (failed) {
       // Same-document Back must restore the address and keep the field
@@ -256,6 +258,7 @@ async function checkDraftUndo(page, entry, original, failed) {
       back.resolve();
     }
     const request = await sent;
+    assert(request, 'missing first draft');
     if (failed) {
       const receipt = await request.response();
       assert.equal((await receipt.json()).status, 'committed');
@@ -306,9 +309,14 @@ async function checkDraftUndo(page, entry, original, failed) {
     await entry.press('Escape');
     await frames(page);
     assert(await entry.isVisible());
+    const notice = page.locator('dialog.room[open] .room-notice');
+    assert.equal(await notice.textContent(), blocked);
+    await entry.press('ArrowLeft');
+    assert.equal(await notice.textContent(), '');
     await page.locator('dialog.room[open] .room-back').click();
     await frames(page);
     assert(await entry.isVisible());
+    assert.equal(await notice.textContent(), blocked);
     assert.equal(await entry.inputValue(), original);
     assert(await page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true }))));
   } finally {
@@ -410,6 +418,58 @@ async function checkRetake(page, entry, original) {
     await entry.waitFor();
     assert.equal(await entry.inputValue(), original);
   } finally { await page.unroute(url, interrupt); }
+}
+
+// Another device can take Edit before the first keystroke. The next
+// renewal reports EDIT_TAKEN. No writing is at risk on this device.
+async function checkCleanTakeover(page, open, expected) {
+  const dialog = page.locator('dialog.room[open]');
+  const entry = dialog.locator('.message-edit-field');
+  const url = '**/api/command';
+  let taken;
+  const take = async route => {
+    const command = route.request().postDataJSON();
+    if (command.kind === 'message.edit_draft') {
+      const other = { ...command, kind: 'message.edit_open', operation_id: crypto.randomUUID(),
+        expected: { authority: command.expected.authority }, args: { holder: crypto.randomUUID() } };
+      taken = await (await route.fetch({ postData: other })).json();
+    }
+    await route.continue();
+  };
+  await page.route(url, take);
+  try {
+    for (const exit of ['escape', 'back', 'reload']) {
+      await dialog.locator('.room-edit-button').click();
+      await entry.waitFor();
+      assert.equal(await entry.inputValue(), expected);
+      const renewal = page.waitForResponse(r => r.url().endsWith('/api/command') &&
+        r.request().postDataJSON().kind === 'message.edit_draft');
+      await entry.evaluate(el => {
+        const now = Date.now;
+        Date.now = () => now() + 60000;
+        try { el.dispatchEvent(new Event('focus')); } finally { Date.now = now; }
+      });
+      assert.equal((await (await renewal).json()).error.code, 'EDIT_TAKEN');
+      assert.equal(taken.result.taken, true);
+      await dialog.locator('[data-act=here]').waitFor();
+      assert(await page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true }))),
+        'Untouched edit warned after takeover');
+      if (exit === 'escape') {
+        await entry.press('Escape');
+        await dialog.locator('.room-edit-button').waitFor();
+        assert.equal(await dialog.locator('.room-notice').textContent(), '');
+      } else {
+        if (exit === 'back') await dialog.locator('.room-back').click();
+        else {
+          await page.reload();
+          await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+        }
+        await dialog.waitFor({ state: 'detached' });
+        await open();
+      }
+      assert.equal((await dialog.locator('.room-words').innerText()).trim(), expected);
+    }
+  } finally { await page.unroute(url, take); }
 }
 
 async function checkOwnEdit(page, origin, width) {
@@ -632,6 +692,7 @@ async function checkOwnEdit(page, origin, width) {
   }
   assert.equal(await dialog.evaluate(el => el.scrollWidth - el.clientWidth), 0);
   assert.equal(loads.length, 1);
+  if (width === 1280) await checkCleanTakeover(page, () => open(card), own + ' revision 3');
   const star = dialog.locator('.room-star');
   await star.click();
   await dialog.locator('.room-star[aria-pressed=true]').waitFor();

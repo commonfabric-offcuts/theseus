@@ -8,7 +8,7 @@ import { RuntimeAuthority } from '../../web/session.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
 
-export async function editWords(room, message, host, words, signal, done) {
+export async function editWords(room, message, host, words, signal, done, blocked) {
   const { bootstrap, api } = room;
   const { id, topic_id } = message;
   const current = () => {
@@ -65,7 +65,10 @@ export async function editWords(room, message, host, words, signal, done) {
       if (switchingImages && differs) return true;
       if (!switchingImages && storedImages) return differs;
     }
-    if (writing.elsewhere || writing.draftClosed || coreDraft !== writing.value) return true;
+    // Losing the session does not put unchanged, published text at
+    // risk. A non-base draft still needs a reliable copy on this device.
+    if (coreDraft !== writing.value) return true;
+    if ((writing.elsewhere || writing.draftClosed) && writing.value !== writing.base.body) return true;
     for (const { body } of outstanding.values()) if (body !== writing.value) return true;
     return false;
   }
@@ -74,7 +77,11 @@ export async function editWords(room, message, host, words, signal, done) {
     event.preventDefault();
     event.returnValue = '';
   };
-  const canLeave = () => !unsafe();
+  const canLeave = () => {
+    if (!unsafe()) return true;
+    blocked();
+    return false;
+  };
   const stopWarning = () => window.removeEventListener('beforeunload', warn);
   const close = () => {
     if (room.canLeaveEdit === canLeave) delete room.canLeaveEdit;
@@ -196,7 +203,7 @@ export async function editWords(room, message, host, words, signal, done) {
     return async () => {
       const value = writing.value;
       if (saving) await saving;
-      return !signal.aborted && value === writing.value && !unsafe();
+      return !signal.aborted && value === writing.value && canLeave();
     };
   } catch (error) {
     signal.removeEventListener('abort', close);
