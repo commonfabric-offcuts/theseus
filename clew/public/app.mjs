@@ -15016,7 +15016,8 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
     }
   }
   doc.addEventListener('pointerdown', event => {
-    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note')) return;
+    // Dismissing the bar on press would move Retry before the click lands.
+    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note, #connection-note')) return;
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });

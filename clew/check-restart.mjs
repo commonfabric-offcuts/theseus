@@ -15,7 +15,7 @@ const message = 'Reconnecting. What you write is kept.';
 
 // Check the empty opening, then keep a message in place through three errors.
 // Opening the writer itself can scroll, so measure that case from focus.
-async function refreshFailure(browser, origin, engine, width, withBar = '') {
+async function refreshFailure(browser, origin, engine, width, withBar = '', writing = false) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
     isMobile: width === 390, hasTouch: width === 390, colorScheme: 'dark' });
   page.setDefaultTimeout(8000);
@@ -67,6 +67,13 @@ async function refreshFailure(browser, origin, engine, width, withBar = '') {
     // On phones, tapping a card replaces For you with a fixed action bar.
     // Keep the writer below the viewport so it cannot mask a covered Retry.
     if (withBar) {
+      if (writing) {
+        // With an open writer, For you stays hidden when the actions close.
+        await box.tap();
+        await page.keyboard.press('Tab');
+        await page.locator('#reply[data-writing]').waitFor({ state: 'attached' });
+        await settle();
+      }
       await card.evaluate(el => el.scrollIntoView({ block: 'center' }));
       await card.locator('.message-words').tap();
       await card.locator('.message-bar').waitFor();
@@ -110,7 +117,8 @@ async function refreshFailure(browser, origin, engine, width, withBar = '') {
         const x = button.x + button.width / 2, y = button.y + button.height / 2;
         const gap = bar.y - rect.y - rect.height;
         const writer = (await box.boundingBox()).y;
-        console.log(JSON.stringify({ engine, mode, x, y, gap, writer, target: result.target }));
+        console.log(JSON.stringify({ engine, mode, writing, x, y, gap, writer, target: result.target }));
+        assert.equal(await page.locator('#reply[data-writing]').count(), Number(writing));
         assert(writer >= 844 && gap >= 11.5 && result.target);
         await page.touchscreen.tap(x, y);
       } else await page.keyboard.press('Enter');
@@ -339,7 +347,9 @@ for (const engine of [chromium, webkit]) {
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     // Use the long synthetic messages before exercise posts its short replies.
-    for (const mode of ['topic', 'list']) await refreshFailure(browser, origin, engine.name(), 390, mode);
+    for (const writing of [false, true]) {
+      for (const mode of ['topic', 'list']) await refreshFailure(browser, origin, engine.name(), 390, mode, writing);
+    }
     await exercise(browser, origin, engine.name(), 1440, 'out');
     await exercise(browser, origin, engine.name(), 390, 'other');
     for (const width of [1440, 390]) await refreshFailure(browser, origin, engine.name(), width);
