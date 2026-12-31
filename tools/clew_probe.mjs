@@ -1,12 +1,20 @@
 // Each function sent to the browser is self-contained. No early Playwright-
 // only injections: WebDriver and Chromium see exactly the same instrumentation.
 export function weight(resources, side, stamp) {
-  const bundle = resources.some(r => r.path.endsWith('/startup-app.mjs'));
+  const prefix = '/b/' + stamp + '/';
+  const bundle = resources.some(r => r.path === prefix + 'startup-app.mjs' ||
+    (side === 'clew' && r.path.endsWith('/startup-app.mjs')) ||
+    /^\/c\/startup-app\.[0-9a-f]{12}\.mjs$/.test(r.path));
   if (!['today', 'clew'].includes(side) || bundle !== (side === 'today')) {
     throw new Error('Invalid startup-app.mjs on ' + side + ' — discard the run');
   }
-  if (!stamp || !resources.some(r => r.path === '/b/' + stamp + '/app.mjs') ||
-      resources.some(r => r.stamp !== stamp)) throw new Error('Unexpected asset build');
+  // Only today's page serves content-named modules. Every response still
+  // belongs to the fixture's expected build, including late imports.
+  const entry = resources.some(r => r.path === prefix + 'app.mjs' ||
+    (side === 'today' && /^\/c\/app\.[0-9a-f]{12}\.mjs$/.test(r.path)));
+  if (!stamp || !entry || resources.some(r => r.stamp !== stamp ||
+      (r.path.startsWith('/b/') && !r.path.startsWith(prefix)) ||
+      (side === 'clew' && r.path.startsWith('/c/')))) throw new Error('Unexpected asset build');
   function sum(ext) {
     const entries = resources.filter(r => ext.test(r.path));
     if (!entries.length || entries.some(r => !Number.isFinite(r.bytes) || r.bytes <= 0)) {

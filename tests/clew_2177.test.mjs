@@ -39,6 +39,28 @@ test('2177 reject the wrong bundle on either page and missing or unmeasured styl
   assert.deepEqual(weight(assets('today'), 'today', 'stamp').styles, {requests:1,bytes:12});
 });
 
+test('2177 accept content URLs only on today, still checking every build and late startup request', () => {
+  const files = assets('today');
+  files[0].path = '/c/app.6298098517d3.mjs';
+  files[1].path = '/c/startup-app.de8d4caf37da.mjs';
+  const weigh = () => weight(files, 'today', builds.today);
+  assert.deepEqual(weigh(), weight(assets('today'), 'today', builds.today));
+  for (const file of files) {
+    file.stamp = builds.clew;
+    assert.throws(weigh, /build/);
+    file.stamp = builds.today;
+    const path = file.path;
+    file.path = path.replace('/b/stamp/', '/b/stale/').replace(/[a-f0-9]{12}/, 'too-short');
+    assert.throws(weigh, /build|startup-app/);
+    file.path = path;
+  }
+  assert.throws(() => weight([files[0], {...files[1], path:'/other/startup-app.mjs'}, files[2]], 'today', builds.today), /startup-app/);
+  const row = series('compare')[1];
+  row.finalResources.push({...files[1], stamp:builds.clew});
+  assert.throws(() => metrics(row), /startup-app/);
+  assert.throws(() => weight([{...files[0], stamp:builds.clew}, assets('clew')[1]], 'clew', builds.clew), /build/);
+});
+
 test('2177 both conditions matter, including the strict spread boundary and ties', () => {
   const diffs = n => Array.from({length:15}, (_,i) => i < n ? 4 : 0);
   assert.equal(compare(diffs(11), 3).slower,false);

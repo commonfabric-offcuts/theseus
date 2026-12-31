@@ -171,7 +171,10 @@ export async function runCase(browser, info, topic, side, send, result, options 
 // model in this tab while driving the normal capped page. Do not manufacture
 // a 5,700-card DOM, change the product's cap or use this run in either score.
 async function loadHistory({instance, actor, build}) {
-  const {TopicViews} = await import('/b/' + build + '/topic-views.mjs');
+  const {imports} = JSON.parse(document.querySelector('script[type="importmap"]').textContent);
+  if (imports['/'] !== '/b/' + build + '/') throw Error('Unexpected history build');
+  // The document maps this to its content URL or, on older builds, its stamped root.
+  const {TopicViews} = await import('/topic-views.mjs');
   const model = new TopicViews({instanceId:instance, topicId:'harbor', reader:actor});
   const token = document.querySelector('meta[name="aim-next-session"]').content;
   const start = performance.now();
