@@ -460,6 +460,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
             self.serving_started_ms = None
 
     def service_actions(self):
+        if self.live_feed is not None:
+            self.live_feed.pages.rollover()
         if self.refusal_db_path is None:
             return
         now = time.monotonic()

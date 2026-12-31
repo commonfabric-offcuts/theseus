@@ -92,6 +92,28 @@ class LivePagesTests(unittest.TestCase):
             self.assertEqual(self.counts(), dict(active=1, peak_today=2, limit=40))
         self.assertNotIn('live_pages', self.case.store.view('owner', 'health_light', {}))
 
+    def test_midnight_tick_keeps_open_pages_as_peak_through_crash_and_restart(self):
+        from aim_next import live_pages
+        # Drive both listeners' service ticks explicitly, with no intervening
+        # connect, disconnect or orderly stop to publish the new day's peak.
+        self.case.people.shutdown()
+        self.case.local.shutdown()
+        for _ in range(2):
+            self.addCleanup(self.feed.unsubscribe, self.feed.subscribe())
+        self.feed.unsubscribe(self.feed.subscribe())
+        self.assertEqual(self.counts(), dict(active=2, peak_today=3, limit=40))
+        with patch('aim_next.live_pages.today', return_value='2099-01-01'):
+            self.case.local.service_actions()
+            self.assertEqual(self.counts(), dict(active=2, peak_today=2, limit=40))
+            with patch.object(live_pages, '_replace_json') as write:
+                self.case.people.service_actions()
+                self.case.local.service_actions()
+                write.assert_not_called()
+            with patch('aim_next.live_pages.os.kill', side_effect=ProcessLookupError):
+                self.assertEqual(self.counts(), dict(active=0, peak_today=2, limit=40))
+                live_pages.LivePages(self.case.path, 40)
+            self.assertEqual(self.counts(), dict(active=0, peak_today=2, limit=40))
+
     def test_server_restart_preserves_only_the_same_days_peak(self):
         from aim_next import live_pages
         keys = [self.feed.subscribe() for _ in range(2)]
@@ -227,6 +249,9 @@ class LivePagesTests(unittest.TestCase):
             self.assertEqual(self.counts(), dict(active=0, peak_today=1, limit=40))
             restarted = live_pages.LivePages(self.case.path, 40)
             restarted.publish(2)
+            with patch('aim_next.live_pages.today', return_value='2099-01-01'):
+                self.case.local.service_actions()
+                self.case.people.service_actions()
         finally:
             self.feed.unsubscribe(old)
         self.assertEqual(self.counts(), dict(active=2, peak_today=2, limit=40))

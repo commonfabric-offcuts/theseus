@@ -63,6 +63,18 @@ class LivePages:
             self.database = None
         self.publish(0)
 
+    def rollover(self):
+        """Persist pages spanning midnight even if the server later dies."""
+        # Both listeners tick. Don't stall acceptance behind another writer.
+        # A busy writer publishes the day itself or the next tick retries.
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            if self.active and self.day != today():
+                self.publish(self.active)
+        finally:
+            self.lock.release()
+
     def publish(self, active):
         day = today()
         if day != self.day:
