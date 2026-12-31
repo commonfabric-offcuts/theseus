@@ -4,7 +4,8 @@ const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-di
 const recentFirst = (a, b) => b.seq - a.seq;
 const matches = (value, query) => value?.toLocaleLowerCase().includes(query);
 
-const compact = text => (text ?? '').replace(/\s+/g, ' ').trim();
+const singleSpace = text => text.replace(/\s+/g, ' ');
+const compact = text => singleSpace(text ?? '').trim();
 const matchPattern = query => query && new RegExp(query.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&'), 'iu');
 
 function matchingContext(text, pattern, allowance = 44) {
@@ -123,7 +124,9 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
 
   function putMatch(node, context, fallback) {
     if (!context) { node.textContent = fallback; return; }
-    node.replaceChildren(context.before, make('strong', 'clew-search-match', context.match), context.after);
+    const before = singleSpace(context.before).trimStart().replace(/^… /, '…');
+    node.replaceChildren(before, make('strong', 'clew-search-match', singleSpace(context.match)),
+      singleSpace(context.after).trimEnd());
   }
   function stopExcerpt(row) {
     needsExcerpt.delete(row);
@@ -275,7 +278,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
       if (thread) row.classList.add('clew-search-thread-name');
       const line = make('span', 'clew-search-name-line');
       const [account, topicTitle] = hit.path ?? [];
-      const name = thread ? topicTitle || hit.title : hit.title;
+      const name = hit.title || topicTitle;
       const label = make('strong', 'clew-search-name-label', name);
       const key = group.kind + ':' + hit.id;
       if (workspace && account && !currentTopic(topic) && !rows.has(key)) {

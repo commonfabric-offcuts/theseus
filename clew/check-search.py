@@ -28,7 +28,7 @@ def main():
         post("harbor", "The last boat still calls at the island. Wait at the east dock.", "mate", "reader")
         peer = post("trail", "The oak shelf holds six pans. " * 48 + " Needleburrow. Bring the rest of the blue pots to the Oak shelves beside the door.", "worker", "reader")
         later = board.command("message.post", {
-            "body": "The cider press rolls down the hill. " * 41 + "[Needleburrow](https://example.test/hidden-label). The wheels need oil before the next pressing.",
+            "body": "The  cider press rolls down the hill. " * 41 + "[Needleburrow](https://example.test/hidden-label). The wheels need oil before the next pressing.",
             "intent": "tell", "addressees": ["reader"], "reply_to": peer,
             "no_exchange": "Check two matches in one thread",
             "reply_without_quote": "Synthetic search fixture",

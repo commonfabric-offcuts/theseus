@@ -99,10 +99,14 @@ async function run(browser, data, width) {
     const lateMatchSourceReads = sourceReads.length;
     const lateMatchReads = loaded.length - requestCount + lateMatchSourceReads;
     const topicLabel = matchedThread.locator('.clew-search-name-label');
-    assert.equal(await topicLabel.textContent(), 'trail');
+    assert.equal(await topicLabel.textContent(), 'Oak shelves');
     assert.equal(await topicLabel.evaluate(node => node.scrollWidth <= node.clientWidth), true);
     assert.equal(await matchedThread.locator('.clew-search-name-line').evaluate(node =>
       node.getBoundingClientRect().height < 30 && node.scrollWidth <= node.clientWidth), true);
+    for (const words of [result(peer).locator('.clew-search-excerpt'), result(later).locator('.clew-search-excerpt'),
+      matchedThread.locator('.clew-search-name-excerpt')]) {
+      assert(!/\s{2,}/.test(await words.textContent()));
+    }
     await shot('typing');
     await input.fill('Quayside wagers');
     await result('dossier:' + other).locator('.clew-search-name-label').getByText(/^Other workshop \//).waitFor();
@@ -128,7 +132,9 @@ async function run(browser, data, width) {
     const pick = await active(), top = (await result(star).boundingBox()).y;
     assert.equal(pick, star);
     held.resolve();
-    await result('dossier:' + star).waitFor();
+    const unnamed = result('dossier:' + star);
+    await unnamed.waitFor();
+    assert.equal(await unnamed.locator('.clew-search-name-label').textContent(), 'harbor');
     assert.equal(await active(), pick);
     assert.equal((await result(star).boundingBox()).y, top);
     await input.press('ArrowDown');
