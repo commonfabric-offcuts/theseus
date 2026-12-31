@@ -38,7 +38,7 @@ async function openAttempt(bootstrap, topicId, signal) {
 // A popup takes the whole writer lock, including any other draft on it.
 // Keep replies in different threads on distinct writers from the outset.
 // New thread has a topic-wide writer, opened only when used.
-export async function writingJournal({ bootstrap, windows }, topicId, root, item, signal, expected) {
+export async function writingJournal({ bootstrap, windows, windowView }, topicId, root, item, signal, expected) {
   let journal;
   // openJournal uses this argument only for the tab's return hint.
   // The editor, its persisted keys and all reads still use the real topic.
@@ -61,15 +61,17 @@ export async function writingJournal({ bootstrap, windows }, topicId, root, item
   if (!expected && (root && bootstrap.person && !hint || reserved)) {
     storage.setItem(key, crypto.randomUUID());
   }
-  // A thread can own pictures on more than one reply. On reload let the
-  // old page drain its queue before opening any field on a different ID.
-  const reload = !expected && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') && reloading();
-  if (reload) expected = hint;
+  // A thread can own pictures on more than one reply. A reload or a
+  // pop-out opened from the thread list inherits the tab's writer hint.
+  // Let the old page drain its queue before exposing any other writer.
+  const recover = (!expected || expected === hint) && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') &&
+    (reloading() || !expected && windowView?.ticket.root === root);
+  if (recover) expected = hint;
   for (let attempt = 0; ; attempt++) {
     if (expected) storage.setItem(key, expected);
     journal = await openAttempt(bootstrap, returnScope, signal);
     if (signal.aborted) return journal.close();
-    if (reload && expected === hint && journal.writerId !== hint && attempt >= 8) {
+    if (recover && expected === hint && journal.writerId !== hint && attempt >= 8) {
       // Never hand off this temporary writer or replace the original
       // pointer. The saved words can still be shown while it is locked.
       journal.heldWriter = hint;

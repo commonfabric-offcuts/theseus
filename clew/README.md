@@ -357,6 +357,14 @@ styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.
 
+The picture recovery check uses a second page to hold the writer’s Web Lock
+while a reply reloads. It compares the selected image with the frozen and
+published references, including after refusal and retry. Other cases lose
+the local bytes, the draft reference, or the upload receipt. A thread opened
+in a separate window must respect the same lock. The clipboard events use
+synthetic files and text. Set `CLEW_PICTURES` to an existing directory for
+390 and 1440 px previews.
+
 The new-thread check exercises separate reply and topic drafts, the picture
 preview, refusal, delayed confirmation, Back and Forward, a lost receipt
 across reload and a late receipt after leaving. Set `CLEW_CAPTURE_DIR`

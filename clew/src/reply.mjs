@@ -10,10 +10,11 @@ import { openWriter, pendingReply, visibleQuote } from './writer.mjs';
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
 // and never install a late response into a new selection or visit.
-function replyPictures(uploads, signal, missing) {
+function replyPictures(uploads, signal, missing, repaint) {
   const pictures = new Map();
   function discard(id) {
     const image = pictures.get(id);
+    missing.delete(id);
     pictures.delete(id);
     if (image.src) URL.revokeObjectURL(image.src);
   }
@@ -25,6 +26,9 @@ function replyPictures(uploads, signal, missing) {
       const entry = uploads.find(id);
       if (!imageTypes.has(entry.file?.type ?? entry.ready_descriptor?.content_type)) continue;
       ids.add(id);
+      // A lost local preview can still have a confirmed upload. Give
+      // it a fresh preview attempt once the receipt arrives.
+      if (missing.has(id) && entry.ready_descriptor) discard(id);
       if (pictures.has(id)) continue;
       const image = document.createElement('img');
       image.alt = '';
@@ -36,7 +40,10 @@ function replyPictures(uploads, signal, missing) {
         if (!current()) return;
         unavailable();
         // A missing thumbnail alone says nothing about a confirmed upload.
-        if (!submission && !entry.ready_descriptor && entry.origin === 'file') missing(id);
+        if (!submission && !entry.ready_descriptor && entry.origin === 'file') {
+          missing.add(id);
+          repaint();
+        }
       };
       image.onerror = unavailable;
       readInTurn(() => {
@@ -232,8 +239,7 @@ export async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
-  const previews = replyPictures(uploads, signal, id => {
-    missingPictures.add(id);
+  const previews = replyPictures(uploads, signal, missingPictures, () => {
     fileState = undefined;
     changed();
   });

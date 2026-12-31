@@ -1998,7 +1998,9 @@ function windowView(session, life, navigate) {
     const selection = () => {
       // Native close can precede the next animation frame. Record selection
       // changes immediately without measuring or reflowing any messages.
-      const writer = room.keep || room.handoff()?.primary;
+      const state = room.handoff();
+      if (!state) return;
+      const writer = room.keep || state.primary;
       if (!writer) return;
       const next = pointer(writer);
       if (next.target !== ticket.target || next.caret.some((value, i) => value !== ticket.caret?.[i])) publish(next);

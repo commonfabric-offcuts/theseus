@@ -112,7 +112,7 @@ async function run(browser, width, surface, scenario) {
       await page.bringToFront();
       const sent = wait('message.send');
       await press(root.locator('[data-send]'));
-      await sent;
+      return sent;
     };
     async function reload(interrupt = false) {
       // Wait for the commit's refresh to settle, even if the document
@@ -260,7 +260,12 @@ async function run(browser, width, surface, scenario) {
       await checkText(b, second + ' More');
       await b.root.getByText('orchard.png · Ready').waitFor();
       await saved;
-      await b.send();
+      const receipt = await b.send();
+      const frozen = submitted(b).map(r => r.args.visible_reply.attachments.map(ref => ref.id));
+      const images = b.page.locator('.message-card[data-id="' + receipt.result.message_id + '"] [data-picture]');
+      await images.first().waitFor({ state: 'attached' });
+      assert.equal(await images.count(), 1);
+      assert.deepEqual(frozen, [[await images.first().getAttribute('data-picture')]]);
     } else if (scenario === 'keep') {
       await a.save(first);
       await b.fill(second);

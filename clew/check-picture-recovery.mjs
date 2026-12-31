@@ -27,7 +27,7 @@ function selection(scenario) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('aim-next-pending');
     request.onsuccess = () => {
-      const change = ['missing', 'mismatch'].includes(scenario);
+      const change = ['missing', 'confirmed', 'mismatch'].includes(scenario);
       const db = request.result, tx = db.transaction('editors', change ? 'readwrite' : 'readonly');
       const store = tx.objectStore('editors'), rows = store.getAll();
       let result;
@@ -36,7 +36,7 @@ function selection(scenario) {
         const entries = row?.snapshot.uploadState.entries.filter(e => e.selected);
         const file = entries?.[0];
         if (!file?.bytes_ref || !rows.result.some(r => r.id === file.bytes_ref)) return;
-        if (scenario === 'missing') store.delete(file.bytes_ref);
+        if (scenario === 'missing' || scenario === 'confirmed') store.delete(file.bytes_ref);
         if (scenario === 'mismatch') {
           if (row.snapshot.draft.attachments[0]?.id !== file.ready_descriptor?.media_id) return;
           row.snapshot.draft.attachments = [];
@@ -125,17 +125,24 @@ async function exercise(browser, width, scenario) {
         assert(await send.isEnabled());
       }
     }
-    const held = ['held', 'locked', 'missing'].includes(scenario);
-    if (held) await page.evaluate(() => {
+    const held = ['held', 'locked', 'missing', 'confirmed'].includes(scenario);
+    if (held) await page.evaluate(confirm => {
       const fetch = window.fetch.bind(window);
-      window.fetch = (url, options) => {
-        if (url === '/api/command' && JSON.parse(options.body).kind === 'media.begin') {
+      window.fetch = async (url, options) => {
+        // Hold the receipt after Core saved the picture, or stop the
+        // upload before it starts. Only the former can be confirmed.
+        if (confirm && url === '/api/media/upload') {
+          const response = await fetch(url, options);
+          window.uploadHeld = (await response.json()).status === 'committed';
+          return new Promise(() => {});
+        }
+        if (!confirm && url === '/api/command' && JSON.parse(options.body).kind === 'media.begin') {
           window.uploadHeld = true;
           return new Promise(() => {});
         }
         return fetch(url, options);
       };
-    });
+    }, scenario === 'confirmed');
     const pasted = await paste(field);
     assert.deepEqual(pasted, { native: false, pictures: 1 });
     assert.equal(await field.inputValue(), words);
@@ -163,6 +170,25 @@ async function exercise(browser, width, scenario) {
           await page.getByText('Finish switching or saving your reply and try again.').waitFor();
           assert(await send.isDisabled());
           assert(!await field.isEditable());
+          // Opening the same thread from a different thread's list
+          // bypasses the active field's handoff. It must also stay held.
+          const other = page.locator('#threads a:not([data-thread-id="' + ask + '"])').first();
+          const otherId = await other.getAttribute('data-thread-id');
+          await other.click();
+          await page.locator('#messages[data-thread-id="' + otherId + '"]').waitFor();
+          const link = page.locator('#threads a[data-thread-id="' + ask + '"]');
+          await link.press('Shift+F10');
+          const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
+          child.setDefaultTimeout(8500);
+          const heldBox = child.locator('#reply[data-journal=ready]');
+          await heldBox.getByRole('status').filter({ hasText: "The picture wasn't restored." }).waitFor();
+          assert(await heldBox.locator('[data-send]').isDisabled());
+          assert(!await heldBox.locator('textarea').isEditable());
+          await child.close();
+          await page.locator('#threads a[data-away]').waitFor({ state: 'hidden' });
+          await link.click();
+          await page.locator('#messages[data-thread-id="' + ask + '"]').waitFor();
+          await status.filter({ hasText: "The picture wasn't restored." }).waitFor();
         }
         await release();
         await visit.reload();
@@ -181,9 +207,18 @@ async function exercise(browser, width, scenario) {
         console.log(JSON.stringify({ engine, width, scenario, blocked: true, sends }));
         return;
       }
-      assert.equal(await images.count(), picked.count);
-      await root.locator('.reply-files img[src]').waitFor();
-      assert.equal(await images.first().evaluate(async img => { await img.decode(); return img.naturalWidth; }), 120);
+      if (scenario === 'confirmed') {
+        await status.filter({ hasText: "The picture wasn't restored." }).waitFor();
+        assert(await send.isDisabled());
+        await press(root.getByRole('button', { name: /Check confirmation/ }));
+        await root.getByText('orchard.png · Ready').waitFor();
+        assert.doesNotMatch(await status.textContent(), /picture wasn't restored/);
+        await root.locator('.reply-files img[alt="Preview unavailable"]').waitFor({ state: 'attached' });
+      } else {
+        assert.equal(await images.count(), picked.count);
+        await root.locator('.reply-files img[src]').waitFor();
+        assert.equal(await images.first().evaluate(async img => { await img.decode(); return img.naturalWidth; }), 120);
+      }
       if (scenario === 'mismatch') {
         assert(await send.isDisabled());
         await field.press('Meta+Enter');
@@ -192,7 +227,7 @@ async function exercise(browser, width, scenario) {
         console.log(JSON.stringify({ engine, width, scenario, blocked: true, sends }));
         return;
       }
-      if (held) {
+      if (held && scenario !== 'confirmed') {
         assert(await send.isDisabled());
         await shot('recovered');
         await press(root.getByRole('button', { name: /Check confirmation/ }));
@@ -220,7 +255,7 @@ async function exercise(browser, width, scenario) {
     assert.equal(await field.inputValue(), words);
     assert.equal(await images.count(), picked.count);
     assert.equal(sends, 0);
-    await shot('refusal');
+    if (scenario === 'clipboard') await shot('refusal');
     const sent = page.waitForResponse(r => r.url() === command && r.request().postDataJSON().kind === 'message.send');
     await press(send);
     const receipt = await (await sent).json();
@@ -252,7 +287,7 @@ try {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
       for (const width of [1440, 390]) {
-        for (const scenario of only ? [only] : ['held', 'ready', 'locked', 'missing', 'mismatch', 'clipboard']) {
+        for (const scenario of only ? [only] : ['held', 'ready', 'locked', 'missing', 'confirmed', 'mismatch', 'clipboard']) {
           await exercise(browser, width, scenario);
         }
       }

@@ -17176,10 +17176,11 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
 // and never install a late response into a new selection or visit.
-function replyPictures(uploads, signal, missing) {
+function replyPictures(uploads, signal, missing, repaint) {
   const pictures = new Map();
   function discard(id) {
     const image = pictures.get(id);
+    missing.delete(id);
     pictures.delete(id);
     if (image.src) URL.revokeObjectURL(image.src);
   }
@@ -17191,6 +17192,9 @@ function replyPictures(uploads, signal, missing) {
       const entry = uploads.find(id);
       if (!imageTypes.has(entry.file?.type ?? entry.ready_descriptor?.content_type)) continue;
       ids.add(id);
+      // A lost local preview can still have a confirmed upload. Give
+      // it a fresh preview attempt once the receipt arrives.
+      if (missing.has(id) && entry.ready_descriptor) discard(id);
       if (pictures.has(id)) continue;
       const image = document.createElement('img');
       image.alt = '';
@@ -17202,7 +17206,10 @@ function replyPictures(uploads, signal, missing) {
         if (!current()) return;
         unavailable();
         // A missing thumbnail alone says nothing about a confirmed upload.
-        if (!submission && !entry.ready_descriptor && entry.origin === 'file') missing(id);
+        if (!submission && !entry.ready_descriptor && entry.origin === 'file') {
+          missing.add(id);
+          repaint();
+        }
       };
       image.onerror = unavailable;
       readInTurn(() => {
@@ -17398,8 +17405,7 @@ async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
-  const previews = replyPictures(uploads, signal, id => {
-    missingPictures.add(id);
+  const previews = replyPictures(uploads, signal, missingPictures, () => {
     fileState = undefined;
     changed();
   });
@@ -17764,7 +17770,7 @@ async function openAttempt(bootstrap, topicId, signal) {
 // A popup takes the whole writer lock, including any other draft on it.
 // Keep replies in different threads on distinct writers from the outset.
 // New thread has a topic-wide writer, opened only when used.
-async function writingJournal({ bootstrap, windows }, topicId, root, item, signal, expected) {
+async function writingJournal({ bootstrap, windows, windowView }, topicId, root, item, signal, expected) {
   let journal;
   // openJournal uses this argument only for the tab's return hint.
   // The editor, its persisted keys and all reads still use the real topic.
@@ -17787,15 +17793,17 @@ async function writingJournal({ bootstrap, windows }, topicId, root, item, signa
   if (!expected && (root && bootstrap.person && !hint || reserved)) {
     storage.setItem(key, crypto.randomUUID());
   }
-  // A thread can own pictures on more than one reply. On reload let the
-  // old page drain its queue before opening any field on a different ID.
-  const reload = !expected && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') && reloading();
-  if (reload) expected = hint;
+  // A thread can own pictures on more than one reply. A reload or a
+  // pop-out opened from the thread list inherits the tab's writer hint.
+  // Let the old page drain its queue before exposing any other writer.
+  const recover = (!expected || expected === hint) && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') &&
+    (reloading() || !expected && windowView?.ticket.root === root);
+  if (recover) expected = hint;
   for (let attempt = 0; ; attempt++) {
     if (expected) storage.setItem(key, expected);
     journal = await openAttempt(bootstrap, returnScope, signal);
     if (signal.aborted) return journal.close();
-    if (reload && expected === hint && journal.writerId !== hint && attempt >= 8) {
+    if (recover && expected === hint && journal.writerId !== hint && attempt >= 8) {
       // Never hand off this temporary writer or replace the original
       // pointer. The saved words can still be shown while it is locked.
       journal.heldWriter = hint;
