@@ -58,6 +58,40 @@ listed in the record's measurements, so the record says what was taken back:
 
 `reverts` is left out when nothing was, like `known_reds`.
 
+### A rollback restores a recorded tree
+
+`tools/deploy.py rollback --config CONFIG --release-check SUMMARY FROM TO EVIDENCE`
+restores the exact tree of the earlier release `TO` as a new forward commit
+whose parent is release `FROM`. `FROM` must be the latest ledger entry.
+The live checkout can already be on `TO`, as in a code-only emergency
+restore. The releases must use the same database schema.
+
+Use `--prepare` in place of `--release-check` to create and print the
+deterministic forward commit. Check that commit in a separate worktree.
+An outcome that measures deploys takes checks of that exact commit beside
+the currently serving commit. The rollback then uses the normal deploy
+checks, backup, runtime verification and fast-forward publication. Use a
+separate evidence directory for `--dry-run`.
+
+The verified new release keeps `measurements.rollback` with
+`from_release`, `to_release`, and `target_commit`. The ledger preserves
+earlier rows and names the new serving commit. The release chart on the
+cover marks the new point with the source and target release numbers.
+Pass `--chart COVER /abs/PROFILE` with the authorized cover writer's
+profile to refresh it from the rollback tool, including when the restored
+code predates the marker. In that case a text note beside the chart survives
+the older code's refresh. The first paragraph immediately after the chart
+is reserved for the **Automatic rollback note** when that marker is present.
+A newer writer clears only that generated line and preserves surrounding notes.
+The rollback ships no pipeline items. Resolve
+any open release before rolling back so it keeps its own release number.
+If deployment verifies but recording or publication fails, rerun the same
+rollback with its original evidence directory. It finishes from that
+verified run and keeps the original verification time. Recovery checks
+that the same running process holds an unexpired runner lease before and
+after verification. If the runner is still acquiring its lease, retry once
+it has acquired it.
+
 ## The record
 
 | field | meaning |
