@@ -12,7 +12,7 @@ const originalUI = /\/web\/(?:app|in-place-navigation|startup-app|inline-compose
 // startup. API errors, session, journal and formatter identity stay shared.
 const editUI = new Set([
   'message-edit', 'message-edit-writing', 'message-edit-images', 'message-edit-marks',
-  'writing-input', 'mention-pick', 'rendered-input', 'rendered-table', 'image-rows',
+  'writing-input', 'mention-pick', 'rendered-input', 'rendered-table', 'image-rows', 'image-window-links',
   'writing-helpers', 'image-pick', 'at-names', 'line-move', 'reveal', 'repaint',
 ].map(name => name + '.mjs'));
 const lazyEdit = {
@@ -59,14 +59,15 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     const summary = result.output.find(chunk => chunk.fileName === 'summary.mjs');
     const overview = result.output.find(chunk => chunk.fileName === 'thread-overview.mjs');
     const teamCards = result.output.find(chunk => chunk.fileName === 'team-cards.mjs');
+    const viewer = result.output.find(chunk => chunk.fileName === 'picture-viewer.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
     const settings = result.output.find(chunk => chunk.fileName === 'settings.mjs');
     const edit = result.output.find(chunk => chunk.fileName === 'room-edit.mjs');
     const search = result.output.find(chunk => chunk.fileName === 'search.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 15 : 1) ||
-        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,knowledge.mjs,menus.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs,settings.mjs,summary.mjs,team-cards.mjs,team.mjs,thread-overview.mjs' : '') ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 16 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,knowledge.mjs,menus.mjs,picture-viewer.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs,settings.mjs,summary.mjs,team-cards.mjs,team.mjs,thread-overview.mjs' : '') ||
         (app && (!create || create.dynamicImports.length || create.imports.length ||
           create.facadeModuleId !== fileURLToPath(new URL('./src/create.mjs', import.meta.url)) ||
           !panel || panel.dynamicImports.length || panel.imports.join() !== name ||
@@ -87,6 +88,8 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
           summary.facadeModuleId !== fileURLToPath(new URL('./src/summary.mjs', import.meta.url)) ||
           !overview || overview.imports.length || overview.dynamicImports.length ||
           overview.facadeModuleId !== fileURLToPath(new URL('./src/thread-overview.mjs', import.meta.url)) ||
+          !viewer || viewer.dynamicImports.length || viewer.imports.join() !== name ||
+          viewer.facadeModuleId !== fileURLToPath(new URL('./src/picture-viewer.mjs', import.meta.url)) ||
           !reader || reader.dynamicImports.join() !== edit.fileName || reader.imports.join() !== name ||
           reader.facadeModuleId !== fileURLToPath(new URL('./src/reading-room.mjs', import.meta.url)) ||
           !settings || settings.dynamicImports.length || settings.imports.length ||

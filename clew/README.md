@@ -63,6 +63,15 @@ on that message are eligible for inline reads. Each row owns its verified
 object URLs until revision, removal, eviction or departure. Read more asks
 for one complete source at the displayed revision.
 
+Click or tap a picture, or focus it and press Return, to open the viewer
+in the thread or Reader. Left and right arrows or a swipe move through
+pictures in the loaded messages. Click to zoom at the pointer and click
+again to fit. On touch screens, pinch or double-tap to zoom. The + and
+− keys adjust zoom, 0 fits the image and 1 uses its screen size. Escape,
+Close or a click on the dark surround returns focus to the original picture.
+The desktop pop-out opens the existing image page with the message and
+attachment IDs. That page verifies access again.
+
 ## Visible messages
 
 After paint, observe only the mounted cards in this visit. A focused, visible
@@ -189,6 +198,26 @@ Writing, attachments and operation IDs stay in their existing stores.
 Whispers and saved choices that this public field cannot display require
 the full editor.
 
+Clew holds one Web Lock per writer destination through each scoped draft
+check and save or send. When another tab sends, the next edit can use a
+verified empty successor. A competing draft pauses autosave while typing
+continues. Show it and Copy expose only supported public text. Before
+sending over it, Clew writes that text to the writer’s recovery journal
+and reads it back. If verification fails, the writer can cancel or explicitly
+accept losing the other draft. A different browser profile, device or client
+does not share the lock and can still write between the check and the command.
+
+Before a save or send, Clew checks up to 20 unsent entries alongside the
+draft. Rejected attempts can precede interrupted sends. Each unresolved
+reply must have different words or attachments, and an unfinished New thread
+keeps its reservation. A partial list stops the write and leaves typing enabled.
+Before changing reply cycles, Clew verifies up to 20 intervening submissions
+for that source and compares the current words and attachments with every
+confirmed send. A match, incomplete history or failed read leaves the field
+editable and stops publication. Send retries busy reads for up to 15 seconds.
+Waiting for a different tab has a separate 15-second limit that applies only
+until the tab acquires the lock. It cannot cancel a dispatched command.
+
 ## Opening records
 
 Clew uses the shared opening recorder. It starts a cold visit before bootstrap
@@ -242,6 +271,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
@@ -295,6 +325,16 @@ on a separate synthetic opening to measure peer and own bubbles, gaps,
 date changes, attribution and unavailable messages. `check-words.mjs`
 tests a verified local picture, an unavailable picture, an external URL,
 a mismatched revision, a successful retry and disposal on topic change.
+
+Run `node clew/check-pictures.mjs FIXTURE SCRATCH [CHECKOUT]` to check the
+thread and Reader viewer with synthetic PNGs at 1440, 1280 and 390 pixels.
+It checks native taps in both engines, touch swipes and pinch in Chromium,
+and pointer dragging and a simulated pinch in WebKit. It also checks the
+pop-out, draft, scroll and keyboard focus after dismissal. A native drag
+selects a caption before a delayed image arrives. The check compares the
+selection text and both screen coordinates in threads and Reader, including
+short messages and a right-aligned caption. Set `CLEW_PICTURES` to save
+the previews.
 
 On Clew the check also switches among the three topics, follows ten posts
 elsewhere without another opening, verifies a reply in the open topic via
