@@ -1,5 +1,6 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { checkFolds } from './check-folds.mjs';
 import { checkHistory } from './check-history.mjs';
 import { checkThreads } from './check-threads.mjs';
@@ -105,21 +106,21 @@ async function visit(browser, origin, build, clew) {
   const context = await browser.newContext({ colorScheme: 'dark' });
   try {
     const page = await context.newPage();
-    const requests = [], errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    const requests = [];
+    const visits = watchPage(page);
     page.on('request', request => {
       const url = new URL(request.url());
       if (/\.(?:m?js|css)$/.test(url.pathname)) requests.push(request);
     });
     const opening = clew && openingReport(page, origin, 'cold', 'trail');
-    const response = await page.goto(origin + (clew ? '/clew/' : '/') + '?topic=trail');
+    const response = await visits.goto(origin + (clew ? '/clew/' : '/') + '?topic=trail');
     assert.equal(response.status(), 200);
     assert.equal(response.headers()['cache-control'], 'no-store');
     if (clew) await page.locator('#clew[data-ready="true"]').waitFor({ state: 'attached' });
     else await page.waitForFunction(() => performance.getEntriesByType('resource')
       .some(entry => entry.name.endsWith('/startup-app.mjs')));
     await page.waitForLoadState('networkidle');
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     const totals = { script: { requests: 0, bytes: 0, encoded: 0 }, css: { requests: 0, bytes: 0, encoded: 0 } };
     const assets = [];
     for (const request of requests) {
@@ -157,11 +158,11 @@ async function visit(browser, origin, build, clew) {
         if (request.url() === origin + '/api/command' &&
             request.postDataJSON().kind === 'performance.record') reports.push(true);
       });
-      await page.reload();
+      await visits.reload();
       await page.locator('#clew[data-topic="trail"] #reply[data-journal=ready]').waitFor({ state: 'attached' });
       await page.waitForLoadState('networkidle');
       assert.deepEqual(reports, [], 'A different build must not receive an opening report.');
-      assert.deepEqual(errors, []);
+      assert.deepEqual(visits.failures(), []);
     }
     return { stamp, totals, assets, record };
   } finally {
@@ -175,8 +176,7 @@ async function signIn(browser, origin, stamp) {
   const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 } });
   try {
     const page = await context.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    const visits = watchPage(page);
     const template = await readFile(new URL('./public/passkey-sign-in.html', import.meta.url), 'utf8');
     const topic = 't-' + '1'.repeat(32), message = 'm-' + '2'.repeat(32);
     const link = '/?topic=' + topic + '&message=' + message;
@@ -195,18 +195,18 @@ async function signIn(browser, origin, stamp) {
       returned = route.request().postDataJSON().return;
       return route.fulfill({ json: { location: returned } });
     });
-    await page.goto(origin + '/clew/');
+    await visits.goto(origin + '/clew/');
     await page.locator('#passkey-action:enabled').waitFor();
     await checkControls(page, ['#passkey-action'], '#passkey-error');
     await page.route(url => url.pathname === '/clew/' && url.search === link.slice(1),
       route => route.fulfill({ contentType: 'text/html', body: template.replaceAll('__THESEUS_BUILD__', stamp) }),
       { times: 1 });
-    await page.goto(origin + '/clew' + link);
+    await visits.goto(origin + '/clew' + link);
     await page.locator('#passkey-action').click();
     await page.locator('#clew[data-ready="true"]').waitFor({ state: 'attached' });
     assert.equal(returned, link);
     assert.equal(page.url(), origin + '/clew' + link);
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
   } finally {
     await context.close();
   }
@@ -216,9 +216,9 @@ async function signIn(browser, origin, stamp) {
 async function exercise(browser, origin, probe, nextBody, stamp) {
   const context = await browser.newContext({ colorScheme: 'dark' });
   const page = await context.newPage();
-  const errors = [], socketEvents = [];
+  const socketEvents = [];
   page.setDefaultTimeout(8000);
-  page.on('pageerror', error => errors.push(error.message));
+  const visits = watchPage(page);
   page.on('websocket', socket => socket.on('framereceived', () => socketEvents.push(true)));
   const card = '#messages .message-card[data-id]';
   const link = id => '#outline a[data-topic-id="' + id + '"]';
@@ -261,7 +261,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     const retry = page.locator('#retry-topics');
     for (const mode of ['manual', 'online']) {
       busyList = true;
-      await page.goto(origin + '/clew/?topic=trail');
+      await visits.goto(origin + '/clew/?topic=trail');
       await page.locator(card).first().waitFor();
       await retry.waitFor();
       const reads = openingReads;
@@ -361,18 +361,18 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     // Observe each receipt before leaving the document. A full navigation
     // can cancel a real upload even after the destination has painted.
     const back = openingReport(page, origin, 'switch', 'trail');
-    await page.goBack();
+    await visits.goBack();
     await opened('trail');
     assert.equal(await entry.count(), 0);
     await verifiedOpening(await back, stamp, 'switch');
     const forward = openingReport(page, origin, 'switch', 'orchard');
-    await page.goForward();
+    await visits.goForward();
     await opened('orchard');
     await entry.waitFor();
     await verifiedOpening(await forward, stamp, 'switch');
     await page.waitForLoadState('networkidle');
     const linked = openingReport(page, origin, 'cold', 'orchard');
-    await page.goto(origin + '/clew/?topic=orchard&message=' + encodeURIComponent(change.id));
+    await visits.goto(origin + '/clew/?topic=orchard&message=' + encodeURIComponent(change.id));
     await opened('orchard');
     await entry.waitFor();
     await verifiedOpening(await linked, stamp, 'cold');
@@ -406,13 +406,13 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     assert.deepEqual(await threadLinks(), otherOrder);
     assert.equal(await page.locator(card + '[data-id="' + elsewhere.id + '"]').count(), 0);
     const threadBack = openingReport(page, origin, 'switch', 'orchard');
-    await page.goBack();
+    await visits.goBack();
     await entry.waitFor();
     await verifiedOpening(await threadBack, stamp, 'switch');
     await page.waitForLoadState('networkidle');
     assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), root);
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(origin + '/clew/');
+    await visits.goto(origin + '/clew/');
     await page.locator(link('harbor')).waitFor();
     const selected = openingReport(page, origin, 'switch', 'harbor');
     await page.locator(link('harbor')).click();
@@ -468,7 +468,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
         clew_build: changedBuild ? data.build : stamp } });
     });
     const beforeChange = openingReport(page, origin, 'cold', 'trail');
-    await page.goto(origin + '/clew/?topic=trail');
+    await visits.goto(origin + '/clew/?topic=trail');
     await opened('trail');
     await verifiedOpening(await beforeChange, stamp, 'cold');
     changedBuild = true;
@@ -490,11 +490,11 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await page.locator('#load-error').waitFor();
     assert.equal(await page.locator('#messages > *, #reply > *, #outline > *, #threads > *').count(), 0);
     assert(!await page.evaluate(() => Boolean(window[Symbol.for('theseus.topicWorkingSet')])));
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     return { trail, orchard, harbor, marks, record, scope, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', changedBuild: 'silent', identityChange: 'cleared',
       threadSwitch: true, nextBody: elsewhere.nextBody };
   } catch (error) {
-    console.error(errors, await page.locator('body').innerText().then(text => text.slice(0, 250)),
+    console.error(visits.failures(), await page.locator('body').innerText().then(text => text.slice(0, 250)),
       await page.locator('#reply').getAttribute('data-journal'), await page.evaluate(() => window.speedtest?.fault));
     throw error;
   } finally {

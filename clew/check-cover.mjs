@@ -1,5 +1,6 @@
 // Cover projections and receipts are synthetic and confined to the loopback fixture.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -34,13 +35,13 @@ async function exercise(browser, origin, engine, width, update) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
     isMobile: width === 390, hasTouch: width === 390, colorScheme: 'dark' });
   page.setDefaultTimeout(7000);
-  const errors = [], requests = [];
+  const requests = [];
   const cover = page.locator('#thread-cover'), held = page.locator('.held-title');
   const capture = async n => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (CLEW_CAPTURE_DIR) await page.screenshot({ path: join(CLEW_CAPTURE_DIR, engine + '-p' + n + '-' + width + '.png') });
   };
-  page.on('pageerror', error => errors.push(error.message));
+  const visits = watchPage(page);
   let long = false, structured = false, available = true, destination;
   await page.route(origin + '/api/view', async route => {
     const { name, args } = route.request().postDataJSON();
@@ -75,7 +76,7 @@ async function exercise(browser, origin, engine, width, update) {
   });
   try {
     async function open() {
-      await page.goto(origin + '/clew/?topic=orchard' + (long ? '&view=long' : ''));
+      await visits.goto(origin + '/clew/?topic=orchard' + (long ? '&view=long' : ''));
       await cover.waitFor();
       await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
@@ -133,7 +134,7 @@ async function exercise(browser, origin, engine, width, update) {
     await atTop('reopenShort');
     await capture(3);
     await leave();
-    await page.goBack();
+    await visits.goBack();
     await cover.waitFor();
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
     await atTop('back');
@@ -329,10 +330,10 @@ async function exercise(browser, origin, engine, width, update) {
     assert.equal(requests[0].target.message_id, root);
     assert.equal(requests[0].expected.cover_revision, 4);
     await leave();
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     console.log(JSON.stringify({ engine, version: browser.version(), width, tabs: 4, heldTop: line.y, refresh: requests.length, layout }));
   } catch (error) {
-    console.error(errors, await page.locator('body').innerText().then(text => text.slice(0, 400)));
+    console.error(visits.failures(), await page.locator('body').innerText().then(text => text.slice(0, 400)));
     throw error;
   } finally { await page.close(); }
 }

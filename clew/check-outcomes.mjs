@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -20,7 +21,7 @@ async function exercise(browser, seed, width, post) {
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     colorScheme: 'dark', hasTouch: phone, isMobile: phone });
   page.setDefaultTimeout(8000);
-  const errors = [], reads = [];
+  const reads = [];
   const find = css => page.locator(css);
   const attached = css => find(css).first().waitFor({ state: 'attached' });
   const ready = id => attached('#clew[data-topic="' + id + '"] #reply[data-journal=ready]');
@@ -53,7 +54,7 @@ async function exercise(browser, seed, width, post) {
       changes.push([win.scope,win.covered_versions,win.items.map(item => [item.resource_kind,item.resource_id])]);
     }
   });
-  page.on('pageerror', error => errors.push(error.message));
+  const visits = watchPage(page);
   try {
     await page.addInitScript(() => {
       const send = window.fetch;
@@ -88,7 +89,7 @@ async function exercise(browser, seed, width, post) {
         return send.call(this, url, init);
       };
     });
-    await page.goto(origin + '/clew/?topic=orchard');
+    await visits.goto(origin + '/clew/?topic=orchard');
     await ready('orchard');
     await attached('[data-outcome=east]');
     await attached('#outline [aria-current=page]');
@@ -177,7 +178,7 @@ async function exercise(browser, seed, width, post) {
     else {
       await press('#close-thread');
       await find('#all-threads').waitFor();
-      await page.goBack();
+      await visits.goBack();
     }
     await find('#all-threads').waitFor({ state: 'hidden' });
     assert.equal(await line.evaluate(el => el.getBoundingClientRect().top), position);
@@ -195,7 +196,7 @@ async function exercise(browser, seed, width, post) {
         event('touchend', 120);
       });
       await find('#all-threads').waitFor();
-      await page.goBack();
+      await visits.goBack();
       await find('#all-threads').waitFor({ state: 'hidden' });
       assert.equal(await box.inputValue(), draft);
     } else {
@@ -247,7 +248,7 @@ async function exercise(browser, seed, width, post) {
     await press('#outcome-name');
     await ready(east);
     assert.equal(await box.inputValue(), '');
-    await page.goBack();
+    await visits.goBack();
     await ready('orchard');
     await attached('#outline [data-topic-id=notes]');
     assert.equal(await box.inputValue(), draft);
@@ -257,7 +258,7 @@ async function exercise(browser, seed, width, post) {
     assert.equal(count('workspaces'), 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     await frame();
-    await page.reload();
+    await visits.reload();
     await ready('orchard');
     await attached('#outline [data-topic-id=notes]');
     assert.equal(await find(folder(seed.next)).getAttribute('aria-expanded'), 'false');
@@ -284,12 +285,12 @@ async function exercise(browser, seed, width, post) {
     await page.evaluate(() => window.releaseThreads());
     await find('#day-list [data-more=Open]').waitFor({ state: 'detached' });
     await checkFocus();
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     return { width, focusHeld: true, tap: phone, asks, news, afterCard: trace.length, directory: 1, personRight, topicRight, back, emptyGroups: 0,
       headings, levels: 3, draft: true, lateResponse: true, reload: true, info };
   } catch (error) {
     console.error('checkpoints', JSON.stringify(changes));
-    console.error({ errors, views: reads.map(req => req.name), levels: levels(),
+    console.error({ errors: visits.failures(), views: reads.map(req => req.name), levels: levels(),
       outline: await outline(), panels: await find('#topic-panel, #thread-panel').allTextContents() });
     await picture('failure');
     throw error;

@@ -181,6 +181,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 ```sh
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
+node clew/check-webkit-reload.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
@@ -198,6 +199,14 @@ private directory on the external disk. `SHAPES` holds the three synthetic JSON
 samples. Omitting both final options uses placeholder topics. Set `AIM_CHROME`
 to Chrome for Testing and `AIM_PLAYWRIGHT_CORE` to the Playwright Core directory
 matching the installed WebKit.
+
+Checks that navigate a page more than once use `watchPage(page)` for
+`goto`, `reload`, `goBack` and `goForward`. Assert that `visits.failures()` is
+empty after the page settles. Each WebKit access-control error needs its
+own exact-URL fetch cancellation from the outgoing main frame, within 50 ms
+of a check-initiated document navigation. Failures include redacted request
+timings. The loopback reload check verifies 20 cancellations and a real
+refused read. The unit tests replay the extra error WebKit sometimes emits.
 
 The cover check supplies short and long covers in the loopback opening
 response and stubs the refresh receipt. It checks the target and revision,

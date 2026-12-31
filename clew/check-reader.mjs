@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -21,7 +22,7 @@ async function openActions(page, card) {
   await page.keyboard.press('Shift+F10');
 }
 
-async function checkCover(page, origin) {
+async function checkCover(page, origin, visits) {
   const main = page.locator('#clew'), dialog = page.locator('dialog.room[open]');
   const field = dialog.locator('textarea');
   const writes = [];
@@ -47,7 +48,7 @@ async function checkCover(page, origin) {
   for (const marker of [false, true]) {
     try {
       changed = false;
-      await page.goto(origin + '/clew/?topic=harbor' + (marker ? '' : '&no-marker'));
+      await visits.goto(origin + '/clew/?topic=harbor' + (marker ? '' : '&no-marker'));
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
       const cards = page.locator('.message-card:visible');
       await openActions(page, marker ? cards.first() : cards.last());
@@ -112,9 +113,9 @@ for (const engine of [chromium, webkit]) {
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     for (const [width,height] of [[1440,900],[1280,800],[390,844]]) {
       const page = await browser.newPage({viewport:{width,height}});
-      const loaded = [], errors = [], requests = [], prepared = [], sent = [];
+      const loaded = [], requests = [], prepared = [], sent = [];
       page.setDefaultTimeout(6000);
-      page.on('pageerror', e => errors.push(e.message));
+      const visits = watchPage(page);
       page.on('request', request => {
         if (/reading-room\.(mjs|css)/.test(request.url())) loaded.push(request.url());
         if (request.url().endsWith('/api/view')) requests.push(request.postDataJSON().name);
@@ -128,7 +129,7 @@ for (const engine of [chromium, webkit]) {
       const dialog = page.locator('dialog.room[open]');
       const field = dialog.locator('textarea');
       try {
-        await page.goto(origin + '/clew/?topic=orchard');
+        await visits.goto(origin + '/clew/?topic=orchard');
         await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
         await page.locator('.history-gap:visible').waitFor();
         assert.deepEqual(loaded, []);
@@ -262,7 +263,7 @@ for (const engine of [chromium, webkit]) {
           Object.assign(item, { body: item.body.slice(0, 8), preview: true });
           return route.fulfill({ response, json });
         });
-        await page.goto(origin + '/clew/?topic=trail');
+        await visits.goto(origin + '/clew/?topic=trail');
         await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
         assert.equal(expansions, 0);
         await openActions(page, cards.nth(1));
@@ -299,7 +300,7 @@ for (const engine of [chromium, webkit]) {
         assert.equal(await field.inputValue(), '> blue boat\n\n');
         await dialog.locator('.room-back').click();
         await dialog.waitFor({ state: 'detached' });
-        await page.goto(origin + '/clew/?topic=harbor');
+        await visits.goto(origin + '/clew/?topic=harbor');
         await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
         await openActions(page, cards.last());
         await page.locator('[role=menu] [data-command=reader]').click();
@@ -318,11 +319,11 @@ for (const engine of [chromium, webkit]) {
         await dialog.locator('[role=menu]').waitFor({ state: 'detached' });
         assert(await dialog.locator('.room-more').evaluate(node => node === document.activeElement));
         assert.equal(page.context().pages().length, 1);
-        await checkCover(page, origin);
-        assert.deepEqual(errors, []);
+        await checkCover(page, origin, visits);
+        assert.deepEqual(visits.failures(), []);
         console.log(JSON.stringify({ engine: engine.name(), width, lazyAssets, shift: 0, citation: citation.length, drafts: 2, sent: sent.length, box: box.height }));
       } catch (e) {
-        console.error({ engine: engine.name(), width, errors, loaded, requests,
+        console.error({ engine: engine.name(), width, errors: visits.failures(), loaded, requests,
           dialog: (await dialog.allTextContents()).join(' ').slice(0, 225) });
         throw e;
       } finally { await page.close(); }

@@ -1,6 +1,7 @@
 // Drive the standalone test card in fresh Chromium and WebKit contexts.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { watchPage } from './check-page-errors.mjs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -38,8 +39,7 @@ async function check(browser, name, width) {
   const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone });
   try {
     const page = await context.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    const visits = watchPage(page);
     page.setDefaultTimeout(5000);
     const card = page.locator('.clew-ask');
     const mark = page.locator('#topic-mark');
@@ -53,7 +53,7 @@ async function check(browser, name, width) {
       }
     };
     const open = async (mode, takePicture = false) => {
-      await page.goto(origin + '/fixtures/ask.html?mode=' + mode);
+      await visits.goto(origin + '/fixtures/ask.html?mode=' + mode);
       await card.waitFor();
       await page.evaluate(() => document.fonts.ready);
       const rect = await card.boundingBox();
@@ -293,7 +293,7 @@ async function check(browser, name, width) {
       assert.equal(shift, 0, mode + ' moved the reading line');
       readingShifts[mode] = shift;
     }
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     console.log(JSON.stringify({ browser: name, version: browser.version(), width, touch: phone,
       choicesHeight, permissionHeight, choices: 'passed', permission: 'passed',
       typedReplyFixture: 'passed', snooze: 'passed', replay: 'passed', retirement: 'passed', readingShifts }));

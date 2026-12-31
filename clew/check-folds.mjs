@@ -1,5 +1,6 @@
 // All IDs, words, dates and counts below belong to this isolated browser.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { join } from 'node:path';
 
 export async function checkFolds(browser, origin) {
@@ -9,8 +10,8 @@ export async function checkFolds(browser, origin) {
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 980 },
       hasTouch: phone, reducedMotion: width === 1440 ? 'no-preference' : 'reduce' });
     page.setDefaultTimeout(5000);
-    const errors = [], total = Promise.withResolvers();
-    page.on('pageerror', error => errors.push(error.message));
+    const total = Promise.withResolvers();
+    const visits = watchPage(page);
     let destination;
     const id = n => n === 19 && destination ? destination : 'm-' + n.toString(16).padStart(32, '0');
     const lines = 'One board\nTwo posts\nThree planks';
@@ -56,7 +57,7 @@ export async function checkFolds(browser, origin) {
         feed.dossiers = [{ root_id: id(1), message_cursor: 2 }];
         await route.fulfill({ response, json });
       });
-      await page.goto(origin + '/clew/?topic=orchard');
+      await visits.goto(origin + '/clew/?topic=orchard');
       await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
       await row.waitFor();
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
@@ -283,7 +284,7 @@ export async function checkFolds(browser, origin) {
         await page.keyboard.press('Escape');
       }
       acrossDays = true;
-      await page.reload();
+      await visits.reload();
       await words(16).waitFor();
       await row.evaluate(el => el.scrollIntoView({ block: 'start' }));
       assert.equal(await card(16).getAttribute('data-fold-lines'), '2');
@@ -299,10 +300,10 @@ export async function checkFolds(browser, origin) {
       await page.mouse.move(1, 1);
       await frames();
       await capture('days');
-      assert.deepEqual(errors, []);
+      assert.deepEqual(visits.failures(), []);
       results.push({ width, height: rect.height, pointerShift: 0, countShift: 0, phone, reader: !phone });
     } catch (error) {
-      console.error('folds', width, requests, errors, await page.locator('body').innerText().then(s => s.slice(0, 250)));
+      console.error('folds', width, requests, visits.failures(), await page.locator('body').innerText().then(s => s.slice(0, 250)));
       throw error;
     } finally {
       total.resolve();
