@@ -1,0 +1,425 @@
+/* The reference leaves 346px for topics and 278px for threads.
+   Keep the reading width and insets shared with the message column. */
+#clew {
+  --edge: calc((100% - clamp(656px, 100% - 624px, 900px)) / 2 + 34px);
+}
+#phone-nav, .panel-back { display: none; }
+#topic-panel, #thread-panel {
+  box-sizing: border-box;
+  position: fixed;
+  inset-block: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block: 20px 24px;
+  font-size: 15px;
+  background: var(--ground);
+}
+#topic-panel { right: calc(100% - var(--edge)); width: min(346px, var(--edge)); }
+#thread-panel { left: calc(100% - var(--edge) + 68px); width: min(278px, var(--edge) - 68px); padding: 24px 14px 24px 30px; }
+#topic-path { min-height: 1.5em; color: var(--read); font-size: 13.5px; }
+.brand { margin: -4px 16px 25px; font-size: 21px; font-weight: 650; letter-spacing: -.04em; }
+#outcomes {
+  position: absolute;
+  inset: 72px auto 18px 0;
+  width: 62px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+#outcomes button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 38px;
+  border: 0;
+  background: none;
+  outline-offset: -2px;
+  color: var(--read);
+}
+#outcomes span {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 600;
+}
+#outcomes .fresh, #outcomes button:hover { color: var(--ink); }
+#outcomes [aria-pressed=true] span { color: var(--ground); background: var(--ink); }
+#outcomes small {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  background: var(--plate);
+  color: var(--plateInk);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  padding-inline: 4px;
+  border-radius: 3px;
+}
+#outcomes small:empty { display: none; }
+#outcome-name {
+  flex: none;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  line-height: 38px;
+  margin: 0 22px 5px 86px;
+  font-weight: 650;
+  text-decoration: none;
+}
+#outcome-name[href]:hover { text-decoration: underline; }
+.rail-heading {
+  background: none;
+  border: none;
+  color: var(--read);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-height: 34px;
+  padding: 5px 10px;
+  margin-top: 8px;
+}
+.rail-heading:hover, .rail-heading:focus-visible { color: var(--ink); }
+#topic-scroll .rail-heading {
+  width: calc(100% - 100px);
+  margin-left: 76px;
+  padding-left: calc(10px + min(4, var(--depth, 0)) * 9px);
+}
+#topic-scroll #outline a { margin-left: calc(76px + min(4, var(--depth, 0)) * 9px); }
+#topic-scroll #people a { margin-left: 76px; }
+#people { color: var(--read); }
+#people:not([hidden]) { padding-block: 2px; }
+#topic-scroll > button:not(.rail-heading) { margin-left: 86px; }
+#topic-scroll, #threads {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  color: var(--read);
+}
+
+#outline a, #people a, #threads a {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  min-height: 32px;
+  text-decoration: none;
+  border-radius: 4px;
+  outline-offset: -2px;
+}
+#outline a, #people a { margin: 0 12px 0 14px; }
+#outline span, #people span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#outline small, #people small { margin-left: auto; font-size: 13px; }
+#outline small:empty { display: none; }
+#outline .ask, #clew :is(#current-thread, #threads, #all-threads) strong.ask {
+  justify-self: start;
+  width: fit-content;
+  background: var(--plate);
+  color: var(--plateInk);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 3px;
+}
+#outline a:is(:hover, :focus-visible), #threads a:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--ink);
+}
+#people .fresh, #outline .fresh, #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
+#outline [aria-current] { padding-left: 32px; min-height: 40px; font-size: 17px; letter-spacing: -.02em; }
+#outline [aria-current] small { display: none; }
+#topic-connector, #held-connector {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--way);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+#thread-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0 10px 8px;
+}
+#thread-heading strong { font-weight: 650; }
+#threads .rail-heading, #threads .rail-more {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  border: none;
+  background: none;
+}
+#threads .rail-more {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--read);
+}
+#threads .rail-heading small {
+  font-size: inherit;
+  font-weight: inherit;
+}
+#current-thread, #threads a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 10px;
+  align-items: start;
+  line-height: 21px;
+  padding: 6px 10px;
+  font-size: 14.5px;
+}
+#current-thread:empty, #threads strong:empty { display: none; }
+#threads strong {
+  grid-column: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 18px;
+}
+#thread-panel span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+#thread-panel small {
+  flex: none;
+  white-space: pre;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--read);
+}
+#threads .fresh { color: var(--ink); font-weight: 650; }
+#more-topics, .panel-back, #phone-nav button {
+  border: none;
+  background: none;
+  padding: 0;
+  min-height: 44px;
+  font-weight: 650;
+}
+#more-topics { color: var(--read); }
+@media (min-width: 1200px) {
+  #clew { margin-left: var(--edge); margin-right: auto; }
+}
+@media (max-width: 1199px) {
+  #topic-connector, #topic-panel, #thread-panel, .brand, #topic-path { display: none; }
+  #phone-nav {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--room);
+    justify-content: space-between;
+    font-size: 15px;
+    margin-bottom: 2px;
+  }
+  .panel-open { overflow: hidden; }
+  #clew[data-panel="topic-panel"] #topic-panel {
+    display: flex;
+    inset: 0;
+    width: 100%;
+    padding: max(4px, env(safe-area-inset-top)) 0 max(14px, env(safe-area-inset-bottom));
+    z-index: 5;
+  }
+  .panel-back { display: block; align-self: start; padding-inline: 14px; margin-bottom: 12px; }
+  #outline { padding-left: 0; }
+  #outline a, #people a { min-height: 44px; }
+  #outline [aria-current] { min-height: 44px; padding-left: 10px; background: var(--peer); }
+  #outcomes { top: calc(56px + max(4px, env(safe-area-inset-top))); }
+  #outcomes button, .rail-heading, #outcome-name { min-height: 44px; }
+  #outcome-name { line-height: 44px; margin-left: 76px; }
+  #topic-scroll #outline a { margin-left: calc(66px + min(4, var(--depth, 0)) * 9px); }
+  #topic-scroll .rail-heading, #topic-scroll #people a { margin-left: 66px; }
+}
+
+/* The overview scrolls separately. Both rails stay reachable on desktop. */
+#thread-heading button, #back-to-thread, #close-thread, #all-threads button {
+  color: inherit;
+  font-weight: 650;
+  border: 0;
+  padding: 0;
+  background: none;
+}
+#thread-heading button:hover, #back-to-thread:hover { text-decoration: underline; }
+#thread-head { display: contents; }
+#close-thread {
+  float: left;
+  margin-left: -34px;
+  width: 30px;
+  height: 25px;
+  color: var(--read);
+}
+#close-thread::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-3px) rotate(45deg);
+}
+#thread-panel .rail-heading, #topic-scroll .rail-heading {
+  color: var(--struct);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 17.25px;
+}
+#thread-panel .rail-heading:enabled:hover, #topic-scroll .rail-heading:hover { color: var(--ink); }
+#threads > a, #current-thread { line-height: 21.75px; }
+#threads .first-past { margin-top: 24px; }
+.show-threads { overflow: hidden; }
+.show-threads #topic-connector { z-index: 3; }
+.show-threads :is(#thread-line, #held, #topic-title, #topic-path) { visibility: hidden; }
+.show-threads #clew > .held-header { background: transparent; pointer-events: none; }
+.show-threads :is(#thread-panel, #topic-panel) { pointer-events: auto; }
+#all-threads {
+  position: fixed;
+  inset: 0 auto 0 var(--edge);
+  box-sizing: border-box;
+  width: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--room);
+  z-index: 2;
+  padding: 20px var(--end) 90px var(--start);
+}
+#back-to-thread { float: right; min-height: 32px; }
+@media (min-width: 1200px) {
+  #all-threads #back-to-thread { color: var(--read); font-weight: 400; }
+  #all-threads #back-to-thread:hover { color: var(--ink); }
+}
+#overview-path { font-size: 13.5px; color: var(--read); min-height: 1.5em; }
+#overview-title {
+  margin: 0 0 48px;
+  font-size: 38px;
+  line-height: 1.12;
+  letter-spacing: -.04em;
+  font-weight: 600;
+}
+#thread-total { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+#day-list h4 { margin: 28px 0 5px; font-size: 16px; font-weight: 650; }
+#day-list h4:first-child { margin-top: 14px; }
+#all-threads a {
+  text-decoration: none;
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-content: center;
+  align-items: baseline;
+  margin-left: -72px;
+  padding: 5px 0;
+  color: var(--read);
+  outline-offset: -1px;
+}
+#all-threads a:hover span { text-decoration: underline; }
+#all-threads small { grid-column: 1; grid-row: 1; font-size: 13px; text-align: right; }
+#all-threads span, #all-threads p {
+  grid-column: 2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#all-threads span { grid-row: 1; }
+#all-threads strong { grid-column: 3; grid-row: 1; font-size: 13px; font-weight: 600; }
+#all-threads strong:empty { display: none; }
+#all-threads p { margin: 0 0 5px; grid-column-end: -1; font-size: 15px; }
+#all-threads .fresh span, #all-threads [aria-current] span, #all-threads strong { color: var(--ink); font-weight: 650; }
+#all-threads .rail-more { margin-block: 16px; min-height: 44px; color: var(--read); }
+#past-list { display: none; }
+@media (max-width: 1199px) {
+  #all-threads { z-index: 4; inset-inline: 0; margin-inline: auto; }
+  #past-list:not(:empty) { display: block; margin-top: 22px; }
+  #past-list .rail-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    color: var(--struct);
+    min-height: 44px;
+    font-size: 11.5px;
+  }
+  #past-list .rail-heading small { font: inherit; }
+  #all-threads a { min-height: 44px; box-sizing: border-box; }
+  #all-threads #back-to-thread { min-height: 44px; }
+}
+@media (max-width: 760px) {
+  #all-threads { padding-top: max(4px, env(safe-area-inset-top)); }
+  #back-to-thread { float: none; font-size: 15px; }
+  #overview-path { display: none; }
+  #overview-title { font-size: 27px; letter-spacing: -.035em; margin-bottom: 32px; }
+  #all-threads a { margin-left: 0; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 10px; }
+  #all-threads small { text-align: left; }
+  #all-threads p { grid-column-start: 1; }
+  /* Both 44px controls share the first 25px line's center. The arrow
+     occupies the reserved space immediately before the menu. */
+  #thread-head { display: block; position: relative; }
+  #close-thread {
+    position: absolute;
+    top: 0;
+    right: 44px;
+    z-index: 1;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+  #thread-title { margin-top: -9.5px; padding: 9.5px 88px 0 0; }
+  #thread-title::after { top: 22px; line-height: 44px; }
+}
+
+#outline a:focus-visible, #threads a:focus-visible { outline-offset: -2px; }
+/* Let the 44px hit area share the heading's existing vertical padding. */
+#thread-heading #new-thread { margin-block: -12px; }
+
+/* The tabs scroll away under the sticky title. Both views use one row. */
+#clew[data-topic] #topic-title { margin-bottom: 4px; }
+#clew:not([data-topic]) #topic-views { display: none; }
+.show-threads #topic-views, .show-knowledge #topic-views { visibility: hidden; }
+#topic-views { margin-bottom: 24px; }
+.topic-summary { color: var(--read); min-height: 1.5em; font-size: 13.5px; }
+.topic-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  padding-top: 8px;
+  font-size: 15px;
+  color: var(--read);
+}
+.topic-tabs :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  background: none;
+  border: none;
+  padding: 0;
+  text-decoration: none;
+}
+.topic-tabs .open-feed { min-width: 2.5em; }
+.topic-tabs [data-knowledge] { min-width: 5.9em; }
+.topic-tabs .open-team { min-width: 2.8em; }
+#clew .topic-tabs [aria-current] { color: var(--ink); font-weight: 650; opacity: 1; }
+.topic-tabs :is(button:enabled, a):hover { color: var(--ink); text-decoration: underline; }
+@media (max-width: 760px) {
+  .topic-tabs :is(button, a) { min-height: 44px; min-width: 44px; }
+  .topic-tabs { column-gap: 18px; }
+  .topic-tabs :is(button, a) { justify-content: center; }
+  .topic-tabs .open-feed { margin-left: -4px; }
+  .topic-tabs [data-knowledge] { margin-inline: 4px; }
+  #topic-views { margin-bottom: 18px; }
+}
