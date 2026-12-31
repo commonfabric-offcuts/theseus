@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -15,9 +16,9 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
 async function exercise(page, origin, engine) {
-  const errors = [], reads = [], attempts = [], published = [], sizes = [];
+  const reads = [], attempts = [], published = [], sizes = [];
   page.setDefaultTimeout(9000);
-  page.on('pageerror', error => errors.push([page.url(), error.message, error.stack]));
+  const visits = watchPage(page);
   page.on('request', request => {
     if (request.url() === origin + '/api/view') reads.push(request.postDataJSON());
   });
@@ -36,7 +37,7 @@ async function exercise(page, origin, engine) {
     });
     await page.screenshot({ path: join(process.env.CLEW_CAPTURE_DIR, engine + '-' + name + '.png') });
   };
-  await page.goto(topic);
+  await visits.goto(topic);
   await ready('orchard');
   await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
   const openThreads = async () => {
@@ -201,12 +202,12 @@ async function exercise(page, origin, engine) {
   }
   await opened(published[0].id, body);
   await screen('confirmed-390');
-  await page.goBack();
+  await visits.goBack();
   await page.locator('#messages[data-thread-id="' + old + '"]').waitFor();
   await ready('orchard');
   assert.equal(page.url(), topic, 'The saved reading position belongs to the original history entry');
   assert.equal(await reply.inputValue(), 'A separate reply for later.');
-  await page.goForward();
+  await visits.goForward();
   await opened(published[0].id, body);
   lose = true;
   await openThreads();
@@ -223,7 +224,7 @@ async function exercise(page, origin, engine) {
   assert.equal(published.length, 2);
   const before = page.url();
   await page.waitForLoadState('networkidle');
-  await page.reload();
+  await visits.reload();
   await ready('orchard');
   await openThreads();
   await start.tap();
@@ -256,7 +257,7 @@ async function exercise(page, origin, engine) {
   await page.waitForLoadState('networkidle');
   assert.equal(new URL(page.url()).searchParams.get('topic'), 'trail');
   assert.equal(await reply.inputValue(), 'Stay on the trail');
-  assert.deepEqual(errors, []);
+  assert.deepEqual(visits.failures(), []);
   return { sizes, shortcuts, separateReply: true, keptPicture: true, refused: true, delayed: true,
     history: true, droppedReceipt: true, staleReceipt: true, sent: published.length };
 }

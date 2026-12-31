@@ -1,6 +1,7 @@
 // Only on the synthetic orchard. Keep the real opening, IDs and sequence
 // numbers, supplying predictable times and words for the layout comparison.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { join } from 'node:path';
 
 const samples = [
@@ -71,14 +72,14 @@ async function geometry() {
 
 export async function checkMessages(browser, origin) {
   const context = await browser.newContext({ colorScheme: 'dark' });
-  const errors = [], measures = [];
+  const measures = [];
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    page.on('pageerror', error => errors.push(error.message));
+    const visits = watchPage(page);
     let story = false;
     await page.route(origin + '/api/view', route => sample(route, story));
-    await page.goto(origin + '/clew/?topic=orchard');
+    await visits.goto(origin + '/clew/?topic=orchard');
     await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
     const rows = page.locator('#messages > .message-card');
     await rows.nth(8).waitFor();
@@ -129,7 +130,7 @@ export async function checkMessages(browser, origin) {
     await page.locator('#reply[data-journal]').waitFor({ state: 'attached' });
     await page.waitForLoadState('networkidle');
     story = true;
-    await page.reload();
+    await visits.reload();
     const history = page.locator('#messages button.stack-run[aria-expanded=false]');
     await rows.nth(8).waitFor({ state: 'attached' });
     if (await history.isVisible()) await history.click();
@@ -182,7 +183,7 @@ export async function checkMessages(browser, origin) {
       if (process.env.CLEW_PICTURES) await page.screenshot({
         path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-run-' + width + '.png') });
     }
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     return measures;
   } finally {
     await context.close();

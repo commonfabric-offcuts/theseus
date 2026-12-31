@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -21,8 +22,8 @@ async function exercise(browser, origin, width, post) {
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     colorScheme: 'dark', hasTouch: phone, isMobile: phone });
   page.setDefaultTimeout(8000);
-  const errors = [], receipts = [], reads = [];
-  page.on('pageerror', error => errors.push(error.message));
+  const receipts = [], reads = [];
+  const visits = watchPage(page);
   const link = id => page.locator('#outline a[data-topic-id="' + id + '"]');
   const shown = id => page.locator('#clew[data-topic="' + id + '"] #reply[data-journal=ready]');
   const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -82,7 +83,7 @@ async function exercise(browser, origin, width, post) {
       return route.continue();
     });
     await post('harbor');
-    await confirm('orchard', () => page.goto(origin + '/clew/?topic=orchard'));
+    await confirm('orchard', () => visits.goto(origin + '/clew/?topic=orchard'));
     await current.waitFor({ state: 'attached' });
     assert.equal(lists(), 1);
     const pinned = await page.locator('#outline > a[data-conversation]:first-child').getAttribute('data-topic-id');
@@ -170,7 +171,7 @@ async function exercise(browser, origin, width, post) {
         });
       } else await touch(page.locator(phone ? threads : '#thread-heading [aria-controls=all-threads]'));
       await page.locator('#all-threads').waitFor();
-      await page.goBack();
+      await visits.goBack();
       await page.locator('#all-threads').waitFor({ state: 'hidden' });
       await frame();
       assert.deepEqual(await visible(), place, 'Thread list Back moved the reading line');
@@ -205,10 +206,10 @@ async function exercise(browser, origin, width, post) {
       await page.locator(back).tap();
       if (overview) await page.locator('#all-threads').waitFor({ state: 'hidden' });
     }
-    await confirm('orchard', () => page.goBack());
+    await confirm('orchard', () => visits.goBack());
     assert.equal(await box.inputValue(), draft);
     assert.deepEqual(await visible(), place, 'Back moved the reading line');
-    await confirm('trail', () => page.goForward());
+    await confirm('trail', () => visits.goForward());
     await confirm('orchard', () => press('orchard'));
     await confirm('trail', () => press('trail'));
     assert.equal(lists(), 1, 'Repeated list reads on navigation');
@@ -294,7 +295,7 @@ async function exercise(browser, origin, width, post) {
       assert.equal(page.url(), prior);
     }
     assert.equal(receipts.length, 6);
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     return { width, tap:phone, switchReads, orderReads: lists() - switchReads, openings, receipts: receipts.length, top, geometry, badge: [before, updated.unread, marked.unread] };
   } finally {
     release.resolve();

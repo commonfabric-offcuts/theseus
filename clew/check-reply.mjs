@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -14,7 +15,7 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
-async function checkAttachments(page, box, frame) {
+async function checkAttachments(page, box, frame, visits) {
   await page.setViewportSize({ width: 390, height: 844 });
   await box.fill('I found the blue boat.');
   await frame();
@@ -115,7 +116,7 @@ async function checkAttachments(page, box, frame) {
   await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
   assert.equal(await images.count(), 0);
   assert(await released(urls), 'retired visit kept its image URLs');
-  await page.goBack();
+  await visits.goBack();
   await ready.nth(1).waitFor();
   await decoded();
   assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.naturalWidth)), [144, 360]);
@@ -132,9 +133,9 @@ async function checkAttachments(page, box, frame) {
 }
 
 async function exercise(page, origin, post) {
-  const errors = [], sent = [];
+  const sent = [];
   page.setDefaultTimeout(8000);
-  page.on('pageerror', error => errors.push([new URL(page.url()).search, error.message, error.stack]));
+  const visits = watchPage(page);
   const box = page.locator('#inline-writing-body');
   const onScreen = async () => box.evaluate(el => {
     const rect = el.getBoundingClientRect();
@@ -142,13 +143,13 @@ async function exercise(page, origin, post) {
   });
   const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const topic = origin + '/clew/?topic=orchard';
-  await page.goto(topic);
+  await visits.goto(topic);
   const long = page.locator('.message-card[data-id]').filter({ hasText: 'blue boat' }).last();
   const id = await long.getAttribute('data-id');
   await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
   await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
   await page.waitForLoadState('networkidle');
-  await page.goto(topic + '&message=' + encodeURIComponent(id));
+  await visits.goto(topic + '&message=' + encodeURIComponent(id));
   await page.locator('#reply[data-journal]').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#reply').getAttribute('data-journal'), 'ready', await page.locator('#reply').textContent());
   const target = page.locator('.message-card[data-id="' + id + '"]');
@@ -302,7 +303,7 @@ async function exercise(page, origin, post) {
   await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
   assert.equal(await box.inputValue(), '');
   assert.equal(await page.locator('#reply').getAttribute('data-reply-target'), null);
-  await page.goBack();
+  await visits.goBack();
   await page.locator('#clew[data-topic=orchard] #reply[data-journal=ready]').waitFor({ state: 'attached' });
   const restored = await box.inputValue();
   release.resolve();
@@ -325,7 +326,7 @@ async function exercise(page, origin, post) {
   await page.locator('#clew[data-topic=orchard] #reply[data-journal=ready]').waitFor({ state: 'attached' });
   assert(await page.evaluate(() => window.beforeTimestamp === document));
   assert.equal(await box.inputValue(), '');
-  await page.goBack();
+  await visits.goBack();
   await page.locator('#clew[data-topic=orchard] #reply[data-journal=ready]').waitFor({ state: 'attached' });
   assert.equal(await box.inputValue(), prefix + '!');
   await box.tap();
@@ -336,7 +337,7 @@ async function exercise(page, origin, post) {
   await box.evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Enter', metaKey: true, isComposing: true, bubbles: true })));
   assert.equal(await box.inputValue(), letters + '\n');
-  await checkAttachments(page, box, frame);
+  await checkAttachments(page, box, frame, visits);
   await box.fill(letters + '\n');
   let reject = true;
   await page.route(origin + '/api/command', async route => {
@@ -378,7 +379,7 @@ async function exercise(page, origin, post) {
   }
   assert.equal(sent.length, 2);
   assert.equal(new Set(sent).size, 2);
-  assert.deepEqual(errors, []);
+  assert.deepEqual(visits.failures(), []);
   return { sizes, typed: letters.length, shift, recovered: true, longTarget: true, uploads: true,
     growAndRestore: true, lastLine, delayedSave: true, pastedImage: true, rejected: true, droppedReceipt: true, sent: sent.length };
 }

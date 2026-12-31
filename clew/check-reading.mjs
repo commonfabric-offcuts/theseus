@@ -1,5 +1,6 @@
 // Each engine gets a disposable Core board. Simulate tab visibility, fold attributes and one refusal.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -16,9 +17,9 @@ assert(scratch);
 
 async function check(page, name, { origin, messages }, ask) {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-  const errors = [], reports = [];
+  const reports = [];
   page.setDefaultTimeout(7000);
-  page.on('pageerror', error => errors.push(error.message));
+  const visits = watchPage(page);
   page.on('request', request => {
     if (request.url() === origin + '/api/command') {
       const row = request.postDataJSON();
@@ -53,7 +54,7 @@ async function check(page, name, { origin, messages }, ask) {
     for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
   });
   const badge = n => page.locator('#outline a[data-topic-id=garden][data-unread="' + n + '"]').waitFor({ state: 'attached' });
-  await page.goto(origin + '/clew/?topic=garden');
+  await visits.goto(origin + '/clew/?topic=garden');
   await counter.waitFor();
   await row(9).waitFor();
   await frame();
@@ -139,7 +140,7 @@ async function check(page, name, { origin, messages }, ask) {
   assert.equal(await line.innerText(), '7 new');
   assert.deepEqual(await ask('unread'), [3,8]);
   await page.waitForLoadState('networkidle');
-  await page.reload();
+  await visits.reload();
   await page.locator('#thread-end:not([hidden])').waitFor();
   await badge(2);
   assert.equal(await page.locator('#messages .unread').count(), 0);
@@ -218,7 +219,7 @@ async function check(page, name, { origin, messages }, ask) {
     refusedPage = true;
     return route.fulfill({ status: 400, json: { error: { code: 'VIEW_TOO_LARGE', message: 'Page unavailable.' } } });
   });
-  await page.goto(origin + '/clew/?topic=meadow');
+  await visits.goto(origin + '/clew/?topic=meadow');
   await badgeForMeadow(14);
   const cards = page.locator('#messages .message-card');
   await frame();
@@ -346,7 +347,7 @@ async function check(page, name, { origin, messages }, ask) {
       await page.unroute(url, hold);
     }
   }
-  assert.deepEqual(errors, []);
+  assert.deepEqual(visits.failures(), []);
   console.log(JSON.stringify({ name, garden, scrolled, bursts: [36, 120], lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
     omitted, remainingAfterPaging: [], expanded: preview.seq, otherThread: [3,8] }));
 }

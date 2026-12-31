@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -20,7 +21,7 @@ async function exercise(browser, seed, width, post) {
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     colorScheme: 'dark', hasTouch: phone, isMobile: phone });
   page.setDefaultTimeout(8000);
-  const errors = [], reads = [], overview = Promise.withResolvers();
+  const reads = [], overview = Promise.withResolvers();
   let modules = 0;
   page.on('request', req => {
     if (new URL(req.url()).pathname.endsWith('/thread-overview.mjs')) modules++;
@@ -57,7 +58,7 @@ async function exercise(browser, seed, width, post) {
       changes.push([win.scope,win.covered_versions,win.items.map(item => [item.resource_kind,item.resource_id])]);
     }
   });
-  page.on('pageerror', error => errors.push(error.message));
+  const visits = watchPage(page);
   try {
     await page.addInitScript(() => {
       const send = window.fetch;
@@ -92,7 +93,7 @@ async function exercise(browser, seed, width, post) {
         return send.call(this, url, init);
       };
     });
-    await page.goto(origin + '/clew/?topic=orchard');
+    await visits.goto(origin + '/clew/?topic=orchard');
     await ready('orchard');
     await attached('[data-outcome=east]');
     await attached('#outline [aria-current=page]');
@@ -142,7 +143,7 @@ async function exercise(browser, seed, width, post) {
     await find('#all-threads').waitFor({ state: 'hidden' });
     assert.equal(await box.inputValue(), draft);
     assert.equal(await find('#messages').evaluate(el => el.inert), false);
-    await page.goForward();
+    await visits.goForward();
     await find('#all-threads[aria-busy=true]').waitFor();
     overview.resolve();
     await find('#day-list a').first().waitFor();
@@ -207,7 +208,7 @@ async function exercise(browser, seed, width, post) {
     else {
       await press('#close-thread');
       await find('#all-threads').waitFor();
-      await page.goBack();
+      await visits.goBack();
     }
     await find('#all-threads').waitFor({ state: 'hidden' });
     assert.equal(await line.evaluate(el => el.getBoundingClientRect().top), position);
@@ -225,7 +226,7 @@ async function exercise(browser, seed, width, post) {
         event('touchend', 120);
       });
       await find('#all-threads').waitFor();
-      await page.goBack();
+      await visits.goBack();
       await find('#all-threads').waitFor({ state: 'hidden' });
       assert.equal(await box.inputValue(), draft);
     } else {
@@ -284,7 +285,7 @@ async function exercise(browser, seed, width, post) {
       return body.kind === 'performance.record' && body.args.records.some(row =>
         row.kind === 'topic_open' && row.topic_id === 'orchard');
     });
-    await page.goBack();
+    await visits.goBack();
     await ready('orchard');
     await (await reported).finished();
     await attached('#outline [data-topic-id=notes]');
@@ -298,7 +299,7 @@ async function exercise(browser, seed, width, post) {
     assert.equal(modules, 1, 'All visits in this document share the list module');
     // Don't tear down an outstanding read receipt at the document boundary.
     await page.waitForLoadState('networkidle');
-    await page.reload();
+    await visits.reload();
     await ready('orchard');
     assert.equal(modules, 1, 'Reloading the topic should leave the full list cold');
     await attached('#outline [data-topic-id=notes]');
@@ -327,13 +328,13 @@ async function exercise(browser, seed, width, post) {
     await page.evaluate(() => window.releaseThreads());
     await find('#day-list [data-more=Open]').waitFor({ state: 'detached' });
     await checkFocus();
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     assert.equal(modules, 2, 'Download the module once per document, on demand');
     return { width, lazyLoads: modules, focusHeld: true, tap: phone, asks, news, afterCard: trace.length, directory: 1, personRight, topicRight, back, emptyGroups: 0,
       headings, levels: 3, draft: true, lateResponse: true, reload: true, info };
   } catch (error) {
     console.error('checkpoints', JSON.stringify(changes));
-    console.error({ errors, views: reads.map(req => req.name), levels: levels(),
+    console.error({ errors: visits.failures(), views: reads.map(req => req.name), levels: levels(),
       outline: await outline(), panels: await find('#topic-panel, #thread-panel').allTextContents() });
     await picture('failure');
     throw error;

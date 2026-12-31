@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { join } from 'node:path';
 import { expandPositions } from '../web/dossier-positions.mjs';
 
@@ -40,8 +41,7 @@ export async function checkHistory(browser, origin, arrive) {
   for (const size of [5, 379, ...(process.env.CLEW_LONG_HISTORY ? [1250] : [])]) {
     const page = await browser.newPage({ viewport: { width: size === 5 ? 1280 : 390, height: 844 } });
     page.setDefaultTimeout(8000);
-    const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
+    const visits = watchPage(page);
     const cards = page.locator('#messages > .message-card');
     const earlier = page.locator('#messages > .message-card:first-of-type + .history-gap');
     const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -87,7 +87,7 @@ export async function checkHistory(browser, origin, arrive) {
         if (size > 300 && pageReads === 1) await held.promise;
         return route.fulfill({ json: { ...meta, items: batch, next_cursor: older.length > batch.length ? batch[0].seq : null } });
       });
-      await page.goto(origin + '/clew/?topic=orchard');
+      await visits.goto(origin + '/clew/?topic=orchard');
       await page.locator('#outline a[aria-current=page]').waitFor({ state: 'attached' });
       const fold = page.locator('#messages button.stack-run');
       if (size > 300) {
@@ -226,7 +226,7 @@ export async function checkHistory(browser, origin, arrive) {
         return body.kind === 'performance.record' && body.args.records.some(record =>
           record.kind === 'topic_open' && record.opening === 'switch' && record.topic_id === 'orchard');
       });
-      await page.goBack();
+      await visits.goBack();
       await words(16).waitFor();
       await frame();
       assert.equal(await y(16), before, 'Back changed the reading line');
@@ -236,17 +236,17 @@ export async function checkHistory(browser, origin, arrive) {
       assert.equal((await confirmed).status(), 200);
       assert.equal(await page.evaluate(() => history.state.clew.top), before);
       await page.waitForLoadState('networkidle');
-      await page.reload();
+      await visits.reload();
       await words(16).waitFor();
       await frame();
       assert.equal(await y(16), before, 'Reload changed the reading line');
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
       await frame();
       assert.equal(await y(16), before, 'Late writer changed the reading line');
-      assert.deepEqual(errors, []);
+      assert.deepEqual(visits.failures(), []);
       results.push({ size, pageReads, readsToStart, readsToEnd, inOrder: seen.length, peak, arrival: !!arrive, back: true, reload: true, lateHeader: true });
     } catch (error) {
-      console.error('History', size, errors, await page.evaluate(() => ({
+      console.error('History', size, visits.failures(), await page.evaluate(() => ({
         saved: history.state?.clew?.top, offset: scrollY, height: document.documentElement.scrollHeight,
         space: document.getElementById('reading-space')?.offsetHeight, fonts: document.fonts.status,
         journal: document.getElementById('reply')?.dataset.journal,
