@@ -372,7 +372,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
   });
   retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {

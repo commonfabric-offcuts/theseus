@@ -47,7 +47,7 @@ test('passive arrivals cannot cancel an answer read and coalesce into one later 
   panelRead()(3);
   await refresh();
   assert.equal(reads.length, 1);
-  assert.equal(reads[0].whileBusy(), true);
+  assert.equal(reads[0].whileBusy, undefined);
   reads[0].resolve(2);
   await saved;
   assert.deepEqual(seen, [2]);
@@ -55,6 +55,20 @@ test('passive arrivals cannot cancel an answer read and coalesce into one later 
   life.abort();
   assert.equal(reads[1].whileBusy(), false);
   reads[1].resolve(3);
+  await Promise.resolve();
+  assert.deepEqual(seen, [2]);
+});
+
+test('a refused foreground count yields to one fresh background count', async () => {
+  const { refresh, panelRead, reads, seen } = setup();
+  const saved = refresh('foreground');
+  panelRead()(3);
+  assert.equal(reads[0].whileBusy, undefined);
+  reads[0].reject(Error('busy'));
+  await saved;
+  assert.equal(reads.length, 2);
+  assert.equal(reads[1].readClass, 'background');
+  reads[1].resolve(2);
   await Promise.resolve();
   assert.deepEqual(seen, [2]);
 });

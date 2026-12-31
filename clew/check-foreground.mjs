@@ -70,6 +70,12 @@ function instrument({ ask }) {
       delay = null;
       const value = await response.json();
       data.older = value.count;
+      // A pre-answer panel can have the same Ask with a different title.
+      // A full-row equality check alone would restore the obsolete row.
+      if (name === 'for_you' && lane === 'background') {
+        const old = value.items?.find(item => item.wait?.message_id === ask);
+        if (old) old.topic_title = data.changedTitle = 'Earlier title';
+      }
       await pause();
       data.released = true;
       return Response.json(value);
@@ -127,6 +133,23 @@ async function answer(page, { origin, ask, elsewhere }, scenario) {
   const panel = page.locator('#for-you-dialog');
   const row = panel.locator('article[data-message="' + ask + '"]');
   await row.waitFor();
+  if (scenario === 'scope') {
+    const filter = panel.getByRole('button', { name: /Made-up field notes/ });
+    await begin(page, true);
+    await page.evaluate(() => hold('for_you'));
+    await filter.click();
+    await page.waitForFunction(() => trial.held);
+    await board('tell');
+    await page.waitForFunction(() => trial.reads.some(r => r.global && r.blocked));
+    await page.evaluate(() => resume());
+    await panel.locator('article[data-message="' + elsewhere + '"]').waitFor({ state: 'detached' });
+    assert.equal(await filter.getAttribute('aria-pressed'), 'true');
+    await page.waitForFunction(() => trial.reads.some(r => r.name === 'for_you' && !r.global && r.blocked));
+    const log = await snapshot(page);
+    assert.equal(log.reads.filter(r => r.name === 'for_you' && r.lane === 'foreground').length, 1);
+    assert(!log.warnings);
+    return log;
+  }
   if (local) {
     const filter = panel.getByRole('button', { name: /Made-up field notes/ });
     await filter.click();
@@ -144,9 +167,10 @@ async function answer(page, { origin, ask, elsewhere }, scenario) {
     await board('tell');
     await page.waitForFunction(() => trial.held);
     assert.equal((await snapshot(page)).older, 3);
+    assert.equal((await snapshot(page)).changedTitle, 'Earlier title');
   }
   if (scenario === 'live-first') await page.evaluate(() => hold('receipt'));
-  await begin(page, blocked);
+  await begin(page, blocked || scenario === 'older-last');
   if (choice) await row.locator('.clew-ask-choice').first().click();
   else await field.press('Meta+Enter');
   if (scenario === 'live-first') {
@@ -280,7 +304,7 @@ async function topic(page, { origin, harbor }, scenario) {
 
 let first = true;
 const scenarios = ['send', 'history', 'stale', 'passive', 'edit', 'retry',
-  'everywhere', 'local', 'choice', 'live-first', 'older-last'];
+  'everywhere', 'local', 'choice', 'live-first', 'older-last', 'scope'];
 assert(cases.every(s => scenarios.includes(s)));
 try {
   for (const engine of [chromium, webkit]) {

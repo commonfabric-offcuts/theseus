@@ -69,9 +69,11 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
+    let options, passive, pressed = false;
     const read = async (name, args) => {
-      const answer = await api.view(name, args, painted ? passiveRead(signal) : { signal, readClass: 'background' });
-      signal.throwIfAborted();
+      options.signal.throwIfAborted();
+      const answer = await api.view(name, args, options);
+      options.signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
@@ -189,7 +191,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
         await expand(next);
       }
-      signal.throwIfAborted();
+      options.signal.throwIfAborted();
       if (revision !== disclosure) return;
       changes?.(observed);
       checkpoints = saved;
@@ -211,22 +213,35 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     }
     const refresh = reloader(async () => {
       if (signal.aborted) return;
-      busy(true);
+      // A revalidation must leave More and Retry available. A press
+      // cancels its busy wait and takes the next turn in this same loader.
+      const manual = pressed;
+      pressed = false;
+      passive = painted && !manual ? new AbortController() : null;
+      options = passive ? passiveRead(AbortSignal.any([signal, passive.signal]))
+        : { signal, readClass: manual ? 'foreground' : 'background' };
+      if (!passive) busy(true);
       try {
         try { await update(); }
         catch (error) {
-          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+          if (options.signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
           checkpoints = null;
           await update();
         }
-        if (!signal.aborted) failed(null);
+        if (!options.signal.aborted) failed(null);
       } catch (error) {
-        if (!signal.aborted) failed(error);
+        if (!options.signal.aborted) failed(error);
       } finally {
-        if (!signal.aborted) busy(false);
+        if (!signal.aborted && !passive) busy(false);
+        passive = null;
       }
     });
-    return { controller, refresh, get id() { return workspace; },
+    function press() {
+      pressed = true;
+      passive?.abort();
+      return refresh();
+    }
+    return { controller, refresh, retry: press, get id() { return workspace; },
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -242,12 +257,12 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
         return [snapshot.title, ...path].join(' / ');
       },
-      more(id) { more = id; return refresh(); },
+      more(id) { more = id; return press(); },
       toggle(id) {
         if (!snapshot?.tree.has(id)) return;
         folders.set(id, !folders.open(id));
         disclosure++;
-        return refresh();
+        return press();
       } };
   }
   function retire() {
@@ -265,6 +280,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
+    retry: () => current?.retry(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },

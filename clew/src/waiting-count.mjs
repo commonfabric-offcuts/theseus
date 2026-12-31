@@ -21,10 +21,13 @@ export function waitingCount(signal, read, paint) {
     const current = pending = { controller, foreground };
     const request = AbortSignal.any([signal, controller.signal]);
     try {
-      const count = await read({ signal: request, readClass, whileBusy: () => !request.aborted });
+      // A busy foreground count must eventually yield to healthy Live reads.
+      const count = await read({ signal: request, readClass,
+        ...(!foreground && { whileBusy: () => !request.aborted }) });
       if (!request.aborted) show(count);
     } catch {
-      // Keep the last confirmed count until another read succeeds.
+      // Keep the last confirmed count. Give a refused answer one passive retry.
+      if (foreground && !request.aborted) current.again = true;
     } finally {
       if (pending === current) {
         pending = null;

@@ -130,7 +130,10 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
   const groups = new Map([['ask', asks], ['ready', ready], ['new', arrivals], ['upcoming', upcoming]]);
   const rows = new Map(), removed = new Map();
   let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
-  let reply, concealedFocus;
+  let reply, concealedFocus, refreshPending = false;
+  // A panel already on its way when the row leaves can carry an older
+  // version with a different title. Only a later request can restore it.
+  const removedDuringRead = new Set();
   all.setAttribute('aria-pressed', 'true');
   here.setAttribute('aria-pressed', 'false');
   const key = row => row.kind + ':' + (row.delivery ?? row.id);
@@ -167,6 +170,7 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
     const focused = entry.node.contains(doc.activeElement);
     const next = entry.node.nextElementSibling || entry.node.previousElementSibling;
     removed.set(key(row), stamp(row));
+    if (reading) removedDuringRead.add(key(row));
     rows.delete(key(row));
     entry.life.abort();
     entry.node.remove();
@@ -389,7 +393,7 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
     for (const row of items) {
       const id = key(row);
       keep.add(id);
-      if (removed.get(id) === stamp(row)) continue;
+      if (removedDuringRead.has(id) || removed.get(id) === stamp(row)) continue;
       const entry = rows.get(id);
       if (!entry) {
         mount(row);
@@ -420,6 +424,12 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
   }
 
   async function load(replace, quiet = false) {
+    if (quiet && reading) {
+      refreshPending = true;
+      return;
+    }
+    refreshPending = false;
+    removedDuringRead.clear();
     const updateWaitCount = panelRead();
     reading?.abort();
     const request = reading = new AbortController();
@@ -428,8 +438,10 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
     const wait = replace ? null : cursors.wait;
     const delivery = replace ? null : cursors.delivery;
     panel.setAttribute('aria-busy', 'true');
-    retry.hidden = true;
-    if (!quiet) notice.textContent = 'Loading…';
+    if (!quiet) {
+      retry.hidden = true;
+      notice.textContent = 'Loading…';
+    }
     try {
       async function walk(name, args, cursor) {
         const items = [];
@@ -476,6 +488,7 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
         title: item.topic_title, topic: item.topic_id, words: item.what, when: item.next_ms,
       }));
       if (!replace) pages++;
+      retry.hidden = true;
       displayedScope = scope;
       all.setAttribute('aria-pressed', String(!scope));
       here.setAttribute('aria-pressed', String(scope));
@@ -487,7 +500,11 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
         retry.hidden = false;
       }
     } finally {
-      if (!requestSignal.aborted) panel.removeAttribute('aria-busy');
+      if (reading === request) {
+        reading = null;
+        panel.removeAttribute('aria-busy');
+        if (refreshPending && !requestSignal.aborted) void load(true, true);
+      }
     }
   }
 
