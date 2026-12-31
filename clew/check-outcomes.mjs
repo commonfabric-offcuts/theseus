@@ -344,6 +344,109 @@ async function exercise(browser, seed, width, post) {
   }
 }
 
+// Use a separate visit so stressing the two badges cannot change the live
+// counts or request assertions in the navigation checks.
+async function checkOutline(browser, { origin, garden, nested, conversation, deep }, width) {
+  const phone = width === 390;
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+    isMobile: phone, hasTouch: phone, colorScheme: 'dark' });
+  page.setDefaultTimeout(8000);
+  const visits = watchPage(page);
+  const topic = id => page.locator('#outline [data-topic-id="' + id + '"]');
+  const folder = id => page.locator('#outline [data-folder="' + id + '"]');
+  const press = row => phone ? row.tap() : row.click();
+  const show = async () => {
+    if (phone) await press(page.locator('#phone-nav [aria-controls=topic-panel]'));
+  };
+  try {
+    const labels = {
+      trail: 'Which boats can stay at the east pier through the winter?',
+      notes: 'Field notes for the new moorings and the lighthouse',
+    };
+    await page.route('**/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      const opening = name === 'topic_opening' && labels[args.topic_id];
+      if (!opening && !(name === 'workspace_topics' && args.folder_id)) return route.continue();
+      const response = await route.fetch(), json = await response.json();
+      if (opening) json.header.topic.title = opening;
+      else for (const item of json.items) {
+        if (labels[item.id]) item.title = labels[item.id];
+        if (item.id === 'trail') item.wait_counts = { questions: 1, to_accept: 0 };
+        if (item.id === 'notes') item.unread = 27;
+      }
+      await route.fulfill({ response, json });
+    });
+    await visits.goto(origin + '/clew/?topic=orchard');
+    await topic('orchard').waitFor({ state: 'attached' });
+    await show();
+    const chevron = row => row.evaluate(el => {
+      const css = getComputedStyle(el, '::before');
+      return parseFloat(css.borderRightWidth) && parseFloat(css.borderBottomWidth) &&
+        Math.sign(new DOMMatrixReadOnly(css.transform).b);
+    });
+    assert.equal(await chevron(folder(garden)), -1);
+    await press(folder(garden));
+    await press(folder(nested));
+    await topic('notes').waitFor();
+    assert.equal(await chevron(folder(garden)), 1);
+    await page.evaluate(() => document.fonts.ready);
+    const left = row => row.locator('span').first().evaluate(el => el.getBoundingClientRect().left);
+    const base = await left(topic('harbor')), outer = await left(folder(garden)), inner = await left(folder(nested));
+    assert.equal(inner - outer, 14);
+    assert.equal(await left(topic('trail')) - outer, 14);
+    assert.equal(await left(topic('notes')) - inner, 14);
+    const style = row => row.evaluate(el => {
+      const css = getComputedStyle(el);
+      return [css.fontSize, css.fontWeight, css.textTransform, css.marginTop, el.offsetHeight];
+    });
+    assert.deepEqual(await style(folder(nested)), ['15px', '500', 'none', '0px', phone ? 44 : 32]);
+    assert.equal(await page.locator('#show-people').evaluate(el => getComputedStyle(el).textTransform), 'uppercase');
+    for (const [id, label] of [['trail', 'Ask'], ['notes', '27']]) {
+      const badge = topic(id).locator('small');
+      assert.equal(await badge.textContent(), label);
+      assert(await badge.evaluate(el => {
+        const title = el.parentElement.firstElementChild, range = document.createRange();
+        range.selectNodeContents(el);
+        return title.scrollWidth > title.clientWidth && el.scrollWidth <= el.clientWidth &&
+          range.getClientRects().length === 1 && getComputedStyle(el).flexShrink === '0' &&
+          title.getBoundingClientRect().right < el.getBoundingClientRect().left &&
+          el.getBoundingClientRect().right <= document.getElementById('topic-scroll').getBoundingClientRect().right;
+      }), label + ' should fit in one line beside a truncated name');
+    }
+    for (const [id, expected, label] of [['orchard', base, 'middle'], [conversation, base, 'first'],
+      ['notes', inner + 14, 'nested'], ['trail', outer + 14, 'long'], ['seedlings', outer + 56, 'deep']]) {
+      if (id === 'seedlings') {
+        // Core allows eight levels. Deeper rows share the fourth inset.
+        await press(folder(garden));
+        for (const [depth, key] of deep.entries()) {
+          const row = folder(key);
+          await row.waitFor();
+          assert.equal(await left(row), outer + Math.min(depth, 4) * 14);
+          await press(row);
+        }
+      }
+      if (id !== 'orchard') {
+        await press(topic(id));
+        await page.locator('#outline [aria-current][data-topic-id="' + id + '"]').waitFor({ state: 'attached' });
+        await page.locator('#clew[data-topic="' + id + '"] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+        await show();
+      }
+      await page.mouse.move(1, 1);
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      assert.equal(await left(topic(id)), expected);
+      assert.deepEqual((await style(topic(id))).slice(0, 2), ['17px', '650']);
+      if (!phone) {
+        const path = await page.locator('#topic-line').getAttribute('d');
+        assert(path?.includes(' Q62 ') && path.includes(' H' + (expected - 9) + ' M'), path);
+      }
+      if (process.env.CLEW_PICTURES) await page.screenshot({
+        path: join(process.env.CLEW_PICTURES, [browser.browserType().name(), width, label].join('-') + '.png'),
+      });
+    }
+    assert.deepEqual(visits.failures(), []);
+  } finally { await page.close(); }
+}
+
 for (const engine of [chromium, webkit]) {
   const directory = await mkdtemp(join(scratch, 'outcomes-'));
   const host = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('./check-outcomes.py', import.meta.url)), fixture, checkout, directory],
@@ -357,6 +460,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     for (const width of [1440,1280,390]) {
+      await checkOutline(browser, seed, width);
       const result = await exercise(browser, seed, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);
