@@ -10,7 +10,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from aim_next import Store, StoreError, admin, initialize, journal, recovery, store
+from aim_next import Store, StoreError, admin, initialize, journal, recovery, sqlite_runtime, store
 from aim_next import recovery_io as io
 from aim_next.authority import Authority, AuthorityError
 from aim_next.migrations import migrate
@@ -38,6 +38,7 @@ class JournalTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             return db.execute('PRAGMA journal_mode').fetchone()[0], dict(db.execute('SELECT * FROM metadata'))
 
+    @patch.object(sqlite_runtime, "BINARY", Path("verified-binding"))
     def test_wal_reset_fix_includes_only_supported_backports(self):
         for version in ((3, 44, 5), (3, 50, 6), (3, 51, 0), (3, 51, 2)):
             with patch.object(sqlite3, 'sqlite_version_info', version):
@@ -45,6 +46,31 @@ class JournalTests(unittest.TestCase):
         for version in ((3, 44, 6), (3, 50, 7), (3, 51, 3), (3, 53, 4)):
             with patch.object(sqlite3, 'sqlite_version_info', version):
                 self.assertEqual(journal.preferred(), 'wal')
+
+    @patch.object(sqlite_runtime, "BINARY", None)
+    @patch.object(sqlite3, "sqlite_version_info", (3, 55, 0))
+    def test_unmanaged_current_sqlite_keeps_new_and_migrated_databases_in_delete(self):
+        path = self.home / "plain" / "data.sqlite3"
+        binding = initialize(path, self.instance, [dict(id="person", kind="human")],
+                             authority_path=self.home / "plain-control" / "authority.json")["binding"]
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(), ("delete",))
+        profile = self.home / "plain.json"
+        write_profile(profile, str(path), self.instance, "person", binding=binding)
+        args = ["migrate", "--db", str(path), "--instance", self.instance, "--binding", str(profile)]
+        for _ in range(2):
+            out = StringIO()
+            self.assertEqual(admin.main(args, stdout=out), 0, out.getvalue())
+            self.assertEqual(json.loads(out.getvalue())["journal_mode"], "delete")
+        with self.assertRaisesRegex(AuthorityError, "SQLite"):
+            migrate(path, self.instance, binding, journal_mode="wal")
+        out = StringIO()
+        self.assertEqual(admin.main(args + ["--journal-mode", "wal"], stdout=out), 2)
+        error = json.loads(out.getvalue())["error"]
+        self.assertEqual(error["code"], "SQLITE_UNSUPPORTED")
+        self.assertIn("managed SQLite", error["message"])
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(), ("delete",))
 
     def test_unfixed_sqlite_must_refuse_wal_before_changing_the_file(self):
         self.change('delete')

@@ -39,7 +39,7 @@
   font: 600 1.03125rem / 1.35 var(--knowledge-serif);
 }
 .wiki-record-list-title > span:last-child { min-inline-size: 0; }
-.wiki-record-list-pin { flex: none; font: 600 .8rem / 1.4 system-ui, sans-serif; color: var(--knowledge-muted); }
+.wiki-record-list-pin { flex: none; font: 600 .8rem / 1.4 var(--look-ui, system-ui, sans-serif); color: var(--knowledge-muted); }
 .wiki-record-list-chip {
   justify-self: end;
   max-inline-size: 100%;
@@ -49,7 +49,7 @@
   border-radius: 1rem;
   color: var(--knowledge-muted);
   overflow-wrap: anywhere;
-  font: 600 12px / 1.2 system-ui, sans-serif;
+  font: 600 12px / 1.2 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-record-list-chip[data-status=open] {
   background: color-mix(in srgb, var(--knowledge-accent) 18%, transparent);
@@ -66,7 +66,7 @@
 .wiki-record-list-detail, .wiki-record-list-disputed {
   grid-column: 1 / -1;
   min-inline-size: 0;
-  font: normal 13.5px / 1.45 system-ui, sans-serif;
+  font: normal 13.5px / 1.45 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-record-list-detail {
   color: var(--knowledge-muted);
@@ -220,6 +220,6 @@
     display: block;
     margin-block-start: .12rem;
     color: var(--knowledge-muted);
-    font: normal .875rem / 1.35 system-ui, sans-serif;
+    font: normal .875rem / 1.35 var(--look-ui, system-ui, sans-serif);
   }
 }

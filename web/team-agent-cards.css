@@ -678,7 +678,7 @@ dialog.agent-calendar-dialog {
   border-radius: .45rem;
   color: var(--ink);
   background: color-mix(in srgb, var(--agent-tag, var(--soft)) 45%, var(--agent-card, var(--panel)));
-  font: 600 .82rem / 1.2 ui-sans-serif, -apple-system, system-ui, "Segoe UI", sans-serif;
+  font: 600 .82rem / 1.2 var(--look-ui, ui-sans-serif, -apple-system, system-ui, "Segoe UI", sans-serif);
 }
 [data-card-look="agent"] .agent-card-for-you:hover { background: var(--agent-tag, var(--soft)); }
 @media (any-pointer: coarse) {
@@ -942,7 +942,7 @@ dialog.agent-calendar-dialog {
   border-radius: .45rem;
   color: var(--ink);
   background: color-mix(in srgb, var(--agent-tag, var(--soft)) 45%, var(--agent-card, var(--panel)));
-  font: 600 .82rem / 1.2 system-ui, sans-serif;
+  font: 600 .82rem / 1.2 var(--look-ui, system-ui, sans-serif);
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: start;
@@ -1022,7 +1022,7 @@ dialog.agent-calendar-dialog {
   border-radius: .45rem;
   background: color-mix(in srgb, var(--agent-tag, var(--soft)) 45%, var(--agent-card, var(--panel)));
   color: var(--ink);
-  font: 600 .75rem / 1.2 system-ui, sans-serif;
+  font: 600 .75rem / 1.2 var(--look-ui, system-ui, sans-serif);
 }
 [data-card-look="agent"] .agent-card-ask-chip + .agent-card-gear { margin-inline-start: 0; }
 @media (max-width: 600px), (any-pointer: coarse) {

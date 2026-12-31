@@ -361,13 +361,39 @@ test('2095 touch sheets keep the Move or join action in the rows and skip shortc
     const root = menu.root;
     assert.equal(root.querySelectorAll('.palette-keys').length, 0);
     assert.deepEqual(root.querySelectorAll('.menu-keys').map(el => el.textContent), ['▸']);
-    const button = buttons(root.querySelector('.palette-rows')).find(el => el.dataset.menuKey === 'moves');
+    const rows = buttons(root.querySelector('.palette-rows'));
+    assert.deepEqual(rows.slice(-4).map(el => el.dataset.menuKey), ['fold', 'move-up', 'join-down', 'moves']);
+    const button = rows.at(-1);
     assert.equal(button.getAttribute('aria-haspopup'), 'menu');
     key(root, 'End');
     assert.equal(doc.activeElement, button);
     press(button);
   }
   assert.deepEqual(calls, ['moves', 'moves']);
+});
+
+test('2182 the touch dossier sheet keeps every offered action once, with its words and handler', t => {
+  const win = { matchMedia: () => ({ matches: true }) };
+  for (const folded of [false, true]) {
+    const calls = [];
+    const state = { head: true, found: true, hasReplies: true, folded, open: !folded, centerDossier: true,
+      foldable: !folded, openable: folded, placed: true, undo: true };
+    const { first, last } = stackMenuItems({ ...state, phone: true }, (...args) => calls.push(args));
+    const open = () => opening(t, { win, label: 'This dossier', sheet: true, items: [...first, ...last] }).menu.root;
+    const root = open(), rows = buttons(root.querySelector('.palette-rows'));
+    assert.deepEqual(rows.map(b => b.textContent), [folded ? 'Unfold' : 'Fold',
+      folded ? 'Show all messages' : 'Fold dossier', 'Move or join…▸']);
+    assert.equal(root.querySelectorAll('.palette-keys').length, 0);
+    press(rows[0]);
+    press(buttons(open().querySelector('.palette-rows'))[1]);
+    assert.deepEqual(calls, [['fold', !folded], ['level', folded ? 'open' : 'folded']]);
+    press(buttons(open().querySelector('.palette-rows'))[2]);
+    const [key, moves] = calls.at(-1);
+    assert.equal(key, 'moves');
+    const desktop = stackMenuItems(state, () => {});
+    assert.deepEqual(moves.map(i => i.key), desktop.last.map(i => i.key));
+    assert.deepEqual(moves.slice(-2).map(i => i.key), ['reset', 'undo']);
+  }
 });
 
 test('2095 a narrow mouse sheet and an anchored touch menu keep shortcut groups', t => {

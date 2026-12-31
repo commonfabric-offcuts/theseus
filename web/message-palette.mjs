@@ -147,9 +147,9 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   const parts = reader || card ? cardPaletteParts(items, { reader }) :
     dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(items, { showRename });
   if (touchSheet) {
-    // Keep the submenu and unique Reader actions as normal rows. Reader's
-    // Reply already leads the menu. Omit shortcut buttons from focus order.
-    const actions = parts.keys.filter(item => reader ? item.key !== 'reader-reply' : item.key === 'moves');
+    // On touch the actions become ordinary rows. Reader's Reply already
+    // leads the menu, and the stack source owns the Move or join submenu.
+    const actions = reader ? parts.keys.filter(item => item.key !== 'reader-reply') : parts.keys;
     if (parts.sections) parts.sections.push(actions);
     else parts.rows.push(...actions);
     parts.keys = [];

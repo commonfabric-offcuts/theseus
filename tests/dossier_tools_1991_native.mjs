@@ -234,9 +234,18 @@ async function checkSheet(page, menu, name, touch) {
   return box;
 }
 
+// Compare every visible action, including submenu entries, without collapsing duplicates.
+async function actionKeys(menu) {
+  const keys = await menu.locator('button:visible').evaluateAll(buttons => buttons.map(b => b.dataset.menuKey));
+  assert.ok(keys.length && keys.every(Boolean));
+  assert.equal(new Set(keys).size, keys.length, 'each action appears once');
+  return keys;
+}
+
 async function sheetCases(browser, origin, ids) {
   for (const look of ['black', 'paper']) {
-    for (const [width, height, touch = true] of [[390, 844], [390, 664], [320, 664], [390, 664, false]]) {
+    let desktop;
+    for (const [width, height, touch = true] of [[1280, 900, false], [390, 664, false], [390, 844], [390, 664], [320, 664]]) {
       for (const shape of width === 320 || !touch ? ['three'] : Object.keys(ids)) {
         const key = [look, width, height, shape, touch ? 'touch' : 'mouse'].join('-');
         const id = ids[shape], row = { key };
@@ -262,6 +271,16 @@ async function sheetCases(browser, origin, ids) {
             await section.locator('.stack-tab-details .stack-who').first().hover();
             await tool.click();
           }
+          await menu.waitFor();
+          row.actions = await actionKeys(menu);
+          if (width === 1280) {
+            // Floating windows are available only on a wide desktop. The narrow
+            // mouse menu below verifies the remaining list without a touch sheet.
+            desktop = row.actions.filter(action => action !== 'floating-window').sort();
+            assert.ok(desktop.includes('fold') && desktop.includes('level'));
+            continue;
+          }
+          if (!touch) assert.deepEqual([...row.actions].sort(), desktop);
           row.sheet = await checkSheet(page, menu, key, touch);
           if (shape === 'three' && height === 664 && touch) assert.ok(row.sheet.overflow > 0);
           const dismiss = async target => {
@@ -278,11 +297,16 @@ async function sheetCases(browser, origin, ids) {
             assert.equal(await moves.locator('.glyph[data-glyph=move]').count(), 1);
             assert.equal(await moves.locator('.menu-keys[aria-hidden=true]').innerText(), '▸');
             assert.equal((await moves.boundingBox()).height, (await menu.locator('[data-menu-key=aside]').boundingBox()).height);
+            const rows = await menu.locator('.palette-rows > button').evaluateAll(nodes => nodes.map(b => b.dataset.menuKey));
             await moves.tap();
             const next = page.getByRole('menu', { name: 'Move or join', exact: true });
             row.moves = await checkSheet(page, next, key + '-moves', touch);
             for (const action of ['move-up', 'move-down', 'join-up', 'join-down'])
               assert.equal(await next.locator('button[data-menu-key=' + action + ']').count(), 1);
+            row.submenu = await actionKeys(next);
+            const direct = row.actions.filter(action => action !== 'moves');
+            assert.deepEqual([...direct, ...row.submenu].sort(), desktop, '2182 phone and desktop offer each action exactly once');
+            assert.deepEqual(rows.slice(-3), ['fold', 'level', 'moves']);
             await dismiss(next);
           }
           console.log(key, 'passed');
