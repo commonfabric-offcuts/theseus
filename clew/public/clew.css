@@ -360,12 +360,26 @@ button:enabled, a[href] { cursor: pointer; }
 /* A separate thread keeps the same page, questions and writing controls.
    Only the navigation belongs to the original window. */
 #clew[data-thread-window] { width: min(100%, 900px); padding-top: 20px; }
-#clew[data-thread-window] :is(header, #phone-nav, .held-topic, .held-back, #close-thread, #cover-side, [data-keep]),
+#clew[data-thread-window] > header,
+#clew[data-thread-window] :is(#phone-nav, .held-topic, .held-back, #close-thread, #cover-side, [data-keep]),
 #clew[data-away] > :is(#thread-head, #thread-people, #cover-home, #cover-side, #held,
   #messages, #thread-end, #reading-adjust, #reading-space, #reply) { display: none; }
 #clew[data-thread-window] #thread-title { min-height: 25px; margin: 0 100px 0 0; padding: 0 44px 0 0; }
 #clew[data-thread-window] #thread-title::after { top: 12px; }
-#clew[data-thread-window] .held-line { min-height: 56px; padding-right: 130px; }
+#clew[data-thread-window] .held-line { min-height: 56px; padding-right: 136px; }
+#window-actions { display: none; }
+#clew[data-thread-window] #window-actions {
+  display: flex;
+  flex: 0 0 44px;
+  justify-content: center;
+  margin-left: auto;
+  color: var(--read);
+  font-size: 20px;
+}
+#clew[data-thread-window] #reply [data-send] span { display: inline; }
+#clew[data-thread-window] .cover-bar { justify-content: end; }
+#clew[data-thread-window] .cover-credit { order: 0; flex-basis: auto; }
+#clew[data-thread-window] .cover-bar button { min-height: 32px; }
 #clew[data-thread-window] .held-title { font-weight: 600; color: var(--ink); }
 #bring-back, #show-window, .window-note button {
   border: 0;

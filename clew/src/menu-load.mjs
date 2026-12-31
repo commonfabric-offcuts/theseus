@@ -100,7 +100,7 @@ export function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
       if (!current() || !row.isConnected || !narrow.matches) return;
@@ -122,6 +122,7 @@ export function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
+    if (rail?.id === 'window-actions') return open(event);
     if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
           event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });

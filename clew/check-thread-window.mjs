@@ -35,7 +35,9 @@ async function decorate(context, origin) {
       if (item.id === root) {
         Object.assign(item.acts, facts);
         item.body = 'Can you see both boats from the pier?';
-        item.question = { state: 'waiting', waiting_on: ['reader'], can_answer_by_reply: true };
+        item.question = { state: 'waiting', waiting_on: ['reader'], can_answer_by_reply: true,
+          choice_rows: [{ actor_id: 'reader', ask_id: item.id, revision: item.revision, can_choose: true,
+            options: ['Both boats', 'Only the blue one'] }] };
       }
     }
     await route.fulfill({ response, json });
@@ -269,13 +271,28 @@ async function check(browser, origin, width) {
     await child.evaluate(() => { scrollTo(0, 0); return document.fonts.ready; });
     await child.locator('#thread-cover').waitFor();
     await child.locator('#thread-asks > div').first().waitFor();
+    await child.getByRole('button', { name: 'Later', exact: true }).waitFor();
+    const first = child.locator('#messages .message-card').first();
+    for (const selector of ['.message-face', '.message-name', '.message-link']) {
+      assert(await first.locator(selector).isVisible(), selector);
+    }
+    const time = await first.locator('.message-link').boundingBox();
+    assert(time.x >= 0 && time.x + time.width < (await first.locator('.message-words').boundingBox()).x);
+    const stamp = await child.locator('.cover-credit').boundingBox();
+    const refresh = await child.locator('.cover-refresh').boundingBox();
+    assert(stamp.x < refresh.x && Math.abs(stamp.y + stamp.height / 2 - refresh.y - refresh.height / 2) < 2);
     await photo(child, 'top');
     await child.evaluate(() => scrollTo(0, 350));
     await child.locator('#held .held-line').waitFor();
     await photo(child, 'scrolled');
+    await child.locator('#window-actions').click();
+    await child.locator('[role=menu] [data-command=tab]').waitFor();
+    await child.keyboard.press('Escape');
+    await child.locator('[role=menu]').waitFor({ state: 'hidden' });
     await box(child).fill(draft + ' Yes.');
     await box(child).evaluate(el => el.setSelectionRange(8, 8));
     const edited = await state(child);
+    assert(await child.locator('#reply [data-send] span').isVisible());
     await photo(child, 'writing');
     const away = page.locator('#threads a[data-away]');
     assert.equal(await away.getAttribute('data-thread-id'), root);

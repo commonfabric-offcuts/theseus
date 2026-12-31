@@ -14469,8 +14469,8 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   };
 }
 
-const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title';
-const threadId = node => node?.id === 'thread-title' ? node.ownerDocument.getElementById('messages').dataset.threadId :
+const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #window-actions';
+const threadId = node => node?.id === 'thread-title' || node?.id === 'window-actions' ? node.ownerDocument.getElementById('messages').dataset.threadId :
   node?.dataset.threadId;
 
 const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
@@ -14642,7 +14642,7 @@ function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
       if (!current() || !row.isConnected || !narrow.matches) return;
@@ -14664,6 +14664,7 @@ function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
+    if (rail?.id === 'window-actions') return open(event);
     if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
           event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
   }, { signal, capture: true });
