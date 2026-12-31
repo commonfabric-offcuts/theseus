@@ -18,7 +18,6 @@
 }
 .message-day { font-size: 16px; font-weight: 650; color: var(--ink); }
 .message-day:empty, .message-wait:empty { display: none; }
-.message-day:empty + .message-wait { width: 100%; border-top: 1px solid var(--hair); }
 .message-meta {
   position: relative;
   display: flex;
@@ -88,6 +87,7 @@
   .message-meta:not([hidden]) + .message-words { margin-top: 5px; }
 }
 
+.message-card.taken .message-link { top: 0; color: var(--read); }
 .message-card.taken .message-words {
   margin: 0;
   padding: 0;
@@ -97,4 +97,189 @@
   color: var(--read);
   font-size: 14px;
   line-height: 22px;
+}
+
+@media (max-width: 760px) {
+  .message-card.taken .message-meta { float: left; margin-right: 7px; }
+  .message-card.taken .message-words { width: auto; }
+}
+
+.message-more {
+  display: block;
+  margin-top: 4px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.message-more:hover { text-decoration: underline; }
+
+/* The shared formatter owns source ranges and semantics. Clew lays out
+   each block within the text width, including at phone widths. */
+.message-words a { text-decoration: underline; text-decoration-thickness: 1px; }
+.message-words a:is(:hover, :focus-visible) { color: var(--ink); }
+.message-words .md-item {
+  display: flex;
+  gap: 4px;
+  padding-inline-start: calc(var(--md-depth, 0) * .85em);
+}
+.message-words .md-marker { flex: none; min-width: 14px; text-align: right; }
+.message-words .md-item-words { min-width: 0; }
+.message-words .md-done .md-item-words { color: var(--read); text-decoration: line-through; }
+.message-words .md-rule { border-top: 1px solid var(--ownEdge); margin-block: 12px; }
+.message-words .md-table { width: 100%; white-space: normal; }
+.message-words .md-table :is(td, th) {
+  overflow-wrap: normal;
+  vertical-align: top;
+  text-align: start;
+  padding: 6px 10px;
+}
+.message-words .md-table th { color: var(--ink); font-weight: 650; }
+.message-words .md-pre, .message-words .md-code {
+  font-family: var(--type);
+  font-size: 13.5px;
+  line-height: 1.5;
+  background: var(--room);
+  border-radius: 4px;
+  word-spacing: 0;
+}
+.message-words .md-pre { padding: 10px 12px; }
+.message-words .md-code { padding: 1px 4px; }
+.message-words .md-fence {
+  position: relative;
+  padding-right: 40px;
+  background: var(--room);
+  border-radius: 4px;
+}
+.message-words :is(.md-fence, .md-table-wrap, .md-image) { margin-block: 8px; }
+.message-words :is(.md-fence, .md-table-wrap, .md-image):first-child { margin-top: 0; }
+.message-words :is(.md-fence, .md-table-wrap, .md-image):last-child { margin-bottom: 0; }
+.message-words .fence-copy, .message-words .inline-code-copy {
+  border: none;
+  border-radius: 6px;
+  background: var(--room);
+  color: var(--read);
+  padding: 6px;
+}
+.message-words .fence-copy { position: absolute; top: 4px; right: 4px; }
+.message-words .fence-copy:hover, .message-words .inline-code-copy:hover { color: var(--ink); }
+.message-words .inline-code-click { cursor: copy; }
+.message-words :is(.fence-copy, .inline-code-copy) svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.inline-code-badge {
+  position: fixed;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--ground);
+  font-size: 14px;
+  padding: 2px 6px;
+  pointer-events: none;
+}
+.fence-copy-announcement.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.message-picture {
+  display: block;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--read);
+}
+.message-picture[data-picture] {
+  width: 360px;
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  min-height: 44px;
+  max-height: 420px;
+  overflow: hidden;
+  background: var(--room);
+  border-radius: 8px;
+}
+.message-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.message-words .md-table-wrap { word-spacing: 0; }
+
+#threads {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  color: var(--read);
+  font-size: 14px;
+}
+#threads a {
+  flex: none;
+  max-width: 65%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  padding: 4px 0;
+  outline-offset: -2px;
+}
+#threads a:hover, #threads a:focus-visible { color: var(--ink); }
+#thread-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 25px;
+  font-weight: 600;
+  letter-spacing: -.018em;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#thread-people {
+  margin: 4px 0 16px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--read);
+}
+.new-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 650;
+  letter-spacing: -.02em;
+  color: var(--ink);
+  margin-bottom: 14px;
+}
+.new-line small {
+  color: var(--read);
+  font-size: 14px;
+  line-height: 1.2;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+#thread-end {
+  margin-top: 40px;
+  color: var(--read);
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.message-words > .md-quote { color: var(--read); font-size: 14px; line-height: 1.4; margin-bottom: 6px; }
+.message-words > .md-quote:not(:first-child) { margin-top: 12px; }
+.message-words > .md-quote > :first-child::before { content: '“'; }
+.message-words > .md-quote > :last-child::after { content: '”'; }
+.unread .message-words .message-lead { font-size: 18px; line-height: 1.35; font-weight: 650; letter-spacing: -.01em; }
+.message-words .paragraph-break { display: block; height: 9px; overflow: hidden; }
+.message-words > .md-list:not(:first-child) { margin-top: 9px; }
+.message-words > .md-list + .md-list { margin-top: 5px; }
+
+.message-words :is(.md-pre, .md-code, code, pre) {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13.5px;
+  word-spacing: 0;
+}
+@media (max-width: 760px) {
+  #threads a { padding-block: 11.5px; }
 }

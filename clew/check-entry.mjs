@@ -1,5 +1,7 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
 import assert from 'node:assert/strict';
+import { checkThreads } from './check-threads.mjs';
+import { checkWords } from './check-words.mjs';
 import { checkMessages } from './check-messages.mjs';
 import { checkRefusal } from './check-refusal.mjs';
 import { checkControls, checkStyle } from './check-style.mjs';
@@ -32,6 +34,47 @@ function openingReport(page, origin, kind, topic) {
     return body.kind === 'performance.record' && body.args.records.some(row =>
       row.kind === 'topic_open' && row.opening === kind && row.topic_id === topic);
   }, { timeout: 10000 });
+}
+
+// Reading a thread without an eligible public target must still finish the
+// opening. Never offer a writer for the neighbouring public thread.
+async function checkReadOnly(browser, origin, stamp) {
+  const page = await browser.newPage();
+  const records = [];
+  page.on('request', request => {
+    if (request.url() === origin + '/api/command' && request.postDataJSON().kind === 'performance.record') {
+      records.push(...request.postDataJSON().args.records.filter(row => row.kind === 'topic_open'));
+    }
+  });
+  try {
+    await page.route(origin + '/api/view', async route => {
+      if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
+      const response = await route.fetch(), json = await response.json();
+      const pair = json.feed.items.slice(-2);
+      assert.equal(pair.length, 2);
+      for (const item of pair) {
+        item.reply_to = null;
+        item.stack_position = { ...item.stack_position, root_id: item.id };
+      }
+      Object.assign(pair[1], { removal: { kind: 'retracted' }, body: '' });
+      json.feed.items = pair;
+      await route.fulfill({ response, json });
+    });
+    const cold = openingReport(page, origin, 'cold', 'orchard');
+    await page.goto(origin + '/clew/?topic=orchard');
+    await verifiedOpening(await cold, stamp, 'cold');
+    assert.equal(await page.locator('#reply').getAttribute('data-journal'), 'read-only');
+    assert.equal(await page.locator('#inline-writing-body').count(), 0);
+    assert.equal(await page.locator('#threads a').count(), 1);
+    assert.equal(records.length, 1);
+    const next = openingReport(page, origin, 'switch', 'orchard');
+    await page.locator('#threads a').click();
+    await verifiedOpening(await next, stamp, 'switch');
+    assert.equal(await page.locator('#reply').getAttribute('data-journal'), 'ready');
+    assert.equal(records.length, 2);
+  } finally {
+    await page.close();
+  }
 }
 
 async function verifiedOpening(response, stamp, kind) {
@@ -191,9 +234,12 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await page.locator(link(id) + '[aria-current=page]').waitFor();
     const count = await page.locator(card).count();
     const set = await page.evaluate(() => window[Symbol.for('theseus.topicWorkingSet')]());
-    assert.equal(set.fullRecords, count);
-    assert(count > 0 && count <= set.budget);
-    assert.deepEqual(set.loaded.sort(), (await page.locator(card).evaluateAll(nodes => nodes.map(n => n.dataset.id))).sort());
+    assert.equal(set.canonicalDOM, count);
+    assert.equal(set.loaded.length, set.fullRecords);
+    assert(count > 0 && count <= set.fullRecords && set.fullRecords <= set.budget);
+    const visible = await page.locator(card).evaluateAll(nodes => nodes.map(n => n.dataset.id));
+    assert.equal(new Set(visible).size, count);
+    assert(visible.every(id => set.loaded.includes(id)));
     return count;
   };
   try {
@@ -232,6 +278,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     const switching = openingReport(page, origin, 'switch', 'orchard');
     await page.locator(link('orchard')).click();
     const orchard = await opened('orchard');
+    const retained = await page.evaluate(() => window[Symbol.for('theseus.topicWorkingSet')]().fullRecords);
     const record = await verifiedOpening(await switching, stamp, 'switch');
     assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin);
     if (probe) await observed(() => window.speedtest.shown != null);
@@ -296,8 +343,8 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
       assert.equal(state.committed, true);
       assert.equal(state.record.build, stamp);
       assert.equal(state.record.page, 'clew');
-      assert.equal(state.returned, orchard);
-      assert(state.maxLoaded >= orchard);
+      assert.equal(state.returned, retained);
+      assert(state.maxLoaded >= retained);
       record.returned = state.returned;
       record.maxLoaded = state.maxLoaded;
       assert(!state.fault && state.answer >= state.press && state.shown >= state.answer);
@@ -322,6 +369,36 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await opened('orchard');
     await entry.waitFor();
     await verifiedOpening(await linked, stamp, 'cold');
+    const root = await page.locator('#messages').getAttribute('data-thread-id');
+    const alternative = page.locator('#threads a').first();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await alternative.evaluate(a => a.getBoundingClientRect().height), 44);
+    const otherRoot = await alternative.getAttribute('data-thread-id');
+    assert(otherRoot && otherRoot !== root);
+    const threadOpen = openingReport(page, origin, 'switch', 'orchard');
+    await alternative.click();
+    await page.locator('#messages[data-thread-id="' + otherRoot + '"]').waitFor();
+    await opened('orchard');
+    await verifiedOpening(await threadOpen, stamp, 'switch');
+    assert.equal(await entry.count(), 0);
+    const threadLinks = () => page.locator('#threads a').evaluateAll(links => links.map(a => a.dataset.threadId));
+    const otherOrder = await threadLinks();
+    const settled = page.waitForResponse(response => response.url() === origin + '/api/view' &&
+      response.request().postDataJSON().name === 'topic_opening');
+    host.stdin.write('orchard\n');
+    const elsewhere = JSON.parse((await lines.next()).value);
+    assert.equal(elsewhere.body, change.nextBody);
+    await settled;
+    await page.evaluate(id => { window.liveElsewhere = id; }, elsewhere.id);
+    await observed(() => window[Symbol.for('theseus.topicWorkingSet')]().loaded.includes(window.liveElsewhere));
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), otherRoot);
+    assert.deepEqual(await threadLinks(), otherOrder);
+    assert.equal(await page.locator(card + '[data-id="' + elsewhere.id + '"]').count(), 0);
+    const threadBack = openingReport(page, origin, 'switch', 'orchard');
+    await page.goBack();
+    await entry.waitFor();
+    await verifiedOpening(await threadBack, stamp, 'switch');
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), root);
     await page.goto(origin + '/clew/');
     await page.locator(link('harbor')).waitFor();
     const selected = openingReport(page, origin, 'switch', 'harbor');
@@ -397,11 +474,11 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
       window.dispatchEvent(new StorageEvent('storage', { key: 'theseus-people-session-change' }));
     });
     await page.locator('#load-error').waitFor();
-    assert.equal(await page.locator('#messages > *, #reply > *, #outline > *').count(), 0);
+    assert.equal(await page.locator('#messages > *, #reply > *, #outline > *, #threads > *').count(), 0);
     assert(!await page.evaluate(() => Boolean(window[Symbol.for('theseus.topicWorkingSet')])));
     assert.deepEqual(errors, []);
     return { trail, orchard, harbor, marks, record, scope, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', changedBuild: 'silent', identityChange: 'cleared',
-      nextBody: change.nextBody };
+      threadSwitch: true, nextBody: elsewhere.nextBody };
   } catch (error) {
     console.error(errors, await page.locator('body').innerText().then(text => text.slice(0, 250)),
       await page.locator('#reply').getAttribute('data-journal'), await page.evaluate(() => window.speedtest?.fault));
@@ -424,10 +501,13 @@ try {
       await signIn(browser, origin, clew.stamp);
       const style = await checkStyle(browser, origin, clew.stamp);
       const messages = await checkMessages(browser, origin);
+      await checkReadOnly(browser, origin, clew.stamp);
+      const threads = await checkThreads(browser, origin);
+      const words = await checkWords(browser, origin);
       const refusals = await checkRefusal(browser, origin, clew.stamp);
       const reader = await exercise(browser, origin, probe, nextBody, clew.stamp);
       nextBody = reader.nextBody;
-      console.log(JSON.stringify({ reader, refusals, style, messages, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
+      console.log(JSON.stringify({ reader, refusals, style, messages, threads, words, signIn: 'synthetic pass', engine: engine.name(), version: browser.version(), topics, today, clew }));
     } finally {
       await browser.close();
     }

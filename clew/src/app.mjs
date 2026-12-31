@@ -4,6 +4,7 @@ import { ClewOpening, observeVisibility } from './opening.mjs';
 import { connect } from './session.mjs';
 import { reader, topics, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
+import { publicTarget } from './threads.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, holdReply, replyTarget } from './reply.mjs';
 
@@ -121,14 +122,14 @@ async function open(timing) {
     return;
   }
   const selection = replyTarget(bootstrap, topicId, messageId);
-  const paint = mountCards(messages, signal);
+  const paint = mountCards(messages, signal, session);
   const read = reader({ api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
-    paint(views, initial && messageId);
-    if (initial && views.messages.size) timing?.cardsShown(topicId);
+    const thread = paint(views, initial && messageId);
+    if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
     window[inspection] = () => workingSet(views, messages.childElementCount);
     page.dataset.topic = topicId;
@@ -138,6 +139,15 @@ async function open(timing) {
     if (!initial) return;
     workspace = views.topic.workspace_id;
     void list();
+    // The journal and reader share this selection. Never borrow a public
+    // target from a different thread when this one is read-only.
+    if (thread) selection.id = publicTarget(thread, selection.id);
+    if (views.messages.size && !selection.id) {
+      reply.dataset.journal = 'read-only';
+      reply.textContent = 'No public message to reply to in this thread.';
+      timing?.report(session, signal, opening);
+      return;
+    }
     void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
       views, selection, commit: opening.commit }).then(keep => {
       if (!signal.aborted) keepReply = keep;
@@ -192,7 +202,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   session = result;
   const { signal } = life;
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outline a[data-topic-id], #messages a.message-link');
+    const link = event.target.closest('#outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' || link.target || link.hasAttribute('download')) return;
     event.preventDefault();

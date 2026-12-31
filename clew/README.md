@@ -45,11 +45,17 @@ formatted text in place. The time links open that message in Clew.
 `public/messages.css` places the time in the desktop gutter or in the
 phone byline and uses the shared column insets and palette.
 
+`src/words.mjs` renders shared passages, with copy controls for code and
+horizontal scrolling inside wide tables and blocks. Only picture attachments
+on that message are eligible for inline reads. Each row owns its verified
+object URLs until revision, removal, eviction or departure. Read more asks
+for one complete source at the displayed revision.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
-field resumes the last reply in this tab or addresses the newest available
-public message. An empty topic uses its topic draft. Tap the compact field
+field resumes a draft in the open thread or addresses its newest public
+message. A thread with no public message is read-only. An empty topic uses its topic draft. Tap the compact field
 to expand it. Text wraps and grows from two lines, including restored text.
 Enter inserts a line break and Command-Enter sends. Paste images or pick files.
 Pictures appear above their names while uploading and when a draft reopens.
@@ -62,7 +68,7 @@ Close or Escape keeps the draft. Check send looks up an interrupted submission.
 A refresh retains this message separately from the initial scroll target.
 The host stays in the document flow, including when the keyboard shrinks
 the visual viewport. No input or scroll event redraws the feed. Ordinary
-topic and timestamp clicks and history navigation first keep the last edit
+topic, thread and timestamp clicks and history navigation first keep the last edit
 locally. A retired visit releases its writer without waiting for the network.
 
 `src/writer.mjs` uses the shared Editor, EditorSession, Uploads and recovery
@@ -125,7 +131,9 @@ column at 1440, 1280 and 390 pixels. The checks measure the type, insets,
 font requests and overflow in each browser even without screenshots.
 `check-messages.mjs` also supplies fixed example bylines, times and text
 on a separate synthetic opening to measure peer and own bubbles, gaps,
-date changes, attribution and unavailable messages.
+date changes, attribution and unavailable messages. `check-words.mjs`
+tests a verified local picture, an unavailable picture, an external URL,
+a mismatched revision, a successful retry and disposal on topic change.
 
 On Clew the check also switches among the three topics, follows ten posts
 elsewhere without another opening, verifies a reply in the open topic via
