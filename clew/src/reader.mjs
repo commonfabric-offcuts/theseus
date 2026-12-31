@@ -79,12 +79,13 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, read = readTopicOpening }) {
+export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
   let state;
   async function update() {
     if (signal.aborted) return;
     const initial = !state;
+    const account = api?.peopleCheckVersion;
     if (state) {
       const cursors = await follow(state);
       if (signal.aborted) return;
@@ -101,6 +102,11 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
     if (state && opening.commit <= state.commit) return;
     const views = admitOpening(bootstrap, topicId, opening);
+    // The current visit can show a confirmed contiguous arrival while we
+    // re-read held cards. Neither checkpoint moves until the full update.
+    if (!initial && preview && !api.signedOut && !api.peopleChecking && account === api.peopleCheckVersion) {
+      preview(views, opening);
+    }
     // A selected reply stays in the sparse set, even when it has aged
     // out of the preview. Only the initial deep link moves the viewport.
     const pinned = messageId || selection?.id;

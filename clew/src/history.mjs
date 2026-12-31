@@ -20,6 +20,25 @@ export function admitHistory(views, page, root, cursor) {
   return page.next_cursor;
 }
 
+// The ordinary preview (unlike the attention cards) is contiguous
+// from message_cursor onward. Require its overlap with the held tail.
+// Sequence numbers alone cannot establish adjacency within a thread.
+export function directArrival(current, views, root, through, row) {
+  if (!row || !root || row.root_id !== root || current.instanceId !== views.instanceId ||
+      current.reader !== views.reader || current.topicId !== views.topicId ||
+      current.membershipRevision !== views.membershipRevision || views.newest <= current.newest ||
+      current.messages.size >= TOPIC_RECORD_BUDGET || !Number.isSafeInteger(through) ||
+      row.message_cursor !== null && (!Number.isSafeInteger(row.message_cursor) || row.message_cursor > through)) return;
+  const here = item => item.stack_position?.root_id === root;
+  const previous = [...views.messages.values()].find(item => here(item) && item.seq === through);
+  if (!previous || current.messages.get(previous.id)?.seq !== through) return;
+  const tail = [...views.messages.values()].filter(item => item.seq > through && here(item));
+  if (tail.length !== 1 || tail[0].seq !== views.newest || current.messages.has(tail[0].id) ||
+      tail[0].removal || tail[0].withheld || tail[0].author_id === views.reader) return;
+  // Without a held card to confirm, the regular paint is already imminent.
+  if ([...current.messages.values()].some(item => here(item) && !views.messages.has(item.id))) return tail[0];
+}
+
 // The history count can include own and retracted replies. It is never
 // the count of new messages. Give the entire failure row one touch target.
 function showArrival(button, retry) {
@@ -171,6 +190,23 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
       open: () => rows.length && earlier(rows[0], true) });
   }
+  function preview(views, opening) {
+    if (!current || signal.aborted || doc.hidden || host.dataset.threadId !== root ||
+        arrival || loading || retry || fill === 'pending') return;
+    const row = opening.feed.dossiers.find(item => item.root_id === root);
+    const item = directArrival(current, views, root, gaps.through, row);
+    if (!item) return;
+    // Only extend the old view. The incoming view still has to re-read
+    // every missing card, even when the new reply is already on screen.
+    if (!current.messagesPage({ ...opening.feed, items: [structuredClone(item)], next_cursor: null },
+      { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) return;
+    current.newest = item.seq;
+    place.paint(() => {
+      const thread = paint(current);
+      gaps.opening(thread, row, current.membershipRevision);
+      layout(thread);
+    });
+  }
   function update(views, opening, initial) {
     const target = initial ? place.resume?.id || messageId || place.replyId : null;
     return place.paint(() => {
@@ -272,7 +308,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     }
   }
   return {
-    prepare, update,
+    prepare, preview, update,
     gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
     load: gap => earlier(gap, true),
     get sparse() { return holes.length !== 0; },

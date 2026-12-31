@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { directArrival } from './src/history.mjs';
 import { admitOpening, reader, workingSet } from './src/reader.mjs';
 import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
 
@@ -210,6 +211,70 @@ test('only a successful session renewal permits one repeat of an interrupted ope
     else await assert.rejects(refresh(), /Refused/);
     assert.equal(painted.length, Number(renewed));
     assert.equal(reads, renewed ? 2 : 1);
+  }
+});
+
+test('an early arrival requires an overlapping ordinary preview in the same open thread', () => {
+  const held = seq => ({ ...message(seq), stack_position: { root_id: 'id-1' } });
+  const snapshot = (...numbers) => ({ reader: 'reader', topicId: 'a', instanceId: 'board',
+    newest: numbers.at(-1), membershipRevision: 2, messages: new Map(numbers.map(n => ['id-' + n, held(n)])) });
+  const current = snapshot(1, 2, 3, 4), next = snapshot(1, 4, 10);
+  const row = { root_id: 'id-1', message_cursor: 4 };
+  const first = (views, preview = row, root = row.root_id) => directArrival(current, views, root, 4, preview);
+  assert.equal(first(next).id, 'id-10');
+  assert.equal(first(next, { ...row, message_cursor: 9 }), undefined, 'an attention card is not overlap');
+  assert.equal(first(snapshot(1, 9, 10)), undefined);
+  assert.equal(first(snapshot(1, 4, 9, 10)), undefined);
+  assert.equal(first(next, row, 'id-3'), undefined);
+  for (const patch of [{ reader: 'other' }, { instanceId: 'other' }, { topicId: 'b' }, { membershipRevision: 3 }]) {
+    assert.equal(first({ ...next, ...patch }), undefined);
+  }
+  for (const patch of [{ stack_position: { root_id: 'id-3' } }, { withheld: true }, { removal: {} }, { author_id: 'reader' }]) {
+    const views = snapshot(1, 4, 10);
+    Object.assign(views.messages.get('id-10'), patch);
+    assert.equal(first(views), undefined);
+  }
+});
+
+test('a failed confirmation leaves the old checkpoint and checks held replies again', async () => {
+  const order = [], seen = [];
+  let reads = 0;
+  const api = { peopleCheckVersion: 0, view(_name, { cursor }) {
+    seen.push(cursor.after_seq);
+    return changes(cursor, [key('topic', 'a', 5)]);
+  } };
+  const { refresh, painted } = setup(async () => opening(++reads === 1 ? 4 : 5), {
+    api, preview() { order.push('preview'); },
+    async prepare(_views, initial) {
+      if (initial) return;
+      order.push('confirm');
+      if (reads === 2) throw Error('missed read');
+    },
+  });
+  await refresh();
+  await assert.rejects(refresh(), /missed read/);
+  assert.equal(painted.length, 1);
+  await refresh();
+  assert.deepEqual(order, ['preview', 'confirm', 'preview', 'confirm']);
+  assert.deepEqual(seen, [4, 4]);
+  assert.equal(painted[1].opening.commit, 5);
+});
+
+test('an account check or closing the visit prevents an early paint', async () => {
+  for (const reason of ['checking', 'changed', 'closed', 'signedOut']) {
+    const api = { peopleCheckVersion: 0, view: (_name, { cursor }) => changes(cursor, [key('topic', 'a', 5)]) };
+    let reads = 0, calls = 0;
+    const { refresh, controller } = setup(async () => {
+      if (!reads++) return opening();
+      if (reason === 'checking') api.peopleChecking = true;
+      if (reason === 'changed') api.peopleCheckVersion++;
+      if (reason === 'closed') controller.abort();
+      if (reason === 'signedOut') api.signedOut = true;
+      return opening(5);
+    }, { api, preview() { calls++; } });
+    await refresh();
+    await refresh();
+    assert.equal(calls, 0);
   }
 });
 

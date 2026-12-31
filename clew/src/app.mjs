@@ -303,7 +303,10 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
-  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed });
+  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+    selection, signal, changed, preview(views, opening) {
+      if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
+    } });
   function changed(update) {
     // Live can see a new root before Send has a receipt. Leave the reader
     // in place until Close or a confirmed navigation, keeping only one update.
