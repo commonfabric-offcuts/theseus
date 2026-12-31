@@ -96,7 +96,8 @@
       <div class="held-line">
         <button type="button" class="held-back" aria-label="Topics">‹</button>
         <strong class="held-topic"></strong>
-        <button type="button" class="held-title"><span></span></button>
+        <button type="button" id="held-close-thread" class="thread-close" aria-label="Close thread" aria-controls="all-threads" hidden>‹</button>
+        <div role="button" tabindex="0" class="held-title thread-title-button" aria-keyshortcuts="Shift+F10"><span></span></div>
         <svg id="held-connector" aria-hidden="true"></svg>
         <button type="button" id="held-more" aria-label="Thread actions" aria-haspopup="menu">⋯</button>
         <button type="button" id="window-actions" aria-label="Thread actions" aria-haspopup="menu">⋯</button>
@@ -110,14 +111,26 @@
       </div>
     </div>
     <div id="thread-head">
-      <button type="button" id="close-thread" aria-label="Close thread" aria-controls="all-threads" hidden></button>
-      <h2 id="thread-title" tabindex="0" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" hidden></h2>
+      <button type="button" id="close-thread" class="thread-close" aria-label="Close thread" aria-controls="all-threads" hidden>‹</button>
+      <h2 role="button" tabindex="0" id="thread-title" class="thread-title-button" aria-keyshortcuts="Shift+F10" hidden><span></span></h2>
+      <button type="button" id="thread-more" aria-label="Thread actions" aria-haspopup="menu" hidden>⋯</button>
     </div>
     <div id="thread-people" hidden></div>
     <div id="cover-home">
       <div id="cover-content">
         <section id="thread-asks" aria-label="Open questions"></section>
         <section id="thread-cover" aria-label="Cover" tabindex="-1" hidden></section>
+        <section id="thread-info" aria-label="Thread information" hidden>
+          <dl>
+            <dt>Started</dt><dd data-thread-started></dd>
+            <dt>People</dt><dd data-thread-people></dd>
+            <dt>Messages</dt><dd data-thread-count></dd>
+          </dl>
+          <div class="thread-info-actions">
+            <button type="button" data-thread-choice="rename">Rename</button>
+            <button type="button" data-thread-choice="link">Copy link</button>
+          </div>
+        </section>
       </div>
     </div>
     <aside id="cover-side" aria-label="Beside the chat" hidden>

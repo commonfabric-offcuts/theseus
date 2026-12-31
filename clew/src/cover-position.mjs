@@ -14,28 +14,38 @@ export function revealSection(surface) {
 // There is one cover and one pending request, whichever way it is shown.
 // A drop-down keeps its space in the page. Changing the reading width or
 // returning different tab contents uses the same anchor as history paging.
-export function coverPosition(doc, signal, place, surface, held, name, title) {
+export function coverPosition(doc, signal, place, surface, held, name, title, info, active, paintInfo) {
   const main = doc.getElementById('clew');
   const home = doc.getElementById('cover-home');
   const content = doc.getElementById('cover-content');
   const questions = doc.getElementById('thread-asks');
-  const empty = () => surface.hidden && !questions.childElementCount;
   const drop = doc.getElementById('cover-drop');
   const side = doc.getElementById('cover-side');
   const back = side.querySelector('button');
   const wide = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
   const listen = (node, type, handler) => node.addEventListener(type, handler, { signal });
   const focus = node => node.focus({ preventScroll: true });
+  let openAtHome, clickTimer;
+  const expanded = (node, open) => {
+    const value = String(open);
+    if (node.getAttribute('aria-expanded') !== value) node.setAttribute('aria-expanded', value);
+  };
+  for (const node of [title, name]) node.setAttribute('aria-controls', 'cover-content');
 
   function describe() {
-    if (empty() && !home.contains(content)) close(doc.activeElement === doc.body);
-    if (empty() || !side.hidden) {
+    const inline = openAtHome ?? !surface.hidden;
+    const inHome = home.contains(content);
+    home.toggleAttribute('data-cover-closed', !inline);
+    const current = active();
+    info.hidden = !current || !surface.hidden || (inHome && !inline);
+    if (!current) {
+      title.removeAttribute('aria-expanded');
       name.removeAttribute('aria-expanded');
-      name.removeAttribute('aria-controls');
-    } else {
-      name.setAttribute('aria-expanded', String(!drop.hidden));
-      name.setAttribute('aria-controls', drop.id);
+      return;
     }
+    if (!info.hidden) paintInfo();
+    expanded(title, inHome && inline || !side.hidden);
+    expanded(name, !drop.hidden || !side.hidden);
   }
   function move(to) {
     if (to === drop) home.style.height = home.getBoundingClientRect().height + 'px';
@@ -63,7 +73,7 @@ export function coverPosition(doc, signal, place, surface, held, name, title) {
   function close(returnFocus = false) {
     if (drop.hidden && side.hidden) return;
     change(home);
-    if (returnFocus) focus(held.hidden ? surface : name);
+    if (returnFocus) focus(held.hidden ? title : name);
   }
   function go() {
     if (!drop.hidden) move(home);
@@ -73,12 +83,58 @@ export function coverPosition(doc, signal, place, surface, held, name, title) {
   const changes = new doc.defaultView.MutationObserver(describe);
   changes.observe(questions, { childList: true });
   signal.addEventListener('abort', () => changes.disconnect(), { once: true });
-  listen(name, 'click', () => {
-    if (empty()) go();
-    else if (!side.hidden) focus(back);
-    else if (drop.hidden) move(drop);
+  function toggle(button) {
+    if (!active() || main.hasAttribute('data-thread-renaming')) return;
+    if (!side.hidden) focus(back);
+    else if (button === title) {
+      openAtHome = !(openAtHome ?? !surface.hidden);
+      describe();
+    } else if (drop.hidden) move(drop);
     else close(true);
-  });
+  }
+  function cancelClick() { doc.defaultView.clearTimeout(clickTimer); }
+  for (const node of [title, name]) {
+    let spaceDown;
+    const selecting = event => {
+      const selection = doc.getSelection();
+      return event.detail > 0 && selection && !selection.isCollapsed &&
+        (node.contains(selection.anchorNode) || node.contains(selection.focusNode));
+    };
+    listen(node, 'click', event => {
+      cancelClick();
+      if (event.defaultPrevented || selecting(event)) return;
+      if (node === title && event.detail > 0 && main.hasAttribute('data-inline-rename') &&
+          doc.defaultView.matchMedia('(min-width: 761px) and (pointer: fine)').matches) {
+        if (event.detail === 1) clickTimer = doc.defaultView.setTimeout(() => {
+          if (!selecting(event)) toggle(node);
+        }, 500);
+      } else toggle(node);
+    });
+    listen(node, 'keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+          event.metaKey || event.ctrlKey || event.altKey ||
+          (event.key !== ' ' && event.key !== 'Enter')) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (event.key === ' ') spaceDown = true;
+      else {
+        cancelClick();
+        toggle(node);
+      }
+    });
+    // WebKit will not select the words of a native button. Give the
+    // selectable title the same Enter and Space behavior as a button.
+    listen(node, 'keyup', event => {
+      if (event.defaultPrevented || event.isComposing || event.key !== ' ' || !spaceDown) return;
+      spaceDown = false;
+      event.preventDefault();
+      cancelClick();
+      toggle(node);
+    });
+    listen(node, 'blur', () => { spaceDown = false; });
+    listen(node, 'dblclick', cancelClick);
+  }
+  signal.addEventListener('abort', cancelClick, { once: true });
   listen(drop.querySelector('[data-go]'), 'click', go);
   listen(drop.querySelector('[data-dismiss]'), 'click', () => close(true));
   listen(drop.querySelector('[data-keep]'), 'click', () => {
@@ -91,18 +147,32 @@ export function coverPosition(doc, signal, place, surface, held, name, title) {
     if (!side.hidden && !wide.matches) close(side.contains(doc.activeElement));
   });
   listen(doc, 'keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || drop.hidden || doc.querySelector('.clew-ask-later[open]')) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || doc.querySelector('.clew-ask-later[open]')) return;
+    if (drop.hidden && (info.hidden || !home.contains(info))) return;
     event.preventDefault();
-    close(true);
+    if (!drop.hidden) close(true);
+    else {
+      openAtHome = false;
+      describe();
+      focus(title);
+    }
   });
   function outside(event) {
     if (!drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
+    if (!info.hidden && home.contains(info) && !info.contains(event.target) && !title.contains(event.target)) {
+      openAtHome = false;
+      describe();
+    }
   }
   listen(doc, 'click', outside);
   listen(doc, 'focusin', outside);
   return {
     describe,
-    inline() { if (!drop.hidden || !side.hidden) move(home); },
+    inline() {
+      cancelClick();
+      openAtHome = undefined;
+      if (!drop.hidden || !side.hidden) move(home);
+    },
     atTitle() { if (!drop.hidden) close(); },
   };
 }

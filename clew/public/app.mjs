@@ -3125,7 +3125,7 @@ function connector(rail, signal) {
     if (!box.width || !get$1('all-threads').hidden || get$1('clew').dataset.summary) return;
     const composing = panel.closest('[data-new-thread]');
     const clip = composing ? box : get$1('threads').getBoundingClientRect();
-    const from = firstLine$1(composing ? draft : held.hidden ? name : heldTitle);
+    const from = firstLine$1(composing ? draft : held.hidden ? name.firstElementChild : heldTitle);
     const to = firstLine$1(composing ? writing : active.firstElementChild);
     if (!from || !to || from.y < 0 || from.y > innerHeight ||
         to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
@@ -10512,7 +10512,7 @@ function loadOverview() {
 function overview(doc, signal, paint) {
   const win = doc.defaultView, page = doc.getElementById('clew');
   const list = doc.getElementById('all-threads'), back = doc.getElementById('back-to-thread');
-  const close = doc.getElementById('close-thread'), history = win.history;
+  const close = doc.getElementById('close-thread'), heldClose = doc.getElementById('held-close-thread'), history = win.history;
   const startButton = doc.getElementById('new-thread'), heading = doc.getElementById('thread-heading');
   const controls = [...doc.querySelectorAll('[aria-controls=all-threads]')];
   const views = doc.getElementById('topic-views'), space = doc.createElement('div');
@@ -10626,12 +10626,12 @@ function overview(doc, signal, paint) {
   signal.addEventListener('abort', () => {
     restore = null;
     show(false);
-    close.hidden = true;
+    close.hidden = heldClose.hidden = true;
     for (const id of ['day-list','past-list','thread-total','overview-title','overview-path'])
       doc.getElementById(id).replaceChildren();
   }, { once: true });
   function sync(active) {
-    close.hidden = !active;
+    close.hidden = heldClose.hidden = !active;
     if (!available) {
       available = true;
       if (history.state?.clewThreads && !history.state?.clewSettings) show(true);
@@ -13594,12 +13594,13 @@ function visitBoundary(thread, reader, boundary) {
 function mountThreads(host, signal, session) {
   const doc = host.ownerDocument;
   const title = doc.getElementById('thread-title');
+  const actions = doc.getElementById('thread-more');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
   const list = threadList(doc, signal, session, previewRows);
   let active, boundary;
   signal.addEventListener('abort', () => {
-    title.textContent = people.textContent = '';
-    title.hidden = people.hidden = end.hidden = true;
+    title.firstElementChild.textContent = people.textContent = '';
+    title.hidden = actions.hidden = people.hidden = end.hidden = true;
     end.replaceChildren();
     delete host.dataset.threadId;
   }, { once: true });
@@ -13609,13 +13610,13 @@ function mountThreads(host, signal, session) {
     if (!thread || active !== thread.id) boundary = null;
     active = thread?.id;
     host.dataset.threadId = active ?? '';
-    title.hidden = people.hidden = !thread;
+    title.hidden = actions.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
     const showCount = list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     thread.showCount = showCount;
-    text$1(title, thread.title);
+    text$1(title.firstElementChild, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
     text$1(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
     if (!thread.count) drawLine(end, 0, thread.messages.at(-1).sent_ms);
@@ -14302,28 +14303,38 @@ function revealSection(surface) {
 // There is one cover and one pending request, whichever way it is shown.
 // A drop-down keeps its space in the page. Changing the reading width or
 // returning different tab contents uses the same anchor as history paging.
-function coverPosition(doc, signal, place, surface, held, name, title) {
+function coverPosition(doc, signal, place, surface, held, name, title, info, active, paintInfo) {
   const main = doc.getElementById('clew');
   const home = doc.getElementById('cover-home');
   const content = doc.getElementById('cover-content');
   const questions = doc.getElementById('thread-asks');
-  const empty = () => surface.hidden && !questions.childElementCount;
   const drop = doc.getElementById('cover-drop');
   const side = doc.getElementById('cover-side');
   const back = side.querySelector('button');
   const wide = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
   const listen = (node, type, handler) => node.addEventListener(type, handler, { signal });
   const focus = node => node.focus({ preventScroll: true });
+  let openAtHome, clickTimer;
+  const expanded = (node, open) => {
+    const value = String(open);
+    if (node.getAttribute('aria-expanded') !== value) node.setAttribute('aria-expanded', value);
+  };
+  for (const node of [title, name]) node.setAttribute('aria-controls', 'cover-content');
 
   function describe() {
-    if (empty() && !home.contains(content)) close(doc.activeElement === doc.body);
-    if (empty() || !side.hidden) {
+    const inline = openAtHome ?? !surface.hidden;
+    const inHome = home.contains(content);
+    home.toggleAttribute('data-cover-closed', !inline);
+    const current = active();
+    info.hidden = !current || !surface.hidden || (inHome && !inline);
+    if (!current) {
+      title.removeAttribute('aria-expanded');
       name.removeAttribute('aria-expanded');
-      name.removeAttribute('aria-controls');
-    } else {
-      name.setAttribute('aria-expanded', String(!drop.hidden));
-      name.setAttribute('aria-controls', drop.id);
+      return;
     }
+    if (!info.hidden) paintInfo();
+    expanded(title, inHome && inline || !side.hidden);
+    expanded(name, !drop.hidden || !side.hidden);
   }
   function move(to) {
     if (to === drop) home.style.height = home.getBoundingClientRect().height + 'px';
@@ -14351,7 +14362,7 @@ function coverPosition(doc, signal, place, surface, held, name, title) {
   function close(returnFocus = false) {
     if (drop.hidden && side.hidden) return;
     change(home);
-    if (returnFocus) focus(held.hidden ? surface : name);
+    if (returnFocus) focus(held.hidden ? title : name);
   }
   function go() {
     if (!drop.hidden) move(home);
@@ -14361,12 +14372,58 @@ function coverPosition(doc, signal, place, surface, held, name, title) {
   const changes = new doc.defaultView.MutationObserver(describe);
   changes.observe(questions, { childList: true });
   signal.addEventListener('abort', () => changes.disconnect(), { once: true });
-  listen(name, 'click', () => {
-    if (empty()) go();
-    else if (!side.hidden) focus(back);
-    else if (drop.hidden) move(drop);
+  function toggle(button) {
+    if (!active() || main.hasAttribute('data-thread-renaming')) return;
+    if (!side.hidden) focus(back);
+    else if (button === title) {
+      openAtHome = !(openAtHome ?? !surface.hidden);
+      describe();
+    } else if (drop.hidden) move(drop);
     else close(true);
-  });
+  }
+  function cancelClick() { doc.defaultView.clearTimeout(clickTimer); }
+  for (const node of [title, name]) {
+    let spaceDown;
+    const selecting = event => {
+      const selection = doc.getSelection();
+      return event.detail > 0 && selection && !selection.isCollapsed &&
+        (node.contains(selection.anchorNode) || node.contains(selection.focusNode));
+    };
+    listen(node, 'click', event => {
+      cancelClick();
+      if (event.defaultPrevented || selecting(event)) return;
+      if (node === title && event.detail > 0 && main.hasAttribute('data-inline-rename') &&
+          doc.defaultView.matchMedia('(min-width: 761px) and (pointer: fine)').matches) {
+        if (event.detail === 1) clickTimer = doc.defaultView.setTimeout(() => {
+          if (!selecting(event)) toggle(node);
+        }, 500);
+      } else toggle(node);
+    });
+    listen(node, 'keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+          event.metaKey || event.ctrlKey || event.altKey ||
+          (event.key !== ' ' && event.key !== 'Enter')) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (event.key === ' ') spaceDown = true;
+      else {
+        cancelClick();
+        toggle(node);
+      }
+    });
+    // WebKit will not select the words of a native button. Give the
+    // selectable title the same Enter and Space behavior as a button.
+    listen(node, 'keyup', event => {
+      if (event.defaultPrevented || event.isComposing || event.key !== ' ' || !spaceDown) return;
+      spaceDown = false;
+      event.preventDefault();
+      cancelClick();
+      toggle(node);
+    });
+    listen(node, 'blur', () => { spaceDown = false; });
+    listen(node, 'dblclick', cancelClick);
+  }
+  signal.addEventListener('abort', cancelClick, { once: true });
   listen(drop.querySelector('[data-go]'), 'click', go);
   listen(drop.querySelector('[data-dismiss]'), 'click', () => close(true));
   listen(drop.querySelector('[data-keep]'), 'click', () => {
@@ -14379,18 +14436,32 @@ function coverPosition(doc, signal, place, surface, held, name, title) {
     if (!side.hidden && !wide.matches) close(side.contains(doc.activeElement));
   });
   listen(doc, 'keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || drop.hidden || doc.querySelector('.clew-ask-later[open]')) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || doc.querySelector('.clew-ask-later[open]')) return;
+    if (drop.hidden && (info.hidden || !home.contains(info))) return;
     event.preventDefault();
-    close(true);
+    if (!drop.hidden) close(true);
+    else {
+      openAtHome = false;
+      describe();
+      focus(title);
+    }
   });
   function outside(event) {
     if (!drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
+    if (!info.hidden && home.contains(info) && !info.contains(event.target) && !title.contains(event.target)) {
+      openAtHome = false;
+      describe();
+    }
   }
   listen(doc, 'click', outside);
   listen(doc, 'focusin', outside);
   return {
     describe,
-    inline() { if (!drop.hidden || !side.hidden) move(home); },
+    inline() {
+      cancelClick();
+      openAtHome = undefined;
+      if (!drop.hidden || !side.hidden) move(home);
+    },
     atTitle() { if (!drop.hidden) close(); },
   };
 }
@@ -14548,9 +14619,26 @@ function draw(surface, content, cover, credit, request, selected, remember) {
 
 function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   const surface = doc.getElementById('thread-cover');
+  const info = doc.getElementById('thread-info');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
   const topic = held.querySelector('.held-topic'), name = held.querySelector('.held-title');
-  const position = coverPosition(doc, signal, place, surface, held, name, title);
+  const started = info.querySelector('[data-thread-started]'), people = info.querySelector('[data-thread-people]');
+  const count = info.querySelector('[data-thread-count]');
+  let infoThread, infoNames, infoSizes;
+  const position = coverPosition(doc, signal, place, surface, held, name, title, info, () => Boolean(infoThread), () => {
+    const items = infoThread.messages;
+    const root = items.find(item => item.id === infoThread.id);
+    const writers = new Set(items.filter(item => !item.removal && !item.withheld).map(messageWriter));
+    const total = infoSizes?.get(infoThread.id);
+    const latest = items.reduce((last, item) => Math.max(last, item.sent_ms), 0);
+    const person = id => id === bootstrap.actor ? 'You' : infoNames(id);
+    const when = root && dayStart(root.sent_ms) === dayStart(Date.now()) ? 'today at ' : '';
+    started.textContent = root && !root.removal && !root.withheld
+      ? person(messageWriter(root)) + ', ' + when + shownTime(root.sent_ms) : 'Unavailable';
+    people.textContent = [...writers].map(person).join(', ') || 'Unavailable';
+    count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
+      (latest > 0 ? ', last one at ' + time$1.format(latest) : '');
+  });
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
@@ -14588,6 +14676,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     observer?.disconnect();
     position.inline();
     active = key = selected = undefined;
+    infoThread = infoNames = infoSizes = undefined;
     held.hidden = surface.hidden = true;
     position.describe();
     topic.textContent = name.firstChild.textContent = '';
@@ -14600,20 +14689,23 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     header.parentElement.style.removeProperty('--held-top');
     topics.onclick = null;
   }, { once: true });
-  return (thread, topicTitle, nameOf) => {
+  return (thread, topicTitle, nameOf, sizes) => {
     if (!thread) return clear();
     if (active !== thread.id) {
       clear();
       active = thread.id;
       observe();
     }
+    infoThread = thread;
+    infoNames = nameOf;
+    infoSizes = sizes;
     if (topic.textContent !== topicTitle) topic.textContent = topicTitle;
     if (name.firstChild.textContent !== thread.title) name.firstChild.textContent = thread.title;
     const cover = thread.cover;
     const credit = cover?.by && nameOf(cover.by);
     const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
       cover.stands, cover.birth, cover.sections]);
-    if (nextKey === key) return;
+    if (nextKey === key) return position.describe();
     key = nextKey;
     // Only restore a control from this cover. A live edit must never
     // take focus from the reply, or carry it across a thread change.
@@ -14997,7 +15089,7 @@ function mountCards(host, signal, session, onRead, handlers) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     const thread = choose(views, target, nameOf);
-    cover(thread, views.topic.title, nameOf);
+    cover(thread, views.topic.title, nameOf, views.threadSizes);
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
@@ -15522,8 +15614,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
   };
 }
 
-const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #held-more, #window-actions';
-const threadId = node => node?.id === 'thread-title' || node?.id === 'held-more' || node?.id === 'window-actions' ? node.ownerDocument.getElementById('messages').dataset.threadId :
+const currentThread = '.thread-title-button, #thread-more, #held-more, #window-actions, [data-thread-choice]';
+const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], ' + currentThread;
+const threadId = node => node?.matches(currentThread) ? node.ownerDocument.getElementById('messages').dataset.threadId :
   node?.dataset.threadId;
 
 const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
@@ -15603,6 +15696,7 @@ let ready;
 const loadMenus = () => import('./menus.mjs');
 function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
+  page.toggleAttribute('data-inline-rename', Boolean(actions.renamePlace));
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
   const initial = reactionChips(doc, session.bootstrap.actor);
   let live, loading, pending, lit, messages, tools, topics;
@@ -15696,7 +15790,7 @@ function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.matches('button, .thread-title-button') || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
       if (!current() || !row.isConnected || !narrow.matches) return;
@@ -15718,12 +15812,13 @@ function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
-    if (!rail || !event.detail || (narrow.matches && rail.id !== 'thread-title')) return;
+    if (rail?.matches('[data-thread-choice]')) return open(event, rail.dataset.threadChoice);
+    if (rail?.matches('#thread-more, #held-more, #window-actions')) return open(event);
+    if (!rail?.matches('a') || !event.detail || narrow.matches) return;
     // The open topic reserves the last 18px of its label for the menu.
     const inline = desktop.matches && rail.matches('#outline [aria-current]:not([data-conversation])');
     const right = (inline ? rail.firstChild : rail).getBoundingClientRect().right;
-    if (event.clientX >= right - (rail.id === 'thread-title' ? 44 : 18) && event.clientX < right) open(event);
+    if (event.clientX >= right - 18 && event.clientX < right) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
   // Respect an earlier selection, and leave native link and text tools alone.
@@ -15746,7 +15841,6 @@ function mountMenus(page, signal, session, actions) {
     const node = event.target;
     if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
     if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
-    if (node.id === 'thread-title' && (event.key === 'Enter' || event.key === ' ')) return open(event);
     if (!node.matches('.message-card') || event.shiftKey) return;
     if (fileDossierKey(event)) return open(event, 'wiki');
     if (event.altKey) return;

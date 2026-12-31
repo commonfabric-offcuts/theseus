@@ -64,7 +64,7 @@ async function check(page, { origin, ask }, width) {
   }
   if (width === 1440) {
     // The thread has one writer even when an Ask remains on the parent.
-    await page.locator('#thread-title:visible, #held-more:visible').press('Enter');
+    await page.locator('#thread-more:visible, #held-more:visible').press('Enter');
     const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
     await page.locator('#show-window').waitFor();
     const moved = child.locator('#reply[data-journal=ready] textarea');

@@ -2,6 +2,8 @@ import { configureCoverRefresh, refreshRequest } from '../../web/cover-refresh.m
 import { formatNodes, inlineNodes } from '../../web/message-format.mjs';
 import { coverPosition, revealSection } from './cover-position.mjs';
 import { coverContent } from './cover-content.mjs';
+import { messageWriter } from '../../web/message-attribution.mjs';
+import { dayStart, shownTime } from '../../web/times.mjs';
 
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 function add(parent, tag, name, words) {
@@ -105,9 +107,26 @@ function draw(surface, content, cover, credit, request, selected, remember) {
 
 export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   const surface = doc.getElementById('thread-cover');
+  const info = doc.getElementById('thread-info');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
   const topic = held.querySelector('.held-topic'), name = held.querySelector('.held-title');
-  const position = coverPosition(doc, signal, place, surface, held, name, title);
+  const started = info.querySelector('[data-thread-started]'), people = info.querySelector('[data-thread-people]');
+  const count = info.querySelector('[data-thread-count]');
+  let infoThread, infoNames, infoSizes;
+  const position = coverPosition(doc, signal, place, surface, held, name, title, info, () => Boolean(infoThread), () => {
+    const items = infoThread.messages;
+    const root = items.find(item => item.id === infoThread.id);
+    const writers = new Set(items.filter(item => !item.removal && !item.withheld).map(messageWriter));
+    const total = infoSizes?.get(infoThread.id);
+    const latest = items.reduce((last, item) => Math.max(last, item.sent_ms), 0);
+    const person = id => id === bootstrap.actor ? 'You' : infoNames(id);
+    const when = root && dayStart(root.sent_ms) === dayStart(Date.now()) ? 'today at ' : '';
+    started.textContent = root && !root.removal && !root.withheld
+      ? person(messageWriter(root)) + ', ' + when + shownTime(root.sent_ms) : 'Unavailable';
+    people.textContent = [...writers].map(person).join(', ') || 'Unavailable';
+    count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
+      (latest > 0 ? ', last one at ' + time.format(latest) : '');
+  });
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
@@ -145,6 +164,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     observer?.disconnect();
     position.inline();
     active = key = selected = undefined;
+    infoThread = infoNames = infoSizes = undefined;
     held.hidden = surface.hidden = true;
     position.describe();
     topic.textContent = name.firstChild.textContent = '';
@@ -157,20 +177,23 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     header.parentElement.style.removeProperty('--held-top');
     topics.onclick = null;
   }, { once: true });
-  return (thread, topicTitle, nameOf) => {
+  return (thread, topicTitle, nameOf, sizes) => {
     if (!thread) return clear();
     if (active !== thread.id) {
       clear();
       active = thread.id;
       observe();
     }
+    infoThread = thread;
+    infoNames = nameOf;
+    infoSizes = sizes;
     if (topic.textContent !== topicTitle) topic.textContent = topicTitle;
     if (name.firstChild.textContent !== thread.title) name.firstChild.textContent = thread.title;
     const cover = thread.cover;
     const credit = cover?.by && nameOf(cover.by);
     const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
       cover.stands, cover.birth, cover.sections]);
-    if (nextKey === key) return;
+    if (nextKey === key) return position.describe();
     key = nextKey;
     // Only restore a control from this cover. A live edit must never
     // take focus from the reply, or carry it across a thread change.

@@ -126,12 +126,12 @@ async function exercise(browser, origin, width, post) {
         const thread = document.querySelector('#thread-line');
         const row = document.querySelector('#current-thread span').getBoundingClientRect();
         const range = document.createRange();
-        range.selectNodeContents(head);
+        range.selectNodeContents(head.firstElementChild);
         const parts = [...range.getClientRects()];
         const first = parts.filter(rect => rect.top < parts[0].bottom);
         const start = thread.getPointAtLength(0), end = thread.getPointAtLength(thread.getTotalLength());
         const turn = document.querySelector('#thread-panel').getBoundingClientRect().left + 15;
-        return { lines: head.offsetHeight / 25, gap: start.x - Math.max(...first.map(rect => rect.right)),
+        return { lines: head.firstElementChild.offsetHeight / 25, gap: start.x - Math.max(...first.map(rect => rect.right)),
           endGap: row.left - end.x, dy: end.y - row.top, turn,
           path: thread.getAttribute('d'), topics: document.querySelector('#topic-line').getAttribute('d') };
       });

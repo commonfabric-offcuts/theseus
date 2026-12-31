@@ -8,6 +8,7 @@ let ready;
 export const loadMenus = () => import('./menus.mjs');
 export function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
+  page.toggleAttribute('data-inline-rename', Boolean(actions.renamePlace));
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
   const initial = reactionChips(doc, session.bootstrap.actor);
   let live, loading, pending, lit, messages, tools, topics;
@@ -101,7 +102,7 @@ export function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.matches('button, .thread-title-button') || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
       if (!current() || !row.isConnected || !narrow.matches) return;
@@ -123,12 +124,13 @@ export function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
-    if (!rail || !event.detail || (narrow.matches && rail.id !== 'thread-title')) return;
+    if (rail?.matches('[data-thread-choice]')) return open(event, rail.dataset.threadChoice);
+    if (rail?.matches('#thread-more, #held-more, #window-actions')) return open(event);
+    if (!rail?.matches('a') || !event.detail || narrow.matches) return;
     // The open topic reserves the last 18px of its label for the menu.
     const inline = desktop.matches && rail.matches('#outline [aria-current]:not([data-conversation])');
     const right = (inline ? rail.firstChild : rail).getBoundingClientRect().right;
-    if (event.clientX >= right - (rail.id === 'thread-title' ? 44 : 18) && event.clientX < right) open(event);
+    if (event.clientX >= right - 18 && event.clientX < right) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
   // Respect an earlier selection, and leave native link and text tools alone.
@@ -151,7 +153,6 @@ export function mountMenus(page, signal, session, actions) {
     const node = event.target;
     if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
     if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
-    if (node.id === 'thread-title' && (event.key === 'Enter' || event.key === ' ')) return open(event);
     if (!node.matches('.message-card') || event.shiftKey) return;
     if (fileDossierKey(event)) return open(event, 'wiki');
     if (event.altKey) return;

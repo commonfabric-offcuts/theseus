@@ -205,7 +205,7 @@ export function mountCards(host, signal, session, onRead, handlers) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     const thread = choose(views, target, nameOf);
-    cover(thread, views.topic.title, nameOf);
+    cover(thread, views.topic.title, nameOf, views.threadSizes);
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {

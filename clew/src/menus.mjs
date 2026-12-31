@@ -147,7 +147,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     event.preventDefault();
     menu?.close();
     const shown = menu = presentMenu({ anchor, label: topic ? 'Topic' : card ? card.getAttribute('aria-label') : 'Thread',
-      excerpt: rail?.id === 'held-more' || rail?.id === 'window-actions' ? doc.getElementById('thread-title').textContent :
+      excerpt: rail?.matches('.thread-title-button, #thread-more, #held-more, #window-actions') ? doc.getElementById('thread-title').textContent :
         rail?.textContent ?? item.body?.slice(0, 120),
       current: valid, groups, choose,
       restoreTo: event.type === 'keydown' ? node : anchor, closed: () => { menu = null; },
