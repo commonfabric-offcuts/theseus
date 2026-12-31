@@ -131,7 +131,7 @@ try {
     for (let pair = 1; pair <= (timed ? 15 : 1); pair++) {
       for (const arm of timed ? order(pair) : ['A']) {
         await measure(topic, pair, arm);
-        if (rows.at(-1).pageFailure && (stopped = composerStop(rows))) break run;
+        if ((stopped = composerStop(rows))) break run;
       }
     }
   }
@@ -146,7 +146,7 @@ const report = timed ? stopped ?? score(rows, baseline) : {verdict:mode + ' only
 await writeFile(join(out,'report.json'), JSON.stringify(report,null,2) + '\n');
 if (timed) {
   const {A, B} = report.pageFailureCounts;
-  console.log('Composer failures:', 'A (today)', A, 'of', report.casesByArm.A,
+  console.log('Composer or typing failures:', 'A (today)', A, 'of', report.casesByArm.A,
     mode === 'compare' ? 'B (Clew)' : 'B (today)', B, 'of', report.casesByArm.B);
   if (stopped) console.log('Stopped after', report.cases, 'cases.', ...report.held);
 }

@@ -117,10 +117,37 @@ async function check(page) {
     await page.evaluate(() => document.querySelector('textarea').addEventListener('keydown',
       e => e.preventDefault(), {once:true}));
     await page.keyboard.press('b');
-    assert.equal((await snapshot()).fault, 'missing input at key 2', 'missing final input');
+    const missed = await snapshot();
+    assert.equal(missed.typingFailure.reason, 'missing');
+    assert.equal(missed.typingFailure.key, 2);
+    assert.equal(missed.keys[1].missing, true);
+    assert.equal(missed.keys[1].ms, undefined);
     await page.keyboard.press('x');
     await frames();
-    assert.equal((await snapshot()).fault, 'missing input at key 2', 'extra key cannot mask a missing input');
+    assert.deepEqual((await snapshot()).typingFailure, missed.typingFailure, 'extra key cannot mask a missing input');
+
+    for (const change of ['offscreen','replace','lost']) {
+      await show(side, '<textarea></textarea>');
+      await page.click('textarea');
+      await page.locator('textarea').evaluate((el, change) => {
+        el.addEventListener('input', () => {
+          if (change === 'offscreen') el.style.cssText = 'position:fixed;top:200vh';
+          if (change === 'replace') el.replaceWith(el.cloneNode());
+          if (change === 'lost') el.value = '';
+        }, {once:true});
+      }, change);
+      await page.keyboard.press('x');
+      await frames();
+      const {fault, typingFailure:f, keys} = await snapshot();
+      assert.equal(fault, undefined);
+      assert(f, change + ' on ' + side + ' produced no incident');
+      assert.equal(f.key, 1);
+      assert.equal(f.reason, change === 'lost' ? 'lost' : 'hidden');
+      assert(f.clicked.width > 0 && f.before.height > 0 && f.before.focused);
+      assert(Number.isFinite(keys[0].ms));
+      if (change === 'offscreen') assert(f.after.y >= page.viewportSize().height && f.after.connected);
+      if (change === 'replace') assert(!f.after.connected && f.after.width === 0 && f.replacement.width > 0);
+    }
   }
 
   // The fixture starts with a visible opener and a hole in the thread.

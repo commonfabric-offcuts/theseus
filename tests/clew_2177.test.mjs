@@ -374,7 +374,7 @@ test('2177 stop on the third incident for one topic even in the same pair, prese
     assert.equal(partial.stopped,true);
     assert.deepEqual(partial.casesByArm,{A:16,B:17});
     assert.deepEqual(partial.pageFailureCounts,{A:2,B:3});
-    assert.deepEqual(partial.held,['orchard reached three composer failures']);
+    assert.deepEqual(partial.held,['orchard reached three composer or typing failures']);
     assert.equal(partial.pageFailures.length,5);
     assert.equal(partial.anchors.length,28);
     assert.equal(partial.pageFailures.at(-1).notice,rows[32].pageFailure.notice);
@@ -416,4 +416,101 @@ test('2177 enforce all 90 rows, calibration spread, complete pairs and opening e
   }
   checks[1].probe.record.reads[0].end_ms -= 2;
   assert.equal(score(checks,score(series('dry'))).verdict,'held');
+});
+
+function typingFailure(row, reason = 'hidden', key = 1) {
+  const before = {x:40,y:100,width:300,height:40,connected:true,visibility:'visible',focused:true};
+  row.probe.typingFailure = {kind:'typing', reason, key, before, after:{...before,y:900}};
+}
+
+test('2177 four fifths of scored pairs rounded up, still above the noise floor', () => {
+  for (const [length, needed] of [[15,12],[14,12],[13,11]]) {
+    const diffs = n => Array.from({length}, (_, i) => i < n ? 4 : 0);
+    assert.equal(compare(diffs(needed - 1), 3).slower, false);
+    assert.equal(compare(diffs(needed), 3).slower, true);
+    assert.equal(compare(diffs(needed), 4).slower, false);
+  }
+});
+
+test('2177 disclose typing incidents, retain non-typing measures and fail only the affected candidate', () => {
+  const reference = series('dry');
+  typingFailure(reference[1]); // B on a dry run is still today.
+  const dry = score(reference);
+  assert.equal(dry.verdict,'calibration');
+  assert.equal(dry.topics.harbor.stats.openTyping.pairs,14);
+  const rows = series('compare');
+  typingFailure(rows[0]);
+  typingFailure(rows[3], 'lost', 38);
+  const report = score(rows,dry);
+  assert.equal(report.verdict,'pass');
+  assert.deepEqual(report.pageFailureCounts,{A:2,B:0});
+  assert.deepEqual(report.pageFailures.map(f => [f.key, f.reason, f.before.y, f.after.y]),
+    [[1,'hidden',100,900],[38,'lost',100,900]]);
+  const harbor = report.topics.harbor;
+  assert.equal(harbor.onTime,15);
+  assert.equal(report.anchors.length,90);
+  for (const line of ['foldedTyping','openTyping','liveTyping']) assert.equal(harbor.stats[line].pairs,13);
+  for (const line of ['liveReading','open','refold','longFrames']) assert.equal(harbor.stats[line].pairs,15);
+  typingFailure(rows[31]);
+  rows[31].probe.folds[1].shift = 2;
+  const failed = score(rows,dry);
+  assert.equal(failed.verdict,'fail');
+  assert(failed.failures.includes('orchard typing'));
+  assert(failed.failures.includes('orchard reading shift'));
+  assert.equal(failed.anchors[31].peaks.refold,2);
+  assert.equal(failed.pageFailures.at(-1).side,'clew');
+});
+
+test('2177 combine typing and composer failures per topic including both arms of a pair', () => {
+  const rows = series('compare');
+  typingFailure(rows[0]);
+  composerFailure(rows[1]);
+  typingFailure(rows[2]);
+  assert.equal(composerStop(rows.slice(0,2)),null);
+  const report = composerStop(rows.slice(0,3));
+  assert.equal(report.verdict,'held');
+  assert.equal(report.cases,3);
+  assert.equal(report.anchors.length,2);
+  assert.deepEqual(report.pageFailureCounts,{A:1,B:2});
+  assert.equal(report.pageFailures.at(-1).key,1);
+  assert(report.failures.includes('harbor typing'));
+  typingFailure(rows[5]);
+  const held = score(rows,score(series('dry')));
+  assert.equal(held.verdict,'held');
+  assert.deepEqual(held.topics.harbor.stats.foldedTyping,{pairs:12,held:true});
+  assert.equal(held.topics.harbor.stats.open.pairs,14);
+});
+
+test('2177 a typing incident never excuses a missing receipt, invalid geometry, script error or untracked key', () => {
+  const row = series('compare')[0];
+  typingFailure(row);
+  assert.throws(() => metrics(row,false));
+  for (const change of [
+    r => r.probe.fault = 'script failure', r => r.probe.committed = false,
+    r => delete r.probe.typingFailure.after.width, r => r.probe.typingFailure.key = 84,
+    r => r.probe.typingFailure.after.y = 100, r => r.probe.typingFailure.reason = 'unknown',
+    r => r.probe.keys.pop(), r => r.probe.updates.pop(), r => composerFailure(r),
+  ]) {
+    const bad = structuredClone(row);
+    change(bad);
+    assert.throws(() => metrics(bad));
+  }
+});
+
+test('2177 a missing first input has no readiness or fake paint, a later fault keeps readiness', () => {
+  const rows = series('compare');
+  const p = rows[0].probe;
+  typingFailure(rows[0], 'missing');
+  p.keys[0] = {start:500, missing:true, end:505};
+  delete p.ready;
+  typingFailure(rows[3], 'lost', 8);
+  const stats = score(rows,score(series('dry'))).topics.harbor.stats;
+  assert.equal(stats.ready.pairs,14);
+  assert.equal(stats.foldedTyping.pairs,13);
+  assert.equal(stats.liveReading.pairs,15);
+  p.keys[0].ms = 0;
+  assert.throws(() => metrics(rows[0]));
+  delete p.keys[0].ms;
+  delete p.typingFailure;
+  assert.throws(() => metrics(rows[0]));
 });

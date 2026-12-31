@@ -93,7 +93,7 @@ export async function runCase(browser, info, topic, side, send, result, options 
   };
   // The last key may still be between the probe's two animation frames.
   // A scripted scroll then hides its target before the sample is complete.
-  const paintedKeys = () => wait('last key paint', () => window.speedtest.keys.every(k => Number.isFinite(k.ms)));
+  const paintedKeys = () => wait('last key paint', () => window.speedtest.keys.every(k => k.missing || Number.isFinite(k.ms)));
   const position = selector => js(s => document.querySelector(s).scrollIntoView({block:'center', behavior:'instant'}), selector);
   const toggle = async (open, n) => {
     let selector = fold + '[aria-expanded="' + !open + '"]';
@@ -141,7 +141,7 @@ export async function runCase(browser, info, topic, side, send, result, options 
     }
     await click(box);
     await press('x');
-    await wait('first input', () => window.speedtest.ready, null, 2500);
+    await wait('first input', () => window.speedtest.ready || window.speedtest.keys[0]?.missing, null, 2500);
     await delay(100);
     const letters = 'abcdefghijklmnopqrstuvwxyzabcd';
     await type(letters);

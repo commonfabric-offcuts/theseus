@@ -22,7 +22,7 @@ export function compare(differences, spread) {
   assert(differences.length >= 13 && differences.length <= 15);
   const positive = differences.filter(n => n > 0).length;
   const delta = median(differences);
-  return {positive, delta, spread: duration(spread), slower: positive >= 12 && delta > spread};
+  return {positive, delta, spread: duration(spread), slower: positive >= Math.ceil(4 * differences.length / 5) && delta > spread};
 }
 
 // Convert the opening record to this document's performance clock. The
@@ -62,10 +62,32 @@ function anchorReport(rows) {
     ({topic, pair, arm, side, ...anchorMotion(probe)}));
 }
 
+function validateTyping(probe) {
+  const {kind, reason, key, before, after} = probe.typingFailure;
+  assert.equal(kind, 'typing');
+  assert(['hidden','lost','changed','unexpected','missing'].includes(reason));
+  assert(Number.isSafeInteger(key) && key >= 1 && key <= probe.keys.length);
+  for (const r of [before, after]) {
+    assert([r.x,r.y,r.width,r.height].every(Number.isFinite) && r.width >= 0 && r.height >= 0);
+    assert(typeof r.connected === 'boolean' && typeof r.focused === 'boolean' && typeof r.visibility === 'string');
+  }
+  if (reason === 'missing') assert.equal(probe.keys[key - 1].missing, true);
+  if (reason === 'hidden') {
+    const {x,y,width,height,connected,visibility} = after;
+    assert(!connected || visibility !== 'visible' || !width || !height ||
+      x >= probe.viewport[0] || y >= probe.viewport[1] || x + width <= 0 || y + height <= 0);
+  }
+}
+
 export function metrics(row, timed = true) {
   const p = row.probe;
   assert(!row.error && !p.fault && !p.hidden && p.committed, row.error || p.fault || 'Incomplete or hidden case');
   const failure = row.pageFailure;
+  const typing = p.typingFailure;
+  if (typing !== undefined) {
+    assert(typing && timed && ['dry','compare'].includes(row.mode) && failure === undefined);
+    validateTyping(p);
+  }
   const terminal = failure && row.side === 'clew';
   if (failure !== undefined) {
     assert(failure && timed && ['dry','compare'].includes(row.mode));
@@ -106,7 +128,7 @@ export function metrics(row, timed = true) {
   else assert.equal(p.stressRecords, undefined);
   assert(p.press <= p.answer && p.answer <= p.shown, 'Missing or out-of-order marks');
   for (const mark of [p.press, p.answer, p.shown]) duration(mark);
-  if (!failure) assert(duration(p.ready) >= p.answer, 'Missing or out-of-order reply mark');
+  if (!failure && !p.keys[0]?.missing) assert(duration(p.ready) >= p.answer, 'Missing or out-of-order reply mark');
   const clock = calibration(p);
   if (timed) {
     const {maxBusyPercent, waitSeconds} = row.quiet;
@@ -138,18 +160,32 @@ export function metrics(row, timed = true) {
   assert.deepEqual(p.folds.map(r => r.open), [true,false]);
   assert.deepEqual(p.updates.map(r => r.typing), [true,false]);
   assert(p.folds.every(r => r.settled) && p.updates.every(r => r.settled), 'Unsettled anchor');
-  assert.equal(p.keys.length, row.scriptedKeys, 'Each scripted key needs one input');
+  assert.equal(p.keys.length, row.scriptedKeys, 'Each scripted key needs one input or a recorded miss');
   assert(p.keys.length >= 83 && p.keys.length <= 183, 'Incomplete typing sequence');
-  const keys = p.keys.map(k => duration(k.ms));
-  assert(p.updates[0].answer >= p.keys[63].input && p.updates[0].answer <= p.keys.at(-1).start + keys.at(-1),
-    'Reply missed typing interval');
+  const keys = p.keys.map(k => {
+    if (!k.missing) {
+      assert(duration(k.input) >= duration(k.start), 'Invalid input interval');
+      return duration(k.ms);
+    }
+    assert(typing && k.missing === true && k.ms == null && k.input == null && duration(k.end) >= duration(k.start));
+    return null;
+  });
+  const last = p.keys.at(-1);
+  const second = p.keys[63];
+  assert(p.updates[0].answer >= (second.missing ? second.end : second.input) &&
+    p.updates[0].answer <= (last.missing ? last.end : last.start + last.ms), 'Reply missed typing interval');
   const values = {
-    ready: duration(p.ready - p.press),
-    foldedTyping: median(keys.slice(1, 31)), openTyping: median(keys.slice(31, 61)),
-    liveTyping: duration(p.updates[0].ms), liveReading: duration(p.updates[1].ms),
+    liveReading: duration(p.updates[1].ms),
     open: duration(p.folds[0].ms), refold: duration(p.folds[1].ms),
     longFrames: scroll.frames.filter(n => duration(n) > 33).length,
   };
+  // Readiness measures the first matching input. Keep it only if that
+  // input was usable. The other typing lines need the whole sequence.
+  if (!p.keys[0].missing && typing?.key !== 1) values.ready = duration(p.ready - p.press);
+  const liveTyping = duration(p.updates[0].ms);
+  if (!typing) Object.assign(values, {
+    foldedTyping: median(keys.slice(1, 31)), openTyping: median(keys.slice(31, 61)), liveTyping,
+  });
   return {values, clock, opening, moved:anchorMotion(p).moved};
 }
 
@@ -161,16 +197,19 @@ export function composerReport(rows) {
   const casesByArm = {A:0, B:0};
   const incidents = new Map();
   const held = [];
-  for (const {topic,pair,arm,side,pageFailure} of rows) {
+  const failures = new Set();
+  for (const {topic,pair,arm,side,pageFailure:composer,probe} of rows) {
+    const pageFailure = composer ?? probe.typingFailure;
     casesByArm[arm]++;
     if (!pageFailure) continue;
     pageFailures.push({...pageFailure, topic, pair, arm, side});
     pageFailureCounts[arm]++;
+    if (side === 'clew' && pageFailure.kind === 'typing') failures.add(topic + ' typing');
     const total = (incidents.get(topic) ?? 0) + 1;
     incidents.set(topic, total);
-    if (total === 3) held.push(topic + ' reached three composer failures');
+    if (total === 3) held.push(topic + ' reached three composer or typing failures');
   }
-  return {pageFailures, pageFailureCounts, casesByArm, held};
+  return {pageFailures, pageFailureCounts, casesByArm, held, failures:[...failures]};
 }
 
 export function composerStop(rows) {
@@ -198,7 +237,7 @@ export function score(rows, baseline = null) {
     assert.equal(baseline.verdict, 'calibration', 'Resolve the held calibration before comparing');
     assert.deepEqual(id, baseline.identity, 'Calibration engine, viewport, samples or harness differ');
   }
-  const report = {mode: first.mode, quiet:first.quiet, identity:id, builds:first.builds, checkout:first.checkout, topics:{}, failures:[], ...composerReport(rows)};
+  const report = {mode: first.mode, quiet:first.quiet, identity:id, builds:first.builds, checkout:first.checkout, topics:{}, ...composerReport(rows)};
   let cursor = 0;
   for (const topic of topics) {
     const pairs = [];
@@ -220,11 +259,11 @@ export function score(rows, baseline = null) {
       pairs.push(pair);
     }
     const stats = {};
-    // A composer failure ends all later actions. Keep both openings and
-    // drop the pair together for every metric that requires those actions.
+    // Count only pairs where both arms supplied this particular measure.
     const complete = pairs.filter(({A,B}) => A.values && B.values);
     for (const line of ['ready','foldedTyping','openTyping','liveTyping','liveReading','open','refold','longFrames']) {
-      const diffs = complete.map(({A,B}) => B.values[line] - A.values[line]);
+      const diffs = complete.filter(({A,B}) => line in A.values && line in B.values)
+        .map(({A,B}) => B.values[line] - A.values[line]);
       if (diffs.length < 13) {
         stats[line] = {pairs:diffs.length, held:true};
         report.held.push(topic + ' ' + line + ' fewer than 13 complete pairs');

@@ -145,15 +145,38 @@ export function installProbe({topic, link, box, card, fold, reader, side = 'toda
         pendingFold = {button, start, sameButton: button === openedButton, y, before: shown.length, open, run};
       }
     }, true);
-    let typed;
+    // Keep a single incident per affected arm, separate from invalid runs.
+    // Do not save any text. The original node may have been replaced.
+    const geometry = field => {
+      const {x,y,width,height} = field.getBoundingClientRect();
+      return {x,y,width,height,connected:field.isConnected,focused:document.activeElement === field,
+        visibility:getComputedStyle(field).visibility};
+    };
+    let typed, clicked;
+    document.addEventListener('pointerdown', e => {
+      if (e.isTrusted && e.target.matches(box)) clicked = geometry(e.target);
+    }, true);
+    function incident(reason, key) {
+      if (state.typingFailure) return;
+      const current = document.querySelector(box);
+      state.typingFailure = {kind:'typing', reason, key:key.index, clicked, before:key.before,
+        after:geometry(key.field), replacement:current && current !== key.field ? geometry(current) : null};
+    }
+    // Unlike a failed driver command, a trusted keydown with no input
+    // actually reached the field. Preserve that slot without inventing a paint.
+    function missing() {
+      if (!pendingKey) return;
+      incident('missing', pendingKey);
+      state.keys.push({start:pendingKey.start, missing:true, end:now()});
+      pendingKey = null;
+    }
+    window.addEventListener('keyup', e => { if (e.isTrusted && e.key.length === 1) missing(); }, true);
     window.addEventListener('keydown', e => {
       if (state.answer != null && e.isTrusted && e.target.matches(box) && e.key.length === 1) {
-        if (pendingKey) {
-          state.fault ??= 'missing input at key ' + (state.keys.length + 1);
-          return;
-        }
-        if (typed != null && e.target.value !== typed) state.fault ??= 'typed text changed between keys';
-        pendingKey = {start: now(), field:e.target, expected:e.target.value + e.key};
+        missing();
+        pendingKey = {start:now(), index:state.keys.length + 1, field:e.target,
+          before:geometry(e.target), expected:e.target.value + e.key};
+        if (typed != null && e.target.value !== typed) incident('changed', pendingKey);
       }
     }, true);
     window.addEventListener('input', e => {
@@ -164,15 +187,15 @@ export function installProbe({topic, link, box, card, fold, reader, side = 'toda
       }
       const key = pendingKey;
       pendingKey = null;
-      state.ready ??= mark('reply-box-ready');
+      if (key.index === 1) state.ready = mark('reply-box-ready');
       const value = e.target.value;
-      if (value !== key.expected) state.fault ??= 'unexpected input';
+      if (value !== key.expected) incident('unexpected', key);
       typed = value;
-      const sample = {start: key.start, input: now()};
-      const index = state.keys.push(sample);
+      const sample = {start:key.start, input:now()};
+      state.keys.push(sample);
       painted(() => {
-        if (!e.target.value.startsWith(value)) state.fault ??= 'typed character lost at key ' + index;
-        else if (!visible(e.target)) state.fault ??= 'reply box hidden at key ' + index;
+        if (!e.target.value.startsWith(value)) incident('lost', key);
+        else if (!visible(e.target)) incident('hidden', key);
         sample.ms = now() - key.start;
       });
     }, true);
