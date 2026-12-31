@@ -124,6 +124,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
+        document.documentElement.classList.contains('show-knowledge') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;

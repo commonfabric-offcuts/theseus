@@ -2913,7 +2913,7 @@ function connector(rail, signal) {
   let current, frame;
   function topicPath() {
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get$1('all-threads').hidden ? title : get$1('overview-title');
+    const target = get$1('knowledge-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
@@ -2950,8 +2950,12 @@ function connector(rail, signal) {
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const size = new ResizeObserver(schedule);
   for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
+  const knowledge = get$1('knowledge');
+  size.observe(knowledge);
+  knowledge.addEventListener('scroll', schedule, { signal, passive: true });
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
+  words.observe(knowledge, { childList: true, characterData: true, subtree: true });
   words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
@@ -9848,7 +9852,7 @@ function overview(doc, signal, paint) {
     else show(false);
   }
   function open(trigger) {
-    if (!available || signal.aborted) return;
+    if (!available || signal.aborted || doc.documentElement.classList.contains('show-knowledge')) return;
     if (!list.hidden) return dismiss();
     restore = trigger;
     try { history.pushState({ ...history.state, clewThreads: true }, ''); }
@@ -9868,7 +9872,7 @@ function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && list.hidden && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && list.hidden && !event.target.closest('#knowledge') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });
@@ -15055,7 +15059,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) {
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reading?.dialog.open || menus.open ||
+        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread], [inert]') || reading?.dialog.open || menus.open ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -15285,6 +15289,116 @@ function mountFolds(host, signal, room, topicId, place, menus) {
       }
       draw(state);
     }
+  };
+}
+
+// Knowledge has one history entry within the visit. Keep the reader and its
+// writing mounted, but stop the covered messages from earning read marks.
+function knowledgePage(page, signal, session, actions) {
+  const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
+  const host = doc.getElementById('knowledge');
+  const tabs = doc.querySelector('#topic-views .topic-tabs');
+  const button = tabs.querySelector('[data-knowledge]');
+  const topic = actions.topicId;
+  const team = tabs.querySelector('.open-team');
+  if (team.matches('a')) team.href = '/?' + new URLSearchParams({ topic, view: 'agents' });
+  tabs.querySelector('[data-more]').href = '/?' + new URLSearchParams({ topic });
+  let pending, view, restore, afterClose, behind, currentTopic;
+  function hide() {
+    pending?.abort();
+    pending = view = null;
+    host.hidden = true;
+    // Move the same controls back, including any actions added at the join.
+    if (host.contains(tabs)) {
+      const holder = doc.getElementById('topic-views');
+      holder.append(tabs);
+      holder.style.removeProperty('height');
+      const feed = tabs.querySelector('.open-feed');
+      feed.setAttribute('aria-current', 'page');
+      feed.disabled = true;
+      button.disabled = false;
+      button.removeAttribute('aria-current');
+    }
+    host.replaceChildren();
+    doc.documentElement.classList.remove('show-knowledge');
+    for (const node of behind ?? []) node.inert = false;
+    behind = null;
+    button.setAttribute('aria-expanded', 'false');
+    if (!signal.aborted) {
+      restore?.focus({ preventScroll: true });
+      afterClose?.();
+    }
+    restore = afterClose = null;
+  }
+  function close(then) {
+    if (!pending || afterClose) return;
+    afterClose = then ?? (() => {});
+    if (history.state?.clewKnowledge) history.back();
+    else hide();
+  }
+  async function show(opener) {
+    if (pending || signal.aborted || session.api.peopleChecking || page.hidden || page.dataset.topic !== topic) return;
+    const owner = pending = new AbortController();
+    restore = opener;
+    actions.dismissMenus();
+    doc.documentElement.classList.add('show-knowledge');
+    if (opener) {
+      try { history.pushState({ ...history.state, clewKnowledge: true }, ''); }
+      catch { /* Feed and Escape still work without a history entry. */ }
+    }
+    button.setAttribute('aria-expanded', 'true');
+    behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
+      node.id !== 'for-you' && !node.inert);
+    for (const node of behind) node.inert = true;
+    try {
+      const module = await import('./knowledge.mjs');
+      owner.signal.throwIfAborted();
+      const opened = await module.openKnowledge(host, { ...session, ...actions, signal: owner.signal, tabs, close, topic: () => currentTopic });
+      if (!owner.signal.aborted) view = opened;
+    } catch {
+      if (owner.signal.aborted) return;
+      close(() => { doc.getElementById('reader-status').textContent = 'Couldn’t open Knowledge. Try again.'; });
+    }
+  }
+  button.addEventListener('click', () => {
+    // At integration Team owns its history entry and the very same tabs.
+    const list = button.closest('#team-list');
+    if (!list) return void show(button);
+    const left = new MutationObserver(() => {
+      if (!list.hidden) return;
+      left.disconnect();
+      void show(button);
+    });
+    left.observe(list, { attributes: true, attributeFilter: ['hidden'] });
+    signal.addEventListener('abort', () => left.disconnect(), { once: true });
+    tabs.querySelector('.open-feed').click();
+  }, { signal });
+  doc.addEventListener('keydown', event => {
+    if (!pending || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
+    event.preventDefault();
+    if (!view?.back()) close();
+  }, { signal });
+  // A column action must retire this history entry before creating another.
+  page.addEventListener('click', event => {
+    if (!pending) return;
+    const button = event.target.closest('#thread-heading button, button.open-team, #open-pins');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => button.click());
+  }, { capture: true, signal });
+  signal.addEventListener('abort', hide, { once: true });
+  function restoreEntry() {
+    if (history.state?.clewKnowledge) void show();
+    else if (pending) hide();
+    else return false;
+    return true;
+  }
+  return {
+    restoreEntry,
+    resume() { view?.resume(); },
+    topic(value) { currentTopic = value; view?.update(); },
   };
 }
 
@@ -16150,6 +16264,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
+        document.documentElement.classList.contains('show-knowledge') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -16209,7 +16324,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let knowledge, visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -16321,7 +16436,7 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = forYou = topicWriter = null;
+  knowledge = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = null;
@@ -16399,6 +16514,7 @@ async function open(timing, write, replyTo) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
+  knowledge = knowledgePage(page, signal, session, { topicId, refresh, navigate, dismissMenus: menus.dismiss });
   const paint = mountCards(messages, signal, { ...session, refresh, place }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
@@ -16424,6 +16540,10 @@ async function open(timing, write, replyTo) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
+    const activity = views.topic.activity_ms;
+    get('topic-views').querySelector('.topic-summary').textContent =
+      activity > 0 ? 'Last ' + shownTime(activity) : '';
+    knowledge.topic(views.topic);
     if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
     room.views = views;
     room.commit = opening.commit;
@@ -16440,6 +16560,7 @@ async function open(timing, write, replyTo) {
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
+      knowledge.restoreEntry();
       menus.start();
       outline.show(views.topic.workspace_id);
     });
@@ -16574,7 +16695,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     if (page.hidden) {
       dismissMenus?.();
       forYou?.conceal();
-    } else forYou?.reveal();
+    } else {
+      forYou?.reveal();
+      knowledge?.resume();
+    }
   },
 }).then(result => {
   if (life.signal.aborted) return;
@@ -16597,6 +16721,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
+    if (visit && location.href === visitURL && knowledge?.restoreEntry()) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
@@ -16618,4 +16743,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate();
 }).catch(expired);
 
-export { drawWords as A, mountReply as B, listLineParts as a, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, sourcePosition as w, rangeOf as x, initials as y, faceTone as z };
+export { writtenLink as A, actorName as B, sourcePosition as C, rangeOf as D, initials as E, faceTone as F, drawWords as G, mountReply as H, listLineParts as a, attemptOf as b, mayReact as c, label as d, reactionsOf as e, arrangeItems as f, glyph as g, moved as h, inlineWords as i, toSave as j, checkedView as k, laterMenu as l, mountAsk as m, rails as n, orderOf as o, threadId as p, quoteLinePrefix as q, reactionChips as r, same$1 as s, thumbed as t, menuRouteHash as u, dossierMenuRoute as v, imageTypes as w, fileAttachmentType as x, fileDigest as y, shownTime as z };

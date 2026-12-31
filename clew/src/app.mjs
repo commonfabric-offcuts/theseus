@@ -10,6 +10,8 @@ import { readingPlace } from './reading-place.mjs';
 import { threadHistory } from './history.mjs';
 import { mountMenus } from './menu-load.mjs';
 import { mountFolds } from './folds.mjs';
+import { shownTime } from '../../web/times.mjs';
+import { knowledgePage } from './knowledge-load.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
@@ -23,7 +25,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let knowledge, visit, session, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -135,7 +137,7 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
 function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
-  keepReply = forYou = topicWriter = null;
+  knowledge = keepReply = forYou = topicWriter = null;
   forYouWorkspace = null;
   forYouButton.hidden = true;
   dismissMenus = null;
@@ -213,6 +215,7 @@ async function open(timing, write, replyTo) {
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   let writer;
+  knowledge = knowledgePage(page, signal, session, { topicId, refresh, navigate, dismissMenus: menus.dismiss });
   const paint = mountCards(messages, signal, { ...session, refresh, place }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
@@ -238,6 +241,10 @@ async function open(timing, write, replyTo) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
+    const activity = views.topic.activity_ms;
+    get('topic-views').querySelector('.topic-summary').textContent =
+      activity > 0 ? 'Last ' + shownTime(activity) : '';
+    knowledge.topic(views.topic);
     if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
     room.views = views;
     room.commit = opening.commit;
@@ -254,6 +261,7 @@ async function open(timing, write, replyTo) {
     // or another visit can retire this run before its first painted frame.
     const cancel = afterPaint(window, () => {
       if (signal.aborted) return;
+      knowledge.restoreEntry();
       menus.start();
       outline.show(views.topic.workspace_id);
     });
@@ -388,7 +396,10 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     if (page.hidden) {
       dismissMenus?.();
       forYou?.conceal();
-    } else forYou?.reveal();
+    } else {
+      forYou?.reveal();
+      knowledge?.resume();
+    }
   },
 }).then(result => {
   if (life.signal.aborted) return;
@@ -411,6 +422,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
+    if (visit && location.href === visitURL && knowledge?.restoreEntry()) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();

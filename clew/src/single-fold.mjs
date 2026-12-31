@@ -192,7 +192,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room) 
   }, { signal });
   doc.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reading?.dialog.open || menus.open ||
+        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread], [inert]') || reading?.dialog.open || menus.open ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
