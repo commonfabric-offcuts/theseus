@@ -1,0 +1,413 @@
+/* latin-ext */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/instrument-sans/instrument-sans-latin-ext-italic.woff2) format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+/* latin */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/instrument-sans/instrument-sans-latin-italic.woff2) format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+/* latin-ext */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/instrument-sans/instrument-sans-latin-ext-normal.woff2) format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+/* latin */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/instrument-sans/instrument-sans-latin-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+/* One palette shared by the middle column, message rows and writing surface. */
+:root {
+  color-scheme: dark;
+  --ground: #0b0e0f;
+  --room: #14191b;
+  --peer: #1b2224;
+  --own: #0b0e0f;
+  --ownEdge: #3b4548;
+  --ink: #f3f4f1;
+  --read: #a3aeac;
+  --struct: #829090;
+  --hair: #232b2d;
+  --line: #f3f4f1;
+  --plate: #efbd55;
+  --plateInk: #171203;
+  --hover: #161c1e;
+  --ok: #4fb58a;
+  --way: #66736f;
+  --tv: #8d7bb0;
+  --tg: #83966a;
+  --tt: #569a8e;
+  --tr: #ab7e68;
+  --tb: #7490b6;
+  --ty: #a59457;
+  --face-th: #38462b;
+  --face-t: #1f4a44;
+  --face-r: #5a3a2c;
+  --face-b: #2c4260;
+  --face-y: #4f4522;
+  --face-sa: #44365a;
+  --faceInk: #eef1ec;
+  --type: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --start: 78px;
+  --end: 36px;
+  --bubble-inset: 15px;
+  --bubble-radius: 14px;
+  --bubble-width: min(600px, 100% - 108px);
+  font: 400 16px/1.5 var(--type);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  word-spacing: .06em;
+  background: var(--ground);
+  color: var(--ink);
+}
+
+body { margin: 0; }
+[hidden] { display: none !important; }
+button, input, textarea, select { font: inherit; word-spacing: inherit; color: inherit; }
+code, pre, kbd, samp, table, .md-pre, .md-code, .md-table { word-spacing: 0; }
+a { color: inherit; text-underline-offset: .2em; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+button:enabled, a[href] { cursor: pointer; }
+
+/* The reference reserves 624px for both sides at desktop widths. At
+   narrower sizes let this single column use the available screen. */
+#clew {
+  box-sizing: border-box;
+  width: min(100%, clamp(656px, 100% - 624px, 900px));
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding: 20px var(--end) max(32px, env(safe-area-inset-bottom)) var(--start);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  background: var(--room);
+}
+
+#topic-title {
+  margin: 0 0 24px;
+  font-size: 38px;
+  line-height: 1.12;
+  font-weight: 600;
+  letter-spacing: -.04em;
+}
+#reader-status { color: var(--read); font-size: 14px; }
+#reader-status:empty { margin: 0; }
+
+/* Low specificity so richer rows can own their layout when mounted. */
+:where(.message-card) { margin-block: 0 25px; }
+:where(.message-card > strong:first-child) {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 22px;
+  margin-bottom: 5px;
+}
+:where(.message-card > strong:first-child + div) {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: var(--bubble-width);
+  padding: 10px var(--bubble-inset) 11px;
+  line-height: 24px;
+  border-radius: var(--bubble-radius);
+  background: var(--peer);
+  white-space: pre-wrap;
+}
+.md-block { display: block; }
+.md-table-wrap, .md-pre, pre { max-width: 100%; overflow-x: auto; }
+.md-table { border-collapse: collapse; }
+.md-table :is(th, td) { padding: 4px 10px; border-bottom: 1px solid var(--ownEdge); text-align: start; }
+.md-quote { font-size: 14px; line-height: 1.4; color: var(--read); }
+.md-pre, pre { white-space: pre; }
+.md-code, .md-pre, code, pre { font-size: 13.5px; }
+#sign-in, #load-error {
+  margin: 12vh auto 0;
+  max-width: 26rem;
+  padding: 24px;
+  color: var(--read);
+}
+#passkey-title { color: var(--ink); font-weight: 600; line-height: 1.12; }
+#passkey-action, #retry, #retry-topics {
+  padding: 12px 15px;
+  background: var(--ink);
+  border: 0;
+  color: var(--room);
+  font-weight: 650;
+  border-radius: 6px;
+}
+#passkey-action:disabled, #retry-topics[aria-disabled=true] { opacity: .65; }
+#passkey-error, #load-error { color: var(--ink); font-weight: 650; }
+
+@media (max-width: 760px) {
+  :root {
+    --start: max(14px, env(safe-area-inset-left));
+    --end: max(14px, env(safe-area-inset-right));
+    --bubble-inset: 13px;
+    --bubble-width: 100%;
+  }
+  #clew { width: 100%; padding-top: max(4px, env(safe-area-inset-top)); border-radius: 0; }
+  #topic-title { font-size: 27px; letter-spacing: -.035em; margin-bottom: 18px; }
+}
+
+/* The current title stays in normal flow. Its held copy never changes
+   the height of the document or the coordinates of the messages. */
+#held {
+  position: sticky;
+  top: var(--held-top, 0px);
+  height: 0;
+  margin-inline: calc(-1 * var(--start)) calc(-1 * var(--end));
+  z-index: 4;
+}
+.held-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: var(--start) var(--end);
+  min-height: 45px;
+  background: var(--room);
+  border-bottom: 1px solid var(--hair);
+}
+.held-line button, .cover-actions button, #thread-cover button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+}
+.held-line button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 15px;
+}
+.held-line strong, .held-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.held-topic { max-width: 46%; flex: none; font-size: 15px; font-weight: 650; }
+.held-line .held-back {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+  margin-inline: -12px -4px;
+  font-size: 20px;
+}
+.held-title { color: var(--read); gap: 9px; }
+.held-title::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid var(--read);
+  border-bottom: 1px solid var(--read);
+  transform: translateY(-2px) rotate(45deg);
+}
+#thread-title { scroll-margin-top: var(--held-top, 0px); }
+#held-connector, #held-more { display: none; }
+@media (min-width: 1200px) and (min-height: 640px) {
+  #clew > .held-header { position: sticky; top: 0; z-index: 3; background: var(--room); }
+  #held .held-topic, #held .held-back { display: none; }
+  /* Keep the original row in flow for measurement, but retire both of
+     its controls when the desktop header takes over. */
+  .held-header ~ #held:not([hidden]) ~ #thread-head > * { visibility: hidden; }
+  .held-header ~ #held #held-connector { display: block; }
+  .held-header ~ #held #held-more {
+    display: block;
+    position: relative;
+    flex: none;
+    width: 44px;
+    min-height: 28px;
+    margin-left: auto;
+    background: var(--room);
+    text-align: center;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 25px;
+    color: var(--read);
+  }
+  .held-line { gap: 0; padding-block: 8px; border-bottom: none; }
+  .held-line .held-title {
+    color: var(--ink);
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -.018em;
+    line-height: 25px;
+    min-height: 28px;
+  }
+  .held-title span {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+  }
+  .held-title::after { order: -1; align-self: start; margin: 10px 6px 0 -23px; }
+}
+
+#thread-cover {
+  padding: 18px 20px 12px;
+  margin-bottom: 26px;
+  background: var(--ground);
+  border-radius: 6px;
+  font-size: 15px;
+  container-type: inline-size;
+}
+.cover-done, .cover-bar { color: var(--read); font-size: 14px; }
+.cover-done strong { margin-right: 12px; color: var(--ink); font-weight: 650; }
+.cover-stands { font-size: 22px; font-weight: 600; line-height: 1.3; letter-spacing: -.018em; }
+.cover-done + .cover-stands { margin-top: 11px; }
+.cover-steps { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 28px; }
+#thread-cover > * + .cover-steps { margin-top: 21px; }
+.cover-steps strong:first-child { display: block; font-size: 14px; font-weight: 650; margin-bottom: 3px; }
+.cover-next { color: var(--read); }
+.cover-bar, .cover-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }
+.cover-source { display: contents; }
+.cover-bar { justify-content: end; margin-top: 17px; }
+.cover-bar button { min-height: 32px; }
+.cover-tabs { margin-right: auto; }
+.cover-bar button:is(:hover, :focus-visible, [aria-selected=true]) { color: var(--ink); }
+.cover-bar [aria-selected=true] { font-weight: 650; }
+.cover-error:not(:empty) { flex-basis: 100%; }
+.cover-error:empty { display: none; }
+.cover-detail, .cover-stands :is(.md-list, .md-table) {
+  color: var(--read);
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+}
+.cover-detail strong, .cover-stands strong { color: var(--ink); }
+#thread-cover .md-item { display: flex; gap: 8px; }
+#thread-cover .md-marker { flex: none; }
+#thread-cover .md-item-words { min-width: 0; }
+.cover-detail { border-top: 1px solid var(--hair); margin-top: 10px; padding-block: 12px; }
+#thread-cover .md-table { width: 100%; }
+#thread-cover .md-table :is(th,td) { padding: 9px 14px 9px 0; vertical-align: top; border-color: var(--hair); }
+#thread-cover .md-table th { font-size: 14px; font-weight: 400; color: var(--read); }
+#thread-cover .md-cell { display: block; min-width: min(10ch, 30cqi); }
+#thread-cover .md-block + .md-block { margin-top: 12px; }
+@container (max-width: 430px) {
+  .cover-steps { grid-auto-flow: row; gap: 9px; }
+  .cover-stands { font-size: 20px; }
+}
+@media (max-width: 760px) {
+  #thread-cover { padding: 14px 16px 10px; }
+  .cover-bar button { min-width: 44px; min-height: 44px; }
+  .cover-bar { justify-content: start; row-gap: 1px; }
+  .cover-tabs { flex-basis: 100%; margin-left: -9px; gap: 0; }
+  #thread-cover .cover-tabs button { padding-inline: 9px; }
+  .cover-credit { order: 2; flex-basis: 100%; }
+}
+
+/* The open cover scrolls independently above a fixed set of actions. */
+#cover-home { display: flow-root; }
+#clew[data-new-thread] :is(#held, #cover-home, #cover-side) { display: none; }
+#cover-drop {
+  display: flex;
+  flex-direction: column;
+  max-height: min(60dvh, 100dvh - var(--held-top, 0px) - 100px);
+  background: var(--ground);
+  border-bottom: 1px solid var(--ownEdge);
+  box-shadow: 0 18px 25px rgb(0 0 0 / 24%);
+}
+#cover-drop #thread-cover { margin: 0; padding-inline: 0; }
+#cover-drop #cover-content {
+  padding-inline: var(--start) var(--end);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.held-title[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+.cover-actions, .cover-side-bar {
+  display: flex;
+  flex: none;
+  gap: 22px;
+  align-items: center;
+  color: var(--read);
+  font-size: 14px;
+}
+.cover-actions { padding: 4px var(--end) 4px var(--start); }
+.cover-actions button, .cover-side-bar button { min-width: 44px; min-height: 44px; }
+.cover-actions button:is(:hover, :focus-visible), .cover-side-bar button:is(:hover, :focus-visible) { color: var(--ink); }
+.cover-actions [data-dismiss], .cover-side-bar button { margin-left: auto; }
+.cover-actions [data-keep] { display: none; }
+.cover-side-bar button { border: 0; background: none; padding: 0 10px; }
+.cover-side-bar strong { font-size: 15px; font-weight: 650; color: var(--ink); }
+#cover-side {
+  position: fixed;
+  inset: 0 auto 0 calc(100% - var(--edge) - 44px);
+  width: min(390px, var(--edge) + 44px);
+  box-sizing: border-box;
+  padding: 13px 14px 30px 40px;
+  background: var(--ground);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#cover-side .cover-source { display: flex; gap: 18px; align-items: center; justify-content: end; }
+#cover-side #thread-cover { margin: 0; padding: 8px 0 0; }
+@media (min-width: 1200px) and (min-height: 640px) {
+  .cover-actions [data-keep] { display: block; }
+  #clew[data-cover-side]:not([data-new-thread]) {
+    --edge: calc((100% - clamp(656px, 100% - 624px, 900px)) / 2 + 34px);
+    width: clamp(544px, 100% - 736px, 788px);
+    margin-left: var(--edge);
+    margin-right: auto;
+  }
+  #clew[data-cover-side]:not([data-new-thread]) :is(#thread-panel, #thread-line) { display: none; }
+}
+
+#for-you {
+  position: fixed;
+  inset: auto max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) auto;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  border: 0;
+  border-radius: 5px;
+  padding: 9px 14px;
+  background: var(--ground);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--way);
+  font-size: 15px;
+  font-weight: 500;
+}
+#for-you[data-waiting] { background: var(--plate); color: var(--plateInk); box-shadow: none; }
+#for-you strong { font-weight: 650; }
+#for-you[aria-busy=true] { cursor: progress; }
+@media (max-width: 760px) {
+  #for-you { min-height: 44px; }
+}
+
+/* The floating button never takes a row in the reading column. Keep
+   scroll clearance constant when a writer or the message bar opens. */
+@media (max-width: 1199px) {
+  #reply[data-journal=ready][data-writing] ~ #for-you,
+  #clew:is([data-new-thread], [data-panel]) #for-you,
+  body[data-message-bar] #for-you,
+  .show-threads #for-you { display: none; }
+  #clew #reply { margin-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (min-width: 1200px) {
+  #thread-panel #threads { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+}

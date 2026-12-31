@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clew Ask test card</title>
+  <link rel="stylesheet" href="../public/clew.css">
+  <link rel="stylesheet" href="../public/ask.css">
+  <script type="module" src="./ask.mjs"></script>
+</head>
+<body>
+  <main id="clew">
+    <h1 id="topic-title">Garden bed waits for spring</h1>
+    <p id="topic-mark">1 asks you</p>
+    <div id="ask-card"></div>
+    <form id="answer" hidden>
+      <p><label for="answer-text">Answering Rowan’s Ask</label></p>
+      <textarea id="answer-text" rows="2"></textarea>
+      <button>Send</button>
+      <p role="status"></p>
+    </form>
+    <p id="next-message">11 earlier messages</p>
+  </main>
+</body>
+</html>
