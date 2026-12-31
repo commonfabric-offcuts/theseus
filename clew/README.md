@@ -529,8 +529,17 @@ Type @ in a reply, New thread, Reader, a thread window, a message edit or
 a Knowledge question. Participants who wrote in the current thread appear
 first. The topic roster supplies every name. Arrow keys move through them,
 Return or Tab inserts the selected name, and Escape dismisses the list.
-Picking a name edits only the text. The shared composer rules determine
-the mention token and Core still resolves recipients on send.
+In a reply, Command-Return sends exactly what you typed, even with a
+suggestion selected. Picking a name edits only the text.
+
+Desktop choices open below the field when six rows or all matches fit.
+Otherwise they open above it. On phones, swipe the single row above the
+text. A faded edge indicates more names on that side.
+
+The shared composer rules determine the mention token. Clew checks
+names and handles against the outcome team as well as topic participants
+and reserves broadcast words. If the team is unavailable, suggestions
+stay closed. You can still write. Core resolves recipients on send.
 
 Run `node clew/check-mentions.mjs FIXTURE SCRATCH [CHECKOUT]` with the
 entry checks’ browser environment. It creates a disposable loopback board

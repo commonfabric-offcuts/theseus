@@ -6,22 +6,32 @@ import { MentionPick } from '../../web/mention-pick.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { initials, faceTone } from './cards.mjs';
 
-// Only offer topic participants. Core also considers outcome members when
-// resolving a name, with handles ahead of display names. Until that read
-// succeeds only public handles are safe. The writer is absent from both sets.
+// Core resolves over the topic and the outcome, without the writer. A
+// display name and its fallback handle must both be safe. Two handles that
+// differ only by case cannot be distinguished by typing their spelling.
 export function mentionMembers(people, reader, team) {
+  if (!team) return [];
   const enabled = person => actorId(person) !== reader && person.enabled !== false;
-  const eligible = people.filter(person => enabled(person) && (!person.outside || person.receiving !== false));
-  // A newer team page can carry a rename that the open topic hasn't seen.
   const known = new Map();
-  for (const person of [...people, ...(team ?? [])]) known.set(actorId(person), person);
-  const resolution = team && [...known.values()].filter(enabled).map(person => ({
-    id: actorId(person), name: person.name_truncated ? null : person.name,
-  }));
+  for (const person of [...people, ...team]) known.set(actorId(person), person);
+  const handles = new Set(), collisions = new Set(), resolution = [];
+  for (const [id, person] of known) {
+    if (!enabled(person)) continue;
+    const key = id.toLowerCase();
+    if (handles.has(key)) collisions.add(key);
+    handles.add(key);
+    resolution.push({ id, name: person.name_truncated ? null : person.name });
+  }
+  // Core strips trailing periods. A partial handle can become another
+  // person's ID or a broadcast, e.g. @all. or @pat,other.
+  const safe = token => token && !/[^a-zA-Z0-9_.-]/.test(token) && !token.endsWith('.') &&
+    !broadcastName(token) && !collisions.has(token.toLowerCase());
+  const eligible = people.filter(person => enabled(person) && enabled(known.get(actorId(person))) &&
+    (!person.outside || person.receiving !== false) && safe(actorId(person)));
   return eligible.map(person => ({
     ...person, id: actorId(person),
-    preferName: Boolean(resolution && person.kind === 'human' && person.name && !person.name_truncated &&
-      !broadcastName(person.name) && leadingNames('@' + person.name, resolution)[0] === actorId(person)),
+    preferName: Boolean(person.kind === 'human' && !person.name_truncated && safe(person.name) &&
+      leadingNames('@' + person.name, resolution)[0] === actorId(person)),
     choiceLabel: () => actorChoice(person, eligible),
   }));
 }
@@ -165,10 +175,6 @@ class InlineMentions extends MentionPick {
     }
     super.pick(row);
   }
-  needsTeam(roster) {
-    return roster.some(person => actorId(person) !== this.options.bootstrap.actor && person.kind === 'human' &&
-      person.name && !person.name_truncated && person.name !== actorId(person));
-  }
   async readRoster() {
     const { api, bootstrap, signal, topicId } = this.options;
     const instance = bootstrap.instance_id;
@@ -176,21 +182,19 @@ class InlineMentions extends MentionPick {
       checkedView(await api.view('topic', { topic_id: topicId }, { signal }), instance);
     if (signal.aborted || header.topic.id !== topicId) return null;
     const roster = header.participants;
-    const team = this.needsTeam(roster)
-      ? await readMembers({ view: (name, args, opts) => api.view(name, args, { ...opts, signal }) },
-        instance, header.topic.workspace_id).catch(() => undefined) : undefined;
+    const team = await readMembers({ view: (name, args, opts) => api.view(name, args, { ...opts, signal }) },
+      instance, header.topic.workspace_id);
     return { roster, team };
   }
   choices() {
     const people = this.mentionTopic?.()?.participants;
-    if (people && !this.needsTeam(people)) return mentionMembers(people, this.options.bootstrap.actor);
     if (!this.snapshot) {
       const pending = this.snapshot = {};
       this.readRoster().then(result => {
         if (!result || pending !== this.snapshot || this.options.signal.aborted) return;
         this.snapshot = result;
         this.refresh();
-      }).catch(() => {}); // Keep only independently safe public handles.
+      }).catch(() => {}); // No suggestions if the full audience is unavailable.
     }
     return mentionMembers(people ?? this.snapshot.roster ?? [], this.options.bootstrap.actor, this.snapshot.team);
   }

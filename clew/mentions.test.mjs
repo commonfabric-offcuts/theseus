@@ -12,13 +12,13 @@ test('only receiving participants other than the reader are offered', () => {
     { actor_id: 'fern', name: 'Finch', kind: 'agent' },
     { actor_id: 'briar', name: 'Finch', kind: 'agent' },
   ];
-  const members = mentionMembers(roster, 'me');
+  const members = mentionMembers(roster, 'me', []);
   assert.deepEqual(members.map(row => row.id), ['guest', 'fern', 'briar']);
   const names = mentionChoices(members, 'fin');
   assert.deepEqual(names.map(row => row.id), ['briar', 'fern']);
   assert.notEqual(names[0].choiceLabel(), names[1].choiceLabel());
   roster[3].receiving = false;
-  assert.equal(mentionChoices(mentionMembers(roster, 'me'), 'guest').length, 0);
+  assert.equal(mentionChoices(mentionMembers(roster, 'me', []), 'guest').length, 0);
 });
 
 test('an unnamed person has no invented handle, and incomplete names cannot be tokens', () => {
@@ -80,7 +80,8 @@ test('For you rereads the topic on reopening and discards an earlier answer', as
   const replies = [];
   const picker = mountMentions(field, {
     signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
-    api: { view: () => new Promise(resolve => replies.push(name => resolve({
+    api: { view: kind => kind === 'workspace_members' ? { instance_id: 'test', items: [], next_cursor: null } :
+      new Promise(resolve => replies.push(name => resolve({
       instance_id: 'test', topic: { id: 'garden' }, participants: [{ actor_id: 'same', name, kind: 'agent' }],
     }))) },
   });
@@ -110,7 +111,7 @@ test('a handle added on a later team page while the list is open invalidates the
         next_cursor: collide && !cursor ? 'second' : null };
     } },
   });
-  assert.equal(picker.members()[0].preferName, false);
+  assert.deepEqual(picker.members(), []);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(picker.members()[0].preferName, true);
   collide = true;
@@ -122,4 +123,15 @@ test('a handle added on a later team page while the list is open invalidates the
   assert.equal(field.value, '@pa');
   assert.equal(calls.length, 3);
   assert.deepEqual(calls.at(-1), ['workspace_members', 'outcome', 'second']);
+});
+
+test('even a public fallback must be one complete unambiguous handle', () => {
+  const agent = actor_id => ({ actor_id, kind: 'agent' });
+  assert.deepEqual(tokens([agent('pat')]), [], 'no team, no verified handle');
+  assert.deepEqual(tokens([agent('pat')], [agent('Pat')]), []);
+  assert.deepEqual(tokens([agent('Pat'), agent('pat')], []), []);
+  assert.deepEqual(tokens([agent('pat')], [agent('pat'), { ...agent('Pat'), enabled: false }]), ['pat']);
+  for (const id of ['all.', 'Here...', 'everyone.', 'pat.', 'pat,other', 'pat @all', 'pat!']) {
+    assert.deepEqual(tokens([agent(id)], []), [], id);
+  }
 });

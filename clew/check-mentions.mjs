@@ -26,11 +26,12 @@ async function exercise(browser, width, surface, board) {
   const engine = browser.browserType().name();
   const context = await browser.newContext({ viewport: { width, height: phone ? 520 : 900 }, hasTouch: phone, isMobile: phone });
   context.setDefaultTimeout(6000);
-  const errors = [], posts = [];
+  const errors = [], posts = [], prepared = [];
   context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
   context.on('request', request => {
     if (request.url() !== origin + '/api/command') return;
     const command = request.postDataJSON();
+    if (command.kind === 'submission.prepare') prepared.push(command.args.visible_reply?.body);
     if (['submission.prepare', 'message.send', 'message.post', 'message.edit'].includes(command.kind)) posts.push(command.kind);
   });
   let page = await context.newPage();
@@ -82,6 +83,7 @@ async function exercise(browser, width, surface, board) {
     await frames(page);
     const list = page.getByRole('listbox', { name: 'People to mention' });
     const rows = list.getByRole('option');
+    if (!CLEW_CONTROL) await rows.first().waitFor();
     const identifiers = await rows.evaluateAll(all => all.map(row => row.dataset.actorId));
     const first = ['ask', 'new'].includes(surface) ? 'amber' : 'worker';
     const visible = await top();
@@ -141,12 +143,15 @@ async function exercise(browser, width, surface, board) {
     assert(Math.abs(await top() - before) <= 1, 'closing moved the line');
     await page.keyboard.press('Backspace');
     await page.keyboard.type('@wo');
+    await rows.first().waitFor();
     await page.keyboard.press('Enter');
     assert.equal(await field.inputValue(), 'Please ask @worker ');
     await page.keyboard.type('@am');
+    await rows.first().waitFor();
     await page.keyboard.press('Tab');
     assert.equal(await field.inputValue(), 'Please ask @worker @amber ');
     await page.keyboard.type('@');
+    await rows.first().waitFor();
     assert.equal(await rows.count(), 12);
     if (phone) await rows.first().tap();
     else await rows.first().click();
@@ -161,6 +166,7 @@ async function exercise(browser, width, surface, board) {
       await field.fill('Try @old, please');
       await field.evaluate(el => el.setSelectionRange(4, 8));
       await page.keyboard.type('@wo');
+      await rows.first().waitFor();
       assert.equal(await rows.count(), 1);
       await page.keyboard.press('Enter');
       assert.equal(await field.inputValue(), 'Try @worker, please');
@@ -180,6 +186,7 @@ async function exercise(browser, width, surface, board) {
       await page.locator('.message-card').filter({ hasText: 'Thanks @amber' }).first().waitFor({ state: 'attached' });
       await page.getByText('Sent.', { exact: true }).waitFor();
       assert.deepEqual(posts, ['submission.prepare', 'message.send']);
+      assert.deepEqual(prepared, ['Thanks @amber']);
       assert.equal(await field.inputValue(), '');
     }
     assert.deepEqual(errors, []);
