@@ -11829,7 +11829,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
       hide();
     }
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-        event.repeat || event.key.toLowerCase() !== 'x' || reader.open || selected ||
+        event.repeat || event.key.toLowerCase() !== 'x' || host.closest('[data-new-thread]') || reader.open || selected ||
         selectedText() || event.target.closest('textarea,input,select,[contenteditable]')) return;
     const card = cardAt(doc.activeElement) ?? hovered ?? lit;
     if (card?.isConnected) {
@@ -11838,7 +11838,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     }
   }, { signal });
   function busy() {
-    return selectedText() || selected || reader.open || !!doc.querySelector('#reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
+    return selectedText() || selected || reader.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   win.addEventListener('scroll', () => {
     win.clearTimeout(scrollTimer);
@@ -12042,6 +12042,75 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
   };
 }
 
+// The topic's pencil owns these keys, including before a mode button's native
+// Return activation. Sending still goes through InlineComposer's normal guards.
+
+function pencilShortcut(event, outcome = false) {
+  if (!outcome && event.code === 'KeyN' && event.metaKey && !event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !event.isComposing) return 'message';
+  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
+  return { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search' }[event.code] ?? null;
+}
+
+// Each main pencil field owns a short-lived input-method tail.
+// Input capture corrects an exact residue before WritingInput sees its value.
+class PencilInput {
+  constructor(composer, { field = composer.field, now = () => performance.now() } = {}) {
+    this.composer = composer; this.field = field; this.doc = composer.root.ownerDocument; this.now = now;
+    this.listeners = []; this.tail = null; this.resetting = false;
+    const on = (node, name, fn) => { node.addEventListener(name, fn, true); this.listeners.push([node, name, fn]); };
+    on(this.doc, 'pointerdown', () => this.clear());
+    on(this.field, 'keydown', () => this.clear()); // Consumed chords stop at document capture.
+    on(this.field, 'blur', () => { if (!this.resetting) this.clear(); });
+    on(this.field, 'compositionstart', () => { if (this.eligible()) this.tail.composing = true; else this.clear(); });
+    on(this.field, 'compositionend', () => {
+      if (this.eligible()) { this.tail.composing = false; this.tail.until = this.now() + 500; } else this.clear();
+    });
+    on(this.field, 'input', event => this.input(event));
+  }
+  clear() { this.tail = null; }
+  valid(t) {
+    const c = this.composer;
+    return Boolean(t && !c.disposed && !c.root.hidden && c.root.isConnected && !this.field.readOnly &&
+      c.editor === t.editor && c.presentation === t.presentation && c.opening === t.opening);
+  }
+  current() { return this.valid(this.tail) && (this.resetting || this.doc.activeElement === this.field); }
+  eligible() { return this.current() && (this.tail.composing || this.now() <= this.tail.until); }
+  take() {
+    const c = this.composer, f = this.field;
+    if (this.doc.activeElement !== f || f.readOnly || c.disposed || c.root.hidden || !c.root.isConnected) return;
+    this.tail = { editor: c.editor, presentation: c.presentation, opening: c.opening, value: f.value,
+      start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection, until: this.now() + 500, composing: false };
+    const saved = this.tail;
+    this.resetting = true;
+    try {
+      f.blur?.();
+      if (!this.valid(saved) || ![f, this.doc.body, null].includes(this.doc.activeElement)) { this.clear(); return false; }
+      const selection = f.value === saved.value ? saved : { start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection };
+      f.focus({ preventScroll: true }); f.setSelectionRange(selection.start, selection.end, selection.direction);
+      if (!this.valid(saved)) { this.clear(); return false; }
+      return true;
+    } finally { this.resetting = false; }
+  }
+  input(event) {
+    if (!this.eligible()) { this.clear(); return; }
+    const glyph = event.data, f = this.field, t = this.tail;
+    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202', '\u00df', '\u00e7'].includes(glyph)) { this.clear(); return; }
+    const caret = f.selectionStart;
+    if (caret !== f.selectionEnd || f.value.slice(caret - 1, caret) !== glyph) { this.clear(); return; }
+    const removed = f.value.slice(0, caret - 1) + f.value.slice(caret);
+    const replaced = t.value.slice(0, t.start) + glyph + t.value.slice(t.end);
+    if (removed !== t.value && !(f.value === replaced && caret === t.start + 1)) { this.clear(); return; }
+    f.value = t.value; f.setSelectionRange(t.start, t.end, t.direction);
+    if (!t.composing) this.clear();
+  }
+  dispose() {
+    this.clear();
+    for (const [node, name, fn] of this.listeners) node.removeEventListener(name, fn, true);
+    this.listeners = [];
+  }
+}
+
 // Images while writing (item 121): the #img list that picks one of the
 // topic's recent images, the thumbnail on each image row, and whether the
 // image button can say "Paste image".
@@ -12162,7 +12231,7 @@ function replyPictures(uploads, signal) {
   signal.addEventListener('abort', () => pictures.forEach((_, id) => discard(id)), { once: true });
   return rows => {
     const ids = new Set();
-    for (const { id, rejected, file, checkingRetained } of rows) {
+    for (const { id, rejected, file, checkingRetained, submission, ref } of rows) {
       if (file || rejected || checkingRetained) continue;
       const entry = uploads.find(id);
       if (!imageTypes.has(entry.file?.type ?? entry.ready_descriptor?.content_type)) continue;
@@ -12175,7 +12244,10 @@ function replyPictures(uploads, signal) {
       const current = () => pictures.get(id) === image;
       const unavailable = () => { image.alt = 'Preview unavailable'; };
       image.onerror = unavailable;
-      readInTurn(() => current() ? uploads.preview(id) : null).then(blob => {
+      readInTurn(() => {
+        if (!current()) return null;
+        return submission ? uploads.previewSubmission(submission, ref) : uploads.preview(id);
+      }).then(blob => {
         if (!current()) return;
         if (blob) image.src = URL.createObjectURL(blob);
         else unavailable();
@@ -12191,6 +12263,7 @@ function replyPictures(uploads, signal) {
 function holdReply(host) {
   if (!host.contains(document.activeElement)) return;
   const box = host.querySelector('textarea');
+  if (!box) return;
   const { top, bottom } = box.getBoundingClientRect();
   const viewport = window.visualViewport, offset = viewport?.offsetTop ?? 0;
   if (bottom <= offset || top >= offset + (viewport?.height ?? innerHeight)) return;
@@ -12245,26 +12318,16 @@ function replyTarget(bootstrap, topicId, messageId) {
   };
 }
 
-// One writer lease per visit. Read exactly the addressed message's draft.
+// Read exactly the addressed draft.
 // Session storage keeps only a pointer, never text, file data or credentials.
 async function mountReply(host, options) {
-  const { bootstrap, topicId, signal, refresh, views, selection } = options;
-  const target = selection.id ? views.messages.get(selection.id) :
-    [...views.messages.values()].filter(item => !item.whisper && !item.withheld && !item.removal)
-      .sort((a, b) => b.seq - a.seq)[0];
+  const { journal, signal, refresh, messages, selection, newThread } = options;
+  const target = selection.id ? messages().get(selection.id) : null;
   if (selection.id && !target) {
     selection.remember(null);
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
-  const win = {
-    get sessionStorage() { return window.sessionStorage; },
-    performance,
-    addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
-  };
-  const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
-    topicId, person: Boolean(bootstrap.person), win });
-  if (signal.aborted) return journal.close();
   let session, timer, busy = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -12280,15 +12343,16 @@ async function mountReply(host, options) {
     cancelSave();
     for (const upload of session?.uploads.aborters.values() ?? []) upload.abort();
     setWriting(false);
-    // Only local writes own the lease. Holding it for a network receipt
-    // makes Back open a different writer and miss this tab's latest edit.
-    // EditorSession checks registered() before accepting a late receipt.
-    Promise.allSettled(journal.queues.values()).then(() => journal.close());
   }, { once: true });
-  try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
 
-  function published() {
+  function published(_, item) {
     if (signal.aborted) return;
+    if (newThread) {
+      const id = item.receipt.result.message_id;
+      if (typeof id === 'string' && id) newThread.published(id);
+      else notice = 'Sent. Reload to find the thread.';
+      return;
+    }
     selection.remember(null);
     notice = 'Sent.';
     void refresh();
@@ -12301,6 +12365,11 @@ async function mountReply(host, options) {
   const field = find('textarea'), send = find('[data-send]'), check = find('[data-check]');
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   const recipients = find('.reply-to strong');
+  if (newThread) {
+    field.rows = 3;
+    field.placeholder = 'Start with what you want…';
+    field.setAttribute('aria-label', 'Write a new thread');
+  }
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   // Older phone browsers lack content-sized form controls. Keep the page
   // as the scroller there too, without measuring on modern browsers.
@@ -12317,7 +12386,15 @@ async function mountReply(host, options) {
   const previews = replyPictures(uploads, signal);
   let fileState;
   function showFiles() {
-    const rows = imageChoices(uploads, !field.readOnly);
+    // Preparing a send moves the selections out of the draft. Only show
+    // that submission's frozen files until its public receipt settles.
+    const submission = newThread && pendingReply(editor);
+    const rows = submission ? submission.snapshot.attachments.map(ref => {
+      const entry = uploads.submissionEntry(submission, ref);
+      const name = entry?.file?.name ?? entry?.ready_descriptor?.name ?? 'Attachment';
+      return { id: entry?.selection_id ?? ref.id, file: !entry, text: name + ' · Attached',
+        submission, ref, view: submission.id, actions: [] };
+    }) : imageChoices(uploads, !field.readOnly);
     const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));
     if (next === fileState) return;
     fileState = next;
@@ -12360,7 +12437,7 @@ async function mountReply(host, options) {
     }));
   }
   function failed(error) {
-    notice = error.message || 'Couldn’t save this reply. Keep this page open.';
+    notice = error.message || 'Couldn’t save this draft. Keep this page open.';
     changed();
   }
   function changed() {
@@ -12372,7 +12449,7 @@ async function mountReply(host, options) {
     if (send.disabled !== disabled) send.disabled = disabled;
     if (check.hidden !== hideCheck) check.hidden = hideCheck;
     const names = [...editor.draft.addressees, ...editor.offeredAddressees];
-    text(recipients, names.join(', ') || 'this thread');
+    text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
     text(status, session.recovery || editor.conflict ? 'This draft changed. Review it in the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
@@ -12397,7 +12474,7 @@ async function mountReply(host, options) {
     changed();
     try {
       const item = prior ? await checkReply(session, prior) : await session.send();
-      if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your reply.';
+      if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
     } catch (error) { failed(error); }
     finally {
       busy = false;
@@ -12414,6 +12491,7 @@ async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    if (newThread) return newThread.close();
     setWriting(false);
     field.blur();
     save();
@@ -12462,8 +12540,13 @@ async function mountReply(host, options) {
   });
   field.addEventListener('compositionstart', () => { composing = true; changed(); });
   field.addEventListener('compositionend', () => { composing = false; changed(); });
+  // Discard only a residual Option glyph from a consumed shortcut.
+  const input = new PencilInput({ root: host, editor, field, get disposed() { return signal.aborted; } });
+  signal.addEventListener('abort', () => input.dispose(), { once: true });
   field.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229 || composing) return;
+    if (event.altKey || event.metaKey) options.shortcut(event, input);
+    if (event.defaultPrevented) return;
     if (event.key === 'Escape') { event.preventDefault(); close(); }
     if (keyAction(event, { context: 'reply' }).startsWith('send-')) {
       event.preventDefault();
@@ -12490,9 +12573,10 @@ async function mountReply(host, options) {
   };
   find('[data-close]').onclick = close;
   send.onclick = check.onclick = submit;
-  setWriting(Boolean(pendingReply(editor) || editor.holdsReplyWriting));
+  setWriting(Boolean(newThread || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
+  if (newThread) field.focus();
   if (editor.dirty || session.unsettledSave()) schedule();
   if (editor.draft.attachments.length) void uploads.validateRetained({ signal }).then(changed, failed);
 
@@ -12516,6 +12600,130 @@ async function mountReply(host, options) {
       failed(error);
       return false;
     }
+  };
+}
+
+// The topic and the selected message have distinct journal keys. Switch
+// between them only after the current writer has kept the last local edit.
+function mountWriting(host, { editor, ...options }, { write, published, resume, remember }) {
+  const { signal, selection, messages, bootstrap, topicId } = options;
+  const page = document.getElementById('clew'), start = document.getElementById('new-thread');
+  const target = selection.id;
+  const canStart = !start.hidden;
+  let journal, owner, keep, leaving = false, switching = false, creating = false, offset;
+  signal.addEventListener('abort', () => {
+    owner?.abort();
+    if (journal) Promise.allSettled(journal.queues.values()).then(() => journal.close());
+    start.hidden = true;
+    delete page.dataset.newThread;
+  }, { once: true });
+
+  // Keep a single lease across editor changes, including a quick
+  // Close and reopen before a picture or an autosave has reached Core.
+  async function openLease() {
+    const win = {
+      get sessionStorage() { return window.sessionStorage; },
+      performance,
+      addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
+    };
+    journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+      topicId, person: Boolean(bootstrap.person), win });
+    if (signal.aborted) return journal.close();
+    try { journal.keepForTopicSwitch(); } catch { /* recovery can still discover unsaved writing */ }
+  }
+
+  async function show(create, initial = false, openingEditor = null) {
+    if (signal.aborted || switching || leaving || create && !canStart) return;
+    if (create && creating && keep) return host.querySelector('textarea').focus();
+    switching = true;
+    start.disabled = true;
+    try {
+      if (keep && !await keep()) return;
+      if (signal.aborted) return;
+      const returning = creating && !create;
+      if (create && !creating) {
+        remember();
+        offset = scrollY;
+      }
+      owner?.abort();
+      owner = new AbortController();
+      keep = null;
+      creating = create;
+      if (returning) {
+        // WebKit can still scroll a just-focused textarea into view in
+        // the next frame. Move focus before making history tall again.
+        start.disabled = false;
+        start.focus({ preventScroll: true });
+      }
+      host.replaceChildren();
+      delete host.dataset.journal;
+      page.toggleAttribute('data-new-thread', create);
+      if (returning) {
+        resume();
+        window.scrollTo(0, offset);
+      }
+      selection.id = target;
+      if (!create && messages().size && !target) {
+        host.dataset.journal = 'read-only';
+        host.textContent = 'No public message to reply to in this thread.';
+        return;
+      }
+      if (!journal) await openLease();
+      if (signal.aborted) return;
+      keep = await mountReply(host, {
+        ...options, journal, shortcut, signal: owner.signal,
+        // The opening's topic draft predates any edits made in this visit.
+        editor: openingEditor,
+        selection: create ? { remember() {} } : selection,
+        newThread: create ? {
+          close: () => show(false),
+          published(id) { if (!leaving && !switching) published(id, target); },
+        } : null,
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      host.dataset.journal = 'unavailable';
+      host.textContent = error.message || 'Couldn’t open the draft. Reload to try again.';
+      if (create) {
+        const close = document.createElement('button');
+        close.textContent = 'Close';
+        close.onclick = () => show(false);
+        host.append(' ', close);
+      }
+      if (initial) throw error;
+    } finally {
+      switching = false;
+      if (!signal.aborted) start.disabled = false;
+    }
+  }
+  start.addEventListener('click', () => show(true), { signal });
+  // Only our own writing field may surrender a text shortcut. Other
+  // inputs, open menus and input methods keep their keystrokes.
+  function shortcut(event, input) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
+        document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
+    event.preventDefault();
+    if (event.repeat || start.disabled || input?.take() === false) return;
+    void show(true);
+  }
+  document.addEventListener('keydown', event => {
+    if (!event.target.isContentEditable && !event.target.closest?.('input, textarea, select, [role=textbox]')) {
+      shortcut(event);
+    }
+  }, { signal });
+  return {
+    ready: show(write && canStart, true, editor),
+    async keep() {
+      // A late receipt cannot supersede an explicit navigation while
+      // the final local write is in progress.
+      leaving = true;
+      if (keep && !await keep()) {
+        leaving = false;
+        return false;
+      }
+      return !signal.aborted;
+    },
   };
 }
 
@@ -12544,6 +12752,7 @@ function leave() {
   delete reply.dataset.journal;
   messages.replaceChildren();
   reply.replaceChildren();
+  get('current-thread').textContent = '';
   title.textContent = document.title = 'Clew';
 }
 
@@ -12571,7 +12780,7 @@ function links(items, current) {
   }));
 }
 
-async function open(timing) {
+async function open(timing, write) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -12639,16 +12848,30 @@ async function open(timing) {
   const fold = mountFolds(messages, signal, session, topicId, place);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
-  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
+  let deferred, currentMessages;
+  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed });
+  function changed(update) {
+    // Live can see a new root before Send has a receipt. Leave the reader
+    // in place until Close or a confirmed navigation, keeping only one update.
+    if (page.hasAttribute('data-new-thread')) {
+      deferred = update;
+      return;
+    }
+    const { views, opening, initial } = update;
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
     const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
+    // Set the actions' height before paging records the first visible line.
+    // Adding New afterwards would look like a late header pushing it down.
+    page.dataset.topic = topicId;
+    if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
+    currentMessages = views.messages;
     const thread = paging.update(views, opening, initial);
+    get('current-thread').textContent = thread?.title ?? '';
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
     if (restore) restore();
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
-    page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
     status.textContent = views.messages.size ? '' : 'No messages yet.';
     get('retry').hidden = true;
@@ -12658,24 +12881,28 @@ async function open(timing) {
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
     if (thread) selection.id = publicTarget(thread, selection.id);
-    if (views.messages.size && !selection.id) {
-      reply.dataset.journal = 'read-only';
-      reply.textContent = 'No public message to reply to in this thread.';
-      timing?.report(session, signal, opening);
-      return;
-    }
     if (!messageId) place.rememberReply(selection.id);
-    void mountReply(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
-      views, selection, commit: opening.commit }).then(keep => {
-      if (!signal.aborted) keepReply = keep;
-      timing?.report(session, signal, opening);
-    }, error => {
-      timing?.report(session, signal, null, error);
-      if (signal.aborted) return;
-      reply.dataset.journal = 'unavailable';
-      reply.textContent = error.message || 'Couldn’t open the reply. Reload to try again.';
+    const priorThread = thread?.id;
+    const writer = mountWriting(reply, { ...session, topicId, editor: opening.editor, signal, refresh,
+      // A reopened reply uses the current window. Never retain the first
+      // history page in the writer after it has been replaced.
+      messages: () => currentMessages, selection, commit: opening.commit }, {
+      write, remember: place.remember,
+      resume() {
+        if (deferred) changed(deferred);
+        deferred = null;
+      },
+      published(id, target) {
+        if (signal.aborted || location.href !== visitURL) return;
+        const destination = new URL(visitURL);
+        destination.searchParams.set('message', id);
+        void navigate(destination.href, { previous: target || priorThread });
+      },
     });
-  } });
+    keepReply = writer.keep;
+    writer.ready.then(() => timing?.report(session, signal, opening),
+      error => timing?.report(session, signal, null, error));
+  }
   const confirmed = () => {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || get('retry').hidden) return;
@@ -12692,7 +12919,7 @@ async function open(timing) {
 function refresh() {
   if (!life.signal.aborted) return reload?.();
 }
-async function navigate(href) {
+async function navigate(href, { write = false, previous } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -12706,8 +12933,17 @@ async function navigate(href) {
     return;
   }
   if (life.signal.aborted || step !== navigation) return;
+  if (previous && history.state?.clewReply?.id !== previous) {
+    // Keep the original URL and its reading position when the reply was
+    // recorded. For an unpinned visit, Back still needs a destination.
+    const from = new URL(visitURL);
+    if (!from.searchParams.has('message')) {
+      from.searchParams.set('message', previous);
+      history.replaceState(history.state, '', from);
+    }
+  }
   if (href) history.pushState(null, '', href);
-  void open(timing).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', expired, { once: true });
