@@ -1,5 +1,6 @@
 import { configureCoverRefresh, refreshRequest } from '../../web/cover-refresh.mjs';
 import { formatNodes, inlineNodes } from '../../web/message-format.mjs';
+import { coverPosition, revealSection } from './cover-position.mjs';
 import { coverContent } from './cover-content.mjs';
 
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -53,6 +54,7 @@ function sections(bar, tabs, selected, remember) {
     panel.setAttribute('aria-labelledby', button.id);
     panel.replaceChildren(...formatNodes(tabs[index].text, { doc }));
     remember(tabs[index].key);
+    if (!bar.parentNode.hidden) revealSection(bar.parentNode);
   }
   show(tabs.findIndex(tab => tab.key === selected));
 }
@@ -77,12 +79,13 @@ function draw(surface, content, cover, credit, request, selected, remember) {
   }
   const bar = add(surface, 'div', 'cover-bar');
   if (tabs.length) sections(bar, tabs, selected, remember);
+  const source = add(bar, 'span', 'cover-source');
   if (credit) {
-    const stamp = add(bar, 'span', 'cover-credit', credit);
+    const stamp = add(source, 'span', 'cover-credit', credit);
     if (Number.isSafeInteger(cover.at_ms)) stamp.append(', ' + time.format(cover.at_ms));
   }
   if (!request) return;
-  const button = add(bar, 'button', 'cover-refresh');
+  const button = add(source, 'button', 'cover-refresh');
   const status = add(bar, 'span', 'cover-error');
   status.setAttribute('role', 'status');
   const paint = () => {
@@ -100,10 +103,11 @@ function draw(surface, content, cover, credit, request, selected, remember) {
   paint();
 }
 
-export function mountCover(doc, signal, { api, bootstrap, refresh }) {
+export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   const surface = doc.getElementById('thread-cover');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
   const topic = held.querySelector('.held-topic'), name = held.querySelector('.held-title');
+  const position = coverPosition(doc, signal, place, surface, held, name, title);
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
@@ -118,6 +122,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh }) {
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
       held.hidden = entry.isIntersecting || entry.boundingClientRect.bottom > top;
+      if (held.hidden) position.atTitle();
     }, { rootMargin: '-' + top + 'px 0px 100000px' });
     if (active) observer.observe(title);
   }
@@ -130,11 +135,12 @@ export function mountCover(doc, signal, { api, bootstrap, refresh }) {
     if (button) button.click();
     else doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
   };
-  name.onclick = () => title.scrollIntoView({ block: 'start' });
   const clear = () => {
     observer?.disconnect();
+    position.inline();
     active = key = selected = undefined;
     held.hidden = surface.hidden = true;
+    position.describe();
     topic.textContent = name.firstChild.textContent = '';
     surface.replaceChildren();
   };
@@ -143,7 +149,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh }) {
     resize.disconnect();
     header.classList.remove('held-header');
     header.parentElement.style.removeProperty('--held-top');
-    topics.onclick = name.onclick = null;
+    topics.onclick = null;
   }, { once: true });
   return (thread, topicTitle, nameOf) => {
     if (!thread) return clear();
@@ -166,9 +172,13 @@ export function mountCover(doc, signal, { api, bootstrap, refresh }) {
     const scroll = surface.scrollTop;
     surface.replaceChildren();
     surface.hidden = true;
-    if (!cover) return;
+    if (!cover) { position.inline(); position.describe(); return; }
     const content = coverContent(cover);
-    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) return;
+    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
+      position.inline();
+      position.describe();
+      return;
+    }
     const request = refreshRequest(doc, { type: 'cover', id: cover.root_id ?? active, revision: cover.revision,
       refresh: cover.refresh, refresh_revision: cover.refresh_revision });
     draw(surface, content, cover, credit, request, selected, key => { selected = key; });
@@ -179,5 +189,6 @@ export function mountCover(doc, signal, { api, bootstrap, refresh }) {
         : focus.id && doc.getElementById(focus.id);
       (target && surface.contains(target) && !target.hidden ? target : surface).focus({ preventScroll: true });
     }
+    position.describe();
   };
 }

@@ -122,7 +122,10 @@ matching the installed WebKit.
 
 The cover check supplies short and long covers in the loopback opening
 response and stubs the refresh receipt. It checks the target and revision,
-the section tabs and the held name in both engines at three widths. Set
+the section tabs, cover replacement and the held name in both engines at
+three widths. Opening the drop-down keeps one cover in the document.
+Moving it beside the chat anchors the first readable message as text
+wraps. The phone keeps the drop-down and omits the side view. Set
 `CLEW_CAPTURE_DIR` to keep the screenshots on the external disk.
 
 The entry check opens each page in a fresh context on the same new loopback

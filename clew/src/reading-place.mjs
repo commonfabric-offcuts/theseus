@@ -25,6 +25,7 @@ export function readingPlace(host, bootstrap, topic, signal) {
   // When reading a cover, save the page offset instead of making the
   // first message resist the cover growing or shrinking above it.
   function coverPosition() {
+    if (cover.parentElement.id !== 'cover-home') return null;
     const box = (cover.hidden ? adjust : cover).getBoundingClientRect();
     const top = held.hidden ? 0 : held.firstElementChild.getBoundingClientRect().bottom;
     return box.bottom > top && box.top < win.innerHeight
@@ -35,12 +36,12 @@ export function readingPlace(host, bootstrap, topic, signal) {
     return id && position?.hadCover ? { scope, id, top: 0, ...position } : null;
   }
   const row = id => id && host.querySelector('[data-id="' + win.CSS.escape(id) + '"] .message-words');
-  const visible = () => {
+  const visible = (inset = 0) => {
     for (const card of host.children) {
       if (card.hidden || !card.dataset.id) continue;
       const box = card.querySelector('.message-words').getBoundingClientRect();
       if (box.top >= win.innerHeight) break;
-      if (box.bottom > 0 && box.height > 0) return { scope, id: card.dataset.id, top: box.top, ...coverPosition() };
+      if (box.bottom > inset && box.height > 0) return { scope, id: card.dataset.id, top: box.top, ...coverPosition() };
     }
     return null;
   };

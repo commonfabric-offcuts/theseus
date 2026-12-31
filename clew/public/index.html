@@ -28,10 +28,25 @@
         <strong class="held-topic"></strong>
         <button type="button" class="held-title"><span></span></button>
       </div>
+      <div id="cover-drop" hidden>
+        <div class="cover-actions">
+          <button type="button" data-go>Go to it</button>
+          <button type="button" data-keep>Keep it beside the chat</button>
+          <button type="button" data-dismiss>Close</button>
+        </div>
+      </div>
     </div>
-    <h2 id="thread-title" hidden></h2>
+    <h2 id="thread-title" tabindex="-1" hidden></h2>
     <div id="thread-people" hidden></div>
-    <section id="thread-cover" aria-label="Cover" tabindex="-1" hidden></section>
+    <div id="cover-home">
+      <section id="thread-cover" aria-label="Cover" tabindex="-1" hidden></section>
+    </div>
+    <aside id="cover-side" aria-label="Beside the chat" hidden>
+      <div class="cover-side-bar">
+        <strong>Cover</strong>
+        <button type="button">Show threads</button>
+      </div>
+    </aside>
     <div id="reading-adjust" aria-hidden="true"></div>
     <section id="messages" aria-labelledby="thread-title"></section>
     <div class="new-line" id="thread-end" hidden></div>

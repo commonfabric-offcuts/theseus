@@ -284,6 +284,7 @@ button:enabled, a[href] { cursor: pointer; }
 .cover-steps strong:first-child { display: block; font-size: 14px; font-weight: 650; margin-bottom: 3px; }
 .cover-next { color: var(--read); }
 .cover-bar, .cover-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }
+.cover-source { display: contents; }
 .cover-bar { justify-content: end; margin-top: 17px; }
 .cover-bar button { min-height: 32px; }
 .cover-tabs { margin-right: auto; }
@@ -317,6 +318,62 @@ button:enabled, a[href] { cursor: pointer; }
   .cover-bar button { min-width: 44px; min-height: 44px; }
   .cover-bar { justify-content: start; row-gap: 1px; }
   .cover-tabs { flex-basis: 100%; margin-left: -9px; gap: 0; }
-  #thread-cover .cover-tabs button { min-width: 0; padding-inline: 9px; }
+  #thread-cover .cover-tabs button { padding-inline: 9px; }
   .cover-credit { order: 2; flex-basis: 100%; }
+}
+
+/* The open cover scrolls independently above a fixed set of actions. */
+#cover-home { display: flow-root; }
+#clew[data-new-thread] :is(#held, #cover-home, #cover-side) { display: none; }
+#cover-drop {
+  display: flex;
+  flex-direction: column;
+  max-height: min(60dvh, 100dvh - var(--held-top, 0px) - 100px);
+  background: var(--ground);
+  border-bottom: 1px solid var(--ownEdge);
+  box-shadow: 0 18px 25px rgb(0 0 0 / 24%);
+}
+#cover-drop #thread-cover {
+  margin: 0;
+  padding-inline: var(--start) var(--end);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.held-title[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+.cover-actions, .cover-side-bar {
+  display: flex;
+  flex: none;
+  gap: 22px;
+  align-items: center;
+  color: var(--read);
+  font-size: 14px;
+}
+.cover-actions { padding: 4px var(--end) 4px var(--start); }
+.cover-actions button, .cover-side-bar button { min-width: 44px; min-height: 44px; }
+.cover-actions button:is(:hover, :focus-visible), .cover-side-bar button:is(:hover, :focus-visible) { color: var(--ink); }
+.cover-actions [data-dismiss], .cover-side-bar button { margin-left: auto; }
+.cover-actions [data-keep] { display: none; }
+.cover-side-bar button { border: 0; background: none; padding: 0 10px; }
+.cover-side-bar strong { font-size: 15px; font-weight: 650; color: var(--ink); }
+#cover-side {
+  position: fixed;
+  inset: 0 auto 0 calc(100% - var(--edge) - 44px);
+  width: min(390px, var(--edge) + 44px);
+  box-sizing: border-box;
+  padding: 13px 14px 30px 40px;
+  background: var(--ground);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#cover-side .cover-source { display: flex; gap: 18px; align-items: center; justify-content: end; }
+#cover-side #thread-cover { margin: 0; padding: 8px 0 0; }
+@media (min-width: 1200px) and (min-height: 640px) {
+  .cover-actions [data-keep] { display: block; }
+  #clew[data-cover-side]:not([data-new-thread]) {
+    --edge: calc((100% - clamp(656px, 100% - 624px, 900px)) / 2 + 34px);
+    width: clamp(544px, 100% - 736px, 788px);
+    margin-left: var(--edge);
+    margin-right: auto;
+  }
+  #clew[data-cover-side]:not([data-new-thread]) :is(#thread-panel, #thread-line) { display: none; }
 }

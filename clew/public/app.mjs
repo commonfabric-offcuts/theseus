@@ -10936,6 +10936,7 @@ function readingPlace(host, bootstrap, topic, signal) {
   // When reading a cover, save the page offset instead of making the
   // first message resist the cover growing or shrinking above it.
   function coverPosition() {
+    if (cover.parentElement.id !== 'cover-home') return null;
     const box = (cover.hidden ? adjust : cover).getBoundingClientRect();
     const top = held.hidden ? 0 : held.firstElementChild.getBoundingClientRect().bottom;
     return box.bottom > top && box.top < win.innerHeight
@@ -10946,12 +10947,12 @@ function readingPlace(host, bootstrap, topic, signal) {
     return id && position?.hadCover ? { scope, id, top: 0, ...position } : null;
   }
   const row = id => id && host.querySelector('[data-id="' + win.CSS.escape(id) + '"] .message-words');
-  const visible = () => {
+  const visible = (inset = 0) => {
     for (const card of host.children) {
       if (card.hidden || !card.dataset.id) continue;
       const box = card.querySelector('.message-words').getBoundingClientRect();
       if (box.top >= win.innerHeight) break;
-      if (box.bottom > 0 && box.height > 0) return { scope, id: card.dataset.id, top: box.top, ...coverPosition() };
+      if (box.bottom > inset && box.height > 0) return { scope, id: card.dataset.id, top: box.top, ...coverPosition() };
     }
     return null;
   };
@@ -11204,6 +11205,108 @@ function refreshRequest(doc, target) {
   return { key, state, send };
 }
 
+// Scroll only the local cover, never the document underneath it.
+function revealSection(surface) {
+  const side = surface.closest('#cover-side');
+  const viewport = side ?? (surface.closest('#cover-drop') && surface);
+  const panel = viewport && surface.querySelector('.cover-detail:not([hidden])');
+  if (!panel) return;
+  const bounds = viewport.getBoundingClientRect();
+  const tabs = surface.querySelector('.cover-tabs').getBoundingClientRect();
+  if (panel.getBoundingClientRect().bottom > bounds.bottom || tabs.top < bounds.top) {
+    viewport.scrollTop += tabs.top - bounds.top;
+  }
+}
+
+// There is one cover and one pending request, whichever way it is shown.
+// A drop-down keeps its space in the page. Changing the reading width or
+// returning different tab contents uses the same anchor as history paging.
+function coverPosition(doc, signal, place, surface, held, name, title) {
+  const main = doc.getElementById('clew');
+  const home = doc.getElementById('cover-home');
+  const drop = doc.getElementById('cover-drop');
+  const side = doc.getElementById('cover-side');
+  const back = side.querySelector('button');
+  const wide = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
+  const listen = (node, type, handler) => node.addEventListener(type, handler, { signal });
+  const focus = node => node.focus({ preventScroll: true });
+
+  function describe() {
+    if (surface.hidden || !side.hidden) {
+      name.removeAttribute('aria-expanded');
+      name.removeAttribute('aria-controls');
+    } else {
+      name.setAttribute('aria-expanded', String(!drop.hidden));
+      name.setAttribute('aria-controls', drop.id);
+    }
+  }
+  function move(to) {
+    if (to === drop) home.style.height = home.getBoundingClientRect().height + 'px';
+    else home.style.height = '';
+    drop.hidden = to !== drop;
+    side.hidden = to !== side;
+    main.toggleAttribute('data-cover-side', to === side);
+    if (to === drop) drop.prepend(surface);
+    else to.append(surface);
+    surface.scrollTop = 0;
+    side.scrollTop = 0;
+    revealSection(surface);
+    describe();
+  }
+  function change(to) {
+    // The first few rows can be behind the held title. Keep the first
+    // readable message in place while text reflows in the narrower chat.
+    const inset = held.hidden ? 0 : held.firstElementChild.getBoundingClientRect().bottom;
+    // Near the top the reader is still on the inline cover. Let its
+    // contents leave normal flow without inventing blank space above chat.
+    const readingCover = to === side && home.getBoundingClientRect().bottom > inset;
+    const pin = held.hidden || readingCover ? null : place.visible(inset);
+    place.paint(() => move(to), false, null, pin);
+  }
+  function close(returnFocus = false) {
+    if (drop.hidden && side.hidden) return;
+    change(home);
+    if (returnFocus) focus(held.hidden ? surface : name);
+  }
+  function go() {
+    if (!drop.hidden) move(home);
+    title.scrollIntoView({ block: 'start', behavior: 'instant' });
+    focus(title);
+  }
+  listen(name, 'click', () => {
+    if (surface.hidden) go();
+    else if (!side.hidden) focus(back);
+    else if (drop.hidden) move(drop);
+    else close(true);
+  });
+  listen(drop.querySelector('[data-go]'), 'click', go);
+  listen(drop.querySelector('[data-dismiss]'), 'click', () => close(true));
+  listen(drop.querySelector('[data-keep]'), 'click', () => {
+    if (!wide.matches) return;
+    change(side);
+    focus(back);
+  });
+  listen(back, 'click', () => close(true));
+  listen(wide, 'change', () => {
+    if (!side.hidden && !wide.matches) close(side.contains(doc.activeElement));
+  });
+  listen(doc, 'keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || drop.hidden) return;
+    event.preventDefault();
+    close(true);
+  });
+  function outside(event) {
+    if (!drop.hidden && !held.contains(event.target)) close();
+  }
+  listen(doc, 'click', outside);
+  listen(doc, 'focusin', outside);
+  return {
+    describe,
+    inline() { if (!drop.hidden || !side.hidden) move(home); },
+    atTitle() { if (!drop.hidden) close(); },
+  };
+}
+
 const DOSSIER_KINDS = Object.freeze([
   'Question', 'Decision', 'Build', 'Fix', 'Check', 'Design', 'Release', 'Hand-off', 'Tracking',
 ]);
@@ -11306,6 +11409,7 @@ function sections(bar, tabs, selected, remember) {
     panel.setAttribute('aria-labelledby', button.id);
     panel.replaceChildren(...formatNodes(tabs[index].text, { doc }));
     remember(tabs[index].key);
+    if (!bar.parentNode.hidden) revealSection(bar.parentNode);
   }
   show(tabs.findIndex(tab => tab.key === selected));
 }
@@ -11330,12 +11434,13 @@ function draw(surface, content, cover, credit, request, selected, remember) {
   }
   const bar = add(surface, 'div', 'cover-bar');
   if (tabs.length) sections(bar, tabs, selected, remember);
+  const source = add(bar, 'span', 'cover-source');
   if (credit) {
-    const stamp = add(bar, 'span', 'cover-credit', credit);
+    const stamp = add(source, 'span', 'cover-credit', credit);
     if (Number.isSafeInteger(cover.at_ms)) stamp.append(', ' + time$1.format(cover.at_ms));
   }
   if (!request) return;
-  const button = add(bar, 'button', 'cover-refresh');
+  const button = add(source, 'button', 'cover-refresh');
   const status = add(bar, 'span', 'cover-error');
   status.setAttribute('role', 'status');
   const paint = () => {
@@ -11353,10 +11458,11 @@ function draw(surface, content, cover, credit, request, selected, remember) {
   paint();
 }
 
-function mountCover(doc, signal, { api, bootstrap, refresh }) {
+function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   const surface = doc.getElementById('thread-cover');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
   const topic = held.querySelector('.held-topic'), name = held.querySelector('.held-title');
+  const position = coverPosition(doc, signal, place, surface, held, name, title);
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
@@ -11371,6 +11477,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh }) {
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
       held.hidden = entry.isIntersecting || entry.boundingClientRect.bottom > top;
+      if (held.hidden) position.atTitle();
     }, { rootMargin: '-' + top + 'px 0px 100000px' });
     if (active) observer.observe(title);
   }
@@ -11383,11 +11490,12 @@ function mountCover(doc, signal, { api, bootstrap, refresh }) {
     if (button) button.click();
     else doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
   };
-  name.onclick = () => title.scrollIntoView({ block: 'start' });
   const clear = () => {
     observer?.disconnect();
+    position.inline();
     active = key = selected = undefined;
     held.hidden = surface.hidden = true;
+    position.describe();
     topic.textContent = name.firstChild.textContent = '';
     surface.replaceChildren();
   };
@@ -11396,7 +11504,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh }) {
     resize.disconnect();
     header.classList.remove('held-header');
     header.parentElement.style.removeProperty('--held-top');
-    topics.onclick = name.onclick = null;
+    topics.onclick = null;
   }, { once: true });
   return (thread, topicTitle, nameOf) => {
     if (!thread) return clear();
@@ -11419,9 +11527,13 @@ function mountCover(doc, signal, { api, bootstrap, refresh }) {
     const scroll = surface.scrollTop;
     surface.replaceChildren();
     surface.hidden = true;
-    if (!cover) return;
+    if (!cover) { position.inline(); position.describe(); return; }
     const content = coverContent(cover);
-    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) return;
+    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
+      position.inline();
+      position.describe();
+      return;
+    }
     const request = refreshRequest(doc, { type: 'cover', id: cover.root_id ?? active, revision: cover.revision,
       refresh: cover.refresh, refresh_revision: cover.refresh_revision });
     draw(surface, content, cover, credit, request, selected, key => { selected = key; });
@@ -11432,6 +11544,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh }) {
         : focus.id && doc.getElementById(focus.id);
       (target && surface.contains(target) && !target.hidden ? target : surface).focus({ preventScroll: true });
     }
+    position.describe();
   };
 }
 
@@ -13079,7 +13192,7 @@ async function open(timing) {
   }
   const place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
-  const paint = mountCards(messages, signal, { ...session, refresh });
+  const paint = mountCards(messages, signal, { ...session, refresh, place });
   const fold = mountFolds(messages, signal, session, topicId, place);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });

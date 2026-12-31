@@ -203,8 +203,126 @@ async function exercise(browser, origin, engine, width, update) {
       assert.equal(await page.locator('.held-topic').evaluate(el => el.closest('button')), null);
     }
     await capture(8);
+    const drop = page.locator('#cover-drop');
+    const side = page.locator('#cover-side');
+    const keep = drop.locator('[data-keep]');
+    const field = page.locator('#inline-writing-body');
+    await field.fill('Leave the gate open.');
+    await field.blur();
+    const first = await page.evaluate(() => {
+      const inset = document.querySelector('.held-line').getBoundingClientRect().bottom;
+      return [...document.querySelectorAll('.message-card')].find(row => {
+        const rect = row.querySelector('.message-words').getBoundingClientRect();
+        return rect.height && rect.bottom > inset && rect.top < innerHeight;
+      }).dataset.id;
+    });
+    const message = page.locator('[data-id="' + first + '"] .message-words');
+    const top = async () => (await message.boundingBox()).y;
+    const y = await top();
+    const end = page.locator('.message-card .message-words').last();
+    const last = (await end.boundingBox()).y;
+    async function sameLine() {
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      assert(Math.abs(await top() - y) < 1.1, 'Reading line moved from ' + y + ' to ' + await top());
+      // Docking changes line breaks. Opening the drop-down or returning
+      // to the original width must also leave the last message in place.
+      if (!await side.isVisible()) assert(Math.abs((await end.boundingBox()).y - last) < 1.1);
+      assert.equal(await field.inputValue(), 'Leave the gate open.');
+      assert.equal(await page.locator('#thread-cover').count(), 1);
+      assert.equal(await what.getAttribute('aria-selected'), 'true');
+    }
     await held.click();
+    await drop.waitFor();
+    assert.equal(await held.getAttribute('aria-expanded'), 'true');
+    assert.equal(await keep.isVisible(), width >= 1200);
+    const actions = await drop.locator('.cover-actions').boundingBox();
+    assert(actions.y + actions.height < 800);
+    await sameLine();
+    await what.click();
+    await capture(19);
+    await what.click();
+    const firstRow = await cover.getByRole('row').first().boundingBox();
+    assert(firstRow.y + firstRow.height <= actions.y, 'The opened table is clipped by the action bar');
+    await sameLine();
+    await capture('19-open');
+    await page.keyboard.press('Escape');
+    await drop.waitFor({ state: 'hidden' });
+    assert(await held.evaluate(el => el === document.activeElement));
+    await sameLine();
+    await held.click();
+    await drop.locator('[data-dismiss]').click();
+    await sameLine();
+    await held.click();
+    await page.mouse.click((await page.locator('#clew').boundingBox()).x + 5, width === 390 ? 730 : 840);
+    await drop.waitFor({ state: 'hidden' });
+    await sameLine();
+    await held.click();
+    if (width >= 1200) {
+      await keep.click();
+      await side.waitFor();
+      await sameLine();
+      const rect = await side.boundingBox();
+      assert(rect.x >= (await field.boundingBox()).x + (await field.boundingBox()).width);
+      assert(rect.x + rect.width <= width);
+      const credit = await side.locator('.cover-credit').boundingBox();
+      const refresh = await side.locator('.cover-refresh').boundingBox();
+      assert.equal(credit.y + credit.height / 2, refresh.y + refresh.height / 2);
+      await capture('20-open');
+      await what.click();
+      await capture(20);
+      await what.click();
+      await side.getByRole('button', { name: 'Show threads' }).click();
+      await side.waitFor({ state: 'hidden' });
+      await sameLine();
+      await capture(22);
+      await held.click();
+      await keep.click();
+      await side.waitFor();
+      await what.focus();
+      await page.setViewportSize({ width, height: 639 });
+      await side.waitFor({ state: 'hidden' });
+      assert(await held.evaluate(el => el === document.activeElement), 'Closing the side cover lost keyboard focus');
+      assert.equal(await field.inputValue(), 'Leave the gate open.');
+      await page.setViewportSize({ width, height: 900 });
+      await held.click();
+      await keep.click();
+      await side.waitFor();
+      await field.evaluate(el => el.focus({ preventScroll: true }));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await side.waitFor({ state: 'hidden' });
+      await page.locator('#cover-home #thread-cover').waitFor();
+      assert(await field.evaluate(el => el === document.activeElement), 'Closing the side cover took draft focus');
+      assert.equal(await field.inputValue(), 'Leave the gate open.');
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForFunction(w => innerWidth === w && parseFloat(getComputedStyle(
+        document.querySelector('#clew')).getPropertyValue('--held-top')) > 0, width);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      layout.afterResize = await page.evaluate(() => ({
+        y: scrollY, title: document.querySelector('#thread-title').getBoundingClientRect().top,
+        held: !document.querySelector('#held').hidden,
+      }));
+      assert(layout.afterResize.held, JSON.stringify(layout.afterResize));
+      await held.click();
+    }
+    await drop.locator('[data-go]').click();
     await held.waitFor({ state: 'hidden' });
+    await page.locator('#cover-home #thread-cover').waitFor();
+    assert.equal(await held.getAttribute('aria-expanded'), 'false');
+    if (width >= 1200) {
+      // Pin as soon as the title crosses the header, with part of the
+      // inline cover still visible. There must be no phantom spacer.
+      await cover.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await held.waitFor();
+      assert(await cover.evaluate(el => el.getBoundingClientRect().bottom > 200));
+      await held.click();
+      await keep.click();
+      await side.waitFor();
+      assert(await page.locator('#reading-adjust').evaluate(el => el.getBoundingClientRect().height < 1));
+      await page.evaluate(() => scrollTo(0, 0));
+      await held.waitFor({ state: 'hidden' });
+      await side.getByRole('button', { name: 'Show threads' }).click();
+      assert.equal(await page.evaluate(() => scrollY), 0);
+    }
     await cover.locator('.cover-refresh').click();
     await cover.getByRole('button', { name: 'Requested' }).waitFor();
     assert.equal(requests.length, 1);
