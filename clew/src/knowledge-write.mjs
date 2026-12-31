@@ -51,9 +51,10 @@ export function additions({ api, bootstrap, topicId, workspaceId, signal }, curr
     if (!current() || bootstrap.actor !== actor || bootstrap.authority.authority_epoch !== authority_epoch ||
         bootstrap.authority.authority_id !== authority_id) throw Error('The session changed.');
   }
-  async function send(command, file) {
+  async function send(attempt, command, file) {
     allowed();
     const opts = { signal, whileBusy: current };
+    attempt.sent = true;
     const answer = file ? await api.upload(command, file, opts) : await api.command(command, opts);
     allowed();
     if (answer?.instance_id === instance_id && answer.operation_id === command.operation_id &&
@@ -78,12 +79,12 @@ export function additions({ api, bootstrap, topicId, workspaceId, signal }, curr
       attempt.publish = publish;
     }
     if (!attempt.begun) {
-      const result = await send(attempt.begin);
+      const result = await send(attempt, attempt.begin);
       if (result?.media_id !== media_id || result.media_revision !== 1 || result.state !== 'pending')
         throw Error('File preparation not confirmed.');
       attempt.begun = true;
     }
-    const result = await send(attempt.publish, file.slice(0, file.size, type));
+    const result = await send(attempt, attempt.publish, file.slice(0, file.size, type));
     if (result?.media_id !== media_id || result.media_revision !== 2 || result.state !== 'ready' ||
         result.name !== file.name || result.size_bytes !== file.size || result.content_type !== type ||
         result.sha256 !== attempt.begin.args.sha256) throw Error('Upload not confirmed.');
@@ -97,7 +98,7 @@ export function additions({ api, bootstrap, topicId, workspaceId, signal }, curr
     attempt.sending = true;
     try {
       if (attempt.file && !attempt.ready) await upload(attempt);
-      const result = await send(attempt.command);
+      const result = await send(attempt, attempt.command);
       const valid = kind === 'Page' ? result?.item_id === attempt.command.target.item_id && result.revision === 1 &&
         result.owner_scope?.kind === 'topic' && result.owner_scope.id === topicId :
         kind === 'Link' ? result?.workspace_id === workspaceId && result.link?.revision === 1 &&
@@ -109,6 +110,8 @@ export function additions({ api, bootstrap, topicId, workspaceId, signal }, curr
       pending.delete(scope);
       return result;
     } finally {
+      // Lock during the file read. Only a request that may have gone out needs a retry.
+      if (!attempt.sent) pending.delete(scope);
       attempt.sending = false;
     }
   }

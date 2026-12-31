@@ -6,7 +6,7 @@ import { additions } from './src/knowledge-write.mjs';
 function context(api) {
   return { api, topicId: 'garden', workspaceId: 'w', signal: new AbortController().signal, bootstrap: {
     instance_id: 'test', actor: 'reader', authority: { authority_id: 'owner', authority_epoch: 1 },
-    limits: { page_max: 10 },
+    limits: { page_max: 10, media_name_utf8_bytes: 255, media_file_bytes: 4096 },
   } };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -89,6 +89,42 @@ test('An unconfirmed post can be retried only with its original operation in the
   await resumed.submit('Ask', {});
   assert.deepEqual(saved[0], saved[1]);
   assert.equal(first.pending(), undefined);
+});
+
+test('A failed local file read releases the topic for a new page after reopening', async () => {
+  const sent = [];
+  const session = context({ async command(cmd) {
+    sent.push(cmd.kind);
+    return { ...cmd, recorded: true, status: 'committed', result: { ...cmd.target, revision: 1 } };
+  } });
+  const file = new File(['map'], 'garden.txt');
+  file.arrayBuffer = async () => { throw new DOMException('File unavailable.', 'NotReadableError'); };
+  const first = additions(session, () => true);
+  await assert.rejects(first.submit('File', { file }), { name: 'NotReadableError' });
+  assert.deepEqual(sent, []);
+  const resumed = additions(session, () => true);
+  assert.equal(resumed.pending(), undefined);
+  await resumed.submit('Page', { title: 'Map', body: 'Trees' });
+  assert.deepEqual(sent, ['memory.create']);
+});
+
+test('A file locks during the read and reuses the entire begin request after a lost response', async () => {
+  const sent = [];
+  const session = context({ async command(cmd) {
+    sent.push(structuredClone(cmd));
+    if (sent.length === 1) throw Error('Lost response.');
+    return { ...cmd, recorded: true, status: 'rejected' };
+  } });
+  const first = additions(session, () => true);
+  const saving = first.submit('File', { file: new File(['map'], 'garden.txt') });
+  await assert.rejects(first.submit('File', {}), /earlier change/);
+  await assert.rejects(saving, /Lost response/);
+  const resumed = additions(session, () => true);
+  await assert.rejects(resumed.submit('Page', {}), /earlier change/);
+  await assert.rejects(resumed.submit('File', {}), /refused/);
+  assert.equal(sent[0].kind, 'media.begin');
+  assert.deepEqual(sent[1], sent[0]);
+  assert.equal(resumed.pending(), undefined);
 });
 
 test('A recorded refusal releases the form, a changed authority cannot submit', async () => {
