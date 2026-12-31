@@ -42,20 +42,6 @@ function replyPictures(uploads, signal) {
   };
 }
 
-// Only compensate a refresh while writing in view. Someone scrolling back
-// through the source should stay where they are, even with the keyboard up.
-export function holdReply(host) {
-  if (!host.contains(document.activeElement)) return;
-  const box = host.querySelector('textarea');
-  const { top, bottom } = box.getBoundingClientRect();
-  const viewport = window.visualViewport, offset = viewport?.offsetTop ?? 0;
-  if (bottom <= offset || top >= offset + (viewport?.height ?? innerHeight)) return;
-  return () => {
-    const moved = box.getBoundingClientRect().top - top;
-    if (moved) window.scrollBy(0, moved);
-  };
-}
-
 function revealBox(host, field) {
   if (document.activeElement !== field) return;
   const viewport = window.visualViewport;

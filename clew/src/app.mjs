@@ -9,7 +9,7 @@ import { readingPlace } from './reading-place.mjs';
 import { threadHistory } from './history.mjs';
 import { mountFolds } from './folds.mjs';
 import { mountCards } from './cards.mjs';
-import { mountReply, holdReply, replyTarget } from './reply.mjs';
+import { mountReply, replyTarget } from './reply.mjs';
 
 const get = id => document.getElementById(id);
 const page = get('clew'), rail = get('outline'), messages = get('messages'), reply = get('reply');
@@ -134,11 +134,9 @@ async function open(timing) {
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
-    const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
-    if (restore) restore();
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');

@@ -93,9 +93,51 @@ async function checkSpacing(browser, origin, width) {
   }
 }
 
-async function checkPreview(browser, origin, fresh, mode, arrive) {
+// Hold the automatic page through the first key. A browser can scroll
+// the field back on the next key, so sample every frame in between.
+async function delayedPage(page, first, release, writing) {
+  const field = page.locator('#reply textarea');
+  if (writing) {
+    await field.click();
+    assert.equal(await field.inputValue(), '');
+    await page.keyboard.type('x');
+    assert.equal(await field.inputValue(), 'x');
+  } else {
+    await row(page, first).evaluate(el => el.scrollIntoView({ block: 'start' }));
+  }
+  await frames(page);
+  const subject = writing ? field : row(page, first).locator('.message-words');
+  await subject.evaluate((node, writing) => {
+    const samples = window.samples = [];
+    function sample() {
+      const { top, bottom } = node.getBoundingClientRect();
+      samples.push({ top, visible: node.isConnected && bottom > 0 && top < innerHeight,
+        focused: document.activeElement === node, value: writing && node.value });
+      requestAnimationFrame(sample);
+    }
+    sample();
+  }, writing);
+  await page.waitForTimeout(500);
+  assert.equal(await row(page, 93).count(), 0);
+  release.resolve();
+  await row(page, 93).waitFor();
+  await frames(page);
+  const samples = await page.evaluate(() => window.samples);
+  const shift = Math.max(...samples.map(s => Math.abs(s.top - samples[0].top)));
+  assert.equal(shift, 0, JSON.stringify([samples[0], samples.at(-1), shift]));
+  assert(samples.every(s => s.visible && (!writing || (s.focused && s.value === 'x'))));
+  if (writing) {
+    await page.keyboard.type('y');
+    await frames(page);
+    assert.equal(await field.inputValue(), 'xy');
+    assert.equal((await field.boundingBox()).y, samples[0].top);
+  }
+  return { writing, shift, frames: samples.length };
+}
+
+async function checkPreview(browser, origin, fresh, mode, arrive, width = 390) {
   const refuse = mode === 'refuse';
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
   page.setDefaultTimeout(6000);
   const release = Promise.withResolvers(), started = Promise.withResolvers(), errors = [], reads = [];
   const gaps = page.locator('.history-gap:visible'), fold = page.locator('.stack-run strong');
@@ -153,7 +195,8 @@ async function checkPreview(browser, origin, fresh, mode, arrive) {
       const older = items.slice(1).filter(item => item.seq < args.cursor), batch = older.slice(-args.limit);
       const json = { ...meta, items: batch, next_cursor: older.length > batch.length ? batch[0].seq : null };
       reads.push([args.dossier_id, args.cursor, args.limit, await page.evaluate(() => window.sawFirst)]);
-      if (reads.length === 1) {
+      // A draft save can restart the fill. Gate its replacement too.
+      if (reads.length === 1 || mode === 'typing') {
         started.resolve();
         await release.promise;
         if (refuse) return route.fulfill({ status: 400, json: {
@@ -166,6 +209,12 @@ async function checkPreview(browser, origin, fresh, mode, arrive) {
     assert.deepEqual(reads, [[id(1), 297, 40, true]]);
     assert.equal(await gaps.count(), 0);
     assert.equal(await fold.textContent(), 'Earlier messages');
+    if (mode === 'typing' || mode === 'reading') {
+      const result = await delayedPage(page, first, release, mode === 'typing');
+      assert.deepEqual(errors, []);
+      assert(reads.every(([, cursor]) => cursor === 297));
+      return { width, reads: reads.length, ...result };
+    }
     if (mode === 'arrival' || mode === 'receipt') {
       // A real board event replaces the opening. The new read must
       // complete before we release the old response, even at the same cursor.
@@ -333,6 +382,13 @@ for (const engine of [chromium, webkit]) {
     }
     for (const [fresh, mode] of [[14, 'arrival'], [14, 'receipt'], [14], [60], [60, 'total'], [14, 'refuse'], [14, 'supersede']]) {
       console.log(engine.name(), JSON.stringify(await checkPreview(browser, origin, fresh, mode, arrive)));
+    }
+    for (const width of [1440, 390]) {
+      // Give each width a fresh reply target. Drafts survive a page close.
+      await arrive();
+      for (const mode of ['reading', 'typing']) {
+        console.log(engine.name(), JSON.stringify(await checkPreview(browser, origin, 60, mode, arrive, width)));
+      }
     }
   } finally {
     await browser?.close();

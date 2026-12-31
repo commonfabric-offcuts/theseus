@@ -10920,13 +10920,23 @@ function readingPlace(host, bootstrap, topic, signal) {
       catch { /* WebKit can throttle history writes on long scrolls. */ }
     }
   }
-  function restore(place) {
-    const words = row(place?.id);
-    if (!words || !words.getClientRects().length) return false;
+  // A background page, an idle fold and a live arrival can all insert
+  // height above a draft. Scrolling away hands the anchor back to the text.
+  function writing() {
+    const reply = doc.getElementById('reply');
+    if (!reply.contains(doc.activeElement)) return;
+    const field = reply.querySelector('textarea');
+    if (!field) return;
+    const { top, bottom } = field.getBoundingClientRect();
+    const viewport = win.visualViewport, offset = viewport?.offsetTop ?? 0;
+    if (bottom > offset && top < offset + (viewport?.height ?? win.innerHeight)) return { field, top };
+  }
+  function restore(place, node = row(place?.id)) {
+    if (!node || !node.getClientRects().length) return false;
     // Clearing a previously needed spacer can clamp scrollY. Read the
     // coordinate after layout and give even a one-screen thread room.
     bottom.style.height = adjust.style.height = '';
-    const desired = win.scrollY + words.getBoundingClientRect().top - place.top;
+    const desired = win.scrollY + node.getBoundingClientRect().top - place.top;
     const scroll = Math.max(0, Math.ceil(desired));
     const fraction = scroll - desired;
     if (fraction > 0) adjust.style.height = fraction + 'px';
@@ -10936,7 +10946,6 @@ function readingPlace(host, bootstrap, topic, signal) {
     if (extra > 0) bottom.style.height = (extra + 1) + 'px';
     win.scrollTo({ top: scroll, behavior: 'instant' });
     restoredY = win.scrollY;
-    anchor = place;
     return true;
   }
   function moved() {
@@ -10981,11 +10990,15 @@ function readingPlace(host, bootstrap, topic, signal) {
   return {
     resume, visible, remember, replyId, rememberReply, settled,
     paint(render, initial = false, target = null, pin = undefined) {
+      const draft = initial ? null : writing();
       const place = initial ? resume : pin === undefined ? visible() : pin;
       restoring = true;
       try {
         const result = render();
-        if (!restore(place) && initial) {
+        // Use the same fractional offset and bottom clearance for both
+        // anchors. settled() records the reading line after the final scroll.
+        const restored = (draft && restore(draft, draft.field)) || restore(place);
+        if (initial && !restored) {
           if (target) row(target)?.scrollIntoView({ block: 'center', behavior: 'instant' });
           else win.scrollTo({ top: 0, behavior: 'instant' });
         }
@@ -12321,20 +12334,6 @@ function replyPictures(uploads, signal) {
   };
 }
 
-// Only compensate a refresh while writing in view. Someone scrolling back
-// through the source should stay where they are, even with the keyboard up.
-function holdReply(host) {
-  if (!host.contains(document.activeElement)) return;
-  const box = host.querySelector('textarea');
-  const { top, bottom } = box.getBoundingClientRect();
-  const viewport = window.visualViewport, offset = viewport?.offsetTop ?? 0;
-  if (bottom <= offset || top >= offset + (viewport?.height ?? innerHeight)) return;
-  return () => {
-    const moved = box.getBoundingClientRect().top - top;
-    if (moved) window.scrollBy(0, moved);
-  };
-}
-
 function revealBox(host, field) {
   if (document.activeElement !== field) return;
   const viewport = window.visualViewport;
@@ -12777,11 +12776,9 @@ async function open(timing) {
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
     title.textContent = views.topic.title;
     document.title = views.topic.title + ' · Clew';
-    const restore = !initial && holdReply(reply);
     if (initial) timing?.burstAnswered();
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
-    if (restore) restore();
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     page.dataset.topic = topicId;
     messages.removeAttribute('aria-busy');
