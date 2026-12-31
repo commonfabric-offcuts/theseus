@@ -112,15 +112,19 @@ async function exercise(engine, browser, width, origin, arrive) {
     await hide('topic');
     const text = 'The map of the orchard is ready.';
     // Settle the draft's own autosave before checking for commands from Settings.
-    const saved = page.waitForResponse(response => response.url() === origin + '/api/command' &&
-      response.request().postDataJSON().kind === 'draft.save');
-    await writer.fill(text);
-    assert((await saved).ok());
-    await writer.evaluate(el => { window.savedWriter = el; el.setSelectionRange(7, 10); });
-    await frames();
+    const writeReply = async value => {
+      const saved = page.waitForResponse(response => response.url() === origin + '/api/command' &&
+        response.request().postDataJSON().kind === 'draft.save');
+      await writer.fill(value);
+      assert((await saved).ok());
+      await writer.evaluate(el => { window.savedWriter = el; el.setSelectionRange(7, 10); });
+      await frames();
+    };
+    await writeReply(text);
     const position = () => writer.evaluate(el => [el === window.savedWriter, el.value, el.selectionStart, el.selectionEnd,
       el.getBoundingClientRect().top, document.activeElement === el]);
     const before = await position();
+    assert(before[5]);
     await show();
     await sheet.evaluate(el => el.scrollTop = el.scrollHeight);
     await frames();
@@ -184,12 +188,31 @@ async function exercise(engine, browser, width, origin, arrive) {
     await find('#messages .message-card:visible').nth(18).waitFor();
     assert.equal(await cards.count(), 19);
     assert.equal(await find('#messages [data-fold-lines]').count(), 0);
+    // Move up to read without blurring the reply. Restoring an offscreen
+    // field can trigger the writer's own scroll even with preventScroll.
+    await writeReply('A reply about the garden.\nKeep the second line.');
     const anchor = cards.nth(8).locator('.message-words');
     await anchor.evaluate(el => { window.line = el; el.scrollIntoView({ block: 'center' }); });
     await find('#held .held-line').waitFor();
     await page.waitForTimeout(350);
     const top = () => page.evaluate(() => window.line.getBoundingClientRect().top);
     const y = await top();
+    const away = await position();
+    const readingDrift = [];
+    assert(away[4] >= page.viewportSize().height && away[5]);
+    await show();
+    for (const how of ['back', 'escape']) {
+      if (how === 'escape') {
+        await page.goForward();
+        await sheet.waitFor();
+      }
+      await hide(how);
+      const drift = await top() - y;
+      readingDrift.push(drift);
+      assert(Math.abs(drift) < 1, how + ' moved the reading line by ' + drift + 'px');
+      assert.deepEqual((await position()).slice(0, 4), away.slice(0, 4));
+      assert(await find(phone ? '.held-back' : '#you').evaluate(el => el === document.activeElement));
+    }
     assert.equal(await find('#clew header.held-header').count(), 0);
     assert.equal(await find('.held-topic').isVisible(), !phone);
     assert.equal(await find('#held-more').isVisible(), !phone);
@@ -271,7 +294,7 @@ async function exercise(engine, browser, width, origin, arrive) {
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);
-    console.log(JSON.stringify({ engine: engine.name(), width, cold, lazy: true, reading: true, preserved: before.slice(2), saved: true, fallback: true }));
+    console.log(JSON.stringify({ engine: engine.name(), width, cold, lazy: true, readingDrift, preserved: before.slice(2), saved: true, fallback: true }));
   } catch (error) {
     console.error({ errors, resources, views, writes, status: await find('#reader-status').textContent() });
     await capture('failure');

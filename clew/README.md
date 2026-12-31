@@ -179,7 +179,9 @@ Sentence light highlights the mapped passage under the pointer or finger.
 Stay open expands already loaded history and suppresses automatic folding.
 Older pages still require Load more messages. Manual folds and starred
 messages keep their individual rules. The topic button, Escape and Back
-return to the same visit and writing journal.
+return to the same visit and writing journal. If the reply box still fits
+on screen, the field regains focus. If you scrolled up to read, your
+draft and selection stay in place without pulling you back down.
 
 Everything else opens the full page in another tab. Health and People
 have direct destinations. People requires explicit administrative access.

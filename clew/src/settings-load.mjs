@@ -26,8 +26,14 @@ export function settingsPage(page, signal, session, outline, dismiss) {
       if (Boolean(history.state?.clewThreads) !== !list.hidden) {
         list.dispatchEvent(new Event('restore'));
       } else {
-        const fallback = button.getClientRects().length ? button : phone;
-        (restore?.isConnected && restore.getClientRects().length ? restore : fallback).focus({ preventScroll: true });
+        // The writer reveals its box on focus, even with preventScroll.
+        // When the reader has moved away, return to the visible opener.
+        const box = restore?.closest('.reply-box')?.getBoundingClientRect();
+        const viewport = win.visualViewport, top = viewport?.offsetTop ?? 0;
+        const fits = box?.height && box.top >= top && box.bottom <= top + (viewport?.height ?? win.innerHeight);
+        const held = doc.querySelector('.held-back');
+        const opener = button.getClientRects().length ? button : held?.getClientRects().length ? held : phone;
+        (fits ? restore : opener).focus({ preventScroll: true });
       }
       resume?.();
     }
