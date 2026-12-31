@@ -53,7 +53,16 @@ export function paneCommand(action, row, page, { navigate, openAll, foldAll, fin
 
 export function mountKeys(page, signal, actions) {
   const doc = page.ownerDocument;
-  let lastMessage, lastThread;
+  let lastMessage, lastThread, waiting;
+  const overview = doc.getElementById('all-threads');
+  overview.addEventListener('toggle', () => { waiting = null; }, { signal });
+  overview.addEventListener('threads-ready', () => {
+    const target = waiting;
+    waiting = null;
+    if (!target || overview.hidden || doc.activeElement !== target) return;
+    const next = enter(threads);
+    if (move(next)) remember(next);
+  }, { signal });
   function remember(row) {
     if (row.matches(card)) lastMessage = row.dataset.id;
     if (row.matches(threads)) lastThread = row.dataset.threadId;
@@ -110,6 +119,13 @@ export function mountKeys(page, signal, actions) {
       }
       const dir = action === 'left' ? -1 : 1;
       for (let i = column + dir; columns[i] && !next; i += dir) next = enter(columns[i]);
+      // A cold phone gesture may have opened the list before its rows arrive.
+      if (!next && dir === 1 && overview.hasAttribute('aria-busy') && doc.activeElement.id === 'back-to-thread') {
+        event.preventDefault();
+        remember(row);
+        waiting = doc.activeElement;
+        return;
+      }
     } else if (['up', 'down', 'first', 'last'].includes(action)) {
       const selector = columns[column];
       if (onPage && (action === 'up' || action === 'down')) {

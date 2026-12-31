@@ -110,7 +110,10 @@ links, and thread links in `#threads` and `#all-threads` on that same path.
 Threads or the open thread's chevron opens the full list over the reader.
 The phone also accepts a left swipe. Back or Escape restores the thread,
 reading position and draft. This view has a same-address history entry.
-Only unread rows in the full list get a preview of the latest message.
+The compact rail uses the opening data. The full list and the code to
+read additional pages load on the first request for the list, More threads
+or a past group. Back stays available during that load. Only unread rows
+in the full list get a preview of the latest message.
 A plus on the unread count means the visible messages give a lower bound.
 
 The reader's sparse opening supplies the first page and group totals.

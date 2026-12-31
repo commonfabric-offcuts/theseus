@@ -32,6 +32,8 @@ async function check(browser, origin, width) {
   const press = key => page.keyboard.press(key);
   const focused = async (locator, key) => {
     await press(key);
+    if (key === 'ArrowRight' && width < 1200 && await page.locator('#all-threads[aria-busy]').count())
+      await page.locator('#all-threads[aria-busy]').waitFor({ state: 'detached' });
     if (key === 'ArrowLeft' && width < 1200) await page.locator('#all-threads').waitFor({ state: 'hidden' });
     assert(await locator.evaluateAll(els => els.some(el => el === document.activeElement)),
       key + ' expected ' + locator + ', got ' + await page.evaluate(() => document.activeElement.outerHTML.slice(0, 125)));

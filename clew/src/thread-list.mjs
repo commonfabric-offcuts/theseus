@@ -1,4 +1,4 @@
-import { overview } from './thread-overview.mjs';
+import { loadOverview, overview } from './overview-load.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
 import { watchDays } from '../../web/times.mjs';
@@ -26,49 +26,12 @@ export function byDay(threads, now) {
   return [...days.values()].sort((a, b) => b.ms - a.ms);
 }
 
-export async function listPage(read, topic, group, cursor, preview) {
-  const open = group === 'Open', trash = group === 'Trash';
-  const name = open ? 'topic_dossiers' : trash ? 'dossier_trash' : 'dossier_archive';
-  const answer = await read(name, { topic_id: topic, limit: 24,
-    ...(!open && !trash && { fold: group.toLowerCase() }), ...(cursor != null && { cursor }) });
-  const next = answer.next_cursor;
-  if (answer.topic_id !== topic || !Array.isArray(answer.items) || (!open && answer.items.length > 24) ||
-      next != null && (JSON.stringify(next) === JSON.stringify(cursor) ||
-        (trash ? !Number.isSafeInteger(next) || next < 1 : !Array.isArray(next))))
-    throw Error('Could not confirm the thread list.');
-  if (open) {
-    if (!Array.isArray(answer.dossiers) || answer.dossiers.length > 24 || next != null && !answer.dossiers.length ||
-        answer.items.some(item => item.topic_id !== topic))
-      throw Error('Unexpected thread page.');
-    return { rows: preview(answer), next };
-  }
-  const rows = answer.items.map(item => {
-    const id = item.message_id;
-    if (!id || typeof id !== 'string' || !trash && !!item.aside_done !== (group === 'Done'))
-      throw Error('Unexpected thread.');
-    const title = item.withheld || item.removal ? 'Thread' : item.title || item.name || item.excerpt || 'Thread';
-    return { id, title, ms: item.activity_ms, count: item.unread ?? 0 };
-  });
-  // The two archived projections have no timestamp. Resolve the visible
-  // roots in a single bounded read on expansion and retain only the dates.
-  const ids = answer.items.filter(item => !item.withheld && !item.removal && !item.activity_ms)
-    .map(item => item.message_id);
-  if (ids.length) {
-    const page = await read('topic_messages', { topic_id: topic, message_ids: ids });
-    if (page.topic_id != null && page.topic_id !== topic ||
-        page.items.some(item => !ids.includes(item.id) || item.topic_id != null && item.topic_id !== topic)) throw Error('Unexpected root.');
-    const times = new Map(page.items.map(item => [item.id, item.sent_ms]));
-    for (const row of rows) row.ms ??= times.get(row.id);
-  }
-  return { rows, next };
-}
-
 // Additional lists belong to one visit. An arrival can replace the opening
 // while a fold is loading. Never append a page to a different snapshot.
 export function threadList(doc, signal, session, preview) {
   const full = doc.getElementById('all-threads'), days = doc.getElementById('day-list');
   const past = doc.getElementById('past-list');
-  const sync = overview(doc, signal, paint);
+  const overviewPage = overview(doc, signal, paint);
   const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
@@ -99,10 +62,6 @@ export function threadList(doc, signal, session, preview) {
     node.children[2].classList.toggle('ask', Boolean(row.waiting));
     text(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
     if (wide) {
-      if (row.count && row.preview) {
-        if (!node.children[3]) node.append(doc.createElement('p'));
-        text(node.children[3], row.preview);
-      } else node.children[3]?.remove();
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
     }
@@ -134,34 +93,21 @@ export function threadList(doc, signal, session, preview) {
   }
   function paint() {
     if (!views || signal.aborted) return;
-    const visible = [], center = [], shelves = [], expanded = pages.get('Open');
+    const visible = [], shelves = [], expanded = pages.get('Open');
     const all = new Map((expanded?.opening ?? items).map(item => [item.id, item]));
     for (const row of expanded?.rows ?? []) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
       else all.set(row.id, { ...old, count: row.count, arrivals: '' });
     }
-    if (!full.hidden) {
-      text(doc.getElementById('overview-title'), views.topic.title);
-      text(doc.getElementById('overview-path'), doc.getElementById('topic-path').textContent);
-      const total = Math.max(counts?.open ?? 0, all.size);
-      text(doc.getElementById('thread-total'), total + (total === 1 ? ' thread' : ' threads'));
-    }
-    for (const { group, items: rows } of byDay(all.values(), Date.now())) {
+    const groups = byDay(all.values(), Date.now());
+    for (const { group, items: rows } of groups) {
       const show = opened.get(group) ?? (group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
       visible.push(heading(group, rows.length, show));
       if (show) for (const row of rows) visible.push(link(row, 'Open'));
-      if (!full.hidden) {
-        const day = element('day:' + group, 'h4');
-        text(day, group);
-        center.push(day);
-        for (const row of rows) center.push(link(row, 'Open', true));
-      }
     }
-    if (expanded ? expanded.next != null || expanded.loading || expanded.error : more) {
-      visible.push(pager('Open'));
-      if (!full.hidden) center.push(pager('Open', true));
-    }
+    const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
+    if (hasMore) visible.push(pager('Open'));
     const totals = shelfTotals(counts);
     let first = true;
     for (const group of sections) {
@@ -171,23 +117,17 @@ export function threadList(doc, signal, session, preview) {
       button.classList.toggle('first-past', first);
       first = false;
       visible.push(button);
-      if (!full.hidden) shelves.push(heading(group, totals[group], show, true));
+      const page = pages.get(group), rows = page?.rows ?? [];
+      const more = page?.next != null || page?.loading || page?.error;
+      if (!full.hidden) shelves.push({ group, count: totals[group], show, rows, more });
       if (!show) continue;
-      const page = pages.get(group);
-      for (const row of page?.rows ?? []) {
-        visible.push(link(row, group));
-        if (!full.hidden) shelves.push(link(row, group, true));
-      }
-      if (page?.next != null || page?.loading || page?.error) {
-        visible.push(pager(group));
-        if (!full.hidden) shelves.push(pager(group, true));
-      }
+      for (const row of rows) visible.push(link(row, group));
+      if (more) visible.push(pager(group));
     }
     reconcile(nav, visible);
-    if (!full.hidden) {
-      reconcile(days, center);
-      reconcile(past, shelves);
-    }
+    if (!full.hidden) overviewPage.draw({
+      title: views.topic.title, total: Math.max(counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
+    }, { element, text, link, pager, heading, reconcile });
     // A long visit can see many more rows than are still in the feed.
     for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
   }
@@ -215,6 +155,8 @@ export function threadList(doc, signal, session, preview) {
     pages.set(group, page);
     if (!refresh) paint();
     try {
+      const { listPage } = await loadOverview();
+      if (signal.aborted || pages.get(group) !== page) return;
       const read = async (name, args) => checkedView(await session.api.view(name, args,
         { signal, readClass: 'background' }), session.bootstrap.instance_id);
       const rows = replace ? [] : [...page.rows];
@@ -268,7 +210,7 @@ export function threadList(doc, signal, session, preview) {
     items = rows;
     counts = views.threadCounts;
     more = views.threadCursor != null;
-    sync(active);
+    overviewPage.sync(active);
     if (changed) {
       const totals = shelfTotals(counts);
       for (const group of pages.keys()) {

@@ -270,7 +270,7 @@
 }
 
 /* The overview scrolls separately. Both rails stay reachable on desktop. */
-#thread-heading button, #back-to-thread, #close-thread, #all-threads button {
+#thread-heading button, #back-to-thread, #close-thread, #all-threads :where(#day-list, #past-list) button {
   color: inherit;
   font-weight: 650;
   border: 0;
@@ -334,10 +334,11 @@
   letter-spacing: -.04em;
   font-weight: 600;
 }
+#overview-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #thread-total { margin: 0; font-size: 20px; letter-spacing: -.02em; }
 #day-list h4 { margin: 28px 0 5px; font-size: 16px; font-weight: 650; }
 #day-list h4:first-child { margin-top: 14px; }
-#all-threads a {
+#all-threads :where(#day-list, #past-list) a {
   text-decoration: none;
   display: grid;
   grid-template-columns: 60px minmax(0, 1fr) auto;
@@ -377,7 +378,7 @@
     font-size: 11.5px;
   }
   #past-list .rail-heading small { font: inherit; }
-  #all-threads a { min-height: 44px; box-sizing: border-box; }
+  #all-threads :where(#day-list, #past-list) a { min-height: 44px; box-sizing: border-box; }
   #all-threads #back-to-thread { min-height: 44px; }
 }
 @media (max-width: 760px) {
@@ -385,7 +386,7 @@
   #back-to-thread { float: none; font-size: 15px; }
   #overview-path { display: none; }
   #overview-title { font-size: 27px; letter-spacing: -.035em; margin-bottom: 32px; }
-  #all-threads a { margin-left: 0; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 10px; }
+  #all-threads :where(#day-list, #past-list) a { margin-left: 0; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 10px; }
   #all-threads small { text-align: left; }
   #all-threads p { grid-column-start: 1; }
   /* Both 44px controls share the first 25px line's center. The arrow
@@ -477,7 +478,9 @@
 /* The tabs scroll away under the sticky title. Both views use one row. */
 #clew[data-topic] #topic-title { margin-bottom: 4px; }
 #clew:not([data-topic]) #topic-views, #clew[data-thread-window] #topic-views { display: none; }
-.show-threads #topic-views, .show-team #topic-views { visibility: hidden; }
+#all-threads #overview-title { margin-bottom: 4px; }
+#all-threads #topic-views { margin-bottom: 48px; }
+.show-team #topic-views { visibility: hidden; }
 #topic-views { margin-bottom: 24px; }
 .topic-summary { color: var(--read); min-height: 1.5em; font-size: 13.5px; }
 .topic-tabs {
@@ -548,3 +551,4 @@
   #outline a[data-conversation] { min-height: 44px; }
   #latest a { min-height: 44px; }
 }
+@media (max-width: 1199px) { #all-threads #back-to-thread { margin-bottom: 2px; } }

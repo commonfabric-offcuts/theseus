@@ -10074,6 +10074,15 @@ function showAsk(entry, ask, session, handlers) {
   };
 }
 
+// Share one request, including a close and reopen before the first response.
+let loading;
+function loadOverview() {
+  return loading ??= import('./thread-overview.mjs').catch(error => {
+    loading = undefined;
+    throw error;
+  });
+}
+
 // The full list covers the reading column without replacing the reader.
 // Keeping its layout lets the reading anchor and journal keep tracking
 // arrivals while the list scrolls independently.
@@ -10083,20 +10092,55 @@ function overview(doc, signal, paint) {
   const close = doc.getElementById('close-thread'), history = win.history;
   const startButton = doc.getElementById('new-thread'), heading = doc.getElementById('thread-heading');
   const controls = [...doc.querySelectorAll('[aria-controls=all-threads]')];
-  const behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== list);
-  let restore, available = false;
+  const views = doc.getElementById('topic-views'), space = doc.createElement('div');
+  let behind;
+  const total = doc.getElementById('thread-total');
+  let restore, available = false, render, pending;
+  function draw() {
+    if (render) return paint();
+    const request = pending = {};
+    const opening = loadOverview();
+    list.setAttribute('aria-busy', 'true');
+    total.textContent = 'Loading threads…';
+    opening.then(module => {
+      if (pending !== request || signal.aborted || list.hidden) return;
+      render = module.renderOverview;
+      pending = null;
+      paint();
+      list.removeAttribute('aria-busy');
+      list.dispatchEvent(new Event('threads-ready'));
+    }, () => {
+      if (pending !== request || signal.aborted || list.hidden) return;
+      pending = null;
+      list.removeAttribute('aria-busy');
+      total.textContent = 'Couldn’t load threads. Reload the page to try again.';
+    });
+  }
   function show(open) {
     if (open === !list.hidden) return;
     list.hidden = !open;
     doc.documentElement.classList.toggle('show-threads', open);
-    for (const node of behind) node.inert = open;
     for (const button of controls) button.setAttribute('aria-expanded', String(open));
     if (open) {
-      back.after(startButton);
-      paint();
+      // Keep the original tabs and reserve their place in the feed.
+      space.style.height = views.getBoundingClientRect().height + 'px';
+      space.style.marginBottom = win.getComputedStyle(views).marginBottom;
+      views.replaceWith(space);
+      views.querySelector('.open-feed').disabled = false;
+      doc.getElementById('overview-title').after(views);
+      behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== list &&
+        node.id !== 'for-you' && !node.inert);
+      for (const node of behind) node.inert = true;
+      total.after(startButton);
+      draw();
       list.scrollTop = 0;
       back.focus({ preventScroll: true });
     } else {
+      pending = null;
+      list.removeAttribute('aria-busy');
+      for (const node of behind) node.inert = false;
+      views.querySelector('.open-feed').disabled = true;
+      space.replaceWith(views);
       heading.append(startButton);
       doc.getElementById('day-list').replaceChildren();
       doc.getElementById('past-list').replaceChildren();
@@ -10118,6 +10162,16 @@ function overview(doc, signal, paint) {
     show(true);
   }
   for (const button of controls) button.addEventListener('click', () => open(button), { signal });
+  // Let the next page claim history after the list has given it back.
+  list.addEventListener('click', event => {
+    const button = event.target.closest('.topic-tabs button:enabled');
+    if (!button || list.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (button.classList.contains('open-feed')) return dismiss();
+    list.addEventListener('toggle', () => { if (!signal.aborted) button.click(); }, { once: true, signal });
+    dismiss();
+  }, { capture: true, signal });
   back.addEventListener('click', dismiss, { signal });
   list.addEventListener('dismiss', dismiss, { signal });
   list.addEventListener('restore', () => show(Boolean(history.state?.clewThreads)), { signal });
@@ -10151,13 +10205,16 @@ function overview(doc, signal, paint) {
     for (const id of ['day-list','past-list','thread-total','overview-title','overview-path'])
       doc.getElementById(id).replaceChildren();
   }, { once: true });
-  return active => {
+  function sync(active) {
     close.hidden = !active;
     if (!available) {
       available = true;
       if (history.state?.clewThreads) show(true);
     }
-  };
+  }
+  return { sync, draw: (model, ui) => {
+    if (!list.hidden && render) render(doc, model, ui);
+  } };
 }
 
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
@@ -10219,49 +10276,12 @@ function byDay(threads, now) {
   return [...days.values()].sort((a, b) => b.ms - a.ms);
 }
 
-async function listPage(read, topic, group, cursor, preview) {
-  const open = group === 'Open', trash = group === 'Trash';
-  const name = open ? 'topic_dossiers' : trash ? 'dossier_trash' : 'dossier_archive';
-  const answer = await read(name, { topic_id: topic, limit: 24,
-    ...(!open && !trash && { fold: group.toLowerCase() }), ...(cursor != null && { cursor }) });
-  const next = answer.next_cursor;
-  if (answer.topic_id !== topic || !Array.isArray(answer.items) || (!open && answer.items.length > 24) ||
-      next != null && (JSON.stringify(next) === JSON.stringify(cursor) ||
-        (trash ? !Number.isSafeInteger(next) || next < 1 : !Array.isArray(next))))
-    throw Error('Could not confirm the thread list.');
-  if (open) {
-    if (!Array.isArray(answer.dossiers) || answer.dossiers.length > 24 || next != null && !answer.dossiers.length ||
-        answer.items.some(item => item.topic_id !== topic))
-      throw Error('Unexpected thread page.');
-    return { rows: preview(answer), next };
-  }
-  const rows = answer.items.map(item => {
-    const id = item.message_id;
-    if (!id || typeof id !== 'string' || !trash && !!item.aside_done !== (group === 'Done'))
-      throw Error('Unexpected thread.');
-    const title = item.withheld || item.removal ? 'Thread' : item.title || item.name || item.excerpt || 'Thread';
-    return { id, title, ms: item.activity_ms, count: item.unread ?? 0 };
-  });
-  // The two archived projections have no timestamp. Resolve the visible
-  // roots in a single bounded read on expansion and retain only the dates.
-  const ids = answer.items.filter(item => !item.withheld && !item.removal && !item.activity_ms)
-    .map(item => item.message_id);
-  if (ids.length) {
-    const page = await read('topic_messages', { topic_id: topic, message_ids: ids });
-    if (page.topic_id != null && page.topic_id !== topic ||
-        page.items.some(item => !ids.includes(item.id) || item.topic_id != null && item.topic_id !== topic)) throw Error('Unexpected root.');
-    const times = new Map(page.items.map(item => [item.id, item.sent_ms]));
-    for (const row of rows) row.ms ??= times.get(row.id);
-  }
-  return { rows, next };
-}
-
 // Additional lists belong to one visit. An arrival can replace the opening
 // while a fold is loading. Never append a page to a different snapshot.
 function threadList(doc, signal, session, preview) {
   const full = doc.getElementById('all-threads'), days = doc.getElementById('day-list');
   const past = doc.getElementById('past-list');
-  const sync = overview(doc, signal, paint);
+  const overviewPage = overview(doc, signal, paint);
   const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
@@ -10292,10 +10312,6 @@ function threadList(doc, signal, session, preview) {
     node.children[2].classList.toggle('ask', Boolean(row.waiting));
     text$2(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
     if (wide) {
-      if (row.count && row.preview) {
-        if (!node.children[3]) node.append(doc.createElement('p'));
-        text$2(node.children[3], row.preview);
-      } else node.children[3]?.remove();
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
     }
@@ -10327,34 +10343,21 @@ function threadList(doc, signal, session, preview) {
   }
   function paint() {
     if (!views || signal.aborted) return;
-    const visible = [], center = [], shelves = [], expanded = pages.get('Open');
+    const visible = [], shelves = [], expanded = pages.get('Open');
     const all = new Map((expanded?.opening ?? items).map(item => [item.id, item]));
     for (const row of expanded?.rows ?? []) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
       else all.set(row.id, { ...old, count: row.count, arrivals: '' });
     }
-    if (!full.hidden) {
-      text$2(doc.getElementById('overview-title'), views.topic.title);
-      text$2(doc.getElementById('overview-path'), doc.getElementById('topic-path').textContent);
-      const total = Math.max(counts?.open ?? 0, all.size);
-      text$2(doc.getElementById('thread-total'), total + (total === 1 ? ' thread' : ' threads'));
-    }
-    for (const { group, items: rows } of byDay(all.values(), Date.now())) {
+    const groups = byDay(all.values(), Date.now());
+    for (const { group, items: rows } of groups) {
       const show = opened.get(group) ?? (group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
       visible.push(heading(group, rows.length, show));
       if (show) for (const row of rows) visible.push(link(row, 'Open'));
-      if (!full.hidden) {
-        const day = element('day:' + group, 'h4');
-        text$2(day, group);
-        center.push(day);
-        for (const row of rows) center.push(link(row, 'Open', true));
-      }
     }
-    if (expanded ? expanded.next != null || expanded.loading || expanded.error : more) {
-      visible.push(pager('Open'));
-      if (!full.hidden) center.push(pager('Open', true));
-    }
+    const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
+    if (hasMore) visible.push(pager('Open'));
     const totals = shelfTotals(counts);
     let first = true;
     for (const group of sections$2) {
@@ -10364,23 +10367,17 @@ function threadList(doc, signal, session, preview) {
       button.classList.toggle('first-past', first);
       first = false;
       visible.push(button);
-      if (!full.hidden) shelves.push(heading(group, totals[group], show, true));
+      const page = pages.get(group), rows = page?.rows ?? [];
+      const more = page?.next != null || page?.loading || page?.error;
+      if (!full.hidden) shelves.push({ group, count: totals[group], show, rows, more });
       if (!show) continue;
-      const page = pages.get(group);
-      for (const row of page?.rows ?? []) {
-        visible.push(link(row, group));
-        if (!full.hidden) shelves.push(link(row, group, true));
-      }
-      if (page?.next != null || page?.loading || page?.error) {
-        visible.push(pager(group));
-        if (!full.hidden) shelves.push(pager(group, true));
-      }
+      for (const row of rows) visible.push(link(row, group));
+      if (more) visible.push(pager(group));
     }
     reconcile(nav, visible);
-    if (!full.hidden) {
-      reconcile(days, center);
-      reconcile(past, shelves);
-    }
+    if (!full.hidden) overviewPage.draw({
+      title: views.topic.title, total: Math.max(counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
+    }, { element, text: text$2, link, pager, heading, reconcile });
     // A long visit can see many more rows than are still in the feed.
     for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
   }
@@ -10408,6 +10405,8 @@ function threadList(doc, signal, session, preview) {
     pages.set(group, page);
     if (!refresh) paint();
     try {
+      const { listPage } = await loadOverview();
+      if (signal.aborted || pages.get(group) !== page) return;
       const read = async (name, args) => checkedView(await session.api.view(name, args,
         { signal, readClass: 'background' }), session.bootstrap.instance_id);
       const rows = replace ? [] : [...page.rows];
@@ -10461,7 +10460,7 @@ function threadList(doc, signal, session, preview) {
     items = rows;
     counts = views.threadCounts;
     more = views.threadCursor != null;
-    sync(active);
+    overviewPage.sync(active);
     if (changed) {
       const totals = shelfTotals(counts);
       for (const group of pages.keys()) {
@@ -16091,7 +16090,16 @@ function paneCommand(action, row, page, { navigate, openAll, foldAll, finishThre
 
 function mountKeys(page, signal, actions) {
   const doc = page.ownerDocument;
-  let lastMessage, lastThread;
+  let lastMessage, lastThread, waiting;
+  const overview = doc.getElementById('all-threads');
+  overview.addEventListener('toggle', () => { waiting = null; }, { signal });
+  overview.addEventListener('threads-ready', () => {
+    const target = waiting;
+    waiting = null;
+    if (!target || overview.hidden || doc.activeElement !== target) return;
+    const next = enter(threads);
+    if (move(next)) remember(next);
+  }, { signal });
   function remember(row) {
     if (row.matches(card)) lastMessage = row.dataset.id;
     if (row.matches(threads)) lastThread = row.dataset.threadId;
@@ -16148,6 +16156,13 @@ function mountKeys(page, signal, actions) {
       }
       const dir = action === 'left' ? -1 : 1;
       for (let i = column + dir; columns[i] && !next; i += dir) next = enter(columns[i]);
+      // A cold phone gesture may have opened the list before its rows arrive.
+      if (!next && dir === 1 && overview.hasAttribute('aria-busy') && doc.activeElement.id === 'back-to-thread') {
+        event.preventDefault();
+        remember(row);
+        waiting = doc.activeElement;
+        return;
+      }
     } else if (['up', 'down', 'first', 'last'].includes(action)) {
       const selector = columns[column];
       if (onPage && (action === 'up' || action === 'down')) {

@@ -410,10 +410,9 @@ button:enabled, a[href] { cursor: pointer; }
 /* The floating button never takes a row in the reading column. Keep
    scroll clearance constant when a writer or the message bar opens. */
 @media (max-width: 1199px) {
-  #reply[data-journal=ready][data-writing] ~ #for-you,
+  html:not(.show-threads) #reply[data-journal=ready][data-writing] ~ #for-you,
   #clew:is([data-new-thread], [data-panel]) #for-you,
-  body[data-message-bar] #for-you,
-  .show-threads #for-you { display: none; }
+  body[data-message-bar] #for-you { display: none; }
   #clew #reply { margin-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (min-width: 1200px) {
