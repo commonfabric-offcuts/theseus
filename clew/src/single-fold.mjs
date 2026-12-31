@@ -17,7 +17,7 @@ export function choices(win, bootstrap, topicId) {
   };
 }
 
-export function mountSingleFolds(host, signal, bootstrap, topicId) {
+export function mountSingleFolds(host, signal, bootstrap, topicId, revealed) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
   const menu = doc.createElement('div'), action = doc.createElement('button');
@@ -61,7 +61,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     if (!item) return;
     const words = wordsOf(card);
     const manual = single.get(item.id);
-    if (item.acts?.starred || item.id === target || item.removal || item.withheld) {
+    if (item.acts?.starred || item.id === target || item.id === revealed || item.removal || item.withheld) {
       setLines(card, 0);
       return;
     }
@@ -103,6 +103,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId) {
     const words = wordsOf(card), folding = !card.dataset.foldLines;
     if (folding && words.scrollHeight <= 45) return;
     const height = words.scrollHeight;
+    if (item.id === revealed) revealed = null;
     single.set(item.id, folding);
     setLines(card, folding ? height > 69 ? 2 : 1 : 0);
     if (folding && words.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: 'instant' });

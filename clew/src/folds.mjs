@@ -7,9 +7,9 @@ const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
-export function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
+export function mountFolds(host, signal, { api, bootstrap }, topicId, place, searchTarget) {
   const doc = host.ownerDocument, win = doc.defaultView;
-  const single = mountSingleFolds(host, signal, bootstrap, topicId);
+  const single = mountSingleFolds(host, signal, bootstrap, topicId, searchTarget);
   const reply = doc.getElementById('reply'), states = new Map();
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
@@ -59,7 +59,7 @@ export function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
   // update nor a delayed count can replace the control under the pointer.
   function draw(state) {
     const { button, thread, cards, total } = state;
-    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id]);
+    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id, searchTarget]);
     const { count, hidden } = historyGroup(thread.messages, views.reader, total, pins);
     state.hidden = hidden;
     if (count === 0) {

@@ -4,6 +4,23 @@ const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-di
 const recentFirst = (a, b) => b.seq - a.seq;
 const matches = (value, query) => value?.toLocaleLowerCase().includes(query);
 
+const compact = text => (text ?? '').replace(/\s+/g, ' ').trim();
+const matchPattern = query => query && new RegExp(query.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&'), 'iu');
+
+function matchingContext(text, pattern, allowance = 44) {
+  const match = pattern && pattern.exec(text);
+  if (!match) return null;
+  let leading = Array.from(text.slice(Math.max(0, match.index - 90), match.index)).slice(-allowance).join('');
+  if (match.index > leading.length) leading = leading.replace(/^[^\s]+\s+/, '');
+  const after = text.slice(match.index + match[0].length);
+  const ending = Array.from(after.slice(0, 280)).slice(0, 140).join('');
+  return {
+    before: (match.index > leading.length ? '…' : '') + leading,
+    match: match[0],
+    after: ending + (after.length > ending.length ? '…' : ''),
+  };
+}
+
 let style;
 function loadSearchStyle(doc) {
   return style ??= new Promise((resolve, reject) => {
@@ -33,7 +50,7 @@ async function pages(read, view, args, signal, add) {
   } while (cursor != null);
 }
 
-function openSearch({ page, opener, session, open, closed, enter }) {
+function openSearch({ page, opener, selection, scroll, session, workspace, currentTopic, inlineWords, readWords, refreshesContent, open, closed, enter }) {
   const doc = page.ownerDocument, win = doc.defaultView;
   const read = (name, args, signal) => session.api.view(name, args, { signal });
   const make = (tag, cls, text) => {
@@ -79,13 +96,74 @@ function openSearch({ page, opener, session, open, closed, enter }) {
   page.append(dialog);
 
   const lifetime = new AbortController(), signal = lifetime.signal;
-  const start = opener.selectionStart, end = opener.selectionEnd, direction = opener.selectionDirection;
-  const scroll = { top: win.scrollY, left: win.scrollX, behavior: 'instant' };
+  const [start, end, direction] = selection;
   const today = new Map(), stars = new Map(), names = new Map([['you', 'You']]);
   const chips = new Map(), rows = new Map();
   const running = new Set(), failed = new Map();
   let recent, person, selected, query = '', lookup, timer, pointer, previous, nextRow = 0;
-  let queue = enter, concealedFocus, filterOrigin;
+  let queue = enter, concealedFocus, filterOrigin, pattern, indexPending = false;
+  const indexed = new Map(), needsExcerpt = new Map(), visible = new Set();
+  // Only excerpts are kept. A publication invalidates the revision shortcut.
+  const excerpts = new Map(), revisions = new Map();
+  let outstanding = 0, excerptGeneration = 0;
+  const stopWatching = session.live?.listen(event => {
+    if (!refreshesContent(event)) return;
+    excerptGeneration++;
+    excerpts.clear();
+    revisions.clear();
+  });
+  const onScreen = new win.IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting && needsExcerpt.has(entry.target)) visible.add(entry.target);
+      else visible.delete(entry.target);
+    }
+    loadVisibleExcerpts();
+  }, { root: dialog });
+  signal.addEventListener('abort', () => { stopWatching?.(); onScreen.disconnect(); }, { once: true });
+
+  function putMatch(node, context, fallback) {
+    if (!context) { node.textContent = fallback; return; }
+    node.replaceChildren(context.before, make('strong', 'clew-search-match', context.match), context.after);
+  }
+  function stopExcerpt(row) {
+    needsExcerpt.delete(row);
+    visible.delete(row);
+    onScreen.unobserve(row);
+  }
+  function loadVisibleExcerpts() {
+    if (!lookup || lookup.signal.aborted || indexPending || dialog.hidden) return;
+    const guard = lookup.signal;
+    for (const row of visible) {
+      if (outstanding >= 2) break;
+      const bounds = row.getBoundingClientRect(), frame = dialog.getBoundingClientRect();
+      if (bounds.bottom <= frame.top || bounds.top >= frame.bottom) continue;
+      const item = needsExcerpt.get(row);
+      const term = query, match = pattern, generation = excerptGeneration;
+      const cached = excerpts.get(JSON.stringify([item.message, revisions.get(item.message), term]));
+      stopExcerpt(row);
+      if (cached) {
+        putMatch(item.excerpt, cached.context, item.excerpt.textContent);
+        if (cached.name) item.title.textContent = cached.name;
+        continue;
+      }
+      outstanding++;
+      void session.api.view('source', { source_ref: { kind: 'message', id: item.message } },
+        { signal: guard, readClass: 'background' }).then(source => {
+        if (guard.aborted || generation !== excerptGeneration || source.source_ref?.id !== item.message ||
+            source.instance_id !== session.bootstrap.instance_id || source.withheld || source.removal) return;
+        const context = matchingContext(compact(readWords(source.body ?? '')), match);
+        const name = source.dossier?.name?.text;
+        revisions.set(item.message, source.revision);
+        if (excerpts.size >= 80) excerpts.delete(excerpts.keys().next().value);
+        excerpts.set(JSON.stringify([item.message, source.revision, term]), { context, name });
+        if (context) putMatch(item.excerpt, context, item.excerpt.textContent);
+        if (name) item.title.textContent = name;
+      }).catch(() => {}).finally(() => {
+        outstanding--;
+        loadVisibleExcerpts();
+      });
+    }
+  }
 
   function focus() { input.focus({ preventScroll: true }); }
   function close(restore = true) {
@@ -121,6 +199,7 @@ function openSearch({ page, opener, session, open, closed, enter }) {
     if (rows.has(key)) return;
     if (heading && heading !== previous) {
       const label = make('div', 'clew-search-heading', heading);
+      if (heading === 'Sent to you') label.classList.add('clew-search-incoming');
       label.setAttribute('aria-hidden', 'true');
       list.append(label);
     }
@@ -142,35 +221,93 @@ function openSearch({ page, opener, session, open, closed, enter }) {
     const row = button('clew-search-row ' + (sent ? 'clew-search-sent' : 'clew-search-received'));
     const byline = make('span', 'clew-search-byline');
     const stamp = item.sent_ms == null ? '' : time.format(item.sent_ms);
-    const title = item.dossier_title || item.topic_title || '';
-    if (sent) byline.append(make('span', '', title), make('span', 'clew-search-time', stamp));
+    const raw = item.words || item.excerpt || item.filename || '';
+    const excerpt = compact(raw.trimStart().startsWith('>') ? readWords(raw) : inlineWords(raw));
+    const root = today.get(item.dossier_id) ?? recent?.find(row => row.message_id === item.dossier_id);
+    const opening = compact(inlineWords(root?.words ?? excerpt));
+    const dossier = compact(item.dossier_title).replace(/…$/, '').trimEnd();
+    const title = make('span', '', dossier && item.dossier_title !== 'Dossier' &&
+      !opening.startsWith(dossier) ? item.dossier_title : item.topic_title);
+    if (sent) byline.append(title, make('span', 'clew-search-time', stamp));
     else {
       const face = make('span', 'clew-search-face', name.trim().slice(0, 2).toUpperCase());
       face.setAttribute('aria-hidden', 'true');
       row.append(face);
-      byline.append(make('strong', '', name), make('span', 'clew-search-time', stamp), make('span', '', title));
+      byline.append(make('strong', '', name), make('span', 'clew-search-time', stamp), title);
     }
-    const excerpt = (item.words || item.excerpt || item.filename || '').replace(/\s+/g, ' ').trim();
+    if (rows.has(item.message_id)) return;
     const bubble = make('span', 'clew-search-bubble');
-    bubble.append(make('span', 'clew-search-excerpt', excerpt));
+    const words = make('span', 'clew-search-excerpt');
+    const context = matchingContext(excerpt, pattern) ?? indexed.get(item.message_id);
+    putMatch(words, context, excerpt);
+    bubble.append(words);
     row.append(byline, bubble);
     append(item.message_id, { topic: item.topic_id, message: item.message_id }, row, heading);
-  }
-  function addName(kind, id, topic, message, title, path) {
-    const row = button('clew-search-row clew-search-name');
-    row.append(make('strong', '', title));
-    if (path) row.append(make('span', 'clew-search-byline', path));
-    const thread = kind === 'dossier';
-    append(kind + ':' + id, { topic, message }, row, thread ? 'Threads' : 'Topics');
+    if (item.matches && item.truncated) bubble.classList.add('clew-search-context');
+    if (item.matches && item.truncated && !context) {
+      needsExcerpt.set(row, { message: item.message_id, excerpt: words, title });
+      onScreen.observe(row);
+    }
   }
   function addNames(answer) {
+    const uncertainAccounts = [];
     for (const group of answer.groups) for (const hit of group.results) {
       const address = new URLSearchParams(hit.url?.split('?')[1]);
-      const topic = address.get('topic');
-      if (topic) {
-        const detail = [hit.path?.join(' / '), group.kind === 'dossier' && hit.excerpt].filter(Boolean).join(' · ');
-        addName(group.kind, hit.id, topic, address.get('message'), hit.title, detail);
+      const topic = address.get('topic'), message = address.get('message');
+      if (!topic) continue;
+      const thread = group.kind === 'dossier';
+      const row = button('clew-search-row clew-search-name');
+      if (thread) row.classList.add('clew-search-thread-name');
+      const line = make('span', 'clew-search-name-line');
+      const [account, topicTitle] = hit.path ?? [];
+      const name = thread ? topicTitle || hit.title : hit.title;
+      const label = make('strong', 'clew-search-name-label', name);
+      const key = group.kind + ':' + hit.id;
+      if (workspace && account && !currentTopic(topic) && !rows.has(key)) {
+        uncertainAccounts.push({ key, label, account, name });
       }
+      line.append(label);
+      if (thread) {
+        const text = compact(inlineWords(hit.excerpt));
+        const context = matchingContext(text, pattern, 10);
+        const messageContext = hit.match?.field === 'message' && matchingContext(text, pattern);
+        if (messageContext) {
+          indexed.set(message, messageContext);
+          const result = rows.get(message)?.node;
+          if (needsExcerpt.has(result)) {
+            const waiting = needsExcerpt.get(result);
+            stopExcerpt(result);
+            putMatch(waiting.excerpt, messageContext, waiting.excerpt.textContent);
+          }
+        }
+        const excerpt = make('span', 'clew-search-name-excerpt');
+        const letters = Array.from(hit.excerpt ?? '');
+        const indexedMatch = hit.match?.end > hit.match?.start && !hit.excerpt?.includes('](') ? {
+          before: (hit.match.start > 10 ? '…' : '') + letters.slice(Math.max(0, hit.match.start - 10), hit.match.start).join(''),
+          match: letters.slice(hit.match.start, hit.match.end).join(''),
+          after: letters.slice(hit.match.end).join(''),
+        } : null;
+        putMatch(excerpt, context ?? indexedMatch, text);
+        line.append(excerpt);
+      }
+      row.append(line);
+      append(key, { topic, message }, row, thread ? 'Threads' : 'Topics');
+    }
+    return uncertainAccounts;
+  }
+  async function labelOtherWorkspaces(candidates, needle, guard) {
+    if (!candidates.length || guard.aborted) return;
+    try {
+      const answer = await session.api.view('search', {
+        query: needle, workspace_id: workspace, kinds: ['topic', 'dossier'], limit: 24,
+      }, { signal: guard, readClass: 'background' });
+      if (guard.aborted || answer.partial) return;
+      const local = new Set(answer.groups.flatMap(group => group.results.map(hit => group.kind + ':' + hit.id)));
+      for (const { key, label, account, name } of candidates) {
+        if (!local.has(key)) label.textContent = account + ' / ' + name;
+      }
+    } catch {
+      // The destination is usable without the optional workspace label.
     }
   }
   function render() {
@@ -234,6 +371,9 @@ function openSearch({ page, opener, session, open, closed, enter }) {
     selected = null;
     previous = null;
     rows.clear();
+    indexed.clear();
+    for (const row of needsExcerpt.keys()) stopExcerpt(row);
+    onScreen.disconnect();
     queue = false;
     input.removeAttribute('aria-activedescendant');
     list.replaceChildren();
@@ -243,14 +383,17 @@ function openSearch({ page, opener, session, open, closed, enter }) {
     const next = input.value.trim().toLocaleLowerCase();
     if (next === query) return;
     query = next;
+    pattern = matchPattern(query);
     reset();
     lookup?.abort();
     failed.delete('lookup');
     running.delete('lookup');
     win.clearTimeout(timer);
+    indexPending = false;
     if (!query) { render(); return; }
     lookup = new AbortController();
     const guard = lookup.signal, needle = input.value.trim();
+    indexPending = !person;
     running.add('lookup');
     render();
     timer = win.setTimeout(() => fetchPart('lookup', async guard => {
@@ -267,8 +410,12 @@ function openSearch({ page, opener, session, open, closed, enter }) {
           query: needle, everywhere: true, kinds: ['topic', 'dossier'], limit: 24,
         }, guard).then(answer => {
           if (guard.aborted) return;
-          addNames(answer);
+          void labelOtherWorkspaces(addNames(answer), needle, guard);
           if (answer.partial) throw new Error('Partial search');
+        }).finally(() => {
+          if (guard.aborted) return;
+          indexPending = false;
+          loadVisibleExcerpts();
         }),
       ]).then(results => {
         if (results.some(result => result.status === 'rejected')) throw new Error('Search was incomplete');
@@ -307,6 +454,21 @@ function openSearch({ page, opener, session, open, closed, enter }) {
     pointer = { x: event.clientX, y: event.clientY };
     if (moved) pick(rows.get(event.target.closest('[data-key]')?.dataset.key));
   }, { signal });
+  dialog.addEventListener('focusin', event => {
+    dialog.classList.toggle('clew-search-names-active', people.contains(event.target));
+  }, { signal });
+  const shownChips = () => [...chips.values()].filter(chip => !chip.hidden);
+  people.addEventListener('keydown', event => {
+    const { key } = event;
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      event.preventDefault();
+      focus();
+    } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      event.preventDefault();
+      const choices = shownChips(), index = choices.indexOf(doc.activeElement);
+      choices[index + (key === 'ArrowRight' ? 1 : -1)]?.focus();
+    }
+  }, { signal });
   closeButton.addEventListener('click', () => close(), { signal });
   retry.addEventListener('click', () => {
     focus();
@@ -328,6 +490,10 @@ function openSearch({ page, opener, session, open, closed, enter }) {
       event.preventDefault();
       queue = false;
       const options = [...rows.values()], index = options.indexOf(selected);
+      if (key === 'ArrowUp' && index <= 0 && shownChips().length) {
+        shownChips().at(-1).focus();
+        return;
+      }
       pick(options[Math.max(0, Math.min(options.length - 1, index + (key === 'ArrowDown' ? 1 : -1)))], true);
     }
   }, { signal });
@@ -358,6 +524,7 @@ function openSearch({ page, opener, session, open, closed, enter }) {
       if (!hidden) {
         (dialog.contains(concealedFocus) ? concealedFocus : input).focus({ preventScroll: true });
         if (queue && recent) render();
+        loadVisibleExcerpts();
       }
     },
   };

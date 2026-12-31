@@ -26,13 +26,29 @@ def main():
         post("orchard", "The shelf holds six pans, with room for the blue pots.", "reader", "worker")
         own = post("orchard", "Two more boards, then sand and paint them near the old gate.", "reader", "worker")
         post("harbor", "The last boat still calls at the island. Wait at the east dock.", "mate", "reader")
-        peer = post("trail", "The oak shelf holds six pans. " * 48 + " Needleburrow.", "worker", "reader")
+        peer = post("trail", "The oak shelf holds six pans. " * 48 + " Needleburrow. Bring the rest of the blue pots from beside the door.", "worker", "reader")
+        later = board.command("message.post", {
+            "body": "The cider press rolls down the hill. " * 41 + "[Needleburrow](https://example.test/hidden-label). The wheels need oil before the next pressing.",
+            "intent": "tell", "addressees": ["reader"], "reply_to": peer,
+            "no_exchange": "Check two matches in one thread",
+            "reply_without_quote": "Synthetic search fixture",
+            "long_reason": "Exercise a second late match in the same thread",
+        }, {"topic_id": "trail"}, actor="worker")["message_id"]
         star = post("harbor", "Keep the seabird chart for the end of the season.", "owner", "reader")
         board.command("message.star", {"starred": True}, {"message_id": star},
                       {"star_revision": 0}, actor="reader")
         board.command("stack.name", {"name": "Oak shelves"}, {"message_id": peer},
                       {"name_revision": 0}, actor="worker")
-        print(json.dumps({"origin": server.origin, "own": own, "peer": peer, "star": star}), flush=True)
+        other_topic = board.command("workspace.create", {
+            "id": "other-workshop", "title": "Other workshop", "team": ["reader"],
+        })["conversation_id"]
+        other = board.command("message.post", {
+            "body": "Quayside wagers went into the locked ledger before midnight.",
+        }, {"topic_id": other_topic})["message_id"]
+        print(json.dumps({
+            "origin": server.origin, "own": own, "peer": peer, "star": star, "later": later,
+            "other": other, "instance": board.instance,
+        }), flush=True)
         sys.stdin.read()
 
 

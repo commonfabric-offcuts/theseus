@@ -61,20 +61,25 @@
   align-items: center;
   gap: 6px;
   overflow: auto hidden;
+  height: 44px;
   padding-inline: 41px 16px;
   border-bottom: 1px solid var(--hair);
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
-.clew-search-people [aria-pressed="true"] {
-  outline: 1px solid var(--ink);
-  outline-offset: -2px;
+.clew-search-person[aria-pressed="true"] {
   color: var(--ink);
+  font-weight: 700;
+}
+.clew-search-person:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
 }
 .clew-search-results {
   padding: 0 20px 8px 46px;
   overflow-anchor: none;
 }
 .clew-search-heading { margin-block: 12px 8px; font-size: 14px; font-weight: 650; }
+.clew-search-incoming { margin-block-start: 24px; }
 .clew-search-row {
   position: relative;
   display: flex;
@@ -83,7 +88,7 @@
   align-items: flex-start;
   width: 100%;
   min-height: 44px;
-  margin: 0 0 10px;
+  margin: 0 0 19px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -123,9 +128,29 @@
   background: var(--own);
   border-color: var(--ownEdge);
 }
-.clew-search-name { padding: 4px 10px; border-radius: 5px; }
-.clew-search-row[aria-selected="true"] .clew-search-bubble,
-.clew-search-name[aria-selected="true"] { outline: 2px solid var(--ink); outline-offset: -1px; }
+.clew-search-context .clew-search-excerpt { height: 2.7em; }
+.clew-search-match { color: var(--ink); font-weight: 700; }
+.clew-search-name { margin-block-end: 0; border-radius: 5px; }
+.clew-search-name-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  color: var(--read);
+  white-space: nowrap;
+}
+.clew-search-name-label, .clew-search-name-excerpt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clew-search-name-label { color: var(--ink); }
+.clew-search-thread-name .clew-search-name-label { max-width: 42%; }
+.clew-search-sheet:not(.clew-search-names-active) .clew-search-row[aria-selected="true"] .clew-search-bubble,
+.clew-search-sheet:not(.clew-search-names-active) .clew-search-name[aria-selected="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+}
 .clew-search-face {
   position: absolute;
   inset-inline-start: -36px;

@@ -11680,7 +11680,7 @@ function choices(win, bootstrap, topicId) {
   };
 }
 
-function mountSingleFolds(host, signal, bootstrap, topicId) {
+function mountSingleFolds(host, signal, bootstrap, topicId, revealed) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const single = choices(win, bootstrap, topicId);
   const menu = doc.createElement('div'), action = doc.createElement('button');
@@ -11724,7 +11724,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     if (!item) return;
     const words = wordsOf(card);
     const manual = single.get(item.id);
-    if (item.acts?.starred || item.id === target || item.removal || item.withheld) {
+    if (item.acts?.starred || item.id === target || item.id === revealed || item.removal || item.withheld) {
       setLines(card, 0);
       return;
     }
@@ -11766,6 +11766,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId) {
     const words = wordsOf(card), folding = !card.dataset.foldLines;
     if (folding && words.scrollHeight <= 45) return;
     const height = words.scrollHeight;
+    if (item.id === revealed) revealed = null;
     single.set(item.id, folding);
     setLines(card, folding ? height > 69 ? 2 : 1 : 0);
     if (folding && words.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -11905,9 +11906,9 @@ const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
-function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
+function mountFolds(host, signal, { api, bootstrap }, topicId, place, searchTarget) {
   const doc = host.ownerDocument, win = doc.defaultView;
-  const single = mountSingleFolds(host, signal, bootstrap, topicId);
+  const single = mountSingleFolds(host, signal, bootstrap, topicId, searchTarget);
   const reply = doc.getElementById('reply'), states = new Map();
   let views, timer;
   const near = new win.IntersectionObserver(entries => {
@@ -11957,7 +11958,7 @@ function mountFolds(host, signal, { api, bootstrap }, topicId, place) {
   // update nor a delayed count can replace the control under the pointer.
   function draw(state) {
     const { button, thread, cards, total } = state;
-    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id]);
+    const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id, searchTarget]);
     const { count, hidden } = historyGroup(thread.messages, views.reader, total, pins);
     state.hidden = hidden;
     if (count === 0) {
@@ -12529,6 +12530,17 @@ async function mountReply(host, options) {
   };
 }
 
+function shownWords(blocks) {
+  return blocks.map(block => {
+    if (block.kind === 'quote' && block.blocks) return shownWords(block.blocks);
+    if (block.kind === 'list') return block.items.map(item => inlineWords(item.words)).join(' ');
+    if (block.kind === 'table') {
+      return [block.head, ...block.rows].flatMap(row => row.cells.map(inlineWords)).join(' ');
+    }
+    return block.kind === 'code' ? block.words.text : inlineWords(block.words);
+  }).join(' ');
+}
+
 const get = id => document.getElementById(id);
 const page = get('clew'), rail = get('outline'), messages = get('messages'), reply = get('reply');
 const status = get('reader-status'), title = get('topic-title');
@@ -12540,7 +12552,7 @@ let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('
 history.scrollRestoration = 'manual';
 let visit, session, reload, keepReply, visitURL, place, navigation = 0;
 const searchButton = get('clew-search');
-let search;
+let search, searchOpener;
 
 function closeSearch() {
   search?.close(false);
@@ -12548,7 +12560,13 @@ function closeSearch() {
   searchButton.removeAttribute('aria-busy');
 }
 
-function requestSearch() {
+function searchOrigin(opener = document.activeElement) {
+  if (!opener || opener === document.body) opener = searchButton;
+  return { opener, selection: [opener.selectionStart, opener.selectionEnd, opener.selectionDirection],
+    scroll: { top: window.scrollY, left: window.scrollX, behavior: 'instant' } };
+}
+
+function requestSearch(origin = searchOrigin()) {
   if (search || life.signal.aborted || page.hidden || searchButton.hidden ||
       document.querySelector('dialog[open]')) return;
   const pending = { close: closeSearchPending, enter: false };
@@ -12558,7 +12576,6 @@ function requestSearch() {
       searchButton.removeAttribute('aria-busy');
     }
   }
-  const opener = document.activeElement === document.body ? searchButton : document.activeElement;
   searchButton.setAttribute('aria-busy', 'true');
   search = pending;
   import('./search.mjs').then(async module => {
@@ -12567,7 +12584,10 @@ function requestSearch() {
     if (search !== pending) return;
     if (page.hidden || life.signal.aborted) return closeSearchPending();
     search = module.openSearch({
-      page, opener, session, enter: pending.enter,
+      page, ...origin, session, enter: pending.enter, inlineWords, refreshesContent,
+      readWords: source => shownWords(parseBlocks(source)),
+      workspace: page.dataset.workspace,
+      currentTopic: topic => topic === page.dataset.topic || [...rail.children].some(link => link.dataset.topicId === topic),
       open({ topic, message }) {
         place?.remember();
         const href = '/clew/?' + new URLSearchParams({ topic, ...(message && { message }) });
@@ -12597,6 +12617,7 @@ function leave() {
   visit = null;
   delete window[inspection];
   delete page.dataset.topic;
+  delete page.dataset.workspace;
   delete reply.dataset.journal;
   messages.replaceChildren();
   reply.replaceChildren();
@@ -12671,6 +12692,7 @@ async function open(timing, searchTarget) {
     try {
       const choices = await topics(api, bootstrap, workspace, signal);
       if (signal.aborted) return;
+      if (choices.length) page.dataset.workspace = choices[0].workspace_id;
       links(choices, topicId);
       retryTopics.hidden = true;
       if (!topicId) status.textContent = choices.length ? 'Choose a topic.' : 'No topics available.';
@@ -12694,7 +12716,7 @@ async function open(timing, searchTarget) {
   place = readingPlace(messages, bootstrap, topicId, signal);
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
   const paint = mountCards(messages, signal, session);
-  const fold = mountFolds(messages, signal, session, topicId, place);
+  const fold = mountFolds(messages, signal, session, topicId, place, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId, selection, signal, changed({ views, opening, initial }) {
@@ -12715,6 +12737,7 @@ async function open(timing, searchTarget) {
     get('retry').hidden = true;
     if (!initial) return;
     workspace = views.topic.workspace_id;
+    page.dataset.workspace = workspace;
     void list();
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
@@ -12794,9 +12817,16 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   get('retry').addEventListener('click', refresh, { signal });
   searchButton.hidden = false;
   searchButton.addEventListener('pointerdown', event => {
-    if (event.pointerType === 'mouse' && typingField(document.activeElement)) event.preventDefault();
+    const focused = document.activeElement;
+    searchOpener = typingField(focused) ? searchOrigin(focused) : null;
+    if (event.pointerType === 'mouse' && searchOpener) event.preventDefault();
   }, { signal });
-  searchButton.addEventListener('click', requestSearch, { signal });
+  searchButton.addEventListener('pointercancel', () => { searchOpener = null; }, { signal });
+  searchButton.addEventListener('click', event => {
+    const origin = event.detail && searchOpener?.opener.isConnected ? searchOpener : undefined;
+    searchOpener = null;
+    requestSearch(origin);
+  }, { signal });
   window.addEventListener('keydown', event => {
     if (event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
     const { key, code, altKey, metaKey, ctrlKey } = event;

@@ -15,18 +15,19 @@ const ended = once(host, 'exit');
 const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
 
 async function run(browser, data, width) {
-  const { origin, own, peer, star } = data;
+  const { origin, own, peer, star, later, other, instance } = data;
   const phone = width === 390, engine = browser.browserType().name();
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, colorScheme: 'dark' });
   page.setDefaultTimeout(8000);
   const viewNames = new Set(['jump_today', 'stars', 'search']);
-  const loaded = [], errors = [];
+  const loaded = [], errors = [], sourceReads = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
     if (/\/search\.(?:mjs|css)(?:\?|$)/.test(request.url())) loaded.push(new URL(request.url()).pathname);
-    if (request.url().endsWith('/api/view') && viewNames.has(request.postDataJSON()?.name)) {
-      loaded.push(request.postDataJSON().name);
-    }
+    if (!request.url().endsWith('/api/view')) return;
+    const view = request.postDataJSON();
+    if (viewNames.has(view?.name)) loaded.push(view.name);
+    if (view?.name === 'source') sourceReads.push([view.args.source_ref.id, request.headers()['x-aim-read-class']]);
   });
   const dialog = page.getByRole('dialog', { name: 'Search' });
   const input = dialog.getByRole('combobox');
@@ -48,9 +49,10 @@ async function run(browser, data, width) {
     const body = page.locator('#inline-writing-body');
     await body.waitFor();
     await body.fill('A draft for the previous thread');
-    await body.press('Home');
-    await body.press('ArrowRight');
-    const before = await page.evaluate(() => [scrollY, document.activeElement.selectionStart, document.activeElement.value]);
+    await body.evaluate(node => { node.focus(); node.setSelectionRange(2, 6); });
+    const caret = () => page.evaluate(() => [scrollY, document.activeElement.id, document.activeElement.selectionStart,
+      document.activeElement.selectionEnd, document.activeElement.value]);
+    const before = await caret();
     if (phone) await trigger.tap();
     else await body.press('Meta+Shift+k');
     await result(own).waitFor();
@@ -70,12 +72,38 @@ async function run(browser, data, width) {
     await dialog.getByRole('button', { name: 'worker', exact: true }).click();
     await result(peer).waitFor();
     await result(star).waitFor({ state: 'detached' });
+    assert.equal(await result(own).locator('.clew-search-byline span').first().textContent(), 'orchard');
+    const pickedPerson = dialog.getByRole('button', { name: 'worker', exact: true });
+    assert.equal(await pickedPerson.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+    assert.equal(await pickedPerson.evaluate(node => getComputedStyle(node).fontWeight), '700');
     await shot('person');
+    if (!phone) {
+      await input.press('ArrowUp');
+      assert.equal(await dialog.locator('.clew-search-person:focus-visible').count(), 1);
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await input.evaluate(node => node === document.activeElement), true);
+    }
     await input.press('ArrowLeft');
     await result(star).waitFor();
+    const requestCount = loaded.length;
     await input.fill('Needleburrow');
     await result(peer).waitFor();
+    const peerTop = (await result(peer).boundingBox()).y;
+    await result(later).locator('strong.clew-search-match').getByText('Needleburrow', { exact: true }).waitFor();
+    const matchedThread = result('dossier:' + peer);
+    await matchedThread.locator('strong.clew-search-match').getByText('Needleburrow', { exact: true }).waitFor();
+    await result(peer).locator('strong.clew-search-match').getByText('Needleburrow', { exact: true }).waitFor();
+    assert.equal((await result(peer).boundingBox()).y, peerTop);
+    assert(sourceReads.length >= 1 && sourceReads.length <= 2);
+    assert(sourceReads.every(([, readClass]) => readClass === 'background'));
+    const lateMatchSourceReads = sourceReads.length;
+    const lateMatchReads = loaded.length - requestCount + lateMatchSourceReads;
+    assert.equal(await matchedThread.locator('.clew-search-name-label').textContent(), 'trail');
+    assert.equal(await matchedThread.locator('.clew-search-name-line').evaluate(node =>
+      node.getBoundingClientRect().height < 30 && node.scrollWidth <= node.clientWidth), true);
     await shot('typing');
+    await input.fill('Quayside wagers');
+    await result('dossier:' + other).locator('.clew-search-name-label').getByText(/^Other workshop \//).waitFor();
     await input.fill('seabird chart');
     await result(star).waitFor();
     await input.fill('oak shelf');
@@ -121,10 +149,10 @@ async function run(browser, data, width) {
     await shot('empty');
     await input.press('Escape');
     await dialog.waitFor({ state: 'detached' });
-    if (!phone) {
-      assert.deepEqual(await page.evaluate(() =>
-        [scrollY, document.activeElement.selectionStart, document.activeElement.value]), before);
-    }
+    assert.deepEqual(await caret(), before);
+    await page.evaluate(([instance, peer]) => {
+      sessionStorage.setItem(JSON.stringify(['clew-fold', instance, 'reader', 'trail']), JSON.stringify([[peer, true]]));
+    }, [instance, peer]);
     await trigger.click();
     await input.fill('Needleburrow');
     await result(peer).waitFor();
@@ -136,10 +164,15 @@ async function run(browser, data, width) {
       throw error;
     });
     assert.equal(await visibleMessage(peer).evaluate(card => card.classList.contains('lit')), true);
+    await page.locator('#reply textarea').waitFor();
     assert.equal(await visibleMessage(peer).getAttribute('data-fold-lines'), null);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    assert.equal(await visibleMessage(peer).getAttribute('data-fold-lines'), null);
+    assert.equal(await page.evaluate(instance => JSON.parse(sessionStorage.getItem(
+      JSON.stringify(['clew-fold', instance, 'reader', 'trail'])))[0][1], instance), true);
     await page.goBack();
     await body.waitFor();
-    assert.equal(await body.inputValue(), before[2]);
+    assert.equal(await body.inputValue(), before[4]);
     if (!phone) {
       await page.locator('#topic-title').click();
       await page.keyboard.press('Meta+k');
@@ -147,7 +180,7 @@ async function run(browser, data, width) {
       await visibleMessage(own).waitFor();
     }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ engine, width, lazy: true, caret: !phone, keyboard: !phone, person: true,
+    console.log(JSON.stringify({ engine, width, lazy: true, caret: true, keyboard: !phone, person: true, lateMatchReads, lateMatchSourceReads,
       longMessage: true, stars: true, topicNameAndThreadWords: true, unfolded: true, empty: true }));
   } finally {
     await page.close();
