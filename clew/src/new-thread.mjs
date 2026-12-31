@@ -2,6 +2,7 @@ import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
 import { mountReply } from './reply.mjs';
 import { replyContext, recoverTopicReply } from './writer.mjs';
+import { completeReturn, pendingReturn } from './window-return.mjs';
 import { editorKey } from '../../web/editor.mjs';
 
 // The topic and the selected message have distinct journal keys. Switch
@@ -31,7 +32,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       performance,
       addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
     };
-    let expected = !creating && options.transfer?.writer;
+    let expected = !creating && (options.transfer?.writer || root && pendingReturn(bootstrap, topicId, root)?.writer);
     // openJournal uses this argument only for the tab's return hint.
     // The editor, its persisted keys and all reads still use the real topic.
     const returnScope = [topicId, root];
@@ -163,6 +164,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
       });
+      if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
       const transfer = options.transfer;
       if (!signal.aborted && !create && transfer?.caret && keep?.target.id === transfer.target) {
         keep.field.setSelectionRange(...transfer.caret);

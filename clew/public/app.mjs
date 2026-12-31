@@ -16000,6 +16000,44 @@ async function mountReply(host, options) {
   return Object.assign(keepReply, { target, journal, field, editor, host, save });
 }
 
+// A thread can come home while the opener is unable to leave another
+// draft. Keep the journal pointer until that exact editor takes it back.
+// Never put text, attachment data or credentials in the return record.
+const key = ({ instance_id, actor }, topic, root) =>
+  'clew-window-return:' + JSON.stringify([instance_id, actor, topic, root]);
+const local = new Map();
+
+function rememberReturn(bootstrap, { topic, root, writer, target }) {
+  if (!writer) return true;
+  const id = key(bootstrap, topic, root);
+  const value = JSON.stringify({ writer, target });
+  // Native close cannot be vetoed. Keep a tab-local fallback if storage
+  // fills up, but never acknowledge Bring back on that fallback alone.
+  local.set(id, value);
+  try {
+    sessionStorage.setItem(id, value);
+    return sessionStorage.getItem(id) === value;
+  } catch { return false; }
+}
+
+function pendingReturn(bootstrap, topic, root) {
+  const id = key(bootstrap, topic, root);
+  try {
+    const record = JSON.parse(local.get(id) ?? sessionStorage.getItem(id));
+    if (/^[0-9a-f-]{36}$/.test(record?.writer ?? '') && typeof record.target === 'string' && record.target) {
+      return { topic, root, writer: record.writer, target: record.target };
+    }
+  } catch { /* no usable pointer in this tab */ }
+}
+
+function completeReturn(bootstrap, topic, root, writer, target) {
+  const pending = pendingReturn(bootstrap, topic, root);
+  if (!pending || pending.writer !== writer || pending.target !== target) return;
+  const id = key(bootstrap, topic, root);
+  local.delete(id);
+  try { sessionStorage.removeItem(id); } catch { /* the same writer is already open */ }
+}
+
 // The topic and the selected message have distinct journal keys. Switch
 // between them only after the current writer has kept the last local edit.
 function mountWriting(host, { editor, ...options }, { write, published, resume, remember, closePanels }) {
@@ -16027,7 +16065,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       performance,
       addEventListener: (type, listener) => window.addEventListener(type, listener, { signal }),
     };
-    let expected = !creating && options.transfer?.writer;
+    let expected = !creating && (options.transfer?.writer || root && pendingReturn(bootstrap, topicId, root)?.writer);
     // openJournal uses this argument only for the tab's return hint.
     // The editor, its persisted keys and all reads still use the real topic.
     const returnScope = [topicId, root];
@@ -16159,6 +16197,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
           published(id) { if (!leaving && !switching) published(id, target); },
         } : null,
       });
+      if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
       const transfer = options.transfer;
       if (!signal.aborted && !create && transfer?.caret && keep?.target.id === transfer.target) {
         keep.field.setSelectionRange(...transfer.caret);
@@ -16534,7 +16573,12 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       window.open(link.href, '_blank', 'noopener');
       return;
     }
-    void navigate(link.href);
+    // Only a thread row resumes a refused return. An explicit message
+    // link or Reply still addresses the exact message that was chosen.
+    const transfer = link.dataset.threadId && pendingReturn(session.bootstrap, page.dataset.topic, link.dataset.threadId);
+    const destination = new URL(link.href);
+    if (transfer) destination.searchParams.set('message', transfer.target);
+    void navigate(destination.href, { transfer });
   }, { signal });
   window.addEventListener('popstate', () => {
     // The thread list has its own history entry within a visit. No new
@@ -16550,4 +16594,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { attemptOf as a, reactionsOf as b, arrangeItems as c, moved as d, toSave as e, checkedView as f, glyph as g, rails as h, threadId as i, menuRouteHash as j, dossierMenuRoute as k, label as l, mayReact as m, sourcePosition as n, orderOf as o, rangeOf as p, initials as q, reactionChips as r, same$1 as s, thumbed as t, faceTone as u, drawWords as v, mountReply as w };
+export { attemptOf as a, reactionsOf as b, arrangeItems as c, moved as d, toSave as e, checkedView as f, glyph as g, rememberReturn as h, rails as i, threadId as j, menuRouteHash as k, label as l, mayReact as m, dossierMenuRoute as n, orderOf as o, pendingReturn as p, sourcePosition as q, reactionChips as r, same$1 as s, thumbed as t, rangeOf as u, initials as v, faceTone as w, drawWords as x, mountReply as y };

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { completeReturn, pendingReturn, rememberReturn } from './src/window-return.mjs';
 import { threadWindows } from './src/thread-window.mjs';
 
 function harness(t) {
@@ -81,4 +82,38 @@ test('a switch or retirement during a strict save cannot open a stale writer', a
   assert.equal(calls.length, 0);
   assert.equal(notes.length, 2);
   assert(children.every(child => child.closed && !child.ticket));
+});
+
+test('a refused return survives until the original writer and selection are both mounted', t => {
+  const bootstrap = { instance_id: 'instance', actor: 'owner' }, data = new Map();
+  const ticket = { topic: 'orchard', root: 'thread', target: 'selected', writer: crypto.randomUUID() };
+  globalThis.sessionStorage = {
+    getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value),
+    removeItem: key => data.delete(key),
+  };
+  t.after(() => { delete globalThis.sessionStorage; });
+  assert(rememberReturn(bootstrap, { ...ticket, body: 'private', caret: [0, 4] }));
+  assert.deepEqual(JSON.parse([...data.values()][0]), { writer: ticket.writer, target: 'selected' });
+  for (const other of [{ actor: 'other' }, { instance_id: 'other' }]) {
+    assert.equal(pendingReturn({ ...bootstrap, ...other }, ticket.topic, ticket.root), undefined);
+  }
+  assert.equal(pendingReturn(bootstrap, 'other', ticket.root), undefined);
+  assert.equal(pendingReturn(bootstrap, ticket.topic, 'other'), undefined);
+  completeReturn(bootstrap, ticket.topic, ticket.root, ticket.writer, ticket.root);
+  completeReturn(bootstrap, ticket.topic, ticket.root, crypto.randomUUID(), ticket.target);
+  assert.deepEqual(pendingReturn(bootstrap, ticket.topic, ticket.root), ticket);
+  completeReturn(bootstrap, ticket.topic, ticket.root, ticket.writer, ticket.target);
+  assert.equal(pendingReturn(bootstrap, ticket.topic, ticket.root), undefined);
+  assert.equal(data.size, 0);
+});
+
+test('a native close retains a local pointer if tab storage filled, without authorizing a close', t => {
+  const bootstrap = { instance_id: 'instance', actor: 'owner' };
+  const ticket = { topic: 'orchard', root: 'thread', target: 'reply', writer: crypto.randomUUID() };
+  globalThis.sessionStorage = { setItem() { throw new Error('full'); } };
+  t.after(() => { delete globalThis.sessionStorage; });
+  assert.equal(rememberReturn(bootstrap, ticket), false);
+  assert.deepEqual(pendingReturn(bootstrap, ticket.topic, ticket.root), ticket);
+  completeReturn(bootstrap, ticket.topic, ticket.root, ticket.writer, ticket.target);
+  assert.equal(pendingReturn(bootstrap, ticket.topic, ticket.root), undefined);
 });

@@ -366,6 +366,11 @@ lock protects the saved text and files. If storage opens after the writer
 has retired, the original visit immediately releases that lock. The page
 remembers each thread’s writer ID in session storage so a sibling thread’s
 local file can reopen even while its save is waiting for the server.
+Before acknowledging Bring back, the original page keeps the writer ID
+and reply target together for that account, topic and thread. Native close
+uses the latest reported pair. If another upload prevents navigation, retry
+its device save and open the returning thread from the list. The pointer
+is cleared when that editor opens successfully.
 On an upgrade from a single writer per topic, the tab keeps the original
 writer ID for New thread and for replies it has yet to open. It moves
 only the matching reply through the journal’s locked recovery transaction.
