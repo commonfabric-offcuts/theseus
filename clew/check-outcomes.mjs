@@ -206,7 +206,7 @@ async function exercise(browser, seed, width, post) {
     assert.deepEqual([count('dossier_archive'),count('dossier_trash')], [2,1]);
     if (phone) await press('#back-to-thread');
     else {
-      await press('#close-thread');
+      await press('#thread-heading [aria-controls=all-threads]');
       await find('#all-threads').waitFor();
       await visits.goBack();
     }

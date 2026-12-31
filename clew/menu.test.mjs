@@ -99,20 +99,55 @@ test('a recorded Star rejection refreshes the card and the next press uses a new
   assert.equal(state.refreshes, 2);
 });
 
-test('closing a thread fences the last seen member of this root only', async () => {
+test('only Done and Archive fence the last seen member, Close never writes', async () => {
   const { message, sent } = setup();
   const rows = new Map([[root.id, root], [child.id, child], ['other', { ...child, seq: 18, topic_id: 'trail' }],
     ['next', { ...child, seq: 19, stack_position: { root_id: 'sibling' } }]]);
-  for (const key of ['mark-done', 'aside', 'keep-dossier']) {
+  for (const key of ['mark-done', 'aside', 'close-thread', 'keep-dossier']) {
     await message(child, key, rows);
     await message(root, key, rows);
   }
   assert.deepEqual(sent.map(r => r.args), [{ through: 7, clear_new: true, done: true },
-    { through: 7, clear_new: true }, { through: 7, keep: true }]);
+    { through: 7, clear_new: true }]);
   for (const r of sent) {
     assert.deepEqual(r.target, { message_id: root.id });
     assert.deepEqual(r.expected, { authority, aside_revision: 10 });
   }
+});
+
+test('a mismatched filing receipt retries the same operation and Undo uses its own exact receipt fence', async () => {
+  const { message, sent, state, hints, undoThread } = setup();
+  const rows = new Map([[root.id, root], [child.id, child]]);
+  const receipt = request => ({ ...saved(request), result: { ...request.target, topic_id: root.topic_id,
+    through: request.args.through, changed: true, aside_revision: request.expected.aside_revision + 1,
+    ...(request.args.done && { done: { operation_id: request.operation_id } }) } });
+  for (const wrong of [{ topic_id: 'elsewhere' }, { message_id: 'sibling' }, { through: 4 },
+    { aside_revision: 12 }, { done: { operation_id: 'another' } }, { changed: false }]) {
+    state.receipt = request => ({ ...saved(request), result: { ...receipt(request).result, ...wrong } });
+    assert.equal(await message(root, 'mark-done', rows), undefined);
+    assert.match(hints.at(-1), /Unconfirmed/);
+  }
+  state.receipt = receipt;
+  const result = await message(root, 'mark-done', rows);
+  assert(sent.every(request => request.operation_id === result.done.operation_id));
+  assert.equal((await undoThread(result)).through, null);
+  assert.deepEqual(sent.at(-1).args, { through: null, undo_done: result.done.operation_id });
+  assert.equal(sent.at(-1).expected.aside_revision, result.aside_revision);
+  assert.notEqual(sent.at(-1).operation_id, result.done.operation_id);
+});
+
+test('Archive Undo restores the original position even after an uncertain retry', async () => {
+  const { message, sent, state, undoThread } = setup();
+  const at = order_key => ({ ...root, stack_position: { ...root.stack_position, order_key } });
+  const rows = new Map([[root.id, root]]);
+  state.receipt = () => null;
+  assert.equal(await message(at(31), 'aside', rows), undefined);
+  state.receipt = request => ({ ...saved(request), result: { ...request.target, topic_id: root.topic_id,
+    ...request.args, changed: true, aside_revision: request.expected.aside_revision + 1 } });
+  const result = await message(at(-1), 'aside', rows);
+  assert.equal(sent[0], sent[1]);
+  assert.equal((await undoThread(result)).key, 31);
+  assert.deepEqual(sent.at(-1).args, { through: null, key: 31 });
 });
 
 test('only a confirmed archive offers Undo with the reverse field fence on the same topic', async () => {

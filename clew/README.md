@@ -114,11 +114,11 @@ arrivals.
 After the draft guard succeeds, `outline.select()` highlights the pressed
 link and sets the title before the opening answers. The reader owns the
 opening receipt. Keep topic links in `#outline`, person and conversation
-links, and thread links in `#threads` and `#all-threads` on that same path.
+links, and thread links in `#threads`, `#topic-list` and `#all-threads` on that same path.
 
 ## Threads by day
 
-Threads or the open thread's chevron opens the full list over the reader.
+The **Threads** button opens the full list over the reader.
 The phone also accepts a left swipe. Back or Escape restores the thread,
 reading position and draft. This view has a same-address history entry.
 The compact rail uses the opening data. The full list and the code to
@@ -133,11 +133,29 @@ Done, Archived and Trash expand in the desktop column or below the days on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
+## Closing a thread
+
+The chevron, Close and Command-Right leave the thread in its list and return
+to the topic. The browser remembers that no thread is selected across
+refreshes, arrivals and Back. A message link always opens its own thread.
+When the opening reports threads closed with Keep on the original page,
+Clew reads the inclusive active list with `topic_open_dossiers`.
+
+Shift-Command-Right marks a thread done. Control-Command-Right archives it.
+Only a matching committed receipt closes the selected thread. Undo lasts
+eight seconds and checks the revision before returning to the reading
+position. A change to another thread leaves this one open.
+
+With no active threads the page offers New thread and ten rows each of
+Done and Archived, with More for each list. Run `check-topic-page.mjs`
+with the same fixture and scratch arguments as `check-outcomes.mjs`.
+Set `CLEW_PICTURES` to capture the three topic states at each width.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
 field resumes a draft in the open thread or addresses its newest public
-message. A thread with no public message is read-only. An empty topic uses its topic draft. Tap the compact field
+message. A thread with no public message is read-only. Choosing New thread in an empty topic opens its topic draft. Tap the compact field
 to expand it. Text wraps and grows from two lines, including restored text.
 Enter inserts a line break and Command-Enter sends. Paste images or pick files.
 Pictures appear above their names while uploading and when a draft reopens.

@@ -109,8 +109,14 @@
         </div>
       </div>
     </div>
+    <section id="topic-list" hidden aria-labelledby="topic-title">
+      <nav id="topic-active" aria-label="Active threads"></nav>
+      <p id="topic-finished" hidden>Everything here is done</p>
+      <button type="button" id="topic-new" aria-controls="reply">New thread</button>
+      <div id="topic-past"></div>
+    </section>
     <div id="thread-head">
-      <button type="button" id="close-thread" aria-label="Close thread" aria-controls="all-threads" hidden></button>
+      <button type="button" id="close-thread" aria-label="Close thread" aria-keyshortcuts="Meta+ArrowRight" aria-controls="topic-list" hidden></button>
       <h2 id="thread-title" tabindex="0" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" hidden></h2>
     </div>
     <div id="thread-people" hidden></div>

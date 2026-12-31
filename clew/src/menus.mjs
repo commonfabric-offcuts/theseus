@@ -6,7 +6,7 @@ import { dossierMenuRoute, menuRouteHash } from '../../web/menu-route.mjs';
 import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
 import { menuActions } from './menu-actions.mjs';
-import { threadWindows } from './thread-window.mjs';
+import { closeThread, threadWindows } from './thread-window.mjs';
 export { windowView } from './thread-window.mjs';
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });
@@ -47,7 +47,7 @@ function choices(item, card, root, actor, inReader) {
       row('Join', option('join-up', 'Above'), option('join-down', 'Below')),
       row('Move', option('move-up', 'Up'), option('move-down', 'Down'))],
     [link, file],
-    [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→'), option('keep-dossier', 'Close', '⌘→')],
+    [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→'), option('close-thread', 'Close', '⌘→')],
     [option('trash', 'Move to Trash', '⌘⌫')],
   ];
 }
@@ -64,7 +64,7 @@ function sameMessage(item, next) {
     next.acts?.cover_revision === item.acts?.cover_revision;
 }
 
-export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate }) {
+export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -79,6 +79,41 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     removeNotice?.();
     removeNotice = showDossierUndo(doc, 'Archived', undo, undefined, 'Undo');
   });
+  const selected = () => doc.getElementById('messages').dataset.threadId;
+  let removeThreadNotice;
+  function notice(result, transfer) {
+    removeThreadNotice?.();
+    const undo = async () => {
+      const restored = await actions.undoThread(result);
+      if (!restored || !current()) return;
+      removeThreadNotice?.();
+      if (!transfer) return refresh();
+      const url = new URL('/clew/', location.href);
+      url.searchParams.set('topic', transfer.topic);
+      url.searchParams.set('message', transfer.target);
+      return navigate(url.href, { transfer });
+    };
+    removeThreadNotice = showDossierUndo(doc, result.done ? 'Marked done' : 'Archived', undo,
+      undefined, 'Undo', { duration: 8000, dismissOnUndo: false });
+  }
+  if (closed?.result) notice(closed.result, closed.transfer);
+  signal.addEventListener('abort', () => removeThreadNotice?.(), { once: true });
+  async function finish(id, key) {
+    if (!current() || !id || page.hasAttribute('data-new-thread')) return;
+    const active = selected() === id;
+    if (key === 'close-thread') {
+      if (active) await closeThread(session, navigate, room(), id, null, current, tell);
+      return;
+    }
+    const item = messages?.get(id);
+    if (!available(item) || item.topic_id !== page.dataset.topic) return;
+    const result = await actions.message(item, key, messages);
+    if (!result || !current()) return;
+    if (active && selected() === id && !page.hasAttribute('data-new-thread'))
+      return closeThread(session, navigate, room(), id, result, current, tell);
+    notice(result);
+    void refresh();
+  }
   const bar = messageBar(page, signal, session, {
     current, actions, reply, more: open, tell, busy: () => menu?.open || sheet?.open,
     lookup(card) {
@@ -116,6 +151,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     const choose = choice => {
       if (!valid()) return;
       if (topic) return actions.topic(fresh ?? topic, choice);
+      if (['close-thread', 'mark-done', 'aside'].includes(choice)) return finish(id, choice);
       if (choice === 'pin' && pinned === undefined) return;
       if (dialog && choice === 'reply') return dialog.querySelector('.room-side textarea')?.focus();
       if (choice === 'reply') return reply(id);
@@ -188,7 +224,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   signal.addEventListener('abort', dismiss, { once: true });
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
-    dismiss, invoke: open,
+    dismiss, invoke: open, finish,
     more(event, card) { open(event, null, card); },
     light: bar.show,
     controls: bar.update,

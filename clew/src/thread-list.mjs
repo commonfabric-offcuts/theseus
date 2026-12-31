@@ -31,6 +31,10 @@ export function byDay(threads, now) {
 export function threadList(doc, signal, session, preview) {
   const full = doc.getElementById('all-threads'), days = doc.getElementById('day-list');
   const past = doc.getElementById('past-list');
+  const topic = doc.getElementById('topic-list'), openRows = doc.getElementById('topic-active');
+  const finished = doc.getElementById('topic-finished'), newThread = doc.getElementById('topic-new');
+  const pastRows = doc.getElementById('topic-past');
+  let focusPending = true, includeKept;
   const overviewPage = overview(doc, signal, paint);
   const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
@@ -44,7 +48,7 @@ export function threadList(doc, signal, session, preview) {
     // While composing a new thread the previous selection is a normal link.
     const away = session.away?.(views.topic.id, row.id);
     const selected = !away && row.id === active && !page.hasAttribute('data-new-thread');
-    const node = selected && key === 'Open' && !wide ? current : element((wide ? 'full:' : '') + key + ':' + row.id, 'a');
+    const node = selected && key === 'Open' && !wide ? current : element((wide === 'topic' ? 'topic:' : wide ? 'full:' : '') + key + ':' + row.id, 'a');
     if (node !== current) {
       node.dataset.threadId = row.id;
       node.setAttribute('aria-keyshortcuts', 'Shift+F10');
@@ -81,19 +85,50 @@ export function threadList(doc, signal, session, preview) {
     return button;
   }
   function pager(group, wide = false) {
-    const button = element((wide ? 'full-more:' : 'more:') + group, 'button');
+    const button = element((wide === 'topic' ? 'topic-more:' : wide ? 'full-more:' : 'more:') + group, 'button');
     button.type = 'button';
     button.className = 'rail-more';
     button.dataset.more = group;
     const page = pages.get(group);
     button.disabled = !!page?.loading;
-    text(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : 'More threads');
+    text(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : wide === 'topic' ? 'More' : 'More threads');
     return button;
+  }
+  const newest = (a, b) => b.newest - a.newest || b.ms - a.ms || 0;
+  function showTopic(all, hasMore, totals) {
+    topic.hidden = !!active;
+    if (active) return;
+    const rows = [...all.values()].sort(newest).map(row => link(row, 'Open', 'topic'));
+    const empty = !rows.length && !hasMore;
+    if (hasMore) rows.push(pager('Open', 'topic'));
+    reconcile(openRows, rows);
+    finished.hidden = !empty || !(totals.Done || totals.Archived);
+    newThread.hidden = !empty || doc.getElementById('new-thread').hidden;
+    const past = [];
+    if (empty) for (const group of ['Done', 'Archived']) {
+      if (!totals[group]) continue;
+      const title = element('topic-heading:' + group, 'h2');
+      text(title, group);
+      past.push(title);
+      if (!pages.has(group)) void load(group, true);
+      const shelf = pages.get(group);
+      for (const row of [...shelf.rows].sort(newest)) past.push(link(row, group, 'topic'));
+      if (shelf.next != null || shelf.loading || shelf.error) past.push(pager(group, 'topic'));
+    }
+    reconcile(pastRows, past);
+    if (focusPending && !pages.get('Open')?.loading) {
+      const prior = session.closed?.focus;
+      const target = prior && [...topic.querySelectorAll('a')].find(node => node.dataset.threadId === prior);
+      if (!target && prior && [...pages.values()].some(page => page.loading)) return;
+      focusPending = false;
+      if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
+        (target || rows[0] || newThread).focus({ preventScroll: true });
+    }
   }
   function paint() {
     if (!views || signal.aborted) return;
     const visible = [], shelves = [], expanded = pages.get('Open');
-    const all = new Map((expanded?.opening ?? items).map(item => [item.id, item]));
+    const all = new Map((includeKept && expanded?.rows.length ? [] : expanded?.opening ?? items).map(item => [item.id, item]));
     for (const row of expanded?.rows ?? []) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
@@ -108,6 +143,7 @@ export function threadList(doc, signal, session, preview) {
     const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
     if (hasMore) visible.push(pager('Open'));
     const totals = shelfTotals(counts);
+    showTopic(all, hasMore, totals);
     let first = true;
     for (const group of sections) {
       if (!totals[group]) continue;
@@ -125,7 +161,7 @@ export function threadList(doc, signal, session, preview) {
     }
     reconcile(nav, visible);
     if (!full.hidden) overviewPage.draw({
-      title: views.topic.title, total: Math.max(counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
+      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
     }, { element, text, link, pager, heading, reconcile });
     // A long visit can see many more rows than are still in the feed.
     for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
@@ -159,10 +195,11 @@ export function threadList(doc, signal, session, preview) {
       const read = async (name, args) => checkedView(await session.api.view(name, args,
         { signal, readClass: 'background' }), session.bootstrap.instance_id);
       const rows = replace ? [] : [...page.rows];
-      let next = !replace && page.next != null ? page.next : group === 'Open' ? views.threadCursor : null;
+      let next = !replace && page.next != null ? page.next : group === 'Open' && !includeKept ? views.threadCursor : null;
       let loaded = replace ? 0 : depth;
       do {
-        const result = await listPage(read, views.topic.id, group, next, data => preview(data, session.bootstrap.actor));
+        const result = await listPage(read, views.topic.id, group, next, data => preview(data, session.bootstrap.actor),
+          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept);
         if (signal.aborted || pages.get(group) !== page) return;
         rows.push(...result.rows);
         next = result.next;
@@ -181,6 +218,7 @@ export function threadList(doc, signal, session, preview) {
     if (!button) return;
     const { group, more } = button.dataset;
     if (more) return void load(more);
+    if (!group) return;
     const show = button.getAttribute('aria-expanded') !== 'true';
     opened.set(group, show);
     if (show && sections.includes(group) && !pages.has(group)) void load(group);
@@ -189,7 +227,7 @@ export function threadList(doc, signal, session, preview) {
   full.addEventListener('toggle', () => {
     if (full.hidden) for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
   }, { signal });
-  for (const host of [nav, days, past]) host.addEventListener('click', toggle, { signal });
+  for (const host of [nav, days, past, topic]) host.addEventListener('click', toggle, { signal });
   doc.addEventListener('clew-windows', paint, { signal });
   const composing = new MutationObserver(paint);
   composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
@@ -197,6 +235,9 @@ export function threadList(doc, signal, session, preview) {
   signal.addEventListener('abort', () => {
     composing.disconnect();
     stop();
+    topic.hidden = true;
+    openRows.replaceChildren();
+    pastRows.replaceChildren();
     nav.replaceChildren();
     nav.before(current);
     current.replaceChildren();
@@ -208,15 +249,19 @@ export function threadList(doc, signal, session, preview) {
     active = id;
     items = rows;
     counts = views.threadCounts;
+    const kept = counts?.open_dossiers > counts?.open;
+    if (kept !== includeKept) pages.delete('Open');
+    includeKept = kept;
     more = views.threadCursor != null;
     overviewPage.sync(active);
     if (changed) {
       const totals = shelfTotals(counts);
       for (const group of pages.keys()) {
-        if (group === 'Open' ? more : opened.get(group) && totals[group])
+        if (group === 'Open' ? more || includeKept : (opened.get(group) || !active) && totals[group])
           void load(group, true, group === 'Open' ? previous : undefined);
         else pages.delete(group);
       }
+      if (includeKept && !pages.has('Open')) void load('Open', true);
     }
     paint();
     // The selected row and the divider describe the same open visit.

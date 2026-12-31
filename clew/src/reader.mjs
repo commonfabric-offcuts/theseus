@@ -109,7 +109,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     }
     // A selected reply stays in the sparse set, even when it has aged
     // out of the preview. Only the initial deep link moves the viewport.
-    const pinned = messageId || selection?.id;
+    const pinned = messageId || (!initial || views.threadCounts?.open !== 0) && selection?.id;
     if (pinned && !views.messages.has(pinned)) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
         { signal }), bootstrap.instance_id);

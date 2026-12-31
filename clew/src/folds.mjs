@@ -194,6 +194,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       state.button.remove();
       state.thread = state.cards = state.shown = null;
     }
+    if (!groups.size) single.update(views.messages, null, []);
     const { rows, commit } = opening;
     for (const [id, cards] of groups) {
       const state = states.get(id) ?? create(id);
