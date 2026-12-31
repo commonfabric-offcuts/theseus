@@ -91,6 +91,7 @@ export function mountMenus(page, signal, session, actions) {
     start();
   }, { signal });
   const narrow = win.matchMedia('(max-width: 760px)');
+  const desktop = win.matchMedia('(min-width: 1200px)');
   let hold, held;
   function cancelHold() {
     if (hold) win.clearTimeout(hold.timer);
@@ -123,8 +124,11 @@ export function mountMenus(page, signal, session, actions) {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
     if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
-    if (rail && event.detail && (rail.id === 'thread-title' || !narrow.matches) &&
-          event.clientX >= rail.getBoundingClientRect().right - (rail.id === 'thread-title' ? 44 : 18)) open(event);
+    if (!rail || !event.detail || (narrow.matches && rail.id !== 'thread-title')) return;
+    // The open topic reserves the last 18px of its label for the menu.
+    const inline = desktop.matches && rail.matches('#outline [aria-current]:not([data-conversation])');
+    const right = (inline ? rail.firstChild : rail).getBoundingClientRect().right;
+    if (event.clientX >= right - (rail.id === 'thread-title' ? 44 : 18) && event.clientX < right) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
   // Respect an earlier selection, and leave native link and text tools alone.

@@ -66,7 +66,6 @@ export function threadList(doc, signal, session, preview) {
       else node.removeAttribute('aria-current');
     }
     node.classList.toggle('fresh', row.count > 0);
-    node.title = row.title;
     return node;
   }
   function heading(label, count, expanded, wide = false) {

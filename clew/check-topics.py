@@ -30,7 +30,15 @@ def main():
             action = line.strip()
             if action == "stop":
                 break
-            if action == "read-harbor":
+            if action == "hover":
+                for name, title in [("orchard", "Tide tables"), ("moorings", "Meeting point"),
+                                    ("trail", "Pier permits and moorings for the long weekend in September")]:
+                    target = {"topic_id": name}
+                    version = board.view("topic", target)["topic"]["version"]
+                    board.command("topic.update", {"title": title}, target, {"topic_revision": version})
+                board.post("harbor", "Arrival", board.roots["harbor"], ["reader"])
+                send(ready=True)
+            elif action == "read-harbor":
                 newest = next(row for row in reversed(board.ledger) if row["topic_id"] == "harbor")
                 board.command("topic.read_through", {"seq": newest["seq"]}, {"topic_id": "harbor"},
                               actor="reader")

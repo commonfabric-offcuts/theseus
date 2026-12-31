@@ -90,7 +90,7 @@ async function exercise(browser, origin, width, post) {
     assert(pinned);
     const original = await link('orchard').elementHandle();
     const first = await page.locator('.message-card').first().getAttribute('data-id');
-    const trailTitle = await link('trail').evaluate(node => node.title || node.textContent);
+    const trailTitle = await link('trail').locator('span').textContent();
     const box = page.locator('#inline-writing-body');
     let geometry;
     const overview = await page.locator('#all-threads').count();

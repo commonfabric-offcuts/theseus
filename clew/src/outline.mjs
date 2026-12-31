@@ -22,10 +22,44 @@ function describe(link, item) {
   link.lastChild.classList.toggle('ask', asks > 0);
   link.classList.toggle('fresh', !!badge);
   link.dataset.unread = String(item.unread ?? 0);
-  link.title = item.title;
   link.toggleAttribute('data-conversation', item.kind === 'conversation');
   if (item.kind === 'conversation') link.removeAttribute('aria-keyshortcuts');
   else link.setAttribute('aria-keyshortcuts', 'Shift+F10');
+}
+
+// Only measure the name under the pointer. Rows are reused, and a live edit or
+// resize can change whether the text fits without moving the pointer.
+function railTips(signal) {
+  const page = get('clew');
+  let row;
+  function update() {
+    if (!row) return;
+    const label = row.firstElementChild;
+    if (!label?.isConnected || !label.clientWidth) return point(null);
+    if (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight) {
+      row.title = label.textContent;
+    } else row.removeAttribute('title');
+  }
+  const size = new ResizeObserver(update), words = new MutationObserver(update);
+  function point(next) {
+    if (row === next) return;
+    size.disconnect();
+    words.disconnect();
+    row?.removeAttribute('title');
+    row = next;
+    page.toggleAttribute('data-rail-hover', !!row);
+    if (!row) return;
+    if (row.firstElementChild) size.observe(row.firstElementChild);
+    words.observe(row, { childList: true, characterData: true, subtree: true });
+    update();
+  }
+  for (const rail of [get('outline'), get('thread-panel'), get('all-threads')]) {
+    rail.addEventListener('pointerover', event => {
+      if (event.pointerType !== 'touch') point(event.target.closest('a[data-topic-id], a[data-thread-id], #current-thread'));
+    }, { signal });
+    rail.addEventListener('pointerleave', () => point(null), { signal });
+  }
+  signal.addEventListener('abort', () => point(null), { once: true });
 }
 
 // Measure the first painted line, even when the title wraps.
@@ -73,8 +107,9 @@ function connector(rail, signal) {
         start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
     const end = current.firstChild.getBoundingClientRect().right + 9;
     const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
+    // Turn beyond the row edge so the vertical line clears other rows’ menus.
     return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + (summary ? -9 : 23)) +
-      ' ' + route(end, y, box.right - 11, top, head.left - 10);
+      ' ' + route(end, y, box.right + 4, top, head.left - 10);
   }
   function threadPath() {
     const box = panel.getBoundingClientRect();
@@ -198,6 +233,7 @@ function panels(signal, dismiss) {
 
 export function mountOutline(session, signal, openTopic, expired, listFailed) {
   const rail = get('outline'), retry = get('retry-topics'), more = get('more-topics');
+  railTips(signal);
   const links = new Map(), join = connector(get('topic-scroll'), signal);
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
@@ -358,8 +394,9 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         return list.show(summary);
       }
       if (selected) {
-        text(get('topic-title'), selected.title);
-        document.title = selected.title + ' · Clew';
+        const name = selected.firstChild.textContent;
+        text(get('topic-title'), name);
+        document.title = name + ' · Clew';
       }
       if (!id) {
         get('messages').removeAttribute('aria-busy');

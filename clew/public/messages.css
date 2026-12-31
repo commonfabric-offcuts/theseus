@@ -477,7 +477,8 @@ html { overflow-anchor: none; }
   position: relative;
   -webkit-touch-callout: none;
 }
-#thread-title::after, #threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after {
+#thread-title::after, #threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after,
+#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after {
   content: '⋯' / '';
   position: absolute;
   right: 0;
@@ -487,10 +488,17 @@ html { overflow-anchor: none; }
   color: var(--read);
   text-align: center;
 }
-#threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after {
+#threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after,
+#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after {
   width: 18px;
-  background: var(--room);
-  opacity: 0;
+  opacity: var(--rail-menu, 0);
+}
+#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after { display: none; }
+@media (min-width: 1200px) {
+  /* The connector starts at the padded label edge, even at rest. */
+  #outline a[data-topic-id]:not([data-conversation])[aria-current] span { position: relative; padding-right: 24px; }
+  #outline a[data-topic-id]:not([data-conversation])[aria-current]::after { content: none; }
+  #outline a[data-topic-id]:not([data-conversation])[aria-current] span::after { display: block; }
 }
 @media (min-width: 761px) {
   /* Align times with New and Pinned. Trade 8px of the gap for the
@@ -504,8 +512,8 @@ html { overflow-anchor: none; }
     padding-right: 22px;
     margin-right: 0;
   }
-  #threads a[data-thread-id]:is(:hover, :focus-visible)::after,
-  #outline a[data-topic-id]:not([data-conversation]):is(:hover, :focus-visible)::after { opacity: 1; }
+  :is(#threads, #outline) a:hover,
+  #clew:not([data-rail-hover]) :is(#threads, #outline) a:focus-visible { --rail-menu: 1; }
 }
 .toast-tray {
   position: fixed;
