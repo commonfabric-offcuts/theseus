@@ -10471,6 +10471,34 @@ function mountCards(host, signal) {
   };
 }
 
+// Images while writing (item 121): the #img list that picks one of the
+// topic's recent images, the thumbnail on each image row, and whether the
+// image button can say "Paste image".
+
+// Theseus reads one image at a time and refuses a second read while one is
+// under way, so this page's image reads take turns: each starts when the one
+// before it has finished. A read the person is waiting on (a picked image)
+// goes ahead of thumbnails not yet started. A read that can wait (later: a
+// topic card's thumbnail, card-images.mjs) waits behind every other read, so
+// the composer's own thumbnails, the Reader's and the right rail's never
+// queue behind a topic's cards.
+const reads = [];
+let reading = false;
+function readInTurn(read, { first = false, later = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const job = { read, resolve, reject, later };
+    const behind = later ? -1 : reads.findIndex(each => each.later);
+    if (first) reads.unshift(job); else reads.splice(behind < 0 ? reads.length : behind, 0, job);
+    nextRead();
+  });
+}
+function nextRead() {
+  if (reading || !reads.length) return;
+  reading = true;
+  const job = reads.shift();
+  Promise.resolve().then(job.read).then(job.resolve, job.reject).finally(() => { reading = false; nextRead(); });
+}
+
 function replyContext(bootstrap, topicId, target) {
   if (target && (target.topic_id !== topicId || !target.id || !target.author_id || target.whisper || target.withheld || target.removal)) {
     throw Error('Choose an available public message to reply.');
@@ -10548,6 +10576,43 @@ async function openWriter({ bootstrap, topicId, target, api, editor: opening, jo
     get disposed() { return signal.aborted; }, changed, schedule, cancelSave });
   session.uploads.importRetained();
   return session;
+}
+
+// A selection keeps its picture while the upload status and buttons change.
+// Restored drafts may need a media read. Queue those with the other images
+// and never install a late response into a new selection or visit.
+function replyPictures(uploads, signal) {
+  const pictures = new Map();
+  function discard(id) {
+    const image = pictures.get(id);
+    pictures.delete(id);
+    if (image.src) URL.revokeObjectURL(image.src);
+  }
+  signal.addEventListener('abort', () => pictures.forEach((_, id) => discard(id)), { once: true });
+  return rows => {
+    const ids = new Set();
+    for (const { id, rejected, file, checkingRetained } of rows) {
+      if (file || rejected || checkingRetained) continue;
+      const entry = uploads.find(id);
+      if (!imageTypes.has(entry.file?.type ?? entry.ready_descriptor?.content_type)) continue;
+      ids.add(id);
+      if (pictures.has(id)) continue;
+      const image = document.createElement('img');
+      image.alt = '';
+      image.decoding = 'async';
+      pictures.set(id, image);
+      const current = () => pictures.get(id) === image;
+      const unavailable = () => { image.alt = 'Preview unavailable'; };
+      image.onerror = unavailable;
+      readInTurn(() => current() ? uploads.preview(id) : null).then(blob => {
+        if (!current()) return;
+        if (blob) image.src = URL.createObjectURL(blob);
+        else unavailable();
+      }).catch(unavailable);
+    }
+    for (const id of pictures.keys()) if (!ids.has(id)) discard(id);
+    return pictures;
+  };
 }
 
 // Only compensate a refresh while writing in view. Someone scrolling back
@@ -10678,16 +10743,31 @@ async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
+  const previews = replyPictures(uploads, signal);
   let fileState;
   function showFiles() {
     const rows = imageChoices(uploads, !field.readOnly);
     const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));
     if (next === fileState) return;
     fileState = next;
+    const pictures = previews(rows);
     files.replaceChildren(...rows.map(({ id, text, actions, needsAttention, rejected }) => {
       const row = document.createElement('div');
-      row.append(text);
       const name = rejected ? 'failed paste' : text.slice(0, text.lastIndexOf(' · '));
+      const picture = pictures.get(id);
+      if (picture) {
+        row.className = 'reply-picture';
+        row.append(picture);
+      }
+      const caption = document.createElement('span');
+      if (rejected) caption.textContent = text;
+      else {
+        const state = document.createElement('span');
+        state.className = 'reply-file-status';
+        state.textContent = picture && uploads.adding.has(id) ? ' · Uploading' : text.slice(name.length);
+        caption.append(name, state);
+      }
+      row.append(caption);
       for (const { method, label } of actions) {
         if (!needsAttention && method !== 'remove') continue;
         const button = document.createElement('button');

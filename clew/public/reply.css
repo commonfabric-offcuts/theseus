@@ -10,6 +10,7 @@
   scroll-margin-bottom: 12px;
 }
 .reply-box {
+  container-type: inline-size;
   padding: 12px 15px 8px;
   border-radius: var(--bubble-radius, 14px);
   box-shadow: inset 0 0 0 1px var(--ownEdge);
@@ -55,7 +56,26 @@
 #reply:not([data-writing]) .reply-files { display: none; }
 #reply:not([data-writing]) .reply-box { padding-bottom: 12px; }
 #reply:not([data-writing]) textarea { min-height: 24px; max-height: 24px; }
+/* Wrap for the widest possible previews before their bytes arrive, but
+   keep narrow pictures and their captions only 8px apart. */
+.reply-files { display: grid; grid-template-columns: repeat(var(--pictures, 1), minmax(0, max-content)); column-gap: 8px; }
+@container (min-width: 328px) { .reply-files { --pictures: 2; } }
+@container (min-width: 496px) { .reply-files { --pictures: 3; } }
+@container (min-width: 664px) { .reply-files { --pictures: 4; } }
 .reply-files > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; overflow-wrap: anywhere; }
+.reply-files > div:not(.reply-picture) { grid-column: 1 / -1; }
+.reply-file-status { color: var(--read); }
+.reply-files .reply-picture { max-width: 160px; flex-direction: column; align-items: start; }
+.reply-picture img {
+  display: block;
+  height: 72px;
+  max-width: 160px;
+  margin-block: 8px;
+  object-fit: cover;
+  border-radius: 8px;
+  outline: 1px solid var(--ownEdge);
+  outline-offset: -1px;
+}
 .reply-feedback button { margin-left: 8px; text-decoration: underline; }
 .reply-feedback { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
