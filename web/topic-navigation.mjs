@@ -1121,7 +1121,9 @@ export class TopicRail {
           if (!node.dataset.topicId) return group;
           for (let child = node.nextElementSibling; child && child.dataset.parentTopicId === node.dataset.topicId;
             child = child.nextElementSibling) {
-            if (child.children.length) group.push(child);
+            // Empty star containers are also live. Removing one makes the
+            // outline observer put it straight back and measure the rail again.
+            if (child.children.length || (!child.firstChild && child.classList.contains('ol-dossiers'))) group.push(child);
           }
           return group;
         });

@@ -159,7 +159,7 @@
   border-block: 1px solid var(--press-rule);
   font: 600 .76rem/1.25 var(--look-ui, ui-sans-serif, system-ui, sans-serif);
 }
-.broadsheet-rule > span + span::before { content: "·"; margin-inline-end: .8rem; }
+.broadsheet-rule > span:not(:first-child)::before { content: "·"; margin-inline-end: .8rem; }
 .broadsheet-headline {
   padding-block-end: .65rem;
   border-block-end: 3px double var(--press-rule);

@@ -690,7 +690,15 @@ test('46 an outcome badge follows the first unread topic in the loaded rail orde
   const f = await fixture(t, { topicRows: { w2: topics } }), outcome = f.outcome('w2');
   f.click(outcome.disclosure); await f.flush();
   book.learn(scopeOf('w2'), { ids: ['read', 'unread-b', 'unread-a'], revision: 1 });
-  assert.deepEqual(outcome.parts.host.children.map(link => link.dataset.topicId), ['read', 'unread-b', 'unread-a']);
+  const topicIds = [];
+  for (const row of outcome.parts.host.children) {
+    if (row.matches('a[data-topic-id]')) topicIds.push(row.dataset.topicId);
+    else {
+      assert.ok(topicIds.length && row.classList.contains('ol-dossiers') && !row.firstChild);
+      assert.equal(row.dataset.parentTopicId, topicIds.at(-1), 'empty star lists follow their topic');
+    }
+  }
+  assert.deepEqual(topicIds, ['read', 'unread-b', 'unread-a']);
   f.click(outcome.disclosure); await f.flush();
   const beforeReads = f.reads.length, beforeWrites = f.storage.writes.length;
   const badge = outcome.unreadMark.querySelector('.rail-pip');

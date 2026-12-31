@@ -650,7 +650,7 @@ test('the pinned waiting button uses the first Ask in the visible-wait projectio
   const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
   const topic = { id: 't1', title: 'Today', state: 'active', wait_counts: { questions: 1, to_accept: 0 },
     asks: [{ actor_id: 'tony', message_id: 'archived-ask', since_ms: 1 }] };
-  h.bar.paintTopic(topic, false, { first_ask_id: 'visible-ask' });
+  h.bar.paintTopic({ ...topic, first_ask_id: 'visible-ask' }, false, null);
   h.firePin(-1);
   h.bar.wait.onclick();
   assert.deepEqual(h.jumps, ['visible-ask']);
@@ -663,6 +663,7 @@ test('the pinned waiting button skips Checking when using the raw topic Asks', (
     wait_counts: { questions: 2, to_accept: 0 },
     asks: [
       { actor_id: 'tony', message_id: 'checked-ask', since_ms: 1, checking: true },
+      { actor_id: 'tony', message_id: 'snoozed', since_ms: 1, until_ms: Date.now() + 60000 },
       { actor_id: 'tony', message_id: 'newest-active-ask', since_ms: 3 },
       { actor_id: 'tony', message_id: 'oldest-active-ask', since_ms: 2 },
     ],
@@ -719,7 +720,8 @@ test('actions container tracks wait and review visibility and detached retiremen
     id: 't1', title: 'Waiting topic', state: 'active',
     wait_counts: { questions: 1, to_accept: 0 },
     asks: [{ actor_id: 'tony', message_id: 'm-archived', since_ms: 10, withheld: false }],
-  }, false, { first_ask_id: 'm-visible', waiting_by_author: {} });
+    first_ask_id: 'm-visible',
+  }, false, { waiting_by_author: {} });
   assert.equal(h.bar.askTarget, 'm-visible', 'attention first_ask_id overrides archived topic.asks entries');
   assert.equal(h.bar.actions.hidden, false);
   assert.equal(h.bar.wait.hidden, false);
@@ -738,17 +740,43 @@ test('actions container tracks wait and review visibility and detached retiremen
   assert.equal(h.bar.active, false);
 });
 
-test('the question button stays clickable when a Conversation wait has no initial Ask payload', () => {
+test('a Conversation acceptance without an Ask leaves the header clear', () => {
   const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
   h.bar.paintTopic({
     id: 't-conv', kind: 'conversation', title: 'Today', state: 'active',
     wait_counts: { questions: 0, to_accept: 1 }, asks: [],
   }, false, null);
-  assert.equal(h.bar.actions.hidden, false);
-  assert.equal(h.bar.wait.hidden, false);
-  assert.equal(Boolean(h.bar.wait.disabled), false, 'stays clickable so jump can fetch the bounded wait summary on demand');
+  assert.equal(h.bar.actions.hidden, true);
+  assert.equal(h.bar.wait.hidden, true);
   h.bar.wait.onclick();
-  assert.deepEqual(h.jumps, [undefined]);
+  assert.deepEqual(h.jumps, []);
+  h.bar.dispose();
+});
+
+test('only an active Ask here enables the combined For you count and its opener', async () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  const topic = { id: 'here', title: 'Mixed', state: 'active', wait_counts: { questions: 1, to_accept: 1 },
+    waiting_roots: [{ root_id: 'cover-and-ask', answers: null }, { root_id: 'payload', answers: null }],
+    asks: [{ actor_id: 'tony', message_id: 'raw' }] };
+  h.bar.setAnswerCount(3);
+  const active = { ...topic, first_ask_id: 'active' };
+  h.bar.paintTopic(active, false, null);
+  assert.equal(h.bar.wait.hidden, false, 'mixed cover and Ask in one dossier');
+  assert.equal(h.bar.wait.getAttribute('aria-label'), '2 for you · 3 answers');
+  h.bar.paintTopic(active, false, null, 0);
+  assert.equal(h.bar.wait.hidden, true, 'dismissed waits');
+  h.bar.paintTopic({ ...active, wait_counts: { questions: 0, to_accept: 1 } }, false, null);
+  assert.equal(h.bar.wait.hidden, true, 'local answer left only a payload');
+  h.bar.paintTopic({ ...topic, first_ask_id: null }, false, null);
+  assert.equal(h.bar.wait.hidden, true, 'cover alone wins over a stale raw Ask');
+  h.bar.forYou = () => { throw Error('hidden opener ran'); };
+  await h.bar.openWait();
+  for (const inactive of [{ checking: true }, { withheld: true }, { until_ms: Date.now() + 60000 }, { actor_id: 'other' }]) {
+    h.bar.paintTopic({ ...topic, asks: [{ ...topic.asks[0], ...inactive }] }, false, null);
+    assert.equal(h.bar.wait.hidden, true);
+  }
+  h.bar.paintTopic({ ...topic, asks: [], wait_counts: null }, false, null);
+  assert.equal(h.bar.wait.hidden, true, 'unread answers alone');
   h.bar.dispose();
 });
 

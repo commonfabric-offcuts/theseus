@@ -6,6 +6,34 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { probeOpeningVisibility } from './fixtures/opening_visibility_2164.mjs';
+
+// Pause only A's second timing frame. The outline, the page lifecycle and B's
+// frames still use the browser, including when the first feed is retired.
+async function holdSecondFrame({ moduleUrl, from, to }) {
+  const { TopicOpeningTiming } = await import(moduleUrl);
+  const proto = TopicOpeningTiming.prototype, show = proto.cardsShown;
+  const probe = window.switchProbe = { origin: performance.timeOrigin, marks: {} };
+  proto.cardsShown = function (id) {
+    if (this.kind !== 'switch' || this.firstCard || (id !== from && id !== to)) return show.call(this, id);
+    const mark = probe.marks[id] = { start: this.start };
+    if (id === from) {
+      const paint = this.paint;
+      this.paint = first => paint(() => {
+        mark.frameOne = performance.now();
+        this.paint = second => {
+          this.paint = paint;
+          probe.release = () => paint(second);
+        };
+        first();
+      });
+    } else proto.cardsShown = show;
+    mark.before = performance.now();
+    show.call(this, id);
+    mark.after = performance.now();
+    void this.firstCard.then(at => { mark.frameTwo = at; });
+  };
+}
 
 const { AIM_PLAYWRIGHT_CORE: playwright, AIM_CHROME_FOR_TESTING: chrome, AIM_WEBKIT: webkit } = process.env;
 const engine = process.env.AIM_BROWSER ?? 'chromium', evidence = process.argv[2];
@@ -24,7 +52,7 @@ const receive = async () => {
 };
 const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 850 } });
 try {
-  const { origin, viewer, topics } = await receive();
+  const { origin, viewer, topics, message } = await receive();
   fixture.stdin.write(JSON.stringify({ operation: 'return_session', person: viewer }) + '\n');
   const { value: cookie } = await receive();
   await context.addCookies([{ url: origin, name: '__Host-theseus-session', value: cookie, secure: true, httpOnly: true,
@@ -131,6 +159,8 @@ try {
   await page.waitForURL(url => url.searchParams.get('topic') === other.id);
   await page.locator('body[data-ready=true]').waitFor();
   const warm = await waitRecord('switch');
+  assert.equal(warm.visible_at_start, true);
+  assert.equal(warm.hidden_ms, 0);
   assert.equal(warm.topic_id, other.id);
   assert.equal(warm.messages, other.messages);
   assert.equal(warm.document_ms, null);
@@ -150,6 +180,7 @@ try {
     const phases = [0, row.document_ms, row.script_loaded_ms, row.script_ran_ms, row.burst_ms,
       row.first_card_ms, row.ready_ms].filter(value => value !== null).sort((a, b) => a - b);
     assert.ok(row.first_card_ms > 0 && row.burst_ms > 0);
+    assert.ok(Number.isFinite(row.cards_shown_ms) && row.cards_shown_ms >= 0 && row.cards_shown_ms <= row.first_card_ms);
     assert.ok(Math.abs(phases.at(-1) - row.elapsed_ms) <= row.elapsed_ms * 0.1);
     assert.equal(row.dropped_reads, 0);
     assert.equal(row.browser, engine);
@@ -157,7 +188,63 @@ try {
   }
   await pause(200);
   assert.equal(posted.length, 2);
-  // Exercise missing, zero and equal marks through a second real load and its committed report.
+
+  const moduleUrl = await page.evaluate(() =>
+    new URL('action-timing.mjs', document.querySelector('script[type="module"][src]').src).href);
+  // Both observations survive a topic switch. The separate fence case drops its own sample.
+  const offset = posted.length;
+  await page.evaluate(holdSecondFrame, { moduleUrl, from: busy.id, to: other.id });
+  if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
+  await page.locator(`#ol-topics-fixture a[data-topic-id="${busy.id}"]`).click();
+  await page.waitForURL(url => url.searchParams.get('topic') === busy.id);
+  await page.waitForFunction(() => window.switchProbe?.release && document.body.dataset.ready === 'true');
+  await link.click();
+  await page.waitForURL(url => url.searchParams.get('topic') === other.id);
+  const current = await waitRecord('switch', offset);
+  assert.equal(current.topic_id, other.id);
+  assert.equal(posted.length, offset + 1);
+  await page.evaluate(() => { window.switchProbe.release(); });
+  const retired = await waitRecord('switch', offset + 1);
+  const overlap = await page.evaluate(() => {
+    const { origin, marks } = window.switchProbe;
+    delete window.switchProbe;
+    return { origin, marks };
+  });
+  assert.equal(posted.length, offset + 2);
+  assert.notEqual(retired.id, current.id);
+  assert.ok(overlap.marks[busy.id].frameOne <= overlap.marks[other.id].start);
+  assert.ok(retired.ready_ms <= overlap.marks[other.id].start - overlap.marks[busy.id].start);
+  assert.ok(overlap.marks[other.id].frameTwo < overlap.marks[busy.id].frameTwo);
+  for (const [row, topic] of [[retired, busy], [current, other]]) {
+    const mark = overlap.marks[topic.id];
+    assert.equal(row.topic_id, topic.id);
+    assert.equal(row.messages, topic.messages);
+    assert.equal(row.started_ms, Math.round(overlap.origin + mark.start));
+    assert.equal(row.first_card_ms, mark.frameTwo - mark.start);
+    assert.ok(Number.isFinite(row.ready_ms));
+    assert.equal(row.elapsed_ms, Math.max(row.ready_ms, row.first_card_ms));
+    assert.ok(Number.isFinite(row.cards_shown_ms) && row.cards_shown_ms >= mark.before - mark.start &&
+      row.cards_shown_ms <= mark.after - mark.start);
+    assert.equal(row.visible_at_start, true);
+    assert.equal(row.hidden_ms, 0);
+  }
+
+  // A message link draws the feed and then shows the addressed source in the
+  // Reader. Both paths call cardsShown, but only one report should commit.
+  const linkOffset = posted.length;
+  await page.goto(origin + '/?topic=' + other.id + '&message=' + message, { waitUntil: 'commit' });
+  await page.locator('#reader[open] #source-body').filter({ hasText: 'A private fixture message.' }).waitFor();
+  const linked = await waitRecord('cold', linkOffset);
+  assert.equal(linked.topic_id, other.id);
+  const source = linked.reads.find(read => read.view === 'source' && read.trigger === 'linked_reader');
+  assert.ok(source, 'the Reader loaded the linked message');
+  assert.ok(Number.isFinite(linked.first_card_ms) && Number.isFinite(linked.cards_shown_ms));
+  assert.ok(linked.cards_shown_ms >= 0 && linked.cards_shown_ms <= linked.first_card_ms);
+  assert.ok(linked.cards_shown_ms <= source.start_ms, 'showing the Reader preserves the earlier feed timestamp');
+  assert.equal(linked.elapsed_ms, Math.max(linked.ready_ms, linked.first_card_ms));
+  assert.equal(posted.length, linkOffset + 1);
+
+  // Exercise missing, zero and equal marks through a fresh load and its committed report.
   await page.addInitScript(() => {
     const entries = performance.getEntriesByType.bind(performance);
     performance.getEntriesByType = kind => kind === 'navigation' ? [{
@@ -167,7 +254,7 @@ try {
     }] : entries(kind);
   });
   await page.goto(origin + '/?topic=' + busy.id, { waitUntil: 'commit' });
-  const controlled = await waitRecord('cold', 2);
+  const controlled = await waitRecord('cold', linkOffset + 1);
   assert.equal(controlled.document_ms, 1);
   assert.equal(controlled.document_dns_ms, null);
   assert.equal(controlled.document_connect_ms, 0);
@@ -175,8 +262,11 @@ try {
   assert.equal(controlled.document_request_start_ms, 0);
   assert.equal(controlled.document_response_start_ms, 1);
   assert.equal(controlled.document_response_end_ms, 1);
-  assert.equal(posted.length, 3);
-  await writeFile(evidence, JSON.stringify({ engine, cold, warm, controlled, browserClock, switchClock, reads }, null, 2) + '\n');
+  assert.equal(posted.length, linkOffset + 2);
+  const visibility = await page.evaluate(probeOpeningVisibility, moduleUrl);
+
+  await writeFile(evidence, JSON.stringify({ engine, cold, warm, controlled, browserClock, switchClock, reads, visibility,
+    overlap, retired, current, linked }, null, 2) + '\n');
 } finally {
   await context.close();
   await browser.close();

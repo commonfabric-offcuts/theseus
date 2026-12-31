@@ -2493,6 +2493,9 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 .knowledge-grid .topic-pin-open:hover { background: transparent; text-decoration: none; }
 .knowledge-grid .topic-pin-open:focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 1px; }
 .knowledge-grid .topic-pin-name { font-weight: 550; }
+.knowledge-page-marks:not(:empty) { display: block; white-space: nowrap; }
+.knowledge-page-marks > .draft-mark:first-child { margin-inline-start: 0; }
+.knowledge-grid .topic-pin-open[aria-selected=true] .draft-mark { color: inherit; border-color: currentColor; }
 .knowledge-empty { padding: .55rem; color: var(--knowledge-muted); font-size: .8125rem; }
 .knowledge-domain {
   display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
