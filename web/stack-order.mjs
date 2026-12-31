@@ -924,13 +924,18 @@ export class DossierHeads {
       return remaining;
     };
     const read = entries => this.read('topic_messages', { topic_id: this.topicId, message_ids: entries.map(([id]) => id) });
+    // A short answer that returns none of the requested heads is a new
+    // failure, independent of any refusal that prompted an individual read.
+    const checkProgress = (remaining, requested) => {
+      if (remaining.length === requested.length) throw Error('The dossier source answer made no progress.');
+    };
     let pending = batch;
     try {
       while (pending.length) {
         const pages = await readNamedMessagePages(pending, read, () => pending.some(current));
         if (!pages) break;
         const remaining = pages.flatMap(({ batch, page }) => accept(batch, page));
-        if (remaining.length === pending.length) throw Error('The dossier source answer made no progress.');
+        checkProgress(remaining, pending);
         pending = remaining.filter(current);
       }
     }
@@ -942,7 +947,8 @@ export class DossierHeads {
         for (const entry of pending) {
           if (!current(entry)) continue;
           try {
-            if (accept([entry], await read([entry])).length) throw Error('The dossier source answer made no progress.');
+            const single = [entry];
+            checkProgress(accept(single, await read(single)), single);
           } catch (failure) { failed(entry, failure); }
         }
       } else for (const entry of pending) failed(entry, error);

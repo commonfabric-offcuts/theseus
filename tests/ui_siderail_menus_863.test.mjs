@@ -315,9 +315,14 @@ test('863 mismatched source identities show a refusal and expose no actions', as
 
 test('863 id commands stay in place, fence the named record and keep one request after an unknown result', async () => {
   const f = railFixture(), requests = [], commands = new RailMenuCommands();
-  f.handles.api = { command: async request => { requests.push(structuredClone(request)); if (requests.length === 1) throw Error('connection lost'); return { status: 'committed', result: {} }; } };
+  const lost = Error('connection lost');
+  f.handles.api = { command: async request => { requests.push(structuredClone(request)); if (requests.length === 1) throw lost; return { status: 'committed', result: {} }; } };
   const href = f.doc.defaultView.location.href;
-  await assert.rejects(commands.message(f.handles, f.item, 'star', 'Unstar'), /unknown/);
+  await assert.rejects(commands.message(f.handles, f.item, 'star', 'Unstar'), error => {
+    assert.match(error.message, /unknown/);
+    assert.equal(error.cause, lost);
+    return true;
+  });
   f.item.acts.star_revision = 99;
   await commands.message(f.handles, f.item, 'star', 'Unstar');
   assert.deepEqual(requests[1], requests[0], 'an uncertain retry is the same operation and revision');

@@ -46,8 +46,14 @@ test('one act saves its exact request before dispatch and preserves the role byt
 });
 
 test('a lost answer reloads the same request and checks its operation before an exact retry', async () => {
-  const first = setup(() => { throw Error('lost reply'); });
-  await first.owner.load(); await first.owner.edit(form); await assert.rejects(first.owner.add(), /unconfirmed/i);
+  const lost = Error('lost reply');
+  const first = setup(() => { throw lost; });
+  await first.owner.load(); await first.owner.edit(form);
+  await assert.rejects(first.owner.add(), error => {
+    assert.match(error.message, /unconfirmed/i);
+    assert.equal(error.cause, lost);
+    return true;
+  });
   const next = setup(committed, first.saved); await next.owner.load(); await next.owner.again();
   assert.deepEqual(next.sent[0], first.sent[0]);
   assert.deepEqual(next.reads, [{ name: 'operation', args: { operation_id: first.sent[0].operation_id } }]);

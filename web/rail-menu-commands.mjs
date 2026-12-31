@@ -52,7 +52,7 @@ export class RailMenuCommands {
       catch (error) {
         if (observation) timingCall(timing, 'finish', 'failed', timingFailure(notTaken({ error }).kind));
         if (error.checking) throw error;
-        throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.');
+        throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.', { cause: error });
       }
       if (observation) {
         observation.sent = true;

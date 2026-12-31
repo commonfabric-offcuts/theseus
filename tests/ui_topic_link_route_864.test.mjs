@@ -142,9 +142,14 @@ test('an opening refusal or supersession never confirms an authored canonical li
   const canonical = route('t-' + 'b'.repeat(32));
   const f = fixture([scope('w1', [topic(canonical.id, 'Destination')])]);
   for (const code of ['FORBIDDEN', 'NOT_FOUND']) {
+    const refusal = Object.assign(Error('Unavailable'), { code });
     await assert.rejects(f.resolve(canonical, { confirm: true, confirmOpening: async () => {
-      throw Object.assign(Error('Unavailable'), { code });
-    } }), { code: 'LINK_DESTINATION_UNAVAILABLE' });
+      throw refusal;
+    } }), error => {
+      assert.equal(error.code, 'LINK_DESTINATION_UNAVAILABLE');
+      assert.equal(error.cause, refusal);
+      return true;
+    });
   }
   let current = true;
   assert.equal(await f.resolve(canonical, {

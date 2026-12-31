@@ -134,7 +134,7 @@ export class RailDimming {
       let retry = group.querySelector('.rail-dim-retry');
       if (this.sync.key && this.sync.error) {
         if (!retry) { retry=this.doc.createElement('button');retry.type='button';retry.className='rail-dim-retry';group.append(retry); }
-        retry.textContent='Retry';retry.setAttribute('aria-label',this.sync.pending?'Retry Dim save':'Refresh Dim choices');
+        retry.textContent='Retry';retry.setAttribute('aria-label',this.sync.pending?'Retry Dim save':'Retry loading Dim choices');
         retry.onclick=()=>this.sync.retry();
       } else retry?.remove();
     }
