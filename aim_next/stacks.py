@@ -61,6 +61,7 @@ from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
+from .withdrawal import OWN_WITHDRAWN_ASK, dossier_excerpt_sql
 from .topic_reading import sent_to_person, unread_delivery, unread_groups
 from .marks import MARKED_BY_MESSAGE
 from . import cover_values, dossier_defaults, dossier_order, media_removal
@@ -412,10 +413,6 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         else:
             acts.update(_shown(kind, row))
         acts[kind + "_revision"] = row["revision"]
-    if source_items:
-        from .dossier_tags import shown_tags
-        for message_id, tags in shown_tags(db, actor, message_ids).items():
-            found.setdefault(message_id, dict(EMPTY))["tags"] = tags
     from .source_item_covers import bulk_sequence, payload_releases, project, release_destination, source_sequences_by_root, sources_by_root
     from .preview_answers import preview_answers
     roots = context.setdefault('roots', StackRoots(db, actor))
@@ -757,6 +754,7 @@ def dossier_members(seed, *, carried=()):
 
 
 MEMBERS = dossier_members("SELECT :root")
+GROUPED_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
 
 
 # A person's closed or archived dossier returns for a new visible message
@@ -945,15 +943,18 @@ def source_dossier(db, actor, message_id):
     root = StackRoots(db, actor).root(message_id)
     name = current_acts(db, actor, [root]).get(root, EMPTY)["name"]
     first = db.execute("SELECT " + words("m", chars=OPENING) + " AS body,m.attachments,m.author_id,m.sent_ms,t.workspace_id,"
-                       + wordless_sql() + " AS wordless"
-                       " FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?", (root,)).fetchone()
+                       + wordless_sql() + " AS wordless," + OWN_WITHDRAWN_ASK + " AS own_withdrawn"
+                       " FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=:root",
+                       {"root": root, "actor": actor}).fetchone()
     count = db.execute(MEMBERS + " SELECT count(*) FROM (SELECT id FROM members LIMIT 2)", {"root": root, "actor": actor}).fetchone()[0]
     from .dossier_move import move_fields
     from .removal import value
     hidden, removal = withheld(root), value(db, root)
     attachments = [] if hidden else json.loads(first["attachments"])
     opening = {"body": first["body"], "attachments": attachments, "withheld": hidden, "removal": removal}
-    if attachments and first["wordless"] and not (name or removal):
+    if first["own_withdrawn"]:
+        opening["own_withdrawn"] = True
+    elif attachments and first["wordless"] and not (name or removal):
         opening.update(AttachmentTitles(db, [attachments]).fields(
             first["workspace_id"], first["author_id"], first["sent_ms"], attachments))
     return {**move_fields(db, actor, root), "root_id": root, "name": name, "first": opening, "alone": count < 2}
@@ -1007,15 +1008,6 @@ NOT_THE_NAMER = {"named": ("ALREADY_NAMED", "This dossier already has a name; a 
                  "coordinator": ("NOT_THE_NAMER", "The outcome's coordinator, %s, names this dossier"),
                  "first_agent": ("NOT_THE_NAMER", "The first agent to reply here, %s, names this dossier"),
                  "no_agent": ("NOT_THE_NAMER", "No agent has replied in this dossier, so it keeps its first line")}
-
-
-def dossier_starred(seed):
-    return ("EXISTS (" + dossier_members(seed)
-            + " SELECT 1 FROM members p CROSS JOIN message_acts s ON s.message_id=p.id"
-            " WHERE s.kind='star' AND s.owner=:actor AND s.topic_id=:topic"
-            " AND s.revision=(SELECT max(b.revision) FROM message_acts b"
-            " WHERE b.message_id=s.message_id AND b.kind='star' AND b.owner=:actor)"
-            " AND json_extract(s.value,'$.starred')=1)")
 
 
 def starred_in(db, actor, topic, roots):
@@ -1756,7 +1748,7 @@ class Stacks:
             result["birth_it"] = {"root_id": root, "reply_id": message["id"], "name_revision": acts["name_revision"],
                                   "cover_revision": acts["cover_revision"], "can_name": namer == actor}
             if args.get("include_examples"):
-                result["birth_it"]["examples"] = self._birth_examples(db, actor, topic["workspace_id"], root)
+                result["birth_it"]["examples"] = []
         return result
 
     def _name_it(self, db, recipient, message_id):
@@ -1812,23 +1804,16 @@ class Stacks:
                     or not 1 <= len(ids) <= LIMITS["page_max"]
                     or len({_identifier(mid, "message_id") for mid in ids}) != len(ids)):
                 raise Refusal("INVALID_ARGUMENT", "Name one to 100 distinct message IDs and the topic alone")
-            # Seek by ID even for scattered originals. The tag clock survives
-            # removal of a reader's last tag, which must send an explicit [].
+            # Seek by ID even for scattered originals.
             rows = db.execute(
-                "SELECT m.id,m.seq,g.act_version FROM json_each(:ids) requested "
+                "SELECT m.id,m.seq FROM json_each(:ids) requested "
                 "CROSS JOIN messages m ON m.id=requested.value "
-                "LEFT JOIN target_tags g INDEXED BY target_tags_act_owner "
-                "ON g.target_kind='dossier' AND g.target_id=m.id AND g.topic_id=:topic "
-                "AND g.actor_id=:actor AND g.act_version IS NOT NULL "
-                "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND kind='human') "
                 "WHERE m.topic_id=:topic AND " + VISIBLE,
                 {"topic": topic["id"], "actor": actor, "ids": json.dumps(ids)}).fetchall()
             found, version = _page_acts(db, actor, topic["id"], rows)
             items = []
             for row in rows:
                 acts = found.get(row["id"], dict(EMPTY))
-                if row["act_version"] is not None:
-                    acts.setdefault("tags", [])
                 items.append({"message_id": row["id"], "seq": row["seq"], "acts": acts})
             answer = {"instance_id": self.instance_id, "topic_id": topic["id"],
                       "version": version, "items": items}
@@ -1861,19 +1846,7 @@ class Stacks:
             " WHERE a.topic_id=:topic AND a.seq<p.seq AND a.owner IN ('',:actor) AND " + VISIBLE +
             " ORDER BY a.seq DESC LIMIT 1) LIMIT :limit+1) SELECT id,seq FROM page WHERE id IS NOT NULL ORDER BY seq DESC",
             params).fetchall()
-        tagged = db.execute("SELECT g.target_seq AS seq,g.target_id AS id "
-                            "FROM target_tags g INDEXED BY target_tags_topic_acts CROSS JOIN messages m ON m.id=g.target_id "
-                            "WHERE g.target_kind='dossier' AND g.act_version IS NOT NULL AND g.topic_id=:topic AND g.actor_id=:actor "
-                            "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND kind='human') "
-                            "AND g.target_seq<:cursor AND " + VISIBLE + " ORDER BY g.target_seq DESC LIMIT :limit",
-                            params).fetchall()
-        tagged_ids = {row["id"] for row in tagged}
-        if tagged:
-            rows = sorted({row["id"]: row for row in (*rows, *tagged)}.values(),
-                          key=lambda row: row["seq"], reverse=True)[:limit+1]
         found, version = _page_acts(db, actor, topic["id"], rows[:limit])
-        for mid in tagged_ids & {row["id"] for row in rows[:limit]}:
-            found.setdefault(mid, dict(EMPTY)).setdefault("tags", [])
         def item(row):
             return {"message_id": row["id"], "seq": row["seq"], "acts": found.get(row["id"], dict(EMPTY))}
 
@@ -1890,10 +1863,7 @@ class Stacks:
     def _view_dossier_archive(self, db, actor, args):
         from .archive_projection import archive_page
         topic = self._topic(db, actor, args.get("topic_id"))
-        page = archive_page(db, actor, topic["id"], self.instance_id, args, keep_starred=True)
-        if args.get("cursor") is None and self._actor_kind(db, actor) == "human":
-            page["tag_folds"] = self._topic_tag_folds(db, actor, topic)
-        return page
+        return archive_page(db, actor, topic["id"], self.instance_id, args, keep_starred=True)
 
     def _view_dossier_trash(self, db, actor, args):
         from .archive_projection import dossier_unread
@@ -1910,7 +1880,7 @@ class Stacks:
         # before checking for restores, removed roots or changed ancestry.
         budget = limit * 4
         candidates = db.execute(
-            "SELECT a.id AS trash_id,a.message_id,a.revision," + words("m", chars=160) + " AS excerpt,"
+            "SELECT a.id AS trash_id,a.message_id,a.revision," + dossier_excerpt_sql() + " AS excerpt,"
             "coalesce(json_extract(n.value,'$.name'),'') AS name,"
             "coalesce(json_extract(s.value,'$.starred'),0) AS starred,coalesce(s.revision,0) AS star_revision,"
             "(a.revision=(SELECT max(b.revision) FROM message_acts b "
@@ -2009,13 +1979,16 @@ class Stacks:
             for message_id, root in page_roots.items():
                 if root not in dossiers:
                     first = db.execute("SELECT m.id,m.attachments,m.author_id,m.sent_ms," + wordless_sql() + " AS wordless,"
-                                       + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
+                                       + OWN_WITHDRAWN_ASK + " AS own_withdrawn," + words("m", chars=1024) +
+                                       " AS preview FROM messages m WHERE m.id=:root", {"root": root, "actor": actor}).fetchone()
                     name = acts.get(root, {}).get("name")
                     hidden, removal = withheld(root), value(db, root)
                     attachments = [] if hidden else json.loads(first["attachments"])
                     dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": removal,
                                       "withheld": hidden, "attachments": [{"name": a.get("name", "a file")} for a in attachments]}
-                    if attachments and first["wordless"] and not (name or removal):
+                    if first["own_withdrawn"]:
+                        dossiers[root]["own_withdrawn"] = True
+                    elif attachments and first["wordless"] and not (name or removal):
                         openings[root] = (first, attachments)
                 dossiers[message_id] = dossiers[root]
             titles = AttachmentTitles(db, (attachments for _, attachments in openings.values()))

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from aim_next import dossier_batch
 from aim_next.contract import Refusal
+from legacy_assignments import dossier
 from test_stacks import StackCase
 
 
@@ -46,8 +47,7 @@ class DossierBatchTrashTest(StackCase):
         self.committed(self.act("stack.place", first, {"key": 42}))
         placements = [self.position(root) for root in (first, second)]
         for root in (first, second):
-            self.committed(self.command("stack.tag", {"name": "Work", "applied": True},
-                                        {"message_id": root}, {"tag_revision": 0}))
+            dossier(self.path, root, "Work")
         # A correction on an otherwise eligible message is a separate notice.
         with sqlite3.connect(self.path) as db:
             db.row_factory = sqlite3.Row

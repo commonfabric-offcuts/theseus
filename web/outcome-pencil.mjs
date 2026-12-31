@@ -59,13 +59,6 @@ export class OutcomePencil {
     this.open('message', { destination, returnFocus });
   }
 
-  openTag(name, opener) {
-    const search = this.open('search', { returnFocus: opener })?.search;
-    if (!search) return;
-    search.setEverywhere(false);
-    search.chooseTag(name);
-  }
-
   mount(workspace) {
     const { api, bootstrap } = this, instanceId = bootstrap.instance_id;
     const matches = () => !this.disposed && this.workspace()?.id === workspace.id;

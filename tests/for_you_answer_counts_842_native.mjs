@@ -75,7 +75,9 @@ try {
             const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
             await press(panel.locator(`[data-dossier="${preview}"] .for-you-dismiss`));
             await waiting(1);
-            await press(panel.getByRole('button', { name: 'Close For you', exact: true }));
+            if (!phone) await press(panel.getByRole('button', { name: 'Minimize', exact: true }));
+            await press(panel.getByRole('button', { name: phone ? 'Close For you' : 'Close window', exact: true }));
+            await panel.waitFor({ state: 'hidden' });
           }
           const group = page.locator('#messages .dossier-cover').getByRole('group', { name: question, exact: true });
           const button = group.getByRole('button', { name: 'Ship', exact: true });

@@ -16,7 +16,7 @@ import socket
 import sys
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -35,7 +35,7 @@ from .passkey_helper import HealthProbe
 from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
-from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS
+from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS, VIEWS
 from .stale_asks import serving_clock
 from . import web_build
 from .delegation import OPERATOR_WRITER
@@ -59,7 +59,9 @@ class RequestError(Exception):
 
 
 class ReadTicket:
-    def __init__(self, number, read_class, arrived, deadline, disconnected, event):
+    def __init__(self, number, read_class, arrived, deadline, disconnected, event, observation):
+        self.observation = observation
+        self.granted_at = None
         self.number, self.read_class, self.deadline = number, read_class, deadline
         self.arrived = arrived
         self.disconnected, self.event = disconnected, event
@@ -75,6 +77,7 @@ class ReadAdmission:
         self.number = 0
         self.observer = None  # Private fixture observation only; no retained request log.
         self.waits = ReadWaits()
+        self.foreground = request_trace.ForegroundSlot()
         self.lanes = {
             "foreground": {"max_waiters": 8, "queue_timeout_ms": 5000, "active": None, "queue": []},
             "background": {"max_waiters": 2, "queue_timeout_ms": 500, "active": None, "queue": []},
@@ -108,7 +111,32 @@ class ReadAdmission:
                            "read_class": ticket.read_class, "state": ticket.state,
                            "at": self.clock(), "lanes": self._snapshot()})
 
+    def arrival(self, read_class):
+        # A shared caller must not wait for the mutex or restart its queue
+        # window. A grant or release may have its timestamp but still be
+        # publishing its link, so keep the slot until we cross the mutex.
+        slot = self.foreground
+        arrived = self.clock()
+        return arrived, slot if read_class == "foreground" else None
+
+    def queue_deadline(self, read_class, request_deadline, arrived):
+        return min(request_deadline, arrived + self.lanes[read_class]["queue_timeout_ms"] / 1000.0)
+
     def _settle(self, ticket, state):
+        if state == "granted" and ticket.read_class == "foreground":
+            # A traced caller can join a runner queued before tracing began.
+            # A different thread may grant it long before that runner wakes.
+            ticket.granted_at = self.clock()
+        observation = ticket.observation
+        if observation is not None:
+            if state == "granted":
+                self.foreground = self.foreground.replace(ticket.granted_at, observation.work)
+                observation.ended = ticket.granted_at
+                observation.immediate = ticket.state == "new" and observation.holder is None
+            elif state == "released":
+                self.foreground = self.foreground.replace(self.clock(), None)
+            else:
+                observation.ended = self.clock()
         if state in ("full", "expired") or (state == "granted" and ticket.state == "waiting"):
             self.waits.record(self.clock(), ticket.arrived, state != "granted")
         ticket.state = state
@@ -136,17 +164,22 @@ class ReadAdmission:
         if lane["active"] is None and lane["queue"]:
             self._grant(lane, lane["queue"].pop(0))
 
-    def acquire(self, read_class, request_deadline, disconnected=lambda: False, arrived=None):
+    def acquire(self, read_class, request_deadline, disconnected=lambda: False, arrived=None, observation=None):
         """arrived (on this clock) starts the queue window; it defaults to now."""
         with self.lock:
             lane = self.lanes[read_class]
-            now = self.clock()
-            arrived = now if arrived is None else arrived
+            if arrived is None:
+                arrived, slot = self.arrival(read_class)
+                if observation is not None:
+                    # Bootstrap starts its window here, with no shared read.
+                    observation.arrived, observation.slot = arrived, slot
+            deadline = self.queue_deadline(read_class, request_deadline, arrived)
+            if observation is not None:
+                observation.deadline = deadline
+                observation.resolve_holder()
             self.number += 1
-            ticket = ReadTicket(self.number, read_class, arrived,
-                                min(request_deadline, arrived
-                                    + lane["queue_timeout_ms"] / 1000.0),
-                                disconnected, self.event_factory())
+            ticket = ReadTicket(self.number, read_class, arrived, deadline,
+                                disconnected, self.event_factory(), observation)
             self._advance(lane)
             if disconnected():
                 self._settle(ticket, "withdrawn")
@@ -196,6 +229,7 @@ class SharedRead:
         self.joined = []
         self.result = self.error = None
         self.began = False
+        self.granted_at = None
         self.next = None
 
     def join(self, request, disconnected, arrived):
@@ -244,8 +278,8 @@ class SharedReads:
         self.lock = threading.Lock()
         self.waiting = {}
 
-    def read(self, key, run, disconnected, arrived=None):
-        """run(begun, disconnected) reads, calling begun() once its lane is granted.
+    def read(self, key, run, disconnected, arrived=None, observation=None, reset_pending=None):
+        """run(begun, disconnected) reads, calling begun(granted_at) once its lane is granted.
 
         arrived orders requests on the admission clock; None joins any read."""
         request = object()
@@ -257,18 +291,37 @@ class SharedReads:
                 # A read asked for later than this request may wait past its
                 # window; later requests join this one instead.
                 shared = self.waiting[key] = SharedRead(request, disconnected, arrived)
+        was_joiner = shared.runner is not request
         while shared.runner is not request:
+            # Admission stops checking at the first connected caller. A
+            # traced joiner can observe its own reset while waiting without
+            # consuming a socket error or voting to cancel the shared read.
+            if observation is not None and reset_pending is not None:
+                while not shared.began and observation.withdrawn is None:
+                    if shared.done.wait(0.05):
+                        break
+                    observation.observe_disconnect(reset_pending)
             shared.done.wait()
             if shared.began:
+                # A joiner never acquires a ticket. The runner released its
+                # permit under the admission lock before signalling done.
+                if observation is not None:
+                    observation.resolve_holder()
+                    observation.ended = shared.granted_at
                 if shared.error is not None:
                     raise shared.error
                 return shared.result
             # Refused before it began: the read was handed on before done was set.
             shared = shared.next
 
-        def begun():
+        def begun(granted_at=None):
             with self.lock:
                 shared.began = True
+                shared.granted_at = granted_at
+                if observation is not None and (was_joiner or shared.joined):
+                    # A promoted caller already waited for a previous runner,
+                    # even if it now gets an idle slot with no other joiners.
+                    observation.immediate = False
                 if self.waiting.get(key) is shared:
                     del self.waiting[key]
         try:
@@ -753,8 +806,59 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
-    def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False):
+    def _read_reset_pending(self):
+        # Unlike SO_ERROR or recv, this trace-only check must leave the
+        # socket error pending for admission. Darwin reports POLLHUP for
+        # both a reset and a harmless half-close. Only the former has an
+        # error in the read filter's EOF event.
+        try:
+            sock = self.connection
+            if sock.fileno() < 0:
+                return True
+            poll = select.poll()
+            poll.register(sock, select.POLLIN)
+            for _, flags in poll.poll(0):
+                if flags & select.POLLERR:
+                    return True
+                if flags & select.POLLHUP and hasattr(select, "kqueue"):
+                    watch = select.kevent(sock, filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD)
+                    with closing(select.kqueue()) as events:
+                        return any(e.flags & select.KQ_EV_EOF and e.fflags for e in events.control([watch], 1, 0))
+        except (OSError, ValueError):
+            pass  # A failed probe is not evidence of withdrawal.
+        return False
+
+    def _read_store(self, view, kind, read_class, *, capabilities, key=None, arrived=None, slot=None):
+        admission = self.server.read_admission
+        factory = self.server.store_factory
+        observation = None
+        if admission is not None and read_class == "foreground" and isinstance(factory, ProfileStores):
+            destination = request_trace.foreground_destination(getattr(factory.profile, "db_path", None))
+            if destination is not None:
+                if key is not None and kind not in VIEWS:
+                    kind = "other"
+                work = request_trace.ForegroundWork(kind, admission.clock)
+                deadline = None if arrived is None else admission.queue_deadline(read_class, self.deadline, arrived)
+                observation = request_trace.ForegroundRead(destination, work, slot, arrived, deadline)
+        if observation is None:
+            disconnected = self._read_disconnected
+        else:
+            def disconnected():
+                return observation.observe_disconnect(self._read_disconnected)
+
+        def run(begun, gone):
+            return self._store_call(view, capabilities=capabilities, begun=begun, disconnected=gone,
+                                    arrived=arrived, read_class=read_class, observation=observation)
+
+        with observation.observe() if observation is not None else nullcontext():
+            if key is None:
+                return run(None, disconnected)
+            return self.server.shared_reads.read(key, run, disconnected, arrived, observation,
+                                                 self._read_reset_pending)
+
+    def _store_call(self, callback: Callable, command=False, lane=None, begun=None,
+                    disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False,
+                    observation=None):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
@@ -764,7 +868,8 @@ class Handler(BaseHTTPRequestHandler):
         timing = getattr(self, "_action_timing", None)
         try:
             if admission is not None:
-                ticket = admission.acquire(read_class, self.deadline, disconnected or self._read_disconnected, arrived)
+                ticket = admission.acquire(read_class, self.deadline, disconnected or self._read_disconnected,
+                                           arrived, observation)
             else:
                 if slot_wait is None:
                     acquired = slots.acquire(blocking=False)
@@ -783,7 +888,8 @@ class Handler(BaseHTTPRequestHandler):
             if timing is not None:
                 timing["aim_admission"] = (time.monotonic() - admitted_at) * 1000
         store_at = time.monotonic()
-        begun()
+        if begun is not None:
+            begun(ticket.granted_at if ticket is not None else None)
         store = None
         try:
             factory = self.server.store_factory
@@ -901,10 +1007,10 @@ class Handler(BaseHTTPRequestHandler):
             if value["name"] == "people":
                 read_class = "background"
             key = (self.request_actor, session, read_class, json.dumps(value, sort_keys=True, separators=(",", ":")))
-            # A request keeps the queue window it started with, even when it
-            # joins a shared read and then asks for itself.
             admission = self.server.read_admission
-            arrived = None if admission is None else admission.clock()
+            # Keep the original pre-sharing timestamp, even when tracing is on.
+            arrived, slot = admission.arrival(read_class) if admission is not None else (None, None)
+
             def view(store):
                 if value["name"] == "topic_opening":
                     with topic_open_timing.observe_caches() as passes:
@@ -918,10 +1024,9 @@ class Handler(BaseHTTPRequestHandler):
                     store = self._people_admin_store(store)
                 return store.view(self.request_actor, value["name"], value["args"])
 
-            result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                view, capabilities=value["name"] == "capabilities" and not value["args"],
-                begun=begun, disconnected=disconnected, arrived=arrived, read_class=read_class),
-                self._read_disconnected, arrived)
+            result = self._read_store(view, value["name"], read_class,
+                                      capabilities=value["name"] == "capabilities" and not value["args"],
+                                      key=key, arrived=arrived, slot=slot)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
                 busy, busy_refresh = self.server.busy_answers.snapshot()
@@ -1122,8 +1227,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/bootstrap":
             self._authorize()
-            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}),
-                                            capabilities=True)
+            capabilities = self._read_store(lambda store: store.view(self.request_actor, "capabilities", {}),
+                                            "bootstrap", self._read_class(), capabilities=True)
             error = capabilities.get("error")
             if isinstance(error, dict) and error.get("code") in (
                     "AUTHORITY_BUSY", "AUTHORITY_CHANGED", "INVALID_BINDING"):
@@ -1231,7 +1336,7 @@ class Handler(BaseHTTPRequestHandler):
         packed = self.server.build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
         self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
-                   static=True, immutable=name.startswith(web_build.PREFIX + self.server.build.stamp + '/'),
+                   static=True, immutable=self.server.build.immutable(name),
                    gzip_variant=packed is not None, encoded=encoded)
 
     def _live_handshake(self):
@@ -1656,6 +1761,9 @@ class PeopleHandler(Handler):
             return self._public_file(path, page_bearer=bearer(self.server.people_bearer_key, person.session_id))
         if path == '/setup':
             return self._auth_page('passkey-setup')
+        # Unknown content URLs are public asset misses, even without a session.
+        if path.startswith(web_build.CONTENT_PREFIX):
+            return self._public_file(path)
         name = self.server.build.asset_name(path, urlsplit(self.path).query)
         if name is not None and Path(name).suffix in web_build.PUBLIC:
             return self._public_file(path)

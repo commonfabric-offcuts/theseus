@@ -63,20 +63,26 @@ async function capture(name) {
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const topic = 'image-window-1322';
-  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Ferry timetable' }] });
   const longName = 'Morning ferry schedule — '.padEnd(296, 'x') + '.png';
-  const message = await control({ method: 'agent_message', sender: agent, operation_id: '1322-picture',
-    topic_id: topic, source: 'topic', join: true, member: true, divergence_reason: 'Image sizing fixture.',
-    addressees: [actor], intent: 'tell', body: 'A mockup and a preview for the morning sailings.',
-    attachments: [{ ...await schedule(2160, 1500, 'Schedule.png', true), name: longName }, await schedule(1440, 720, 'Preview.png', false),
-      { name: 'Half.png', png: [1276, 638] }] });
-  assert.equal(message.status, 'committed');
-  const source = message.result.message_id;
-  const human = await control({ method: 'agent_message', sender: 'person', operation_id: '1381-human',
-    topic_id: topic, source: 'topic', body: 'My own map.', attachments: [{ name: 'Map.png', png: [640, 480] }] });
-  assert.equal(human.status, 'committed', JSON.stringify(human));
-  for (const look of ['black', 'paper']) {
+  // Browser contexts share the fixture's read and reply state. Start both
+  // looks with their own topic so the reader’s map is still a fresh card.
+  async function pictures(look) {
+    const topic = 'image-window-1322-' + look, picture = '1322-picture-' + look;
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Ferry timetable ' + look }] });
+    const message = await control({ method: 'agent_message', sender: agent, operation_id: picture,
+      topic_id: topic, source: 'topic', join: true, member: true, divergence_reason: 'Image sizing fixture.',
+      addressees: [actor], intent: 'tell', body: 'A mockup and a preview for the morning sailings.',
+      attachments: [{ ...await schedule(2160, 1500, 'Schedule.png', true), name: longName }, await schedule(1440, 720, 'Preview.png', false),
+        { name: 'Half.png', png: [1276, 638] }] });
+    assert.equal(message.status, 'committed');
+    const source = message.result.message_id;
+    const human = await control({ method: 'agent_message', sender: 'person', operation_id: '1381-human-' + look,
+      topic_id: topic, source: 'topic', body: 'My own map.', attachments: [{ name: 'Map.png', png: [640, 480] }] });
+    assert.equal(human.status, 'committed', JSON.stringify(human));
+    return { look, topic, picture, source, human };
+  }
+  const black = await pictures('black');
+  for (const { look, topic, picture, source, human } of [black, await pictures('paper')]) {
     const context = await browser.newContext({ viewport: { width: 1512, height: 900 }, reducedMotion: 'reduce' });
     await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     page = await context.newPage();
@@ -121,6 +127,9 @@ try {
     await thumbs.first().click();
     await image.waitFor();
     assert.equal(await panel.locator('footer').getByText('2160 × 1500 · 2×').count(), 1);
+    assert.deepEqual(await panel.locator('footer .image-window-sizes > button').evaluateAll(buttons =>
+      buttons.map(button => getComputedStyle(button).borderInlineStartWidth)),
+    ['1px', '0px'], 'Fit and Screen size share a single divider');
     await check('59%', fit);
     assert.deepEqual(await panel.locator('header .floating-window-action').evaluateAll(items =>
       items.map(el => el.getAttribute('aria-label'))),
@@ -291,7 +300,7 @@ try {
     const icons = await menu.getByRole('menuitem').evaluateAll(rows =>
       rows.map(row => row.querySelector('[data-glyph]').dataset.glyph));
     // Both “Open message” and “Next picture” use the forward chevron.
-    assert.deepEqual(icons, ['refresh', 'copy', 'link', 'down', 'star', 'openpage', 'chevron',
+    assert.deepEqual(icons, ['pin', 'refresh', 'copy', 'link', 'down', 'star', 'openpage', 'chevron',
       'back', 'chevron', 'full', 'layout', 'image', 'unfold', 'fold', 'up', 'close']);
     const rights = await menu.locator('.menu-keys').evaluateAll(nodes =>
       nodes.map(el => Math.round(el.getBoundingClientRect().right)));
@@ -327,7 +336,7 @@ try {
     assert.deepEqual(copies[0], copies[1]);
     await choose('Copy link');
     assert.equal(new URL(await page.evaluate(() => window.copiedLink)).search,
-      '?image=1322-picture-media-0&message=' + source);
+      '?image=' + picture + '-media-0&message=' + source);
     const [download] = await Promise.all([page.waitForEvent('download'), choose('Download')]);
     assert.equal(await download.failure(), null);
     await capture(look + '-header');
@@ -380,7 +389,7 @@ try {
   page.setDefaultTimeout(7000);
   page.on('pageerror', error => faults.push(error.message));
   for (const [index, width, height] of [[0, 1080, 750], [1, 1440, 720]]) {
-    await page.goto(origin + '/?image=1322-picture-media-' + index + '&message=' + source);
+    await page.goto(origin + '/?image=' + black.picture + '-media-' + index + '&message=' + black.source);
     const phone = page.locator('#image-page');
     const image = phone.locator('img');
     await image.waitFor();

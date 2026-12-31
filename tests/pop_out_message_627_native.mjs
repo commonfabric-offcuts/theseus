@@ -93,18 +93,6 @@ try {
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));
         await words.click({ button: 'right' });
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));
-        await window.getByRole('button', { name: 'More for this dossier', exact: true }).click();
-        await menu.getByRole('menuitem', { name: /^Tags…/ }).click();
-        const picker = page.getByRole('dialog', { name: 'Tags', exact: true });
-        const search = picker.getByRole('textbox', { name: 'Find or add a tag' });
-        await search.click();
-        await search.fill('Workshop');
-        const tagging = page.waitForResponse(response => response.request().method() === 'POST' &&
-          response.request().postDataJSON()?.kind === 'stack.tag');
-        await picker.getByRole('button', { name: /Done/ }).click();
-        assert.equal((await (await tagging).json()).status, 'committed');
-        await picker.waitFor({ state: 'detached' });
-        await page.locator('#messages .stack-head').filter({ hasText: /Workshop/ }).first().waitFor();
         await card.focus();
         const sentence = 'The workshop opens at nine.';
         const span = await words.evaluate((body, text) => {

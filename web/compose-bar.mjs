@@ -697,6 +697,10 @@ export class ComposeBar {
     twin.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;overflow:hidden;height:0;max-height:none';
     twin.style.width = `${field.getBoundingClientRect().width}px`;
     twin.value = field.value;
-    return twin.scrollHeight;
+    const height = twin.scrollHeight;
+    // The sheet can fold into a narrower row without another measurement.
+    // Keep the old width out of the page until cssText resets it next time.
+    twin.style.display = 'none';
+    return height;
   }
 }

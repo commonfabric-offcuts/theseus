@@ -5,7 +5,7 @@ import { swipeLanding } from './after-paint.mjs';
 import { glyph } from './glyphs.mjs';
 import { observePictureStar } from './image-stars.mjs';
 import { attachmentTitle, dossierPreview } from './message-preview.mjs';
-import { arrange, routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
+import { arrange, routeHref, paintUnread } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
@@ -57,11 +57,19 @@ export class OutlineStarPages {
   constructor(outline) {
     this.outline = outline;
     this.waiting = new Map();
-    this.running = false;
+    this.running = null;
     this.timer = null;
   }
   first(handles, name, topic, current, { foreground = false } = {}) {
     return new Promise((resolve, reject) => {
+      const batch = this.running;
+      // The server sends all three projections per topic. A later reveal can
+      // still join the dispatched jobs until a write or live change intervenes.
+      if (!foreground && batch?.topics.has(topic) && batch.handles === handles &&
+          batch.version === handles.api?.viewVersion && current() && batch.current()) {
+        batch.jobs.push({ topic, handles, name, current, foreground, resolve, reject });
+        return;
+      }
       const row = this.waiting.get(topic) ?? [];
       row.push({ handles, name, current, foreground, resolve, reject });
       this.waiting.set(topic, row);
@@ -91,7 +99,7 @@ export class OutlineStarPages {
     }
     if (!jobs.length) { this.schedule(); return; }
     const current = () => handles === this.outline.handles && jobs.some(job => job.current());
-    this.running = true;
+    this.running = { handles, topics, jobs, current, version: handles.api?.viewVersion };
     try {
       const instance = handles.bootstrap.instance_id;
       const readClass = supportsAdmission(handles.bootstrap) && !jobs.some(job => job.foreground) ? 'background' : 'foreground';
@@ -120,7 +128,7 @@ export class OutlineStarPages {
         else job.resolve(null);
       }
     } finally {
-      this.running = false;
+      this.running = null;
       this.schedule();
     }
   }
@@ -385,9 +393,15 @@ export class OutlineDossiers {
         state.again = topicIds || state.again === 'scoped' ? 'scoped' : 'page';
         return false;
       }
+      // A viewport read may already have finished by the time the initial
+      // projection gets to this list. Only that pass can use the result.
+      const opening = alreadyReading && !topicIds && this.outline.openingStarReads?.get(state);
+      if (opening && !state.stale && !state.error && opening.current() &&
+          opening.version === this.outline.handles.api?.viewVersion &&
+          (state.busy === opening.reading || !state.busy && state.loaded)) return opening.reading;
       // A sync read begun during this refresh window is already fresh enough.
       // One that predates the window may have missed its change and must queue.
-      return state?.busy && alreadyReading && !alreadyReading.has(state.busy)
+      return state?.busy && !opening && alreadyReading && !alreadyReading.has(state.busy)
         ? state.busy : this.load(state, false, null, { scoped: Boolean(topicIds) });
     }));
   }
@@ -464,6 +478,8 @@ export class OutlineDossiers {
       return state.busy;
     }
     if (more && state.next === null) return true;
+    // A retry, continuation or scoped refresh supersedes any earlier result.
+    this.outline.openingStarReads?.delete(state);
     if (!retry) this.cancelRecovery(state);
     state.stale = false;
     const epoch = this.epoch, firstCursor = more ? state.next : null;
@@ -491,6 +507,8 @@ export class OutlineDossiers {
           if (!current()) return null;
           const batch = !more && cursor === null && !scoped &&
             handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1');
+          if (batch && !retry && !recovering) this.outline.openingStarReads?.set(state,
+            { reading, current, version: handles.api?.viewVersion });
           const raw = batch
             ? await this.outline.starPages.first(handles, name, state.id, () => current() && state.visible && state.inViewport, { foreground })
             : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', current);
@@ -578,6 +596,7 @@ export class OutlineDossiers {
         // example, its group is folded). Settlement still releases its own
         // slot; an old request must never release a newer run's read.
         if (state.busy === reading) {
+          if (!accepted) this.outline.openingStarReads?.delete(state);
           state.busy = null; state.box.setAttribute('aria-busy','false');
           if (retry && this.recoveries.get(state) === retry) this.deferRecovery(state);
           if (more && !accepted && !current() && owned()) {
@@ -717,16 +736,24 @@ export class OutlineDossiers {
             return this.openWindow(link);
           } else if (!plain(event)) return;
           event.preventDefault();
-          const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;
-          if (this.pageStars || target !== link.pageTarget) return this.outline.open(target, link.starTitle);
+          if (this.pageStars) return this.outline.open(link.pageTarget, link.starTitle);
+          const target = link.unreadTarget ?? link.pageTarget;
+          const parent = this.outline.loadedTopic?.(state.parent);
+          const checkWait = parent?.wait_counts?.questions !== 0;
+          const stale = Boolean(state.stale || state.busy || state.error ||
+            this.outline.retainedSidebar || this.outline.sidebarChanges?.pendingChange);
           const handles = this.outline.handles, epoch = this.epoch;
           // The shell may hold a navigation while it changes runs. Only
           // this run’s still-current outline row can authorize a local landing.
           const useDrawn = () => handles === this.outline.handles && epoch === this.epoch &&
             link.isConnected && target === link.pageTarget && !state.stale && !state.busy && !state.error;
-          // Cross-topic navigation clones the route. Keep this local check out of the cloned route.
-          const landing = useDrawn() ? Object.defineProperty({ ...target }, 'drawnStarredDossier', { value: useDrawn }) : target;
-          this.outline.open(landing, link.starTitle);
+          // Resolve only a plain press. The local lookup and reuse guard
+          // stay out of history, copied links and the cloned cross-topic route.
+          const current = () => epoch === this.epoch && state.links.get(id) === link &&
+            link.unreadTarget?.message === (target.land === true ? target.message : undefined);
+          const landing = Object.defineProperty({ ...target }, 'starredDossier', { value: { root: id, checkWait, stale, current } });
+          if (useDrawn()) Object.defineProperty(landing, 'drawnStarredDossier', { value: useDrawn });
+          return this.outline.open(landing, link.starTitle);
         };
         state.links.set(id, link);
       }
@@ -747,8 +774,8 @@ export class OutlineDossiers {
           counted = `, ${item.unread} unread`;
           if (item.oldest_unread?.id) {
             badge.dataset.lands = 'unread';
-            link.unreadTarget = {...target, message:item.oldest_unread.id, land:true};
-            counted += '. Return shows the oldest unread message';
+            link.unreadTarget = {...target, message:item.oldest_unread.id, land:true, starRoot:id};
+            counted += '. Return shows the waiting Ask or oldest unread message';
           } else delete badge.dataset.lands;
         }
       }

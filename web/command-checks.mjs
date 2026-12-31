@@ -7,7 +7,7 @@ import { fileDigest } from './uploads.mjs';
 const changes = {
   'stack.name': 'renaming the dossier', 'stack.join': 'joining dossiers', 'stack.level': 'changing the dossier view',
   'stack.place': 'moving the dossier', 'stack.move': 'moving the dossier', 'stack.hide': 'hiding dossiers',
-  'stack.tag': 'changing the dossier tag', 'stack.batch_undo': 'undoing the dossier changes',
+  'stack.batch_undo': 'undoing the dossier changes',
   'stack.clear_new': 'docking the dossier',
   'topic.pulse_cadence': 'saving the Wheelhouse schedule',
   'topic.pulse_refresh': 'requesting a Wheelhouse update',

@@ -6,6 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+from aim_next.dossier_feed import _stage
 from test_pipeline_steering import PipelineCase
 from tests.historical_fixture import untimed_operation_fixture
 
@@ -120,12 +121,13 @@ class ShippedPreviewCase(Fixture):
             self.assertEqual((row["waits"], row["stage"]), (True, "Live · Release 2"))
         until = int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp() * 1000)
         self.committed(self.command("ask.snooze", {"until_ms": until}, {"message_id": ask}))
-        self.committed(self.command("stack.tag", {"name": "Wording", "applied": True}, {"message_id": root},
-                                    {"tag_revision": 0}))
-        for name, args in (("topic_open_dossiers", {}), ("topic_open_dossiers_by_tag", {"name": "Wording"})):
-            entries = self.store.view("owner", name, dict(args, topic_id="piece-work"))["items"]
-            row = next(entry for entry in entries if entry["root_id"] == root)
-            self.assertEqual((row["waits"], row["stage"], row["snoozed_until_ms"]), (False, "Live · Release 2", until))
+        for args in ({}, {"one_dossier": True}):
+            page = self.store.view("owner", "topic_open_dossiers", dict(args, topic_id="piece-work"))
+            self.assertNotIn(root, [row["root_id"] for row in page["items"]])
+            sleeping = next(row for row in page["snoozed"] if row["root_id"] == root)
+            self.assertEqual(sleeping["until_ms"], until)
+        self.assertEqual(counts(), {"questions": 0, "to_accept": 0})
+        self.assertEqual(_stage(self.shown(root)["cover"], None, snoozed=True), "Live · Release 2")
         self.assertEqual(self.shown(root)["cover_revision"], authored_revision)
 
     def test_piece_payload_sent_between_shipments_and_after_both(self):

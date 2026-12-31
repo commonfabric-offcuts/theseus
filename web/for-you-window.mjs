@@ -1,3 +1,4 @@
+import { scheduledHero, scheduleGroup } from './scheduled-asks.mjs';
 import { isPictureAttachment, readMessage } from './api.mjs';
 import { noticeTarget, upcomingCommands } from './coming-up.mjs';
 import { swipeLanding } from './after-paint.mjs';
@@ -182,11 +183,11 @@ function forYouContext(doc, context, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, headerChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, thumbAsk, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, headerChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments, thumbAsk });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.upcoming = upcoming;
@@ -205,7 +206,6 @@ export class ForYouWindow {
     this.rows = new Map();
     this.checkingRows = new Map();
     this.checkingCount = 0;
-    this.hasHeaderItems = false;
     this.checkingPages = 1;
     this.sourceReads = new Map();
     this.thumbAnswers = new Map();
@@ -217,7 +217,6 @@ export class ForYouWindow {
     this.elsewhere = 0;
     this.elsewhereReleases = 0;
     this.elsewhereDeadlines = 0;
-    this.deadlineCount = 0;
     this.everywhere = false;
     this.pages = 1;
     this.serial = 0;
@@ -444,8 +443,7 @@ export class ForYouWindow {
     this.allPagesOpen = this.wantsMore = false;
     this.checkingPages = 1;
     this.answerPages = 1;
-    this.elsewhere = this.elsewhereReleases = this.elsewhereDeadlines = this.deadlineCount = 0;
-    this.syncHeaderItems();
+    this.elsewhere = this.elsewhereReleases = this.elsewhereDeadlines = 0;
     this.refreshAtDeadline();
     this.loaded = false;
     this.refreshingRail = keepPosition;
@@ -946,7 +944,7 @@ export class ForYouWindow {
         continue;
       }
       if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
-        this.keepRow(old, !itemSame);
+        this.keepRow(old, !itemSame, item);
         next.set(id, old);
       } else {
         const savedFocus = this.captureRowFocus(old);
@@ -982,11 +980,13 @@ export class ForYouWindow {
     // pages until the queued refresh replaces both the rows and the total.
     if (refreshing || this.readEpoch === this.actionEpoch) {
       this.count = answer.count;
+      this.scheduledCount = answer.scheduled_count ?? 0;
+      this.scheduledTopic = this.answerTopic();
+      this.scheduledTopicCount = answer.scheduled_topic_count ?? 0;
       this.outcomeCounts = answer.counts;
       this.elsewhere = answer.elsewhere ?? 0;
       this.elsewhereReleases = answer.elsewhere_releases ?? 0;
       this.elsewhereDeadlines = answer.elsewhere_deadlines ?? 0;
-      this.deadlineCount = answer.wiki_deadline_count ?? 0;
       this.refreshAtDeadline(answer.wiki_deadline_refresh_in_ms);
     }
     if (refreshing && this.arrivals) {
@@ -1002,8 +1002,6 @@ export class ForYouWindow {
       this.loadedContentEpoch = contentEpoch;
       this.groupCursors = groupCursors;
       this.hasActionNotices = notices.length > 0;
-      // A wider window can also list results from other open outcomes.
-      this.hasLocalActionNotices = Boolean(this.workspace) && notices.some(item => item.workspace_id === this.workspace);
       retireReplacedTimers(snoozeOwner(), checking?.snoozed?.items);
       if (!this.upcoming) this.snoozed = timerPage(checking?.snoozed, this.nameOf);
     }
@@ -1025,7 +1023,6 @@ export class ForYouWindow {
     this.fenced = false;
     this.readFailed = false;
     this.loaded = true;
-    this.syncHeaderItems();
     this.paint();
     if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
     if (hadRowFocus && this.doc.activeElement === this.doc.body && !this.frame?.panel.hidden) {
@@ -1227,22 +1224,8 @@ export class ForYouWindow {
     return this.snoozed?.total > 0;
   }
 
-  // Wait and answer counts come from the topic. Coming up belongs to the
-  // reader and must never keep a topic header visible on its own.
-  syncHeaderItems() {
-    const localAction = this.hasLocalActionNotices && this.loadedWorkspace === this.readWorkspace();
-    const visible = !this.fenced && Boolean(this.hasChecking || this.hasDeadlines || localAction);
-    if (this.hasHeaderItems === visible) return;
-    this.hasHeaderItems = visible;
-    this.headerChanged?.();
-  }
-
   get hasChecking() {
     return this.checkingCount > 0 && this.loadedWorkspace === this.readWorkspace();
-  }
-
-  get hasDeadlines() {
-    return this.deadlineCount > 0 || this.elsewhereDeadlines > 0;
   }
 
   applyChecking(answer, append = false) {
@@ -1285,7 +1268,6 @@ export class ForYouWindow {
     const answer = await this.readChecking(this.checkingCursor, true, same);
     if (!answer || !same()) return;
     this.applyChecking(answer, true);
-    this.syncHeaderItems();
     this.checkingPages++;
     this.paint();
   }
@@ -1523,7 +1505,10 @@ export class ForYouWindow {
     };
   }
 
-  keepRow(row, superseded) {
+  keepRow(row, superseded, current) {
+    // The editor stays bound to the old Ask. Only the latest read can
+    // tell whether this dossier still contributes a scheduled wait.
+    row.scheduledWaitGone = Boolean(row.item.wait?.scheduled && !current?.wait?.scheduled);
     if (Boolean(row.superseded) === superseded) return;
     row.superseded = superseded;
     row.actions.inert = superseded;
@@ -2223,6 +2208,15 @@ export class ForYouWindow {
   }
 
   groupOutcomes(rows, visible) {
+    // The scope buttons include every wait. A separate outcome heading
+    // should only offer Show for rows that still belong under it.
+    const counts = { ...this.outcomeCounts };
+    let here = this.topic?.count ?? 0;
+    for (const row of visible) {
+      if (!row.item.wait?.scheduled || row.scheduledWaitGone) continue;
+      if (counts[row.listWorkspace]) counts[row.listWorkspace]--;
+      if (this.topic && this.inTopic(row)) here--;
+    }
     const topic = [], notices = [], groups = new Map(), ordered = [];
     for (const id of this.outcomes.keys()) groups.set(id, []);
     for (const row of rows) {
@@ -2234,10 +2228,11 @@ export class ForYouWindow {
     }
     // The current topic can be entirely on a later page. Its header already
     // has the full tally, while the window knows only the loaded portion.
-    const localCount = this.outcomeCounts?.[this.workspace] ?? 0;
-    const loadedHere = this.topic ? visible.filter(row => !isNotice(row.item) && this.inTopic(row)).length : 0;
+    const localCount = counts[this.workspace] ?? 0;
+    const loadedHere = this.topic ? visible.filter(row =>
+      !isNotice(row.item) && !row.item.wait?.scheduled && this.inTopic(row)).length : 0;
     const topicCount = this.cursor != null
-      ? Math.min(localCount, Math.max(this.topic?.count ?? 0, loadedHere)) : loadedHere;
+      ? Math.min(localCount, Math.max(here, loadedHere)) : loadedHere;
     const addHeading = (heading, id, title, count, pending) => {
       const text = `${title} · ${count}`;
       if (heading.textContent !== text) heading.textContent = text;
@@ -2261,7 +2256,7 @@ export class ForYouWindow {
     ordered.push(...notices);
     const headings = new Map();
     for (const [id, elements] of groups) {
-      const count = this.outcomeCounts?.[id];
+      const count = counts[id];
       const remaining = id === this.workspace ? count - topicCount : count;
       if (count > 0 && (remaining > 0 || elements.length)) {
         const heading = this.outcomeHeadings?.get(id) ?? node(this.doc, 'h3', 'for-you-group');
@@ -2284,12 +2279,14 @@ export class ForYouWindow {
       rows.splice(rows.indexOf(row), 1);
       rows.splice(row.donePosition, 0, row);
     }
-    let ordered = rows.map(row => row.element);
+    const scheduled = row => row.item.wait?.scheduled || row.item.action_notice;
+    const ordinary = rows.filter(row => !scheduled(row));
+    let ordered = ordinary.map(row => row.element);
     const desktopOutcome = this.onDesktopOutcome();
     this.scopeBar.hidden = !scope || desktopOutcome || Boolean(this.sheet?.open);
     const workspace = this.readWorkspace();
     if (Array.isArray(workspace) && workspace === this.loadedWorkspace && (!scope || scope.everywhere)) {
-      ordered = this.groupOutcomes(rows, visible);
+      ordered = this.groupOutcomes(ordinary, visible);
     } else if (scope) {
       const { here: count, elsewhere } = this.scopeCounts(visible, shownCount);
       const headings = [[this.topicName, this.topic.title], [this.topicTally, ` · ${count}`],
@@ -2301,9 +2298,10 @@ export class ForYouWindow {
       }
       this.setScopePressed(this.topicButton, !scope.everywhere);
       this.setScopePressed(this.everywhereButton, scope.everywhere);
-      if (scope.everywhere) ordered = [this.topicHeading, ...rows.filter(here).map(row => row.element),
-        this.elsewhereHeading, ...rows.filter(row => !here(row)).map(row => row.element)];
+      if (scope.everywhere) ordered = [this.topicHeading, ...ordinary.filter(here).map(row => row.element),
+        this.elsewhereHeading, ...ordinary.filter(row => !here(row)).map(row => row.element)];
     }
+    const folded = scheduleGroup(this, rows, ordered);
     const sheetOpen = this.sheet?.open;
     const visibleReply = rows.some(row => (row.result || (sheetOpen && row.superseded &&
       row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
@@ -2346,7 +2344,7 @@ export class ForYouWindow {
       (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
     this.moreRows.hidden = this.cursor == null;
     for (const row of rows) {
-      const hidden = !this.showsRow(row);
+      const hidden = !this.showsRow(row) || Boolean(folded && scheduled(row));
       if (row.element.hidden !== hidden) row.element.hidden = hidden;
       const popped = !row.result && this.poppedRow(row.item);
       const open = !popped && !row.result && this.openRow(row.item);
@@ -2682,6 +2680,8 @@ export class ForYouWindow {
       },
     };
     const heading = card.querySelector('.agent-card-wait-source');
+    if (wait.scheduled) heading.before(scheduledHero(doc, wait.scheduled, (route, anchor) =>
+      this.followLink(route, wait.scheduled.source_title, anchor, currentRow).catch(this.notice)));
     if (wait.snooze?.woke_ms) {
       element.classList.add('for-you-woken');
       heading.before(node(doc, 'span', 'ask-snooze-line', wakeWords(wait.snooze)));
@@ -3219,10 +3219,6 @@ export class ForYouWindow {
       ++this.serial;
     }
     if (!isNotice(row.item) && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
-    if (row.item.wiki_deadline) {
-      this.deadlineCount = Math.max(0, this.deadlineCount - 1);
-      this.syncHeaderItems();
-    }
     const focus = row.element.contains(this.doc.activeElement);
     let undoButton;
     if (receipt !== 'chip') {
@@ -3335,9 +3331,7 @@ export class ForYouWindow {
     this.upcomingTicket = null;
     this.win?.clearTimeout?.(this.upcomingTimer);
     this.hasActionNotices = false;
-    this.hasLocalActionNotices = false;
     if (this.snoozedSection) paintSnoozed(this.snoozedSection, null);
-    this.syncHeaderItems();
     this.answers.clear();
     this.answerCount = 0;
     this.answerCursor = null;

@@ -38,15 +38,13 @@ try {
     const marker = await post('Survey marker');
     const kept = await post('Kept map');
     const filed = await post('Filed map');
-    const tagged = await post('Tagged route');
+    const route = await post('Open route');
     await commit({ method: 'stack_act', sender: actor, message_id: kept.message_id,
       kind: 'message.star', args: { starred: true } });
     await commit({ method: 'stack_act', sender: actor, message_id: kept.message_id,
       kind: 'stack.aside', args: { through: kept.seq, clear_new: true } });
     await commit({ method: 'stack_act', sender: actor, message_id: filed.message_id,
       kind: 'stack.aside', args: { through: filed.seq, clear_new: true } });
-    await commit({ method: 'stack_act', sender: actor, message_id: tagged.message_id,
-      kind: 'stack.tag', args: { name: 'Trail', applied: true } });
     const writes = [];
     page.on('request', request => {
       if (new URL(request.url()).pathname === '/api/command') writes.push(request.postDataJSON());
@@ -186,10 +184,9 @@ try {
     await row(kept).waitFor();
     assert.equal(await row(kept).getAttribute('data-kept'), '');
 
-    const trailTag = rail.locator('.tag-switch[data-tag-key="trail"]');
     const focusedRows = [
       [filed, rail.locator(`button.shelf-dossier[data-id="${filed.message_id}"]`)],
-      [tagged, row(tagged)],
+      [route, row(route)],
     ];
     for (const [dossier, focus] of focusedRows) {
       await focus.waitFor();
@@ -197,15 +194,13 @@ try {
         await row(kept).hover();
         assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
       }
-      if (dossier === tagged) await press(trailTag);
       await focus.focus();
-      if (dossier !== tagged && !phone) assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
+      if (!phone) assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
       const focusedTrash = await after(() => page.keyboard.press('Meta+Backspace'));
       assert.equal(focusedTrash.receipt.status, 'committed');
       assert.deepEqual(focusedTrash.envelope.args.targets.map(target => target.message_id), [dossier.message_id]);
       await undo(undoToast, null);
       await focus.waitFor();
-      if (dossier === tagged) await press(trailTag);
     }
 
     const heldCommand = Promise.withResolvers();

@@ -56,8 +56,6 @@ def main():
     unstar = [dict(row, stars={row["message_id"]: 1}) for row in targets(revision=1)]
     unstar[0].update(revision=4, stars={replies[0]: 1})
     measure("unstar", "message.star", unstar, starred=False)
-    measure("tag", "stack.tag", targets(), name="Batch tag", applied=True)
-    measure("clear tag", "stack.tag", targets(revision=1), name="Batch tag", applied=False)
     measure("move below More", "stack.aside", targets(through=through), clear_new=True)
 
 

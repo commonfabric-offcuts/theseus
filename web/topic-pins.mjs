@@ -82,9 +82,9 @@ const panelChanges = new Set([...lostContent, ...topicChanges, 'edit', 'message_
 export class TopicPins {
   constructor({ host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview = openMessage,
     openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed,
-    canUpdate = () => true, markDone, hold = paint => paint() }) {
+    canUpdate = () => true, markDone, hold = paint => paint(), isChatBubble }) {
     Object.assign(this, { host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview,
-      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, markDone, hold });
+      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, markDone, hold, isChatBubble });
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
@@ -251,8 +251,8 @@ export class TopicPins {
     if (kind === 'edit_session' && (item.pin_hit === false || !this.hasAttachmentPins && !this.loading)) return;
     if (kind === 'source_cover' && ![...this.rows.values()].some(({ pin }) => pin.kind === 'cover')) return;
     if (item?.topic_id && item.topic_id !== this.topicId) return;
-    if (item?.pin_hit === false && ![...this.rows.values()].some(({ pin, items }) =>
-      pin.id === item.resource_id || pin.root_id === item.resource_id || items?.has(item.resource_id))) return;
+    if (item?.pin_hit === false && ![...this.rows.values()].some(({ pin, items, loadingItems }) =>
+      pin.id === item.resource_id || pin.root_id === item.resource_id || items?.has(item.resource_id) || loadingItems?.has(item.resource_id))) return;
     if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) {
       // A second move names the previous and new topics, not the original one.
       if (item.resource_kind === 'dossier_move' && [...this.rows.values()].some(({ pin }) =>
@@ -271,12 +271,19 @@ export class TopicPins {
           !(lostContent.has(item.resource_kind) && [row.pin.id, row.pin.root_id, this.topicId].includes(item.resource_id))) continue;
       if (!row.open) continue;
       if (item && (!panelChanges.has(item.resource_kind) ||
-          !(row.items.has(item.resource_id) ||
+          !(row.items.has(item.resource_id) || row.loadingItems?.has(item.resource_id) ||
             (['message', 'picture', 'file'].includes(row.pin.kind) && item.resource_id === row.pin.id) ||
             item.resource_id === row.pin.root_id || item.resource_id === this.topicId))) continue;
       row.refreshPanel = true;
+      // Retire an outstanding source read immediately, before the summary
+      // refresh has a chance to start the next panel read.
+      if (kind === 'edit') {
+        row.read++;
+        row.loadingItems = null;
+      }
       if (!item || lostContent.has(item.resource_kind)) {
         row.read++;
+        row.loadingItems = null;
         row.items.clear();
         this.replaceCards(row);
         // Even if the summary read fails, Fold must remain available while
@@ -692,6 +699,7 @@ export class TopicPins {
     row.open?.fade?.cancel();
     row.line.hidden = row.line.inert = false;
     row.open = null;
+    row.loadingItems = null;
     row.refreshPanel = false;
     row.update?.remove();
     row.cover = row.more = row.footer = row.activity = row.update = null;
@@ -699,6 +707,7 @@ export class TopicPins {
     this.replaceCards(row);
     row.seen.clear();
     row.pages = 0;
+    row.requestedPages = null;
     row.button.setAttribute('aria-expanded', 'false');
     row.panel.hidden = true;
     row.panel.replaceChildren();
@@ -940,10 +949,11 @@ export class TopicPins {
   reloadPanel(row, readClass) {
     row.refreshPanel = false;
     const opened = row.open;
-    void this.load(row, null, () => this.current() && row.open === opened && row.host.isConnected, row.pages, readClass);
+    const pages = row.requestedPages ?? row.pages;
+    void this.load(row, null, () => this.current() && row.open === opened && row.host.isConnected, pages, readClass);
   }
 
-  async load(row, cursor, still, pageCount = 1, readClass = 'foreground') {
+  async load(row, cursor, still, pageCount = 1, readClass = 'foreground', retry = true) {
     if (this.abort.signal.aborted) return;
     const { pin } = row;
     if (!row.head.contains(row.heading)) {
@@ -954,7 +964,11 @@ export class TopicPins {
     try {
       if (pin.kind === 'picture') return this.paintPicture(row, current);
       if (pin.kind === 'wiki_page' || pin.kind === 'page') return await this.loadPage(row, current, readClass);
-      const items = cursor === null ? new Map() : new Map(row.items);
+      const items = row.loadingItems = cursor === null ? new Map() : new Map(row.items);
+      // A replacement read must inherit a pending Earlier replies click.
+      // Keep the displayed count with its cards until the whole read wins.
+      const retained = cursor === null ? 0 : row.pages;
+      row.requestedPages = retained + pageCount;
       // A message pin still targets just that message if it becomes a dossier root.
       const singleId = pin.kind === 'message' ? pin.id : pin.kind === 'cover' ? pin.root_id : null;
       let loaded = 0, next = cursor;
@@ -970,7 +984,17 @@ export class TopicPins {
         next = singleId ? null : page.next_cursor;
         loaded++;
       } while (next !== null && loaded < pageCount);
-      row.pages = (cursor === null ? 0 : row.pages) + loaded;
+      const pages = retained + loaded;
+      // Keep the last complete layout until every card has its height. A
+      // temporary gap above a short reply must not mark that reply read.
+      if (pin.kind !== 'cover') {
+        const advanced = await this.fillPreviews(items, current, readClass);
+        if (!current()) return;
+        // An edit can finish before its change key arrives. Recheck the
+        // whole open range once, without counting the last cursor twice.
+        if (advanced && retry) return this.load(row, null, still, pages, readClass, false);
+      }
+      row.pages = pages;
       row.items = items;
       if (this.menuState?.row === row && !this.menuState.current()) this.closeMenu(row);
       this.hold(() => this.paintPanel(row, next, still));
@@ -978,7 +1002,44 @@ export class TopicPins {
     } catch (error) {
       if (current()) this.hold(() => this.panelBody(row,
         this.node('p', 'muted', error.message || 'This pin could not be opened.')));
+    } finally {
+      if (row.read === request) {
+        row.loadingItems = null;
+        row.requestedPages = null;
+      }
     }
+  }
+
+  async fillPreviews(items, current, readClass) {
+    const previews = [...items.values()].filter(item => item.preview === true && !item.removal && !item.withdrawal);
+    if (!previews.length) return false;
+    let advanced = false;
+    // Bound parallel reads even when restoring several pages of replies.
+    const fill = async () => {
+      while (current() && previews.length) {
+        const item = previews.shift();
+        const revision = revisionOf(item);
+        const live = () => current() && items.get(item.id) === item && revisionOf(item) === revision;
+        let source;
+        try {
+          source = checkedView(await this.read('source', { kind: 'message', id: item.id }, {
+            readClass, signal: this.abort.signal, whileBusy: live,
+          }), this.bootstrap.instance_id);
+        } catch {
+          // A refused message must not hide the other cards in this dossier.
+          continue;
+        }
+        if (!live() || source.topic_id !== this.topicId || source.source_ref?.kind !== 'message' ||
+            source.source_ref.id !== item.id || source.preview || source.withheld || source.removal || source.withdrawal) continue;
+        if (source.revision > revision) advanced = true;
+        if (source.revision !== revision || typeof source.body !== 'string') continue;
+        // Keep the page's read marks, order, attachments and link into the topic.
+        items.set(item.id, { ...item, preview: false, pinExpanded: true, body: source.body,
+          struck: source.struck, reply_basis: source.reply_basis });
+      }
+    };
+    await Promise.all([fill(), fill()]);
+    return advanced;
   }
 
   pictureActivity(row) {
@@ -1082,24 +1143,10 @@ export class TopicPins {
     return link;
   }
 
-  // A pin can be the only loaded copy of this cover. Recheck the exact
-  // button's row and its latest root on both sides of the tag-name read.
-  coverFor(id, button) {
-    if (!this.current() || this.abort.signal.aborted) return null;
-    for (const row of this.rows.values()) {
-      if (row.pin.kind !== 'cover' || row.pin.root_id !== id || !row.open || row.host.hidden ||
-          !row.cover?.contains(button) || !row.panel.contains(button)) continue;
-      const root = row.items.get(id);
-      const cover = root && !root.removal && !root.withdrawal && coverOf(root);
-      if (cover) return { topicId: this.topicId, rootId: id, cover };
-    }
-    return null;
-  }
-
   forEachCard(visit) {
     for (const row of this.rows.values()) for (const [id, { card }] of row.nodes) {
       const item = row.items.get(id);
-      if (item && !item.removal && !item.withdrawal) visit(card, item);
+      if (item && !item.preview && !item.removal && !item.withdrawal) visit(card, item);
     }
   }
 
@@ -1136,7 +1183,14 @@ export class TopicPins {
     if (cursor !== null) {
       const more = row.more ??= this.button('Earlier replies', () => {});
       more.disabled = false;
-      more.onclick = () => this.run(async () => { more.disabled = true; await this.load(row, cursor, current); });
+      more.onclick = () => this.run(async () => {
+        if (!current() || more.disabled) return;
+        more.disabled = true;
+        // A replacement may already have newer words than the visible
+        // cards. Extend that range instead of copying the old revisions.
+        if (row.loadingItems || row.refreshPanel) await this.load(row, null, current, row.pages + 1);
+        else await this.load(row, cursor, current);
+      });
       nodes.push(more);
     }
     for (const item of [...row.items.values()].sort((a, b) => a.seq - b.seq)) {
@@ -1151,21 +1205,34 @@ export class TopicPins {
       }
       const card = this.node('article', 'message-card');
       // Only seeing a message card counts as reading its revision.
-      card.dataset.pinMessage = item.id;
+      if (!item.preview) card.dataset.pinMessage = item.id;
       const byline = this.node('header', 'message-author');
       card.append(byline);
       let release;
       if (item.removal || item.withdrawal) {
         paintByline(byline, item, this.nameOf);
         card.append(this.node('p', 'muted', item.removal ? 'Retracted message' : 'Withdrawn message'));
+      } else if (item.preview) {
+        paintByline(byline, item, this.nameOf);
+        card.append(this.node('p', 'muted', 'This message could not be opened.'));
       } else {
-        release = this.paintCard(card, item, () => current() && row.nodes.get(item.id)?.card === card && row.panel.contains(card));
+        const live = () => current() && row.nodes.get(item.id)?.card === card && row.panel.contains(card);
+        release = this.paintCard(card, item, live);
+        // The strip can outlive a switch between Chat and Cards. Only a
+        // plain press on this copy follows the same path as Open in topic.
+        if (pin.kind === 'message' && pin.id === item.id) card.onclick = event => {
+          const control = event.target.closest('a,button,input,select,textarea,summary,[role=button],[role=link],[contenteditable],[tabindex]');
+          if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+              (control && card.contains(control)) ||
+              this.doc.getSelection?.()?.isCollapsed === false || !live() || !this.isChatBubble?.(row.items.get(item.id))) return;
+          this.run(() => this.openMessage(item.id, card, live));
+        };
       }
       // A later card may throw. Keep completed copies reachable for panelBody's cleanup.
       old?.release?.();
       const entry = { card, signature, release };
       row.nodes.set(item.id, entry);
-      if (pin.kind === 'dossier' && (item.preview || item.attachments?.length)) {
+      if (pin.kind === 'dossier' && (item.preview || item.pinExpanded || item.attachments?.length)) {
         card.append(this.sourceLink(item.id, 'Open message in topic ›', current, this.openPreview));
       }
       nodes.push(card);

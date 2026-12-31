@@ -1,4 +1,5 @@
 import { pinTile } from './pin-tile.mjs';
+import { paintChanged } from './topic-navigation.mjs';
 import { pinPanel, pinPagePreview, pinSheetExcerpt } from './pin-panel.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
@@ -249,12 +250,16 @@ export class KnowledgeShelf {
     const rows = new Map();
     for (const tile of visible) {
       const prior = this.rows.get(tile.key);
-      // Opening the sheet records a read. The shelf does not display that
-      // marker. Replacing an open preview with “Opening…” for this alone
-      // clamps scrollY behind the sheet and can cost WebKit the Menu click.
+      // A read only changes the mark. Keep the open preview and focused
+      // tile in place while updating that mark.
       const item = tile.kind === 'page' ? { ...tile.item, read_revision: undefined } : tile.item;
       const signature = JSON.stringify([item, tile.kind === 'link' && this.rail.links.mayWrite]);
       const row = prior?.signature === signature ? prior : this.tile(tile, pictures);
+      if (row.pageMarks && (row !== prior || row.item.read_revision !== tile.item.read_revision)) {
+        row.pageMarks.replaceChildren();
+        paintChanged(row.pageMarks, tile.item);
+        row.item = tile.item;
+      }
       if (row.anchor.imageWindowSource) row.anchor.imageWindowSource.pictures = pictures;
       row.signature = signature;
       rows.set(tile.key, row);
@@ -329,9 +334,6 @@ export class KnowledgeShelf {
       anchor.notebookScope = outcome ? { kind: 'workspace', id: outcome.workspace } : target;
       anchor.pageTarget = { ...anchor.notebookScope, page: item.id };
       anchor.dataset.pageId = item.id;
-      if (Array.isArray(item.tags)) anchor.railTagResource = {
-        target: { page_id: item.id, topic_id: target.id }, title: name, tags: item.tags,
-      };
       anchor.showMenu = at => rail.notebookMenus.open(anchor, at);
     } else if (file) {
       const { attachment, source_ref, topic_id } = item;
@@ -350,10 +352,6 @@ export class KnowledgeShelf {
           instanceId: handles.bootstrap.instance_id, current: () => anchor.isConnected && owner.active(),
           notice: error => { if (error) rail.imageMenus.notice(error); } });
       }
-      if (handles.bootstrap.actor_kind === 'human') anchor.railTagResource = {
-        target: { media_id: attachment.id, topic_id }, title: name,
-        tags: item.tags ?? (item.file_tag_labels ?? []).map(name => ({ name })),
-      };
       anchor.showMenu = at => rail.imageMenus.open(anchor, at);
     } else {
       anchor = rail.links.anchor(item);
@@ -374,9 +372,13 @@ export class KnowledgeShelf {
       anchor.launching = true;
       try { anchor.click(); } finally { anchor.launching = false; }
     };
-    const { icon, title } = pinTile(doc, anchor);
+    const { icon, name: label, title } = pinTile(doc, anchor);
     title.textContent = name;
     if (page) {
+      row.pageMarks = this.node('span', 'knowledge-page-marks');
+      row.pageMarks.id = 'knowledge-page-marks-' + encodeURIComponent(item.id);
+      anchor.setAttribute('aria-describedby', row.pageMarks.id);
+      label.append(row.pageMarks);
       const sheet = this.node('span', 'topic-pin-sheet');
       sheet.append(this.node('b', '', name), this.node('span', '', pinSheetExcerpt(item)));
       icon.append(sheet);

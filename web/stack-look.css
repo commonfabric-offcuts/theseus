@@ -436,14 +436,6 @@
 .stack-fresh{color:var(--highlight-text);font-weight:700}
 /* The strongest agent tints can be too close to the highlight text. */
 .reply-stack[data-color=agent] :is(.stack-new,.stack-fresh){background:var(--highlight-soft);border-radius:.2em}
-.stack-tags{
-  display:inline-flex;align-items:baseline;gap:.35rem;flex:1 1 0;min-width:0;max-width:max-content;
-  color:var(--stack-meta-ink);overflow:hidden;
-}
-.stack-tag-mark{align-self:center;flex:none}
-.stack-tag{max-width:22ch;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.stack-tag-comma{flex:none;margin-inline-start:-.35rem}
-.stack-tags-more{flex:none}
 /* The explicit New act keeps its words reachable as the names give way. */
 .stack-head .stack-new-action{cursor:pointer;white-space:nowrap;flex:none!important}
 .stack-new-action:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:.2rem}
@@ -855,7 +847,8 @@
 /* Keep the badge's 44px hit area below the title controls. The details can
    use the space under the chevron when the tools leave a narrow tab. */
 @media (pointer:coarse){
-  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action),
+  #feed-wheelhouse[data-fixed-feed-summary] ~ #messages .reply-stack[data-stack-new-room]:not([data-compact=true],[data-unframed=true]){
     --stack-tab-h:calc(var(--stack-name-lh) + .7rem + 44px);--stack-tab-pad:.4rem .4rem 0}
   .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){
     flex-basis:44px;align-items:center;margin-top:.3rem}
@@ -882,7 +875,8 @@
     & .stack-tab-details>.stack-meta>.stack-count{
       box-sizing:border-box;min-width:44px;min-height:44px;padding-block:calc((44px - var(--stack-meta-lh)) / 2)}
   }
-  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action),
+  #feed-wheelhouse[data-fixed-feed-summary] ~ #messages .reply-stack[data-stack-new-room]:not([data-compact=true],[data-unframed=true]){
     --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-details-height,var(--stack-meta-lh)) + 44px + var(--stack-tools-row,0px))}
   .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-details-height,var(--stack-meta-lh))}
   .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
@@ -905,7 +899,7 @@
    one row, including when an update request or warning follows it. */
 .reply-stack[data-compact=true]:not(.only-new *) .message-card.stack-head-card{height:2.75rem;scroll-margin-top:4px}
 .reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details){display:contents}
-.reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details)>:not(.stack-name,.stack-meta,.stack-tags,.stack-star){display:none}
+.reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details)>:not(.stack-name,.stack-meta,.stack-star){display:none}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head::before,
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head::after{display:none}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-name{flex:1;font-size:.85rem;font-weight:400;color:var(--muted)}
@@ -1084,13 +1078,7 @@
   gap:0 .55rem;color:var(--muted);font-size:.85rem}
 .cover-footer-meta{display:flex;align-items:center;justify-content:flex-end;gap:.35rem;
   margin-inline-start:auto;min-width:0;max-width:100%}
-.cover-footer-links,.cover-example{display:flex;align-items:center;flex-wrap:wrap;gap:0 .45rem;min-width:0}
-.cover-example>span:empty{display:none}
-.cover-example-button{min-height:2rem;padding:0;border:0;border-radius:.25rem;background:transparent;
-  color:var(--muted);font:inherit;cursor:pointer;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
-.cover-example-button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.cover-example-button:disabled{cursor:wait}
-@media(max-width:760px),(pointer:coarse){.cover-example-button{min-height:44px}}
+.cover-footer-links{display:flex;align-items:center;flex-wrap:wrap;gap:0 .45rem;min-width:0}
 .cover-footer-meta:empty{display:none}
 .cover-footer-meta>.cover-revision-line{min-width:0;font-size:inherit;text-align:end}
 .cover-footer-meta>.cover-refresh{flex-direction:row-reverse;flex-wrap:nowrap;min-width:2rem;max-width:100%;text-align:end}
@@ -2014,7 +2002,7 @@ dialog.cover-schedule-picker{
   position:fixed;inset:auto;margin:0;box-sizing:border-box;height:fit-content;width:25rem;max-width:calc(100vw - 16px);
   max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;
   padding:.85rem;border:1px solid var(--line);border-radius:.65rem;
-  background:var(--panel);color:var(--ink);font:400 .85rem/1.4 system-ui,sans-serif;
+  background:var(--panel);color:var(--ink);font:400 .85rem/1.4 var(--look-ui, system-ui,sans-serif);
   box-shadow:0 .45rem 1.3rem color-mix(in srgb,var(--ink) 15%,transparent);overflow-wrap:anywhere
 }
 .cover-schedule-picker::backdrop{background:transparent}
@@ -2025,7 +2013,7 @@ dialog.cover-schedule-picker{
 .cover-schedule-field :is(select,input){
   box-sizing:border-box;width:100%;min-width:0;min-height:2.7rem;padding:.45rem .6rem;
   border:1px solid var(--line);border-radius:.45rem;background:var(--paper);
-  color:var(--ink);font:500 .95rem/1.35 system-ui,sans-serif
+  color:var(--ink);font:500 .95rem/1.35 var(--look-ui, system-ui,sans-serif)
 }
 /* The native WebKit menu can ignore min-height. Use the New wiki chevron. */
 .cover-schedule-field select{appearance:none;grid-area:2 / 1;padding-inline-end:2rem}
@@ -2045,7 +2033,7 @@ dialog.cover-schedule-picker{
 .cover-schedule-manage div{flex-basis:100%}
 .cover-schedule-picker button{
   min-height:2.25rem;padding:.35rem .75rem;border:1px solid var(--line);border-radius:.45rem;
-  font:600 .875rem/1.3 system-ui,sans-serif;color:var(--ink);background:var(--paper);cursor:pointer
+  font:600 .875rem/1.3 var(--look-ui, system-ui,sans-serif);color:var(--ink);background:var(--paper);cursor:pointer
 }
 .cover-schedule-picker .cover-schedule-save{background:var(--soft)}
 .cover-schedule-picker button:hover:enabled{border-color:var(--muted)}
@@ -2400,9 +2388,9 @@ a.cover-wait-source:hover{text-decoration:underline}
   font:inherit; font-size:.8rem; line-height:1; white-space:nowrap; border:0; border-radius:0; color:inherit; background:none;
 }
 .message-card-tools>[data-card-tool=pop]{font-size:1rem}
-.message-card-tools>button:first-child,.message-card-tools>[hidden]+button{border-start-start-radius:inherit;border-end-start-radius:inherit}
+.message-card-tools>button:first-child,.message-card-tools>button:nth-child(1 of :where(:not([hidden]))){border-start-start-radius:inherit;border-end-start-radius:inherit}
 .message-card-tools>button:last-child,.message-card-tools>button:has(+[hidden]){border-start-end-radius:inherit;border-end-end-radius:inherit}
-.message-card-tools>button:not([hidden])+button{border-inline-start:1px solid color-mix(in srgb,var(--muted) 30%,transparent)}
+.message-card-tools>button:nth-child(2 of :where(:not([hidden]))){border-inline-start:1px solid color-mix(in srgb,var(--muted) 30%,transparent)}
 .message-card-tools>button:hover{background:var(--row-hover);color:var(--ink)}
 .message-card-tools>button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;z-index:1}
 .message-card-tools+.message-card-reply{margin-inline-start:0}
@@ -2439,12 +2427,12 @@ body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end
 [data-touch-card-tools] .message-card-tools>[data-card-tool=pop],
 [data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=full]{border-radius:inherit}
-[data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+[data-touch-card-tools] .message-reactions:not(:has(>.message-card-tools>[data-card-tool=full]:not([hidden])))>.message-card-tools+.message-card-reply{margin-inline-start:auto}
 @media(max-width:760px),(hover:none),(pointer:coarse){
   .message-card-tools>[data-card-tool=pop]{display:none}
   .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
   .message-card-tools>[data-card-tool=full]{border-radius:inherit}
-  .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+  .message-reactions:not(:has(>.message-card-tools>[data-card-tool=full]:not([hidden])))>.message-card-tools+.message-card-reply{margin-inline-start:auto}
   .message-reactions:has(>.message-card-tools>[data-card-tool=full]:not([hidden]))>.reaction-count[data-thumb-few]{
     max-inline-size:32%;
   }
@@ -2586,10 +2574,26 @@ body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end
   .cover-window-new-label{--highlight-text:var(--highlight-text-light);--highlight-soft:var(--highlight-soft-light)}
 }
 .cover-window-message-footer{padding:.24rem .4rem}
+/* Card controls sit on the card tint, unlike the single-message window's
+   black footer. Grey agent cards keep their dark surface on light Paper. */
+@media(prefers-color-scheme:light){
+  :root:not([data-look=black]) .message-window .cover-window-message-footer{
+    .reaction-ungiven-emoji:not([data-agent-cards=grey] .agent-card *){filter:grayscale(1) brightness(.6)}
+    :is(.message-window-reply,.reaction-first[data-thumb-chip]){border-color:var(--muted)}
+    :is(.message-window-reply,.reaction-first[data-thumb-chip],.emoji-add):is(:hover,:active){
+      background:color-mix(in srgb,currentColor 10%,transparent)
+    }
+  }
+}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
   >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
+/* Keep the card ink even in Terminal, which normally mutes reaction counts. */
+.message-window:is([data-window-cover],[data-window-dossier]) .cover-window-message-footer button.reaction-count:is([data-thumb-chip],.emoji-chip){
+  color:var(--ink);
+  &:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-jump.cover-window-popped-out{
   padding:.15rem .4rem;border-color:#5f6e72;
@@ -3081,7 +3085,7 @@ dialog.for-you-sheet[data-empty-outcome][open] {
   box-sizing:border-box;min-block-size:1.45rem;padding:0 .42rem;
   border:1px solid var(--line);border-radius:1rem;background:var(--soft);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font:600 .76rem/1.3rem ui-sans-serif,system-ui,sans-serif;
+  font:600 .76rem/1.3rem var(--look-ui, ui-sans-serif,system-ui,sans-serif);
 }
 .for-you-link-strip{display:flex;flex-wrap:wrap;gap:.28rem;min-width:0}
 .for-you-question-resources {
@@ -3274,7 +3278,7 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 }
 .image-window footer>button{min-width:1.65rem;font-size:1rem}
 .image-window-percent{min-width:4.5em;border-inline:0}
-.image-window-sizes button+button{border-inline-start:0}
+footer>.image-window-sizes>button:where(:not(:first-child)){border-inline-start:0}
 .image-window footer button:enabled:hover{background:#253132}
 .image-window footer button[aria-pressed=true]:enabled{background:#e8eded;color:#000}
 .image-window footer button:disabled{opacity:.5}
@@ -3413,11 +3417,6 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 [data-answer-status=uncertain] { color:var(--warn); }
 
 .for-you-answer-count { color: var(--muted); font-weight: 500; }
-.for-you-chip[data-answer-only] { background: var(--panel); }
-.topic-header-wait[data-answer-only]:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--soft); }
-.for-you-chip[data-answer-only][aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--line); }
-.for-you-chip[data-answer-only] :is(.for-you-chip-mark, .for-you-chip-count, .for-you-chip-label),
-.topic-header-wait[data-answer-only] .topic-header-wait-mark { display: none; }
 .for-you-answers { margin-block-start: .55rem; }
 .for-you-answer {
   position: relative;
@@ -3454,7 +3453,7 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
   margin-block-start: var(--stack-tab-h);
 }
 #messages[data-notices-page] > :is(.topic-window-gaps, .topic-dossier-gap, .stack-controls, .moved-dossiers, .one-dossier-caught-up),
-main:has(#messages[data-notices-page]) .new-above,
+main > #messages[data-notices-page] ~ .new-above,
 #messages[data-notices-page] > .reply-stack[data-notice-card] > :is(.stack-frame-head, .dossier-cover, .stack-placed-line),
 #messages[data-notices-page] > .reply-stack[data-notice-card]::after { display: none; }
 #messages[data-notices-page] > .reply-stack[data-notice-card] {
@@ -3553,10 +3552,10 @@ main:has(#messages[data-notices-page]) .new-above,
 
 /* Sticky positioning can precede the observer setting data-pinned. Keep
    the desktop tabs opaque during that frame, just as the phone tabs are. */
-#main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+#main > .topic-header-bar:not([data-phone], [data-pinned]):has(~ .topic-pins:not([hidden])) {
   background-color: var(--look-bench, var(--panel));
 }
-:root[data-look=paper] #main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+:root[data-look=paper] #main > .topic-header-bar:not([data-phone], [data-pinned]):has(~ .topic-pins:not([hidden])) {
   background-color: var(--look-floor);
 }
 :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
@@ -3576,14 +3575,16 @@ main:has(#messages[data-notices-page]) .new-above,
   min-block-size: var(--restored-pin-height, auto);
 }
 #topic-pins:not([hidden]) + .topic-pins-space,
-body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins-space { display: none; }
+body:is([data-topic-agents], [data-topic-knowledge]) .topic-pins-space,
+.topic-pins-space:has(~ #messages[hidden]) { display: none; }
 :root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
   --pin-ground: var(--look-floor);
   --pin-fill: color-mix(in srgb, var(--pin-ground) 93%, #6b6250);
   box-shadow: inset 0 2px 4px rgb(60 50 30 / .18), inset 0 1px 1px rgb(60 50 30 / .14), inset 0 -1px 0 rgb(255 255 255 / .9);
 }
 .topic-pins[hidden],
-body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins {
+body:is([data-topic-agents], [data-topic-knowledge]) .topic-pins,
+.topic-pins:has(~ #messages[hidden]) {
   display: none;
 }
 .topic-pins-lead { position: absolute; top: 2.35rem; display: flex; color: var(--muted); }
@@ -3695,7 +3696,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   border-radius: 2px;
   box-shadow: 0 0 0 1px rgb(0 0 0 / .14), 0 1px 3px rgb(0 0 0 / .3);
   clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
-  font: calc(var(--pin-icon) * .056)/1.25 system-ui, sans-serif;
+  font: calc(var(--pin-icon) * .056)/1.25 var(--look-ui, system-ui, sans-serif);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-align: start;
@@ -3931,15 +3932,35 @@ dialog.ask-snooze-menu .snooze-submit, .snoozed-row button {
   background:transparent; color:var(--ink); font-size:.83rem; font-weight:600;
 }
 dialog.ask-snooze-menu .snooze-cancel { display:none; }
-.for-you-snoozed { border-block-start:1px solid var(--line); }
-.for-you-snoozed .for-you-group { padding:0; }
-.for-you-snoozed h3 button {
+.for-you-schedule-summary {
+  padding:.65rem .75rem; color:var(--muted); font-size:.78rem;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.scheduled-ask {
+  display:grid; grid-template-columns:14px minmax(0,1fr); align-items:center;
+  gap:.3rem .45rem; padding:.7rem .8rem; margin-bottom:.5rem; min-width:0;
+  background:color-mix(in srgb, var(--ink) 5%, transparent); border:1px solid var(--line);
+  border-radius:8px; color:var(--ink); text-align:left;
+}
+.scheduled-ask > span { grid-column:1 / -1; font-size:.78rem; color:var(--muted); }
+.scheduled-ask a {
+  display:flex; align-items:center; justify-self:start; color:inherit; overflow-wrap:anywhere;
+  text-decoration:none; font-size:1rem; font-weight:700; line-height:1.25; min-width:0;
+}
+.scheduled-ask a:hover { text-decoration:underline; }
+.scheduled-ask .scheduled-changes {
+  grid-column:1 / -1; font-size:.8rem; font-weight:600; padding:.35rem .7rem;
+  border:1px solid var(--line); border-radius:2rem; margin-top:.2rem;
+}
+.for-you-schedules, .for-you-snoozed { border-block-start:1px solid var(--line); }
+.for-you-group.for-you-fold { padding:0; }
+.for-you-fold button {
   display:block; width:100%; padding:.65rem .75rem; color:inherit; background:none; border:none;
   font:inherit; text-align:left; text-transform:inherit; letter-spacing:inherit;
 }
-.for-you-snoozed h3 button::before { content:'›'; display:inline-block; margin-right:.4rem; }
-.for-you-snoozed h3 button[aria-expanded=true]::before { transform:rotate(90deg); }
-.for-you-snoozed button:hover { background:var(--row-hover); }
+.for-you-fold button::before { content:'›'; display:inline-block; margin-right:.4rem; }
+.for-you-fold button[aria-expanded=true]::before { transform:rotate(90deg); }
+.for-you-fold button:hover, .for-you-snoozed button:hover { background:var(--row-hover); }
 .snoozed-row {
   display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:.5rem;
   padding:.6rem .75rem; color:var(--muted); font-size:.8rem; border-block-end:1px solid var(--line);
@@ -3978,7 +3999,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   .snoozed-row .upcoming-more { min-width:44px; }
   .snoozed-row [data-wake] { margin-inline-end:calc(44px + .5rem); }
   .snoozed-row .upcoming-place { min-height:44px; }
-  .for-you-snoozed button, dialog.ask-snooze-menu button, .snooze-fields input { min-height:44px; }
+  .scheduled-ask a { min-width:44px; min-height:44px; }
+  .for-you-fold button, .for-you-snoozed button, dialog.ask-snooze-menu button, .snooze-fields input { min-height:44px; }
   .snooze-fields input { font-size:1rem; }
 }
 @media (max-width:760px) {
@@ -4012,9 +4034,13 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }
 
+/* WebKit preserves a trailing link after the clamp ellipsis, even when the
+   link is just a period. End the preview with an empty inline instead. */
+.wh-question :is(.ask-opening, .ask-excerpt)::after {content:""}
+
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. Only the replies take sides in Chat. */
-.message-author > .chat-for-you { display:none; }
+.message-author > .chat-for-you, .chat-star, .chat-pin { display:none; }
 #messages .reply-stack[data-chat-reply-isolated] { z-index:70; }
 #messages .reply-stack[data-chat-reply-isolated] .message-card[data-chat-reply-focus] {
   z-index:71;
@@ -4048,7 +4074,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   margin:.9rem 0 .3rem;
   color:var(--stack-meta-ink);
   text-align:center;
-  font:600 .74rem/1.2 system-ui,sans-serif;
+  font:600 .74rem/1.2 var(--look-ui, system-ui,sans-serif);
   letter-spacing:.02em;
   & + :is(.reply-echo, [data-id]) { margin-top:0; }
 }
@@ -4137,8 +4163,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
      must never contribute to the width or position of the message. */
   --chat-content:fit-content(max(0px,var(--chat-max) - 1.6rem));
   grid-template-columns:var(--chat-gutter) .8rem var(--chat-content) .8rem minmax(0,1fr);
-  grid-template-rows:auto [context] auto [bubble] .5rem [words] auto var(--chat-extra-rows,[more] auto) [reactions] auto .5rem
-    [tools] var(--chat-tools,0px) [waiting] auto [editor] auto [composer] auto;
+  grid-template-rows:auto [context] auto [bubble] var(--chat-padding-y,.5rem) [words] auto var(--chat-extra-rows,[more] auto [pictures] auto [files] auto) [reactions] auto var(--chat-padding-y,.5rem)
+    [tools] var(--chat-tools,0px) [feedback] auto [waiting] auto [editor] auto [composer] auto;
   width:100%;
   min-width:0;
   max-width:none;
@@ -4197,6 +4223,41 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
       :root[data-agent-cards=grey]:not([data-look=black]) & { --chat-ink:var(--stack-folder-ink); }
     }
   }
+  /* A fold uses the same grid and the original clickable row. Keep its
+     cue and attribution accessible without repeating the visible byline. */
+  &[data-folded=true] {
+    gap:0;
+    cursor:pointer;
+    /* Restore just the bubble and the run's byline over the folded-card
+       rule. The full preview and its controls must stay hidden on touch. */
+    & > .chat-surface { display:block!important; }
+    &:is([data-chat-run=only],[data-chat-run=first]) > .message-author:not([hidden]) { display:flex!important; }
+    & > .message-folded {
+      grid-column:3;
+      grid-row:words;
+      color:color-mix(in srgb,var(--chat-ink) 86%,transparent);
+      font:inherit;
+      & > :is(.folded-author,.folded-cue) {
+        position:absolute;
+        width:1px;
+        height:1px;
+        clip-path:inset(50%);
+        overflow:hidden;
+      }
+      & > .fold-picture { display:none; }
+      /* Match the reading line height and leave Editorial's font size intact. */
+      & > .folded-words { flex:1 1 auto; line-height:1.7!important; }
+    }
+    @media (pointer:coarse) {
+      &[data-chat-bubble=own] > .message-folded > .folded-words { font-size:max(16px,1em); }
+    }
+    &[data-chat-bubble=outline] {
+      --chat-padding-y:.42rem;
+      grid-template-columns:var(--chat-gutter) .85rem fit-content(max(0px,var(--chat-max) - 1.7rem)) .85rem minmax(0,1fr);
+      &::before { opacity:.62; }
+      & > .chat-surface { border-radius:1.15rem; }
+    }
+  }
   /* Vivid Black folders need a darker tint to keep contrast on hover and Copy. */
   @media (prefers-color-scheme:light) {
     :root[data-look=black][data-agent-colors=vivid] &[data-chat-bubble=outline] {
@@ -4223,7 +4284,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   }
   &[data-reply-echo][data-chat-bubble=own]::after { inset-inline:auto .5rem; }
   &[data-reply-echo=quote] > .message-preview > .md-quote:first-child { display:none; }
-  &.lit:not([data-card-edit]) { --chat-tools:var(--chat-bar-space,0px); }
+  &.lit:not([data-card-edit],[data-folded=true]) { --chat-tools:var(--chat-bar-space,0px); }
   & > .chat-surface {
     position:absolute;
     grid-column:2 / 5;
@@ -4252,7 +4313,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   &.lit > .chat-surface {
     background-color:var(--chat-hover-fill,color-mix(in srgb,var(--chat-ink) 4%,var(--message-card-surface)));
   }
-  & > :is(.message-author,.message-reply-to,.message-preview,.message-reactions) { grid-column:3; min-width:0; }
+  & > :is(.message-author,.message-reply-to,.message-preview,.card-images,.card-documents,.message-reactions) {
+    grid-column:3;
+    min-width:0;
+  }
   & > .message-author {
     grid-row:1;
     gap:.4rem;
@@ -4319,7 +4383,57 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
       & > .card-star { order:-1; flex:none; margin-inline:0; }
     }
   }
+  /* Keep the wide touch target within the byline. Chromium otherwise
+     redirects taps on the first line of the bubble to the adjacent star. */
+  @media (pointer:coarse) {
+    & > .message-author .card-star::after { height:1.25rem; }
+  }
   & > .message-author .message-time { color:inherit; }
+  &[data-chat-pinned] > .message-author {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+  }
+  & .chat-pin {
+    display:inline-block;
+    order:-2;
+    white-space:nowrap;
+    color:var(--stack-meta-ink);
+    font-weight:600;
+    & > .glyph { vertical-align:-2px; margin-inline-end:.15rem; }
+  }
+  /* A pin gets its own byline even inside a run. Keep its time and
+     original star control without repeating the speaker's name. */
+  &:is([data-chat-run=middle],[data-chat-run=last])[data-chat-pinned] > .message-author {
+    display:flex;
+    & > :not(.chat-pin,.message-header-tail,.message-time,.card-star),
+    & > .message-header-tail > :not(.message-time,.card-star),
+    & .message-time-separator { display:none; }
+  }
+  &[data-chat-bubble=own][data-chat-pinned] > .message-author { justify-content:flex-end; }
+  /* The badge is a mark. Only the byline star toggles the saved state. */
+  & > .chat-star {
+    position:absolute;
+    grid-column:2 / 5;
+    grid-row:bubble / tools;
+    top:-.55rem;
+    right:-.45rem;
+    display:grid;
+    place-items:center;
+    box-sizing:border-box;
+    width:1.15rem;
+    height:1.15rem;
+    font-size:.72rem;
+    line-height:1;
+    color:var(--stack-star);
+    border:1.5px solid currentColor;
+    border-radius:50%;
+    background:var(--panel);
+    pointer-events:none;
+    user-select:none;
+    z-index:1;
+  }
+  &[data-chat-bubble=own] > .chat-star { left:-.45rem; right:auto; }
   & > .message-reply-to {
     grid-row:context;
     margin:0 0 .2rem;
@@ -4378,7 +4492,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     border:0;
     background:none;
     color:var(--accent);
-    font:600 .82rem/1.4 system-ui,sans-serif;
+    font:600 .82rem/1.4 var(--look-ui, system-ui,sans-serif);
     cursor:pointer;
   }
   & > .chat-more:is(:hover,:focus-visible) { text-decoration:underline; }
@@ -4388,6 +4502,21 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     &.inline-code-editable { background:rgb(0 0 0 / .08); }
   }
   & > .message-preview a { color:inherit; text-decoration:underline; }
+  /* Keep both sets of controls outside the text cap, on the same surface. */
+  & > .card-images {
+    grid-row:pictures;
+    & > .card-image { max-width:100%; }
+    /* Size the strip independently of the tiles that measure it. */
+    &[data-whole-pictures] { contain:inline-size; contain-intrinsic-inline-size:26rem; }
+  }
+  & > .card-documents {
+    grid-row:files;
+    margin:.5rem 0 0;
+    & .sent-file-tile { --muted:var(--sent-file-ink); }
+  }
+  /* A toolbar placed below a marked bubble must leave Unstar reachable.
+     Only the visible refusal needs this space. Touch has its own track. */
+  &.lit > .starred-fold-feedback { padding-block-start:var(--chat-feedback-space,0px); }
   & > .message-reactions {
     grid-row:reactions;
     margin:0;
@@ -4398,6 +4527,15 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   & > .message-reactions :is(.reaction-first,.message-card-tools,.message-card-reply,.message-reply-slot,.emoji-add) {
     display:none;
   }
+  /* The fold refusal belongs below the bubble, outside the face column. */
+  & > .starred-fold-feedback {
+    grid-column:1 / -1;
+    grid-row:feedback;
+    contain:inline-size;
+    --ink:var(--stack-folder-ink);
+    color:var(--ink);
+  }
+  &[data-chat-bubble=own] > .starred-fold-feedback { justify-content:end; }
   /* Leave the bubble's intrinsic width alone, even for a one-word reply. */
   & > .reply-wait {
     grid-column:1 / -1;

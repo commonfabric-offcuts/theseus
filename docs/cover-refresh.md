@@ -11,8 +11,8 @@ The indicator means awaiting a cover, not that an agent is running.
 
 Right-click an open dossier or a kept dossier in the right rail and choose
 **Update cover** to make the same request. In the open dossier menu it starts
-the section with File to wiki and Tags. In the kept menu it comes just before
-Tags. While a request is sending or awaiting the writer, the row shows its
+the section that includes File to wiki. In the kept menu it precedes filing
+and Copy link. While a request is sending or awaiting the writer, the row shows its
 status and cannot send a second request. An open dossier without a written
 cover keeps its **Ask for a cover** action. When someone withdraws the opening
 question, readers who can still see the dossier and its independent cover can

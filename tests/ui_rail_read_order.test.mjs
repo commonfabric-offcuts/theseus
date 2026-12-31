@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { RailReadOrder } from '../web/rail-read-order.mjs';
 import { reloader } from '../web/live.mjs';
 import { SECTIONS, ThingsRail } from '../web/things-rail.mjs';
-import { DossierTagPanel } from '../web/dossier-tag-panel.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 
@@ -486,17 +485,16 @@ test('a file change supersedes a cached image and message read at the same topic
   const first = pending();
   const previous = readPlace(name => name === 'topic_messages' ? Promise.resolve({ items: [] }) : first.promise, place, 24);
   filesChanged();
-  first.resolve({ items: [{ topic_id: 'topic', attachment: { id: 'file' }, tags: [] }] });
+  first.resolve({ items: [{ topic_id: 'topic', attachment: { id: 'file' } }] });
   await previous;
   assert.equal(rail.serial, 1, "the overtaken paint is invalidated");
   assert.equal(kept.has('topic'), false, 'a superseded result never repopulates the cache');
-  const tags = [{ key: 'keep', name: 'Keep', tag_revision: 1 }];
   let reads = 0;
   const view = async name => {
     reads++;
-    return { items: name === 'topic_images' ? [{ topic_id: 'topic', attachment: { id: 'file' }, tags }] : [] };
+    return { items: name === 'topic_images' ? [{ topic_id: 'topic', attachment: { id: 'new-file' } }] : [] };
   };
-  assert.deepEqual((await readPlace(view, place, 24)).images[0].tags, tags);
+  assert.deepEqual((await readPlace(view, place, 24)).images[0].attachment.id, 'new-file');
   await readPlace(view, place, 24);
   assert.equal(reads, 2, 'the existing pair is reused until another file change');
   filesChanged();
@@ -657,48 +655,6 @@ test('411 a message edit discards only matching saved reads and fences an in-fli
   assert.deepEqual([...rail.kept.keys()], ['c']);
 });
 
-
-test('a rail tag pick stays in this document by topic and is dropped when the reader changes', () => {
-  const shell = new Shell({ doc: null, win: null });
-  const alice = { instance_id: 'one', actor: 'alice', actor_kind: 'human' };
-  const tag = { key: 'garden', name: 'Garden' };
-  shell.railTags(alice).set('first', tag);
-  assert.equal(shell.railTags(alice).get('first'), tag);
-  assert.equal(shell.railTags(alice).has('second'), false);
-  assert.equal(new Shell({ doc: null, win: null }).railTags(alice).has('first'), false);
-  assert.equal(shell.railTags({ ...alice, actor: 'bob' }).has('first'), false);
-  assert.equal(shell.railTags(alice).has('first'), false);
-  assert.equal(shell.railTags({ ...alice, actor_kind: 'agent' }), null);
-});
-
-
-test('259 a late More tags page cannot displace a new tag page or its selected switch', async () => {
-  const doc = escapeDocument(), held = pending();
-  const row = name => ({ key: name.toLowerCase(), name, count: 2, count_more: false });
-  const garden = row('Garden'), notes = row('Notes'), seeds = row('Seeds');
-  let picked = null;
-  const panel = new DossierTagPanel({
-    doc, read: () => held.promise, picked: () => picked, choose: tag => { picked = tag; panel.paint(); },
-    afterRead: () => {}, failed: error => { throw error; },
-  });
-  const rail = doc.createElement('section');
-  rail.id = 'things';
-  doc.body.append(rail);
-  rail.append(panel.root);
-  panel.show(true);
-  panel.learn({ items: [garden, notes], next_cursor: [1, 'notes'] });
-  const earlier = panel.next();
-  panel.controls.get(notes.key).button.onclick();
-  panel.learn({ items: [garden], next_cursor: null });
-  held.resolve({ items: [seeds], next_cursor: null });
-  await earlier;
-  assert.deepEqual([...panel.controls.keys()], ['garden', 'notes']);
-  const selected = panel.controls.get(notes.key).button;
-  assert.equal(selected.getAttribute('aria-pressed'), 'true');
-  assert.equal(selected.getAttribute('aria-checked'), 'true');
-  selected.onclick();
-  assert.deepEqual([...panel.controls.keys()], ['garden']);
-});
 
 test('Knowledge discards the last Notebook and its write permission on a refused read', async () => {
   const { rail } = knowledgeFilesFixture();

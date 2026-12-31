@@ -236,6 +236,11 @@ bootstrap's `links.origin`), so a link copied on the Mac opens on a phone. A
 link naming either that origin or the page's own is one of this Theseus's
 places.
 
+The left outline can carry a starred dossier's identity along with a
+selected message using `?topic=T&message=M&land=only&star=R`. The page
+checks that M still belongs to root R before selecting the card, including
+in a closed dossier. Copying the dossier link still names the root.
+
 ## Waiting on you
 
 A Wheelhouse Ask and its Open action link to `?topic=T&message=M&land=ask`.
@@ -250,11 +255,11 @@ these links still go to the dossier without opening the Reader.
 ## A topic's oldest unread message
 
 `?topic=T&at=unread` opens topic T at the oldest message still unread for the
-reader (item 613): a press on a topic row's unread count goes there, in place
-(docs/attention.md, "In the browser"). It names nothing beside the topic and
-`at`: with `message` or `page` too, or any `at` but `unread`, the address is
-refused as incomplete or ambiguous. A topic with nothing unread opens as it
-always does.
+reader (item 613). The left outline uses this destination when no Ask is
+waiting on the reader. A named Ask uses `?topic=T&message=M&land=waiting`.
+When the row has only the count, `?topic=T&at=waiting` resolves the wait on
+arrival. A clear row uses `?topic=T&at=latest` to reach the newest message.
+An `at` destination cannot also name a message or Notebook page.
 
 ## A Notebook page's link
 
@@ -320,7 +325,7 @@ in the filing sheet before confirmation. Other message actions include
 
 Dossier and card menus start with Reply and the icon row. When available,
 Mark done (⇧⌘→), Archive and Close or Put away come next, followed by Snooze
-or Withdraw question. Quote in and Open in precede Show as, Pin to top, Tags…,
+or Withdraw question. Quote in and Open in precede Show as, Pin to top,
 File to wiki…, Move dossier to and Update cover. Other actions follow, and
 Move to Trash and Retract or Unsend finish the menu. Close and Put away
 display “· or swipe right” in the menu. Show as offers Cards and Chat side
@@ -329,7 +334,7 @@ the menu and leaves the saved view alone. Mark done applies to the whole
 dossier, even on a reply. A
 floating card keeps Mark done when its dossier leaves the feed. A
 right-click on a floating dossier window’s header opens the dossier menu,
-including Archive, Trash, Tags, moves and the picker for joined sources.
+including Archive, Trash, moves and the picker for joined sources.
 Tab and Window open the dossier link and close just that floating window.
 The card inside still has its own message menu.
 
@@ -392,25 +397,8 @@ window's More menu close as an outside pointer press begins. That press and
 its click belong to dismissal. A second press can activate the control
 underneath. Escape closes the open popover and restores focus to its opener.
 
-## Personal tags on saved Links
-
-Use **Tags…** in a saved Link's tile menu or press Alt+T on the tile.
-The tag glyph shows the number when there is more than one tag. The
-tile's accessible label and its menu list all the names.
-
-A person can call `stack.tag` with `target: {workspace_id, link_seq}`,
-`args: {name, applied}` and the expected `tag_revision`. Use the `seq`
-from `workspace_links` as `link_seq`. The same scope and sequence in
-`dossier_tag_names` identify the assignment and its revision. Link previews
-without a saved row have no tag assignment.
-
 Equivalent navigation addresses share one tile. The latest update wins,
-with the saved sequence breaking timestamp ties. The winner owns the
-visible tags, and a removed winner hides the tile. Changing the winner,
-removing or restoring it and changing outcome membership settle marks
-and counts in the same transaction. The person's Links read includes
-their marks, and the tag counts once in the outcome picker and once in
-each readable topic's Tags panel.
+with the saved sequence breaking timestamp ties. A removed winner hides the tile.
 The navigation comparison follows current browsers' non-strict domain
 handling for saved ASCII hosts, including older stored spellings. Existing
 rows keep their exact write keys. [URL Standard](https://url.spec.whatwg.org/#idna)

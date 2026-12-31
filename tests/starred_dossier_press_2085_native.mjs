@@ -105,8 +105,8 @@ try {
   assert.equal(hit, target);
   if (touch) await page.touchscreen.tap(x, y);
   else await page.mouse.click(x, y, { delay: 60 });
-  await page.waitForFunction(id => document.activeElement?.dataset.id === id &&
-    document.querySelector('#messages .reply-stack[data-stack="' + id + '"]'), root);
+  await page.waitForFunction(({ root, oldest }) => document.activeElement?.dataset.id === oldest &&
+    document.activeElement.closest('#messages .reply-stack')?.dataset.stack === root, { root, oldest });
   report.landed = { url: page.url(), focus: await page.evaluate(() => document.activeElement.dataset.id) };
   await page.screenshot({ path: out + '/landed.png' });
   const trace = report.trace = await page.evaluate(() => window.pressTrace);
@@ -116,7 +116,7 @@ try {
   assert.equal(trace.events[0].hit, target);
   assert.equal(trace.hitAfter, target);
   const positive = { badges: ['1'], spoken: [', 1 unread'],
-    label: 'Starred dossier: ' + title + ', 1 unread. Return shows the oldest unread message', unread: oldest };
+    label: 'Starred dossier: ' + title + ', 1 unread. Return shows the waiting Ask or oldest unread message', unread: oldest };
   assert.deepEqual(trace.counts, [positive, positive, {
     badges: [], spoken: [], label: 'Starred dossier: ' + title, unread: null }]);
   assert.deepEqual(trace.before, positive);

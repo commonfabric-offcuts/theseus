@@ -3,7 +3,7 @@
 import { displayView } from './read-notices.mjs';
 import { checkedView, scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
-export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors', 'knowledge']);
+export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'actors', 'knowledge']);
 export function outcomeInvalidation(workspace, actor) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
   for (const item of workspace) {
@@ -31,7 +31,6 @@ export function outcomeInvalidation(workspace, actor) {
     if (kind === 'outcome_color') add('workspace', 'counts');
     if (kind === 'topic_order') add('topics');
     if (['acts', 'dossier_move', 'edit'].includes(kind)) add('stars', 'counts');
-    if (kind === 'acts' || kind === 'dossier_move') add('tags');
     if (['image_star', 'removal', 'file_carriers'].includes(kind)) add('stars');
     if (kind === 'memory_star') add('pages');
     if (kind === 'memory_read') add('references', 'pages');

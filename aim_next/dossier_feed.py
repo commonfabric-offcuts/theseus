@@ -13,14 +13,14 @@ from .contract import Refusal, _identifier
 from .delivery import _now_ms
 from .cover_values import display_cover_nature
 from .dossier_attachment_titles import NAME_BYTES, sender_label, sender_name, title_fields, wordless_sql
-from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
-from .message_edit import held_ids, mark, reading, revision, withheld, words
+from .message_edit import held_ids, mark, revision, withheld, words
+from .withdrawal import OWN_WITHDRAWN_ASK
 from .outside_agents import records_for as outside_records
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import (
-    ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred,
+    ARCHIVE_RETURN, GROUPED_MEMBERS, MEMBERS, StackRoots, _dossier_totals, current_acts,
     dossier_members, dossier_unread_for_roots, dossier_unread_rows, human_reader, topic_stars,
 )
 from .topic_preview import opening
@@ -41,7 +41,6 @@ _FRONT_PAGE_LIMIT = 64
 _FRONT_PAGE_ROOT_LIMIT = 2048
 NOTICE_OPENING = ("m.private_to IS NULL AND m.intent IS NOT 'ask' AND r.kind IS NULL AND "
                   "EXISTS (SELECT 1 FROM actors a WHERE a.id=m.author_id AND a.kind='agent')")
-NOTICE_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
 _EFFECTIVE_PARENT = ("coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
                      "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)")
 
@@ -58,7 +57,7 @@ def lone_notice_roots(db, actor, topic, roots, waits):
     if not eligible:
         return set()
     alone = [row[0] for row in db.execute(
-        NOTICE_MEMBERS + " SELECT root FROM members GROUP BY root HAVING count(*)=1",
+        GROUPED_MEMBERS + " SELECT root FROM members GROUP BY root HAVING count(*)=1",
         {"roots": json.dumps(eligible), "actor": actor})]
     covers = current_acts(db, actor, alone, source_items=False, section_times=False) if alone else {}
     return {root for root in alone if not (covers.get(root, {}).get("cover") or {}).get("waiting")}
@@ -331,7 +330,7 @@ class VisibleWaitDossiers:
         return self.visible[root]
 
 
-def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None, count_trashed=False,
+def _topic_root_rows(db, actor, topic, member=None, *, recipient=None, count_trashed=False,
                      visible_sequences=None):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
@@ -341,9 +340,6 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None,
     if visible_sequences is not None:
         source = "json_each(:visible_sequences) visible CROSS JOIN messages m ON m.seq=visible.value"
         params["visible_sequences"] = visible_sequences
-    if tag is not None:
-        source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
-        params["workspace"], params["tag"] = tag
     if member is not None:
         source = "messages m INDEXED BY public_actor_writing"
         narrowed = " AND m.author_id=:member AND m.private_to IS NULL"
@@ -421,12 +417,12 @@ def addressed_open_roots(db, actor, topic, recipient):
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
-               tag=None, binding=None, collect_open=None, collect_snoozed=None, cache_pass=None):
+               binding=None, collect_open=None, collect_snoozed=None, cache_pass=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
     now = _now_ms()
     if (binding is not None and before is None and through is None and window is None
-            and tag is None and limit <= OPEN_LIST_SIZE):
+            and limit <= OPEN_LIST_SIZE):
         cache_key = _front_page_key(db, binding, actor, topic)
     if cache_key is not None:
         cached = _get_front_page(cache_key)
@@ -447,7 +443,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         if cache_pass is not None:
             cache_pass.front = "miss"
 
-    rows = _topic_root_rows(db, actor, topic, tag, count_trashed=tag is None)
+    rows = _topic_root_rows(db, actor, topic, count_trashed=True)
     context = {} if context is None else context
     selected = []
     open_count = archived = done_count = kept_count = trashed = 0
@@ -455,7 +451,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None
     gaps, anchor, gap = [], None, None
-    for row, aside, in_feed in _page_placements(db, actor, topic["id"], rows, tag is None, context):
+    for row, aside, in_feed in _page_placements(db, actor, topic["id"], rows, True, context):
         if aside is None:
             trashed += 1
             continue
@@ -472,13 +468,9 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
             # Only a closing Ask choice overrides a star. Manual Done still
             # counts when the dossier actually reaches the archive shelf.
             if not choice_done and not kept:
-                if tag is not None:
-                    kept = db.execute("SELECT " + dossier_starred("SELECT :root"),
-                                      {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
-                else:
-                    if stars is None:
-                        stars = topic_stars(db, actor, topic["id"], context)
-                    kept = row["id"] in stars
+                if stars is None:
+                    stars = topic_stars(db, actor, topic["id"], context)
+                kept = row["id"] in stars
             if choice_done or not kept:
                 archived += 1
                 if done:
@@ -515,8 +507,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 gap["first_ms"] = min(gap["first_ms"], stamp) if gap["first_ms"] is not None else stamp
                 gap["last_ms"] = max(gap["last_ms"], stamp) if gap["last_ms"] is not None else stamp
     counts = {"open": open_count, "archived": archived, "done": done_count}
-    if tag is None:
-        counts["trashed"] = trashed
+    counts["trashed"] = trashed
     if kept_count:
         counts["open_dossiers"] = open_count + kept_count
     sleeping.sort()
@@ -572,36 +563,14 @@ def _cover_waits_on(cover, actor):
     return any((wait.get("actor_id") or cover.get("owner")) == actor for wait in cover.get("waiting", []))
 
 
-def chat_reply_totals(db, actor, dossiers):
-    """Count visible members once for Chat cursors, never by topic sequence gaps."""
-    roots = [d["root_id"] for d in dossiers if d["view"] == "chat" and d["message_cursor"] is not None]
-    if not roots:
-        return
-    totals = dict(db.execute(
-        NOTICE_MEMBERS + " SELECT root,count(*)-1 FROM members GROUP BY root",
-        {"roots": json.dumps(roots), "actor": actor}))
-    for dossier in dossiers:
-        if dossier["root_id"] in totals:
-            dossier["reply_total"] = totals[dossier["root_id"]]
-
-
-# The page skips removed, withdrawn and withheld writing when choosing the
-# reader's last reply. Keep those rows in the contiguous history window.
-_SENT_ELIGIBLE = (
-    "NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
-    "AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)"
-)
-_MEMBER_COLUMNS = "m.id,m.seq,CASE WHEN m.author_id=:actor THEN " + _SENT_ELIGIBLE + " END AS own_reply"
-
-
-def recent_members(db, actor, topic_id, roots, *, sent=None):
-    """Read the contiguous tail and, separately, the reader's last reply."""
+def recent_members(db, actor, topic_id, roots):
+    """Read the contiguous tail plus one lookahead for history paging."""
     replies = {root["id"]: [] for root in roots}
     if not replies:
         return replies
     probe = 64
     recent = db.execute(
-        "SELECT " + _MEMBER_COLUMNS + " FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
+        "SELECT m.id,m.seq FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
         " ORDER BY m.seq DESC LIMIT :probe", {"topic": topic_id, "actor": actor, "probe": probe}).fetchall()
     ancestry = StackRoots(db, actor)
     complete = len(recent) < probe
@@ -610,11 +579,8 @@ def recent_members(db, actor, topic_id, roots, *, sent=None):
         for row in recent:
             root = ancestry.root(row["id"])
             found = replies.get(root)
-            if found is not None and row["id"] != root:
-                if len(found) <= REPLIES:
-                    found.append(row)
-                if sent is not None and row["own_reply"] and not withheld(row["id"]):
-                    sent.setdefault(root, row)
+            if found is not None and row["id"] != root and len(found) <= REPLIES:
+                found.append(row)
     except Refusal as error:
         if error.code != "STACK_CHANGED":
             raise
@@ -626,24 +592,9 @@ def recent_members(db, actor, topic_id, roots, *, sent=None):
                 # Seek each member before sorting. A message-first plan can
                 # walk unrelated history backwards to satisfy ORDER BY.
                 replies[root] = db.execute(
-                    MEMBERS + " SELECT " + _MEMBER_COLUMNS + " FROM members p CROSS JOIN messages m ON m.id=p.id"
+                    MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
                     " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
                     {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
-            if sent is None or root in sent:
-                continue
-            own = next((row for row in replies[root] if row["own_reply"] and not withheld(row["id"])), None)
-            if own is None and len(replies[root]) > REPLIES:
-                # Limit the fallback to this visible dossier, including current
-                # joins. No unrelated writing or message bodies are needed.
-                edit = reading.get()
-                held = list(edit.held) if edit is not None and edit.agent else []
-                own = db.execute(
-                    MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
-                    " WHERE m.author_id=:actor AND m.id<>:root AND " + _SENT_ELIGIBLE +
-                    " AND m.id NOT IN (SELECT value FROM json_each(:held)) ORDER BY m.seq DESC LIMIT 1",
-                    {"actor": actor, "root": root, "held": json.dumps(held)}).fetchone()
-            if own is not None:
-                sent[root] = own
     return replies
 
 
@@ -690,15 +641,13 @@ def attention_preview_ids(waiting, unread, known):
             yield from (mid for mid in layer if mid is not None)
 
 
-def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=None):
+def _row_members(db, actor, topic, root, groups, *, read_stars):
     # The recursive arms seek the dossier's visible replies and joins. Each
     # fact then probes that member's own delivery, mark, star or addressee key.
-    returns = ARCHIVE_RETURN if return_after is not None else "m.author_id<>:actor"
     delivery = unread_delivery(":actor", root=":root")
     return db.execute(MEMBERS + """
         SELECT m.seq,
           m.sent_ms,
-          (""" + returns + """) AS returns,
           CASE WHEN m.author_id<>:actor THEN (
             SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
             WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL
@@ -718,13 +667,14 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
           ),0) ELSE 0 END AS starred
         FROM members p CROSS JOIN messages m ON m.id=p.id
         WHERE m.topic_id=:topic AND """ + VISIBLE,
-        {"root": root, "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars,
-         "through": return_after})
+        {"root": root, "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars})
 
 
-def dossier_title(root, revision, name, body):
+def dossier_title(root, revision, name, body, *, own_withdrawn=False):
     if name:
         return name
+    if own_withdrawn:
+        return "Dossier"
     line = next((text for part in body.splitlines() if (text := opening(part)[0])), "")
     return mark(root, revision, line)
 
@@ -737,6 +687,7 @@ def _dock_openings(db, actor, workspace, ids, acts, *, include_notices):
     return {row["id"]: row for row in db.execute(
         "WITH openings AS MATERIALIZED ("
         " SELECT m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
+        + OWN_WITHDRAWN_ASK + " AS own_withdrawn,"
         " CASE WHEN :include_notices AND " + NOTICE_OPENING + " THEN 1 END AS notice_author,"
         " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line,"
         " CASE WHEN r.kind IS NULL AND " + wordless_sql() +
@@ -770,8 +721,10 @@ def dossier_openings(db, actor, topic, ids, acts, *, include_notices=False):
     titles = {}
     for root, source in first.items():
         name = (acts.get(root, {}).get("name") or {}).get("text")
-        title = None if withheld(root) else dossier_title(root, source["revision"], name, source["first_line"])
-        attachments = json.loads(source["title_attachments"]) if source["title_attachments"] else []
+        title = None if withheld(root) else dossier_title(
+            root, source["revision"], name, source["first_line"], own_withdrawn=source["own_withdrawn"])
+        attachments = (json.loads(source["title_attachments"])
+                       if source["title_attachments"] and not source["own_withdrawn"] else [])
         author = source["author_id"]
         fallback = title_fields(author, source["sent_ms"], attachments,
                                 lambda: sender_label(author, sender_name(bytes.fromhex(source["sender"])), members))
@@ -823,14 +776,13 @@ def _list_stage(root, cover, wait_kind, wakes):
     return {"stage": _stage(cover, wait_kind)}
 
 
-def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archive_state=False, include_placement=False,
+def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_placement=False,
                     include_notices=False, newest_unread=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
     groups = json.dumps(unread_groups(db, actor, topic["id"]))
     acts = current_acts(db, actor, ids, source_items=False, section_times=False)
-    human = include_archive_state and human_reader(db, actor, {})
     first, titles = dossier_openings(db, actor, topic, ids, acts, include_notices=include_notices)
     outside_authors = outside_records(db, (source["author_id"] for source in first.values()))
     outside_names = dict(db.execute("SELECT id,name FROM actors WHERE id IN (SELECT value FROM json_each(?))",
@@ -843,8 +795,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
         cover = current.get("cover")
         hidden = withheld(root)
         through = current.get("aside")
-        return_after = through if human and not current.get("trashed") else None
-        unread = newest_other = 0
+        unread = 0
         unread_through = None
         observed = row["seq"]
         activity_ms = source["sent_ms"]
@@ -852,7 +803,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
         wait_kind = wait_kinds.get(root)
         waits = wait_kind in ("questions", "to_accept")
         starred = stars is not None and root in stars
-        for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
+        for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None):
             lone_notice = lone_notice and member["seq"] == row["seq"]
             signals = member["pending"] + member["marked"]
             unread += signals
@@ -861,8 +812,6 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
             if include_placement and member["seq"] > observed:
                 observed, activity_ms = member["seq"], member["sent_ms"]
             starred = starred or bool(member["starred"])
-            if include_archive_state and member["returns"]:
-                newest_other = max(newest_other, member["seq"])
         kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
         if cover and not hidden:
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
@@ -878,15 +827,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
         if newest_unread and not hidden:
             item["unread_through"] = unread_through
         aside_done = current.get("aside_done") or {}
-        if include_archive_state:
-            below = through is not None and newest_other <= through
-            kept = (below and not aside_done.get("ask_id")
-                    and (starred or current.get("aside_keep", False)))
-            item["archived"] = below and not kept and not current.get("aside_until_ms")
-            if item["archived"]:
-                item["stage"] = "Archived"
-        else:
-            kept = row["kept"]
+        kept = row["kept"]
         if kept:
             item["kept"] = True
             if aside_done.get("manual"):

@@ -32,9 +32,11 @@ function nearBottom(withWindow = false) {
   };
   const style = () => {
     const values = new Map();
-    return { getPropertyValue: key => values.get(key) ?? '', setProperty: (key, value) => values.set(key, value) };
+    return { getPropertyValue: key => values.get(key) ?? '', setProperty: (key, value) => values.set(key, value),
+      removeProperty: key => values.delete(key) };
   };
   const main = { append() {}, hasAttribute: () => false, querySelector: () => null, style: style() };
+  const sheet = { style: style() };
   const context = vm.createContext({
     isolatedChatReply: null, preparedDossierOf, singleDossier: null,
     window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledgeHost: null, views: { messages: new Map([[id, item]]) },
@@ -46,7 +48,7 @@ function nearBottom(withWindow = false) {
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
     stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null, holdVisibleReplyPlaces() {},
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
-    $: name => ({ messages: list, main,
+    $: name => ({ messages: list, main, 'new-message-sheet': sheet,
       'inline-composer': { getBoundingClientRect: () => ({ top: 1100 }) } })[name],
     button: () => ({
       hidden: false, setAttribute() {},
@@ -81,6 +83,49 @@ function nearBottom(withWindow = false) {
   };
 }
 
+test('2027 a gesture selecting other replies blocks the pending fold until the selection clears', () => {
+  const page = nearBottom(), { context } = page;
+  const section = {}, fold = { readingId: 'r1', gesture: context.readingGesture, archive: new Set(['r2', 'r3']) };
+  const state = { sections: new Map([['root', section]]), deferredArrivalFolds: new Map([['root', fold]]), arrivalFolds: new Map() };
+  const selection = { isCollapsed: false, containsNode: (node, partial) => node === section && partial };
+  const list = { ownerDocument: { getSelection: () => selection } };
+  let paints = 0;
+  context.stackState = () => state;
+  context.entryOf = () => null;
+  context.keepListAnchor = paint => paint();
+  context.feedOf = () => ({ arrange: () => paints++ });
+  page.scrollAway();
+  context.releaseFocusedRecordFolds(list);
+  assert.equal(paints, 0);
+  assert.equal(state.deferredArrivalFolds.get('root'), fold);
+  selection.isCollapsed = true;
+  context.releaseFocusedRecordFolds(list);
+  context.releaseFocusedRecordFolds(list);
+  assert.equal(paints, 1);
+  assert.equal(state.deferredArrivalFolds.size, 0);
+  assert.equal(state.arrivalFolds.get('root'), fold);
+});
+
+test('2027 clearing a selection keeps its end reply as the anchor even if the drag left focus on its start', () => {
+  const { context } = nearBottom();
+  const start = { dataset: { id: 'r2' } }, end = { isConnected: true, contains: () => true };
+  const fold = { readingId: 'r3', fromSelection: true, gesture: context.readingGesture, archive: new Set(['r1']) };
+  const state = { sections: new Map([['root', {}]]), deferredArrivalFolds: new Map([['root', fold]]), arrivalFolds: new Map() };
+  context.messageEntries.set('r3', end);
+  context.document.activeElement = start;
+  context.entryOf = () => start;
+  context.inView = () => true;
+  context.stackState = () => state;
+  context.keepListAnchor = (paint, act, options) => {
+    assert.equal(options.replyOpening.node, end);
+    assert.equal(options.replyOpening.selected, true, 'hold the body even when its reply label changes');
+    paint();
+  };
+  context.feedOf = () => ({ arrange() {} });
+  context.releaseFocusedRecordFolds({ ownerDocument: { getSelection: () => ({ isCollapsed: true }) } });
+  assert.equal(state.arrivalFolds.get('root'), fold);
+});
+
 test('a feed arrival never scrolls the open Knowledge tab', () => {
   const page = nearBottom();
   page.context.topicKnowledgeHost = {};
@@ -102,6 +147,12 @@ test('672 wheeling away before the first near-bottom glide keeps the arrival in 
   assert.deepEqual(page.scrolls, []);
   assert.equal(page.pill(), '↓ 1 new');
   assert.ok(page.placements() > 0, 'the live jump updates the dock boundary');
+  const { $, views, paintNewBelow } = page.context;
+  const gaps = () => ['main', 'new-message-sheet'].map(id => $(id).style.getPropertyValue('--arrival-room'));
+  assert.deepEqual(gaps(), ['48px', '48px'], 'the page and composer both reserve space for the pill');
+  views.messages.delete('arrival');
+  paintNewBelow();
+  assert.deepEqual(gaps(), ['', ''], 'both gaps close when the arrival goes away');
 });
 
 test('672 interrupted following does not count a card now exposed in the feed', () => {

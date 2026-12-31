@@ -5,7 +5,6 @@ import { glyph } from './glyphs.mjs';
 import { openMessageMenu, copyText } from './message-menu.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
-import { paintRailTileTags, railTileTagChoice } from './dossier-tag-picker.mjs';
 
 const node = (doc, tag, props = {}, ...children) => {
   const el = Object.assign(doc.createElement(tag), props); el.append(...children); return el;
@@ -149,18 +148,15 @@ export class WorkspaceLinks {
     this.feedback.hidden = true;
   }
   current(handles) { return this.rail.handles === handles && handles?.readable?.() !== false; }
-  async read(handles, view = (name, args) => handles.view(name, args), tag = null) {
+  async read(handles, view = (name, args) => handles.view(name, args)) {
     const items = [], seen = new Set(), max = handles.bootstrap.limits?.workspace_links ?? 500;
-    const name = tag ? 'topic_links_by_tag' : 'workspace_links';
-    const scope = tag ? { topic_id: handles.topic.id, name: tag.name } : { workspace_id: handles.workspaceId };
-    const limit = Math.min(tag ? 24 : 100, handles.bootstrap.limits?.page_max ?? 100);
+    const limit = Math.min(100, handles.bootstrap.limits?.page_max ?? 100);
     let cursor;
     do {
-      const answer = await view(name, { ...scope, limit, ...(cursor === undefined ? {} : { cursor }) });
+      const answer = await view('workspace_links', { workspace_id: handles.workspaceId, limit, ...(cursor === undefined ? {} : { cursor }) });
       if (answer.error) throw Object.assign(Error(answer.error.message), answer.error);
       if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace_id !== handles.workspaceId ||
-          !Array.isArray(answer.items) || tag && (answer.topic_id !== scope.topic_id || answer.key !== tag.key ||
-            answer.items.length > limit))
+          !Array.isArray(answer.items))
         throw Error('The outcome Links could not be confirmed.');
       for (const row of answer.items) {
         if (!row || !Number.isSafeInteger(row.seq) || row.seq <= 0 || typeof row.title !== 'string' ||
@@ -197,7 +193,7 @@ export class WorkspaceLinks {
     }
     if (this.rail.knowledgeShelf) return { rows };
     if (!rows.length && !this.mayWrite) return null;
-    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags, row.shared?.whisper, row.shared?.topic_title_whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
+    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.shared?.whisper, row.shared?.topic_title_whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
       if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet',
         textContent: 'No links yet.' });
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
@@ -225,12 +221,6 @@ export class WorkspaceLinks {
     const anchor = linkNode(this.doc, '', target?.route ? (this.rail.knowledgeShelf ? { ...target, written: true } : target) : { href: row.url });
     anchor.setAttribute('aria-label', row.title);
     if (!privateShare) { anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; }
-    if (handles?.bootstrap?.actor_kind === 'human' && row.revision > 0 && Number.isSafeInteger(row.seq)) {
-      const tags = row.tags ?? [];
-      anchor.railTagResource = { target: { workspace_id: handles.workspaceId, link_seq: row.seq },
-        title: row.title, tags, writable: this.mayWrite };
-      if (!this.rail.knowledgeShelf) paintRailTileTags(anchor, tags);
-    }
     anchor.addEventListener('click', event => {
       if (!this.current(handles)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
       if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) this.rail.close(false);
@@ -273,11 +263,8 @@ export class WorkspaceLinks {
     const link = receipt.result.link;
     if (this.rail?.knowledgeResources && this.current(handles) &&
         !this.records.some(row => row.url === url && row.revision >= link.revision)) {
-      // The write receipt omits reader tags. Match the shelf read so that
-      // an unchanged tile keeps its open Remove menu when the read lands.
-      const shown = { ...link, tags: link.tags ?? saved?.tags ?? [] };
-      (this.confirmed ??= new Map()).set(url, shown);
-      this.records = [...this.records.filter(row => row.url !== url), shown];
+      (this.confirmed ??= new Map()).set(url, link);
+      this.records = [...this.records.filter(row => row.url !== url), link];
     }
     return link;
   }
@@ -372,11 +359,6 @@ export class WorkspaceLinks {
         if (this.current(handles)) this.feedbackMessage('Link copied.');
       }) },
       ...this.pinItems(handles, anchor.linkRecord, act),
-      ...railTileTagChoice(anchor, act((attached, row) => {
-        if (row.seq !== anchor.linkRecord.seq || !attached.railTagResource?.writable)
-          throw Error('This saved Link has changed. Open its menu again.');
-        handles.tagRailResource?.(attached);
-      })),
       { label: 'Rename', glyph: 'pencil', disabled: !this.mayWrite, act: act((attached, row) => this.edit(row, attached)) },
       ...(!shelf || this.mayWrite ? [{ label: 'Remove', glyph: 'drop', disabled: !this.mayWrite, act: act(async (attached, row) => {
         if (!this.mayWrite || shelf !== this.rail.knowledgeShelf || (shelf && attached !== anchor))

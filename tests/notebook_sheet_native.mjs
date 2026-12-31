@@ -903,7 +903,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         }
         const before = await composer(p);
         // Only Reader hides its Send button on a folded line (38aa93647).
-        assert.deepEqual([before.compose, before.panel, before.send, before.disabled], [state === 'line' ? 'line' : 'writing', state === 'panel' ? 'plus' : null, true, state === 'line'], `${said}, as the page opens: ${JSON.stringify(before)}`);
+        // Tabs at later widths may reopen the words kept on this device.
+        assert.deepEqual([before.compose, before.panel, before.send, before.disabled], [state === 'line' ? 'line' : 'writing', state === 'panel' ? 'plus' : null, true, !before.words.trim()], `${said}, as the page opens: ${JSON.stringify(before)}`);
         if (state !== 'line') assert.ok(before.words.includes(` Kept ${state} ${label}.`), `${said}: the words are in the composer: ${JSON.stringify(before)}`);
         // The page opens from its link: on a laptop by the keys (the focus on the link, as Tab puts it, and Return), so
         // a + panel open stays open until the page hides the composer; on a phone by a finger.
@@ -1369,6 +1370,168 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     assert.deepEqual(p.errors, []);
     await p.close();
   });
+
+  // Keep the original reload case above unchanged. Inject only the delivery
+  // faults here. A successful resend must reach the real Core exactly once.
+  function interceptReload2032(id, outcome) {
+    const send = fetch.bind(globalThis);
+    // Session storage survives the reload. Record each actual command at fetch,
+    // including any transparent retry inside the API client.
+    const writes = JSON.parse(sessionStorage.getItem(id) ?? '[]');
+    const original = writes[0];
+    if (outcome === 'restored' && !original) {
+      // Model a pre-restore device copy in this isolated page only. The
+      // bootstrap, operation lookup and eventual Try again all use real Core.
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function(value, ...keys) {
+        if (value?.pending?.kind === 'memory.revise' && value.pending.target.item_id === id) {
+          value = structuredClone(value);
+          value.pending.expected.authority.authority_epoch = 'before-backup-restore';
+        }
+        return put.call(this, value, ...keys);
+      };
+    }
+    globalThis.probe2032 = { writes, checked: false };
+    const response = receipt => new Response(JSON.stringify(receipt), { headers: { 'Content-Type': 'application/json' } });
+    globalThis.fetch = async (...args) => {
+      let e;
+      try { e = JSON.parse(args[1]?.body); } catch {}
+      if (original && e?.name === 'operation' && e.args.operation_id === original.operation_id) {
+        probe2032.checked = true;
+        // Live also reads the receipt. Compare the laptop hints at this
+        // shared point, before a retry can change the page.
+        if (outcome === 'saved' && innerWidth === 1280 && !probe2032.continueRead)
+          await new Promise(resolve => { probe2032.continueRead = resolve; });
+        if (outcome === 'refused') return response({ instance_id: original.instance_id, operation_id: original.operation_id,
+          kind: original.kind, recorded: true, status: 'rejected', error: { code: 'INVALID_ARGUMENT', message: 'Change refused.' } });
+      }
+      if (e?.kind === 'memory.revise' && e.target.item_id === id) {
+        writes.push(e);
+        sessionStorage.setItem(id, JSON.stringify(writes));
+        if (!original) return new Promise(() => {}); // Lost before reaching Core.
+        if (outcome === 'busy') return response({ instance_id: e.instance_id, operation_id: e.operation_id, kind: e.kind,
+          recorded: false, status: 'retryable', error: { code: 'DATABASE_BUSY', message: 'Busy.', retryable: true } });
+        if (outcome === 'saved' && writes.length === 2) await new Promise(resolve => {
+          probe2032.heldAt = performance.now();
+          probe2032.release = resolve;
+        });
+      }
+      return send(...args);
+    };
+  }
+  for (const width of [390, 1280]) for (const outcome of ['saved', 'busy', 'refused', 'restored']) {
+    await check(`notebook item 2032 reload of a pending card at ${width} · ${outcome}`, async () => {
+      const id = await outcomePage(`notebook-2032-${width}-${outcome}`, 'Reload writing', cardsBody);
+      const entry = await postPageLink(id);
+      const p = await page(id, null, true, { beforeNavigate: async q => {
+        if (width === 390) await phone.beforeNavigate(q);
+        else await q.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+        await q.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: `(${interceptReload2032.toString()})(${JSON.stringify(id)},${JSON.stringify(outcome)})`
+        });
+      } });
+      const launch = async () => {
+        await prepareLink(p, entry);
+        if (width === 390) await tap(p, entry);
+        else await p.point(entry);
+      };
+      const reopen = async () => {
+        await p.evaluate('globalThis.leaving2032 = true');
+        await p.send('Page.reload', {});
+        await until(async () => {
+          try { return await p.evaluate("!globalThis.leaving2032 && document.body?.dataset.ready==='true'"); }
+          catch { return false; }
+        }, 'the next document is ready');
+        await launch();
+        await until(() => p.evaluate('probe2032.checked'), 'the original receipt was checked');
+      };
+      const manual = async () => {
+        await until(async () => (await sign642(p)).recovery.some(([label]) => label === 'Try again'), 'Try again shows');
+        await until(async () => (await state(p)).box?.words.includes('Kept words.'), 'the local writing is still in the card');
+        await settle(p);
+        assert.deepEqual((await sign642(p)).recovery, [['Try again', false]]);
+        if (outcome === 'busy') assert.equal((await sign642(p)).words, 'Not saved yet: Theseus is busy.');
+      };
+      const preview = () => p.evaluate(`(() => {
+        const pg = document.querySelector('#notebook-sheet-dialog[open] .notebook-sheet-page:not([hidden])');
+        const visible = selector => [...(pg?.querySelectorAll(selector) ?? [])].filter(e => {
+          const r = e.getBoundingClientRect();
+          return e.checkVisibility({visibilityProperty:true,opacityProperty:true}) && r.width && r.height &&
+            r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+        });
+        return { hints: visible('.deck-keys > span').map(e => e.textContent),
+          kept: visible('.deck-card').some(e => e.innerText.includes('Kept words.')) };
+      })()`);
+      const checkPreview = frame => {
+        assert.ok(frame.hints.length <= 1, JSON.stringify(frame));
+        assert.equal(frame.kept, true, 'the card still shows the latest local words');
+      };
+      const heldUntil = ms => p.evaluate(`new Promise(resolve => setTimeout(() => resolve(true),
+        Math.max(0, ${ms} - (performance.now() - probe2032.heldAt))))`);
+      try {
+        await launch();
+        await opened(p, 'Reload writing', ['Plan', 'Steps', 'Notes']);
+        assert.equal(await p.evaluate('innerWidth'), width);
+        if (width === 390) {
+          await chooseSheetAction(p, until, 'edit', selector => tap(p, selector));
+          await waitFor(p, s => s.box?.focused, { box: { focused: true } }, 'a card opens for writing');
+          await p.send('Input.insertText', { text: ' Kept words.' });
+        } else await writeIn(p, 'Notes', ' Kept words.');
+        await until(() => p.evaluate('probe2032.writes.length===1'), 'the first save was held');
+        const first = await p.evaluate('probe2032.writes[0]');
+        assert.equal((await view('memory_current', { item_id: id })).source_ref.revision, 1);
+        await reopen();
+        if (outcome === 'saved') {
+          if (width === 1280) {
+            await settle(p);
+            const checking = await preview();
+            await shot(p, id + '-checking');
+            await p.evaluate('probe2032.continueRead(),true');
+            checkPreview(checking);
+          }
+          await until(() => p.evaluate('Boolean(probe2032.release)'), 'the automatic resend reached fetch');
+          await until(async () => (await sign642(p)).mark === 'saving', 'the sheet shows Saving');
+          checkPreview(await preview());
+          await heldUntil(1000);
+          await shot(p, id + '-saving');
+          checkPreview(await preview());
+          assert.equal((await sign642(p)).mark, 'saving');
+          await heldUntil(2000);
+          checkPreview(await preview());
+          await p.evaluate('probe2032.release(),true');
+          await until(async () => (await sign642(p)).mark === 'saved', 'the confirmed save shows');
+          const receipt = await view('operation', { operation_id: first.operation_id });
+          assert.equal(receipt.status, 'committed');
+          assert.equal(receipt.result.item_id, id);
+          assert.equal(receipt.result.revision, 2);
+        } else {
+          await manual();
+          if (outcome === 'busy') { await reopen(); await manual(); }
+          if (outcome === 'restored') {
+            assert.equal((await sign642(p)).words, 'Not saved: Theseus went back to an earlier copy. Your words are kept.');
+            assert.deepEqual(await p.evaluate('probe2032.writes'), [first]);
+            checkPreview(await preview());
+            await shot(p, id + '-refusal');
+            const retry = '#notebook-sheet-dialog[open] .notebook-sheet-status .deck-status button';
+            if (width === 390) await tap(p, retry);
+            else await p.point(retry);
+            await until(async () => (await sign642(p)).mark === 'saved', 'Try again saves the kept card');
+          }
+        }
+        await shot(p, id);
+        const writes = await p.evaluate('probe2032.writes');
+        if (outcome === 'restored') {
+          assert.notEqual(writes[1].operation_id, first.operation_id);
+          assert.deepEqual(writes, [first, { ...first, operation_id: writes[1].operation_id }]);
+        } else assert.deepEqual(writes, outcome === 'refused' ? [first] : [first, first]);
+        const latest = await view('memory_current', { item_id: id });
+        const saved = outcome === 'saved' || outcome === 'restored';
+        assert.equal(latest.source_ref.revision, saved ? 2 : 1);
+        assert.equal(latest.body, saved ? first.args.body : cardsBody);
+        assert.deepEqual(p.errors, []);
+      } finally { await p.close(); }
+    });
+  }
 
   // Item 422: the page read again after a save of its own (the commit followed while the sheet shows) is taken
   // between one listener of a key's input and the next, before the box's own listener gives the words to the

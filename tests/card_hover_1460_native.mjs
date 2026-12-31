@@ -130,10 +130,6 @@ try {
         await page.keyboard.press('Escape');
         await bar.locator('[data-act=more]:focus').waitFor();
       }
-      await light('own');
-      await page.keyboard.press('Alt+KeyT');
-      await page.getByRole('dialog', { name: 'Tags', exact: true }).waitFor();
-      await page.keyboard.press('Escape');
       await light('reply');
       await page.keyboard.press('r');
       await page.waitForFunction(() => document.activeElement?.matches('textarea,[contenteditable=true]'));
