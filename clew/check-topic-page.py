@@ -33,19 +33,24 @@ def prepare(board, suffix):
                   "Bench repairs", "Arrange a seed exchange", "Clean the potting shed", "Map the garden",
                   "Trim the fruit trees", "Check the rain barrels", "New compost bins"]:
         archive.append(board.post(none, label))
-        file(archive[-1])
         done.append(board.post(none, label + " · notes"))
-        file(done[-1], done=True)
+    # A reply by this reader advances latest without moving the opener's
+    # rank. Both replied-to roots belong beyond the ten-row boundary.
+    for shelf, options in ((archive, {}), (done, {"done": True})):
+        board.post(none, "I checked these dates.", shelf[0], actor="reader")
+        for root in shelf:
+            file(root, **options)
     last = board.post(none, "Prepare the new planting beds")
     for label in ["North", "East", "South", "West", "Center", "Southwest", "Entrance", "Fence"]:
         board.post(none, label + " bed\n\n" + "We can move the young plants after the rain. " * 8, last)
     many = empty("many", "Nursery")
     oldest = board.post(many, "Additional beds")
     board.post(many, "Latest reply to a thread outside the opening", oldest, ["reader"])
-    through = board.ledger[-1]["seq"]
     second = board.post(many, "Storage")
     for n in range(30):
         board.post(many, "Section " + str(n + 1))
+    board.post(many, "I checked the extra beds.", oldest, actor="reader")
+    through = board.ledger[-1]["seq"]
     return dict(many=many, oldest=oldest, second=second, through=through, active=active, prior=prior, kept=kept, latest=latest, none=none, last=last, former=former, only=only,
                 done=done[::-1], archive=archive[::-1], never=empty("never", "Summer picnic"))
 

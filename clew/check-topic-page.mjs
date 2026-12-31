@@ -166,9 +166,13 @@ async function exercise(browser, origin, width, post) {
     const since = Date.now();
     await checkTopic();
     await past.nth(19).waitFor();
+    const firstPage = await order(past);
+    assert.deepEqual(firstPage, [last, ...done.slice(0, 9), ...archive.slice(0, 10)]);
     await press(find('#topic-past [data-more=Done]'));
+    await row(done.at(-1)).waitFor();
+    assert.deepEqual(await order(past), [...firstPage.slice(0, 10), ...done.slice(9), ...firstPage.slice(10)]);
     await press(find('#topic-past [data-more=Archived]'));
-    await past.nth(22).waitFor();
+    await row(archive.at(-1)).waitFor();
     assert.deepEqual(await order(past), [last, ...done, ...archive]);
     await toast.waitFor({ state: 'detached', timeout: 10500 });
     const duration = Date.now() - since;
@@ -307,8 +311,10 @@ async function exercise(browser, origin, width, post) {
     assert.equal(await row(oldest).count(), 0);
     const more = find('#topic-active [data-more=Open]');
     for (let i = 0; i < 3 && !await row(oldest).count(); i++) {
+      const shown = await order(rows);
       await press(more);
       await find('#topic-active [data-more=Open]:disabled').waitFor({ state: 'hidden' });
+      assert.deepEqual((await order(rows)).slice(0, shown.length), shown);
     }
     await row(oldest).waitFor();
     const lookup = req => req.url() === origin + '/api/view' &&

@@ -155,7 +155,10 @@ the missing root once with `topic_messages` and checks the receipt against
 the row's observed sequence.
 
 With no active threads the page offers New thread and ten rows each of
-Done and Archived, with More for each list. Run `check-topic-page.mjs`
+Done and Archived, with More for each list. All three lists follow the rail’s
+saved order. A reply you wrote can change the latest message without moving a
+thread, so loading the next page keeps the first ten in place.
+Run `check-topic-page.mjs`
 with the same fixture and scratch arguments as `check-outcomes.mjs`.
 Set `CLEW_PICTURES` to capture the three topic states at each width.
 

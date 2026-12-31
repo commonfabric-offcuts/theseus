@@ -96,11 +96,12 @@ export function threadList(doc, signal, session, preview) {
     text(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : wide === 'topic' ? 'More' : 'More threads');
     return button;
   }
-  const newest = (a, b) => b.newest - a.newest || b.ms - a.ms || 0;
   function showTopic(all, hasMore, totals) {
     topic.hidden = !!active;
     if (active) return;
-    const rows = [...all.values()].sort(newest).map(row => link(row, 'Open', 'topic'));
+    // Use the same saved order as the page cursors for all three lists.
+    // A self-reply can advance latest without raising the thread.
+    const rows = [...all.values()].map(row => link(row, 'Open', 'topic'));
     const empty = !rows.length && !hasMore;
     if (hasMore) rows.push(pager('Open', 'topic'));
     finished.hidden = !empty || !(totals.Done || totals.Archived);
@@ -114,7 +115,7 @@ export function threadList(doc, signal, session, preview) {
       past.push(title);
       if (!pages.has(group)) void load(group, true);
       const shelf = pages.get(group);
-      for (const row of [...shelf.rows].sort(newest)) past.push(link(row, group, 'topic'));
+      for (const row of shelf.rows) past.push(link(row, group, 'topic'));
       if (shelf.next != null || shelf.loading || shelf.error) past.push(pager(group, 'topic'));
     }
     reconcile(pastRows, past);
