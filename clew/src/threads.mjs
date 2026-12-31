@@ -1,16 +1,42 @@
 import { gather, ordered, stackName } from '../../web/stack-order.mjs';
-import { withoutInlineEmphasis } from '../../web/message-format.mjs';
+import { parseBlocks, inlineWords } from '../../web/message-format.mjs';
 import { messagePreview } from '../../web/message-preview.mjs';
 import { messageWriter } from '../../web/message-attribution.mjs';
 
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, words) => { if (node.textContent !== words) node.textContent = words; };
 
-// Extract written labels while their closing delimiters are still present.
-// messagePreview then selects the first non-quote line and applies its limit.
+// Interpret the original block structure once. A written link label can
+// itself begin with list, heading or quote punctuation. It is still text.
+function firstLine(blocks) {
+  let quote;
+  for (const block of blocks) {
+    if (block.kind === 'quote') {
+      quote ??= block;
+      continue;
+    }
+    const rows = block.kind === 'list' ? block.items.map(item => item.words.text) :
+      block.kind === 'table' ? [block.head, ...block.rows].map(row =>
+        row.cells.map(cell => cell.text).filter(Boolean).join(' | ')) : [block.words?.text];
+    for (const row of rows) {
+      const line = row?.split('\n').find(part => part.trim());
+      if (line) return block.kind === 'code' ? line : inlineWords(line);
+    }
+  }
+  if (!quote) return '';
+  const line = quote.blocks ? firstLine(quote.blocks) : inlineWords(quote.words.text.split('\n')[0]);
+  return line ? '“' + line + '”' : '';
+}
+
 function openerTitle(item) {
-  const body = withoutInlineEmphasis(item.body ?? '', { linkLabels: true });
-  return messagePreview(body === item.body ? item : { ...item, body });
+  if (!item.body?.includes('](')) return messagePreview(item);
+  const title = firstLine(parseBlocks(item.body, { partial: !!item.preview })).replace(/\s+/g, ' ').trim();
+  if (!title) return messagePreview(item);
+  if (title.length <= 200) return title;
+  const letters = Array.from(title);
+  if (letters.length <= 200) return title;
+  const end = letters.lastIndexOf(' ', 199);
+  return letters.slice(0, end > 120 ? end : 199).join('').trimEnd() + '…';
 }
 
 // The open thread and the reader's saved order are separate. A reply can

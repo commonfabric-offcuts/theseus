@@ -50,3 +50,18 @@ test('a URL longer than the title budget leaves its label and the words that fol
   assert.match(long.title, /^Source and two tasks\. more.*…$/);
   assert(long.title.length <= 200);
 });
+
+test('labels are inline text and never turn into a different opening block', () => {
+  for (const label of ['1. First', '> Approval required', '# Notes', '- Status', '~~Done~~', 'A & B']) {
+    for (const length of [3, 450]) {
+      const line = '[' + label + '](https://example.org/' + 'x'.repeat(length) + ')';
+      const title = label.replaceAll('~~', '');
+      for (const [body, expected] of [
+        [line + '\n\nLater words', title],
+        ['> quoted\n\n- ' + line, title],
+        ['> ' + line, '“' + title + '”'],
+        ['## Before ' + line + ' after', 'Before ' + title + ' after'],
+      ]) assert.equal(list({ ...root(1, 1), body })[0].title, expected);
+    }
+  }
+});

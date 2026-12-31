@@ -10,7 +10,7 @@ const picture = { name: 'dot.png', id: 'media-dot', content_type: 'image/png', s
 const long = 'a'.repeat(180);
 const address = 'https://example.org/plan/' + 'a'.repeat(450);
 const text = [
-  '[Source](' + address + ') and **two tasks**.', '',
+  '[1. Source](' + address + ') and **two tasks**.', '',
   '- cable', '- switch', '', '| Label | Value |', '| --- | --- |', '| total | ' + long + ' |', '',
   '```text', '  ' + long, '```', '', '![Dot](attachment:media-dot)', '',
   '![Unavailable](attachment:missing)', '', '![External](https://example.org/missing.png)',
@@ -53,7 +53,7 @@ export async function checkWords(browser, origin) {
       instance = json.instance_id;
       const sorted = [...json.feed.items].sort((a, b) => a.seq - b.seq);
       const [other, first] = sorted;
-      Object.assign(other, { body: '[Another plan](' + address + ') for Tuesday.', reply_to: null,
+      Object.assign(other, { body: '[> Approval required](' + address + ') for Tuesday.\n\nLater words.', reply_to: null,
         stack_position: { ...other.stack_position, root_id: other.id, name: null } });
       first.reply_to = null;
       first.stack_position = { ...first.stack_position, root_id: first.id, name: null };
@@ -82,8 +82,8 @@ export async function checkWords(browser, origin) {
     assert.equal(await body.locator('a').first().getAttribute('href'), address);
     assert.match(await body.textContent(), /Unavailable · Picture unavailable/);
     assert.equal(await body.locator('img').count(), 1);
-    assert.equal(await page.locator('#thread-title').innerText(), 'Source and two tasks.');
-    assert.equal(await page.locator('#threads a').innerText(), 'Another plan for Tuesday.');
+    assert.equal(await page.locator('#thread-title').innerText(), '1. Source and two tasks.');
+    assert.equal(await page.locator('#threads a').innerText(), '> Approval required for Tuesday.');
     assert.match(await body.locator('.md-pre').evaluate(el => getComputedStyle(el).fontFamily), /monospace/);
     const pictureUrl = await body.locator('img').getAttribute('src');
     assert.match(pictureUrl, /^blob:/);

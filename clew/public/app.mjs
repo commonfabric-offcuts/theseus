@@ -7196,26 +7196,16 @@ function inlineNodes(input, options = {}) {
 // decision to omit a redundant choice heading. Offsets include reply context.
 const leadingAddresses = /^\s*(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u;
 
-// The reply classifier keeps links verbatim. A card's accessible question
-// can use the labels of accepted links. Code stays literal in either case.
-function withoutInlineEmphasis(text, { linkLabels = false } = {}) {
-  if (!/[*_]/u.test(text) && !(linkLabels && text?.includes(']('))) return text;
-  const source = Mapped.of(text);
-  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true, linkLabels);
-  // Tilde fences may contain literal emphasis delimiters. Leave the entire
-  // fenced region intact so the title and its Copy control agree.
-  let at = 0, result = '';
-  for (const block of parseBlocks(source.text)) if (block.fenced) {
-    result += stripInlineMarks(source.slice(at, block.start), true, linkLabels) + source.text.slice(block.start, block.end);
-    at = block.end;
-  }
-  return result + stripInlineMarks(source.slice(at), true, linkLabels);
+// Drop paired delimiters, never the literal marks inside code or bare URLs.
+// Work from the same spans as the renderer without building interactive nodes.
+function inlineWords(input) {
+  return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false);
 }
 
 function inlineMarks(source, spans, emphasisOnly, linkLabels = false) {
   const marks = new Uint8Array(source.text.length);
   for (const span of spans) {
-    if (!span || (span.kind !== 'em' && span.kind !== 'strong' && !(linkLabels && span.inner && span.link?.href))) continue;
+    if (!span || (emphasisOnly)) continue;
     if (span.kind === 'escape') marks[span.start] = 1;
     if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
@@ -7909,11 +7899,37 @@ function delegationLabel(item, nameOf) {
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, words) => { if (node.textContent !== words) node.textContent = words; };
 
-// Extract written labels while their closing delimiters are still present.
-// messagePreview then selects the first non-quote line and applies its limit.
+// Interpret the original block structure once. A written link label can
+// itself begin with list, heading or quote punctuation. It is still text.
+function firstLine(blocks) {
+  let quote;
+  for (const block of blocks) {
+    if (block.kind === 'quote') {
+      quote ??= block;
+      continue;
+    }
+    const rows = block.kind === 'list' ? block.items.map(item => item.words.text) :
+      block.kind === 'table' ? [block.head, ...block.rows].map(row =>
+        row.cells.map(cell => cell.text).filter(Boolean).join(' | ')) : [block.words?.text];
+    for (const row of rows) {
+      const line = row?.split('\n').find(part => part.trim());
+      if (line) return block.kind === 'code' ? line : inlineWords(line);
+    }
+  }
+  if (!quote) return '';
+  const line = quote.blocks ? firstLine(quote.blocks) : inlineWords(quote.words.text.split('\n')[0]);
+  return line ? '“' + line + '”' : '';
+}
+
 function openerTitle(item) {
-  const body = withoutInlineEmphasis(item.body ?? '', { linkLabels: true });
-  return messagePreview(body === item.body ? item : { ...item, body });
+  if (!item.body?.includes('](')) return messagePreview(item);
+  const title = firstLine(parseBlocks(item.body, { partial: !!item.preview })).replace(/\s+/g, ' ').trim();
+  if (!title) return messagePreview(item);
+  if (title.length <= 200) return title;
+  const letters = Array.from(title);
+  if (letters.length <= 200) return title;
+  const end = letters.lastIndexOf(' ', 199);
+  return letters.slice(0, end > 120 ? end : 199).join('').trimEnd() + '…';
 }
 
 // The open thread and the reader's saved order are separate. A reply can
