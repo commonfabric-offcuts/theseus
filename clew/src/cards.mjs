@@ -173,7 +173,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   }
   if (ask) {
     const retire = drawWords(entry.words, item, session, onExpanded);
-    const release = showAsk(entry, ask, session, handlers);
+    const release = showAsk(entry, item, ask, session, handlers);
     entry.retire = () => { retire?.(); release(); };
   } else if (item.removal || item.withheld) {
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'

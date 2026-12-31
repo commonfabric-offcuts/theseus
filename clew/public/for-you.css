@@ -116,9 +116,8 @@
 #for-you-dialog .clew-ask { padding: 12px 15px; }
 #for-you-dialog .clew-ask-question { font-size: 18.5px; }
 #for-you-dialog .clew-ask-description { font-size: 15px; }
-#for-you-dialog .clew-ask-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+#for-you-dialog .clew-ask-permission { column-gap: 12px; }
 #for-you-dialog .clew-ask-choice { padding: 7px 14px; line-height: 1.5; }
-#for-you-dialog .clew-ask-alternatives { text-decoration: underline; }
 @media (max-width: 760px) {
   #for-you-dialog {
     inset: 0;
@@ -134,7 +133,6 @@
   .for-you-button { min-height: 44px; }
   .for-you-content { padding-block: 12px max(16px, env(safe-area-inset-bottom)); }
   .for-you-meta { margin-block: 17px; }
-  #for-you-dialog .clew-ask-alternatives { flex-basis: 100%; }
   .for-you-ask + .for-you-ask { margin-block-start: 26px; }
   .for-you-ready .for-you-meta { margin-block: 11px 19px; }
 }

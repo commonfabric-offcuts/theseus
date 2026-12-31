@@ -1,4 +1,4 @@
-import { laterMenu, mountAsk } from './ask.mjs';
+import { askWords, laterMenu, mountAsk } from './ask.mjs';
 import { inlineWords, listLineParts, quoteLinePrefix } from '../../web/message-format.mjs';
 
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -65,14 +65,6 @@ function group(host, title) {
   const heading = element(section, 'div', 'for-you-heading');
   element(heading, 'h3', '', title);
   return { section, heading, list: element(section, 'div') };
-}
-
-function wordsFromChoice(row) {
-  const { wait } = row;
-  const body = wait.ask_context?.body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, '') ?? '';
-  const [first, ...rest] = body.split(/\n\s*\n/u);
-  const question = first?.replace(/^\*\*(.*)\*\*$/u, '$1').trim();
-  return { question: question || row.words, description: rest.join('\n\n') };
 }
 
 function excerptWords(words = '') {
@@ -323,7 +315,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       const goAhead = wait.kind === 'go-ahead';
       const options = wait.can_choose && Array.isArray(wait.options) ? wait.options : [];
       const body = element(node, 'div');
-      const ask = { ...wordsFromChoice(row), id: row.id, author: wait.author_id, revision: row.revision,
+      const ask = { ...askWords(wait.ask_context?.body, row.words), id: row.id, author: wait.author_id, revision: row.revision,
         goAhead: goAhead && !wait.go_ahead_changed ? { yes: 'Go ahead', no: 'Skip' } : null,
         answerRevision: wait.answer_revision, options, compactDefault: wait.default,
         canChoose: goAhead && !wait.go_ahead_changed || options.length > 0, canWrite: !goAhead, canSnooze: Boolean(wait.ask_id), snoozeWithoutChoices: true };

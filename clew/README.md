@@ -442,7 +442,7 @@ temporary new-thread button. It never posts a new thread. At 1440 and 390
 the test also clicks or taps, moves the light in both directions and checks
 the ring on plain, folded, reader-authored and code messages.
 
-## Standalone Ask test card
+## Ask cards
 
 `src/ask.mjs` renders one public Ask from the reader's confirmed record.
 The caller provides the pinned instance and an authority reader, the visit's
@@ -454,6 +454,16 @@ card with one line and preserves the reading position when the card is above
 the viewport. An unconfirmed press keeps its operation until a lookup or
 identical retry confirms it. Mounting the card needs no API read and never
 examines topic history.
+
+The thread, For you and Team use the shared message formatter for the question
+and description. Team can reuse the full body from the same open topic and
+revision. Otherwise it displays the prompt supplied with the card. Links open
+separately. Up to three choices appear together. With a longer list and a
+suggestion, revealing the other choices moves focus without posting an answer.
+
+Run `node clew/check-ask-format.mjs /path/to/clew_fixture.py /path/to/scratch`
+on the disposable board with the browser variables above. Set `CLEW_PICTURES`
+to an existing directory for desktop and phone previews.
 
 The isolated `fixtures/ask.html` uses synthetic content and command receipts
 for visual and interaction checks. It sends no requests to Core. Run

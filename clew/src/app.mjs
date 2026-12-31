@@ -20,6 +20,8 @@ import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
+import { teamAskWords } from './feed-ask.mjs';
+import { paintAskWords, showSuggested } from './ask.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
@@ -525,7 +527,8 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
-      cancelPendingSearch,
+      cancelPendingSearch, paintAskWords, showSuggested,
+      teamAskWords: row => teamAskWords(row, currentMessages, topicId, bootstrap.actor),
       openMessage(topic, message, asReply) {
         const url = new URL('/clew/', location.href);
         url.searchParams.set('topic', topic);

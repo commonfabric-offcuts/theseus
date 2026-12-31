@@ -1,5 +1,7 @@
 // A public Ask on a single Clew card. The visit owns the confirmed Ask,
 // authority and reply writer. This component needs no opening or history read.
+import { formatNodes } from '../../web/message-format.mjs';
+
 const minute = 60_000;
 const day = 24 * 60 * minute;
 const staleAsk = new Set(['QUESTION_CHANGED', 'QUESTION_WITHDRAWN', 'QUESTION_CLOSED', 'CHOICE_REVISION_STALE',
@@ -12,6 +14,47 @@ function node(doc, tag, className, text = '') {
   el.textContent = text;
   if (tag === 'button') el.type = 'button';
   return el;
+}
+
+// The quoted passage belongs to the thread. Keep the authored Markdown
+// intact until the shared formatter can see the whole block.
+export function askWords(body, fallback) {
+  const source = body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, '') || fallback?.trim() || '';
+  const words = source.replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u, '') || source;
+  const [question, ...rest] = words.split(/\r?\n[ \t]*\r?\n/u);
+  return { question, description: rest.join('\n\n') };
+}
+
+export function paintAskWords(host, { question, description }) {
+  const doc = host.ownerDocument;
+  for (const [name, text] of [['question', question], ['description', description]]) {
+    if (!text) continue;
+    const block = node(doc, name === 'question' ? 'h2' : 'div', 'clew-ask-' + name);
+    block.append(...formatNodes(text, { doc }));
+    // Keep the current Ask and any unsent reply mounted for local links too.
+    for (const link of block.querySelectorAll('a[href]')) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    host.append(block);
+  }
+}
+
+// Keep the original button identities, ordinals and handlers in both
+// renderers. Expanding the choices is entirely local.
+export function showSuggested(buttons, preferred) {
+  if (buttons.length <= 3 || !buttons[preferred]) return;
+  const alternatives = buttons.filter((_, index) => index !== preferred);
+  for (const el of alternatives) el.hidden = true;
+  const more = node(buttons[0].ownerDocument, 'button', 'clew-ask-link clew-ask-alternatives',
+    'Show ' + alternatives.length + ' more options');
+  more.onclick = () => {
+    if (more.getAttribute('aria-disabled') === 'true') return;
+    for (const el of alternatives) el.hidden = false;
+    more.remove();
+    alternatives[0].focus();
+  };
+  buttons.at(-1).after(more);
 }
 
 export function askRequest({ instanceId, authority, ask }, action, operationId) {
@@ -301,9 +344,8 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
     finish(outcome.result, until === undefined ? pressed.textContent : null, until);
   }
 
-  card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'),
-    node(doc, 'h2', 'clew-ask-question', ask.question));
-  if (ask.description) card.append(node(doc, 'p', 'clew-ask-description', ask.description));
+  card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'));
+  paintAskWords(card, ask);
   if (ask.canChoose) {
     if (ask.goAhead) {
       choices.classList.add('clew-ask-permission');
@@ -318,16 +360,7 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
   }
   for (const option of optionButtons) option.setAttribute('aria-pressed', 'false');
   if (optionButtons.length) card.append(choices);
-  const preferred = ask.options.indexOf(ask.compactDefault);
-  if (!ask.goAhead && optionButtons.length > 1 && preferred >= 0) {
-    const alternatives = optionButtons.filter((_, index) => index !== preferred);
-    for (const el of alternatives) el.hidden = true;
-    const other = button(choices, 'Not this, try another', 'clew-ask-link clew-ask-alternatives', () => {
-      for (const el of alternatives) el.hidden = false;
-      other.hidden = true;
-      alternatives[0].focus({ preventScroll: true });
-    });
-  }
+  if (!ask.goAhead) showSuggested(optionButtons, ask.options.indexOf(ask.compactDefault));
   if (ask.canWrite) {
     button(links, 'Answer in your own words', 'clew-ask-link', async el => {
       busy = true;

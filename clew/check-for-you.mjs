@@ -179,7 +179,8 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     await row(elsewhere).waitFor({ state: 'detached' });
     assert.equal(await local.getAttribute('aria-pressed'), 'true');
     await row(ask).waitFor();
-    assert.equal(await row(ask).getByRole('button', { name: 'East wall' }).count(), 0);
+    for (const name of ['South wall', 'East wall']) assert(await row(ask).getByRole('button', { name }).isVisible());
+    assert.equal(await row(ask).locator('.clew-ask-alternatives').count(), 0);
     assert.equal((await trigger.textContent()).trim(), 'For you 3');
     await overlay.getByRole('button', { name: 'Everywhere' }).click();
     await row(elsewhere).waitFor();
