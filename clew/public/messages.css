@@ -345,6 +345,27 @@ html { overflow-anchor: none; }
 }
 .message-card[data-id]:focus-visible .message-words { outline: 2px solid var(--ink); outline-offset: 2px; }
 .message-card[data-fold-lines="1"] .message-words { -webkit-line-clamp: 1; max-height: 45px; }
+/* Collapse the mapped blank line to one inline break. A block here
+   suppresses WebKit’s ellipsis when a third paragraph is hidden. */
+.message-card[data-fold-lines] .message-words .paragraph-break { display: inline; white-space: normal; }
+.message-card[data-fold-lines] .message-words .paragraph-break::before { content: "\a"; white-space: pre; }
+/* A flex marker costs a separate line in WebKit’s clamp. */
+.message-card[data-fold-lines] .message-words > .md-list { margin-top: 0; }
+.message-card[data-fold-lines] .message-words .md-item {
+  display: block;
+  /* Reserve the number, its punctuation and the usual 4px gap. */
+  --marker-width: max(14px, calc(var(--marker-digits, 0) * 1ch + .4em));
+  margin-inline-start: calc(var(--marker-width) + 4px);
+  text-indent: calc(-1 * var(--marker-width) - 4px);
+}
+.message-card[data-fold-lines] .message-words .md-marker {
+  display: inline-block;
+  width: var(--marker-width);
+  margin-inline-end: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-indent: 0;
+}
 .message-card[data-fold-lines="intro"] .message-words :is(.md-quote, .reply-basis-mark, .after-intro, .paragraph-break, .intro-gap),
 .message-card[data-fold-lines] .message-more { display: none; }
 .message-bubble {
