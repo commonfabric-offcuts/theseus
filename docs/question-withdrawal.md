@@ -50,7 +50,10 @@ must fail the relevant assertion and the restored controls must pass.
 Your own withdrawn question leaves your feed and dossier. Other readers still
 see it with “Question withdrawn”. Replies stay in the same dossier and order;
 an explicit or agent-minted name and independent cover stay. Without a name,
-a surviving reply heads the existing neutral “Dossier” tab. Generated reply
+a surviving reply heads the existing neutral “Dossier” tab. The same name
+or neutral title appears in the Dossiers rail, Snoozed, Dock, Reader, message
+windows and For you. The title belongs to the original dossier even when a
+reply heads the Feed. Changing the name updates it for everyone. Generated reply
 context omits an excerpt when the feed’s loaded records or dossier-head cache
 establish that it is your withdrawn question, but keeps its author cue. A parent
 known only to Reader, or absent from those records, does not trigger suppression.

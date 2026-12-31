@@ -72,7 +72,7 @@ try {
     args: { topic_id: quick, message_ids: [photo.message_id, immediate.message_id] } });
   const [source, answer] = read.items;
   assert.equal(source.attachments.length, 1);
-  assert.equal(source.acts.folded, true, 'the agent reply folded the image post for its author');
+  assert.deepEqual([source.acts.folded, source.acts.fold_revision], [false, 0], 'the agent leaves the image post open');
   assert.ok(answer.sent_ms - source.sent_ms < 15000, 'the reply arrived within 15 seconds');
   report.quick = { root: source.id, reply: answer.id, elapsed: answer.sent_ms - source.sent_ms };
   await page.screenshot({ path: join(output, 'quick-image-reply.png') });

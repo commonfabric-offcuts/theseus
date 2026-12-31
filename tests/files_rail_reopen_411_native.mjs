@@ -48,7 +48,7 @@ async function run(engine, width) {
     const context = await browser.newContext({ viewport: { width, height: 940 },
       colorScheme: phone ? 'dark' : 'light', isMobile: phone, hasTouch: phone });
     await context.addInitScript(({ instance, actor }) => {
-      localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`, JSON.stringify({ w1: true }));
+      sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`, JSON.stringify({ w1: true }));
     }, { instance: facts.instance_id, actor: facts.actor });
     page = await context.newPage();
     page.setDefaultTimeout(12000);

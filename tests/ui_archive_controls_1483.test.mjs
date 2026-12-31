@@ -4,11 +4,13 @@ import { ArchiveShelf } from '../web/archive-shelf.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 
-function shelfFor(store = new Map(), readTrash = async () => ({ items: [], next_cursor: null })) {
+function shelfFor(store = new Map(), readTrash = async () => ({ items: [], next_cursor: null }), device = store) {
   const doc = renderer799().list.ownerDocument;
   doc.body = doc.createElement('body');
   doc.body.root = true;
   doc.defaultView = { addEventListener() {}, localStorage: {
+    getItem: key => device.get(key), setItem: (key, value) => device.set(key, value),
+  }, sessionStorage: {
     getItem: key => store.get(key), setItem: (key, value) => store.set(key, value),
   } };
   const shelf = new ArchiveShelf({ doc, readTrash });
@@ -172,4 +174,17 @@ test('1483 folding a scrolled shelf reserves space only until it reopens or scro
   rail.scrollTop = 0;
   rail.listeners.scroll({ target: rail });
   assert.equal(shelf.root.style.minHeight, '');
+});
+
+test('2055 shelf disclosures stay with their tab while archive layout follows the device', async () => {
+  const device = new Map(), a = new Map(), b = new Map();
+  const first = shelfFor(a, undefined, device).shelf;
+  first.archived.toggle.onclick();
+  await first.trash.summary.onclick();
+  first.view.buttons[2].onclick();
+  const second = shelfFor(b, undefined, device).shelf;
+  assert.equal(second.archived.panel.hidden, true);
+  assert.equal(second.trash.root.hidden, true);
+  assert.deepEqual([...device], [['theseus-archive-view', 'list']]);
+  assert.equal(shelfFor(a, undefined, device).shelf.archived.panel.hidden, false);
 });

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { drawPassages, linkedFenceNodes } from '../web/message-format.mjs';
 import { paintChanges } from '../web/page-changes.mjs';
 import { PageHere } from '../web/page-here.mjs';
+import { pinPagePreview } from '../web/pin-panel.mjs';
 
 class Text {
   constructor(data) { Object.assign(this, { nodeType: 3, nodeName: '#text', data: String(data), parentNode: null }); }
@@ -35,6 +36,7 @@ class Element {
   focus() { doc.activeElement = this; }
   // Only what the image's thumbnail asks: the image already in a figure.
   querySelector(selector) { return selector === ':scope > img.image-thumb' ? this.children.find(child => child.tagName === 'IMG' && child.classList.contains('image-thumb')) ?? null : null; }
+  querySelectorAll(tag) { return all(this, node => node !== this && node.tagName === tag.toUpperCase()); }
   get textContent() { return this.childNodes.map(child => child.textContent).join(''); }
   set textContent(value) { this.childNodes = []; if (String(value)) this.append(new Text(value)); }
   get ownerDocument() { return doc; }
@@ -100,6 +102,24 @@ test('a page opened in place on its outcome\'s page shows its image read through
   const [img] = all(body, node => node.tagName === 'IMG');
   assert.ok(img && img.src && !img.hidden, 'its picture shows');
   assert.ok(body.textContent.includes('`![code.png](attachment:m-1)`\n![web.png](https://example.invalid/web.png)'), 'the lines that are words stay words');
+});
+
+test('the Knowledge preview classifies a clipped line by the complete attachment syntax', () => {
+  const owner = { node(tag, className, text) {
+    const node = doc.createElement(tag);
+    node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  } };
+  const begins = line => 'a'.repeat(4096 - line.length - 1) + '\n' + line;
+  const image = pinPagePreview(owner, { body: begins('![chart.png](attachment:m-') + '1)\n' }).preview;
+  assert.deepEqual(named(image, 'md-image').map(node => node.textContent), ['🖼 chart.png']);
+  for (const separator of [' ', '\r ']) {
+    const body = begins('![chart.png](attachment:m-1)') + separator + 'is part of a sentence.\n';
+    const literal = pinPagePreview(owner, { body }).preview;
+    assert.equal(named(literal, 'md-image').length, 0);
+    assert.ok(literal.textContent.includes('chart.png'));
+  }
 });
 
 test('what changed in a page names an image a card gained or lost after its glyph, never by its markup', () => {

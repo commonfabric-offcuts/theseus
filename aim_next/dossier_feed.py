@@ -16,10 +16,11 @@ from .dossier_attachment_titles import NAME_BYTES, sender_label, sender_name, ti
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import held_ids, mark, revision, withheld, words
+from .withdrawal import OWN_WITHDRAWN_ASK
 from .outside_agents import records_for as outside_records
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import (
-    ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts,
+    ARCHIVE_RETURN, GROUPED_MEMBERS, MEMBERS, StackRoots, _dossier_totals, current_acts,
     dossier_members, dossier_unread_for_roots, dossier_unread_rows, human_reader, topic_stars,
 )
 from .topic_preview import opening
@@ -40,7 +41,6 @@ _FRONT_PAGE_LIMIT = 64
 _FRONT_PAGE_ROOT_LIMIT = 2048
 NOTICE_OPENING = ("m.private_to IS NULL AND m.intent IS NOT 'ask' AND r.kind IS NULL AND "
                   "EXISTS (SELECT 1 FROM actors a WHERE a.id=m.author_id AND a.kind='agent')")
-NOTICE_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
 _EFFECTIVE_PARENT = ("coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
                      "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)")
 
@@ -57,7 +57,7 @@ def lone_notice_roots(db, actor, topic, roots, waits):
     if not eligible:
         return set()
     alone = [row[0] for row in db.execute(
-        NOTICE_MEMBERS + " SELECT root FROM members GROUP BY root HAVING count(*)=1",
+        GROUPED_MEMBERS + " SELECT root FROM members GROUP BY root HAVING count(*)=1",
         {"roots": json.dumps(eligible), "actor": actor})]
     covers = current_acts(db, actor, alone, source_items=False, section_times=False) if alone else {}
     return {root for root in alone if not (covers.get(root, {}).get("cover") or {}).get("waiting")}
@@ -563,21 +563,8 @@ def _cover_waits_on(cover, actor):
     return any((wait.get("actor_id") or cover.get("owner")) == actor for wait in cover.get("waiting", []))
 
 
-def chat_reply_totals(db, actor, dossiers):
-    """Count visible members once for Chat cursors, never by topic sequence gaps."""
-    roots = [d["root_id"] for d in dossiers if d["view"] == "chat" and d["message_cursor"] is not None]
-    if not roots:
-        return
-    totals = dict(db.execute(
-        NOTICE_MEMBERS + " SELECT root,count(*)-1 FROM members GROUP BY root",
-        {"roots": json.dumps(roots), "actor": actor}))
-    for dossier in dossiers:
-        if dossier["root_id"] in totals:
-            dossier["reply_total"] = totals[dossier["root_id"]]
-
-
 def recent_members(db, actor, topic_id, roots):
-    """Read the newest replies, looking beyond the topic tip only where needed."""
+    """Read the contiguous tail plus one lookahead for history paging."""
     replies = {root["id"]: [] for root in roots}
     if not replies:
         return replies
@@ -611,11 +598,11 @@ def recent_members(db, actor, topic_id, roots):
     return replies
 
 
-def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
+def collect_unread_preview(db, actor, topic_id, ancestry, known, preview, *, sent, followups):
     """Yield the rows used for counts while retaining a bounded preview for this page."""
     eligible = dossier_unread_rows(db, actor, topic_id, roots=ancestry)
     while batch := list(islice(eligible, 64)):
-        candidates = [row for row in batch if row["id"] not in known]
+        candidates = batch if sent else [row for row in batch if row["id"] not in known]
         ancestry.prefetch(row["id"] for row in candidates)
         for row in candidates:
             try:
@@ -625,8 +612,15 @@ def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
                     raise
                 continue
             replies = preview.get(root)
-            if replies is not None:
-                replies.add((row["seq"], row["id"]))
+            key = (row["seq"], row["id"])
+            if root in sent and row["seq"] > sent[root]["seq"]:
+                # Count through the same reader-scoped scan, even for replies
+                # already in the contiguous tail. The groups can arrive out
+                # of order. Keep just the landing target and newest three.
+                count, first, newest = followups.get(root, (0, key, []))
+                followups[root] = (count + 1, min(first, key), sorted([*newest, key])[-3:])
+            if replies is not None and row["id"] not in known:
+                replies.add(key)
                 if len(replies) > ATTENTION_REPLIES:
                     replies.remove(max(replies))
         yield from batch
@@ -676,9 +670,11 @@ def _row_members(db, actor, topic, root, groups, *, read_stars):
         {"root": root, "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars})
 
 
-def dossier_title(root, revision, name, body):
+def dossier_title(root, revision, name, body, *, own_withdrawn=False):
     if name:
         return name
+    if own_withdrawn:
+        return "Dossier"
     line = next((text for part in body.splitlines() if (text := opening(part)[0])), "")
     return mark(root, revision, line)
 
@@ -691,6 +687,7 @@ def _dock_openings(db, actor, workspace, ids, acts, *, include_notices):
     return {row["id"]: row for row in db.execute(
         "WITH openings AS MATERIALIZED ("
         " SELECT m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
+        + OWN_WITHDRAWN_ASK + " AS own_withdrawn,"
         " CASE WHEN :include_notices AND " + NOTICE_OPENING + " THEN 1 END AS notice_author,"
         " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line,"
         " CASE WHEN r.kind IS NULL AND " + wordless_sql() +
@@ -724,8 +721,10 @@ def dossier_openings(db, actor, topic, ids, acts, *, include_notices=False):
     titles = {}
     for root, source in first.items():
         name = (acts.get(root, {}).get("name") or {}).get("text")
-        title = None if withheld(root) else dossier_title(root, source["revision"], name, source["first_line"])
-        attachments = json.loads(source["title_attachments"]) if source["title_attachments"] else []
+        title = None if withheld(root) else dossier_title(
+            root, source["revision"], name, source["first_line"], own_withdrawn=source["own_withdrawn"])
+        attachments = (json.loads(source["title_attachments"])
+                       if source["title_attachments"] and not source["own_withdrawn"] else [])
         author = source["author_id"]
         fallback = title_fields(author, source["sent_ms"], attachments,
                                 lambda: sender_label(author, sender_name(bytes.fromhex(source["sender"])), members))

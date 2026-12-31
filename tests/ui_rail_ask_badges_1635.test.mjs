@@ -84,7 +84,7 @@ for (const folder of [null, 'plan']) test('1635 live ' + (folder ?? 'root') + ' 
   paint();
   assert.equal(link.querySelector('.rail-need'), null);
   assert.equal(link.hasAttribute('data-cover-waiting'), false);
-  assert.equal(link.dataset.href, '?topic=t');
+  assert.equal(link.dataset.href, '?topic=t&at=latest');
   assert.equal(f.rail.question('t', true), null);
   assert.deepEqual(f.reads, []);
 });
@@ -103,7 +103,7 @@ test('1635 a first zero attention result repaints a retained Ask before the list
   const source = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('function paintAgentAttention('), source.indexOf('function refreshPendingWaitRoots('));
   const enrich = source.slice(source.indexOf('function topicWithWaitCounts('), source.indexOf('function forYouDismissals('));
-  const paging = {}, pages = new TopicPages('i', 'w', topic);
+  const paging = { topicId: topic.id }, pages = new TopicPages('i', 'w', topic);
   pages.accept(page({ ...topic, ...waiting, unread: 1, addressed: 1, needs_you: 1 }));
   const paints = [];
   const outline = {
@@ -123,4 +123,6 @@ test('1635 a first zero attention result repaints a retained Ask before the list
   api.paintAgentAttention(result, paging, 5, false);
   api.paintAgentAttention(result, paging, 6, false);
   assert.deepEqual(paints, [0], 'first zero clears the stale row and an unchanged response avoids a second paint');
+  const other = { ...topic, ...waiting, id: 'other' };
+  assert.equal(api.topicWithWaitCounts(other), other, 'the first topic’s zero cannot clear a different topic’s Ask');
 });

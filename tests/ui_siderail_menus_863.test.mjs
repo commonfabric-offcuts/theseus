@@ -25,6 +25,28 @@ import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { shareLinksFrom } from '../web/links.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+test('2109 the highlighted starred menu choice cannot undo a view change after opening', () => {
+  const item = { id: 'root', topic_id: 'here' }, saves = [];
+  let view = 'cards';
+  const env = { topic: { id: item.topic_id }, views: { messages: new Map([[item.id, item]]) },
+    retired: false, topicUnavailable: false,
+    messageMenuItems: () => stackMenuItems({ head: true, view }, (key, value) => saves.push([key, value])).first };
+  const code = app.slice(app.indexOf('function railDossierMenu('), app.indexOf('let railMarks')) +
+    app.slice(app.indexOf('function runDossierMenuChoice('), app.indexOf('function openDossierMenuRoute('));
+  const open = new Function(...Object.keys(env), code +
+    ';return item => railDossierMenu(item, null, (key, label) => runDossierMenuChoice(item.id, key, label, null));')(...Object.values(env));
+  for (const selected of ['cards', 'chat']) {
+    view = selected;
+    const shown = open(item).find(choice => choice.dossierView === selected);
+    assert.equal(shown.checked, true);
+    view = selected === 'cards' ? 'chat' : 'cards';
+    shown.act();
+    assert.deepEqual(saves, [], 'a refresh must not turn the highlighted choice into a write');
+    open(item).find(choice => choice.dossierView === selected).act();
+    assert.deepEqual(saves.splice(0), [['dossier-view', selected]], 'a fresh menu can switch back');
+  }
+});
+
 test('863 an unloaded rail row never presents an unchecked archived count', () => {
   const body = app.match(/function railDossierMenu\(item, anchor, choose, notice\) \{([\s\S]*?)\n\}/)[1];
   const menu = new Function('item', 'topic', 'views', 'document', 'window', 'firstCoverMenuItem', 'sharedMessageMenuItems',

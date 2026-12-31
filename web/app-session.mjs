@@ -677,7 +677,7 @@ export class EditorRegistry {
 
   async keepEditorsLocal(editors) {
     await Promise.all(editors.filter(editor => uploadWork(editor) || editor.localVersion > 0 ||
-      editor.submissions.length || this.sessionFor(editor).attempts.length).map(editor => this.persistLocal(editor)));
+      editor.submissions.length || this.sessionFor(editor).attempts.length).map(editor => this.persistLocal(editor, true)));
     if (editors.some(editor => editor.imageBusy || editor.imageReservation ||
         editor.uploadState?.entries.some(e => e.selected && ['memory-only', 'capturing'].includes(e.bytes_state)))) throw new ImageHeld();
   }
@@ -825,11 +825,11 @@ export class EditorRegistry {
     ++this.generation; this.pendingOpen = null; this.activity(); return true;
   }
 
-  persistLocal(editor, typing = false) {
+  persistLocal(editor, replaceable = false) {
     const session = this.sessionFor(editor), marker = { version: editor.localVersion, pending: true };
     this.localWrites.set(editor.key, marker);
     // persist captures now; it does not wait behind a command or session queue.
-    const saved = session.persist(undefined, typing);
+    const saved = session.persist(undefined, replaceable);
     this.changed(editor);
     const settled = () => { marker.pending = false; this.changed(editor); };
     saved.then(() => { this.savedAt(editor).device = this.timers.now(); settled(); }, settled);
@@ -837,7 +837,7 @@ export class EditorRegistry {
   }
 
   edited(editor) {
-    const saved = this.persistLocal(editor, editor.visibleReply && editor.sourceRef.kind === 'message');
+    const saved = this.persistLocal(editor, true);
     if (!editor.authorityRecovery && !editor.conflict && !editor.unavailable) this.schedule(editor);
     return saved;
   }

@@ -28,7 +28,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','starRoot','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
 export function followPlainLink(event, open) {
@@ -63,6 +63,7 @@ export function routeKey(route) {
   if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage', 'wikiSection'].includes(key))) badRoute();
   // Landing links name a message. A waiting landing may need its Reader.
   if ('land' in route && !('message' in route)) badRoute();
+  if ('starRoot' in route && (route.land !== true || optional.length !== 3)) badRoute();
   if (!menuRouteValid(route)) badRoute();
   if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
   if (route.wait && !route.member) badRoute();
@@ -94,6 +95,7 @@ export function routeHref(route) {
     route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
     route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
       {workspace:route.workspace,opening:route.opening,opening_topic:route.topic,...(route.from?{opening_from:route.from}:{})};
+  if (route.starRoot) params.star = route.starRoot;
   return (params ? '?' + new URLSearchParams(params) : '/') + menuRouteHash(route);
 }
 // A topic can open at a named message, the oldest unread message, or a wait.
@@ -118,6 +120,8 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
+  else if (keys.length===4 && p.has('topic') && p.has('message') && p.get('land')==='only' && p.has('star'))
+    route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:true,starRoot:p.get('star')};
   else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover', 'ask', 'preview'].includes(p.get('land')))
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
@@ -682,7 +686,7 @@ export class TopicRail {
     Object.assign(this, { pages, host, more, retry, message, loadingRow, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel, placeLocalFolders });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
-    this.epoch = 0; this.selected = pages.current;
+    this.epoch = 0; this.readAttempt = 0; this.selected = pages.current;
     this.denied = false; this.loading = null; this.queued = null; this.queuedAsked = false; this.failedMore = false; this.serial = 0;
     this.lists = [{ name: 'active', pages, host, more, foldButton }];
     const kept = this.kept();
@@ -724,13 +728,18 @@ export class TopicRail {
     area.addEventListener('pointerleave', () => { this.pointed = false; if (this.owed) this.paint(); });
     area.addEventListener('focusin', () => { if (this.owed) this.paint(); });
     area.addEventListener('focusout', event => { if (this.owed && !area.contains(event.relatedTarget)) this.paint(); });
-    // Mobile browsers can retarget a gap tap to a nearby link. Only accept a
-    // synthesized click when the raw touch ended inside that link's bounds.
+    // Mobile browsers can retarget a gap tap to a nearby link. The outline
+    // positions its unread dot outside the link, at the edge of the drawer.
+    // Accept that dot's own bounds, without admitting the gap in between.
     for (const list of this.lists) list.host.addEventListener('touchend', event => {
       const link = event.target.closest('a[data-topic-id]'), touch = event.changedTouches?.[0];
       if (!link || !touch) return;
       const box = link.getBoundingClientRect();
-      if (touch.clientX < box.left || touch.clientX > box.right || touch.clientY < box.top || touch.clientY > box.bottom) event.preventDefault();
+      if (touch.clientX >= box.left && touch.clientX <= box.right && touch.clientY >= box.top && touch.clientY <= box.bottom) return;
+      const dot = this.outline && event.target.closest('.rail-pip[data-lands="unread"]');
+      const hit = dot && dot.getBoundingClientRect();
+      if (!hit || touch.clientX < hit.left || touch.clientX >= hit.right ||
+          touch.clientY < hit.top || touch.clientY >= hit.bottom) event.preventDefault();
     }, { passive: false });
     this.links = new Map();
     // An inline title owns its slot through publish, even when the list
@@ -767,7 +776,7 @@ export class TopicRail {
     this.stopCloseProjection?.(); this.stopCloseProjection = null;
     this.stopOrder?.(); this.stopOrder = null;
   }
-  // Which folded lines this person keeps open, on this browser.
+  // Which folded lines this person keeps open in this tab.
   get flatStorageKey() { return `aim-next.topic-lists.${this.pages.instanceId}.${this.reader}`; }
   get storageKey() {
     const placement = this.pages.folderId ?? (this.outline ? 'root' : null);
@@ -855,8 +864,7 @@ export class TopicRail {
     let link = this.links.get(item.id);
     if (!link) {
       link = document.createElement('a'); link.className = 'nav-item'; link.dataset.topicId = item.id;
-      // The row and its unread count share the oldest-unread destination (1174).
-      // Without unread, a topic waiting on the reader lands on its question in the feed.
+      // Resolve against the displayed item again when a delayed rename click commits.
       link.onclick = event => this.activate(item.id, event);
       if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener), this.canCompose);
       this.links.set(item.id, link);
@@ -909,8 +917,8 @@ export class TopicRail {
     if (this.selectTopic) link.draggable = hasPlacement(item);
     if ((Number.isSafeInteger(waiting) && waiting > 0) || (this.outline && showWaitBadge)) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
-    const question = railQuestion(item, this.reader);
-    const href = routeHref(hasUnread(item)
+    const question = this.outline ? null : railQuestion(item, this.reader);
+    const href = routeHref(this.outline ? outlineTopicTarget(item, this.reader, false, badges) : hasUnread(item)
       ? topicTarget(item.id, null, 'unread')
       : topicTarget(item.id, question, question || showWaitBadge ? 'waiting' : null));
     if (this.outline || this.host.closest?.('.rail')) railLink(link, href, this.outline);
@@ -957,6 +965,10 @@ export class TopicRail {
     const open = () => {
       const now = this.rowItems.get(link);
       if (reply && now?.rail_badges?.oldest_reply_id) return this.open(id, this.title(id), now.rail_badges.oldest_reply_id);
+      if (this.outline && now) {
+        const target = outlineTopicTarget(now, this.reader, true);
+        return this.open(id, this.title(id), target.message ?? null, target.land ?? target.at);
+      }
       if (!badge && (hasUnread(now) || unread)) return this.open(id, this.title(id), null, 'unread');
       const message = this.question(id, true);
       if (badge || message || hasReaderWait(now, this.reader)) return this.open(id, this.title(id), message, 'waiting');
@@ -1109,7 +1121,9 @@ export class TopicRail {
           if (!node.dataset.topicId) return group;
           for (let child = node.nextElementSibling; child && child.dataset.parentTopicId === node.dataset.topicId;
             child = child.nextElementSibling) {
-            if (child.children.length) group.push(child);
+            // Empty star containers are also live. Removing one makes the
+            // outline observer put it straight back and measure the rail again.
+            if (child.children.length || (!child.firstChild && child.classList.contains('ol-dossiers'))) group.push(child);
           }
           return group;
         });
@@ -1174,7 +1188,7 @@ export class TopicRail {
   // reads its list from the start, as a reload does. Settles true when the
   // lists were read, false when they were not. more is true for the first
   // list's More, or the list whose More or line was pressed.
-  load(more = false, asked = more !== false, openingTrigger = 'initial') {
+  load(more = false, asked = more !== false, openingTrigger = 'initial', sharedRoot = null) {
     const target = more === true ? this.lists[0] : more || null, first = target !== null && !target.pages.started;
     if (this.loading) {
       if (target && (!first || target.reading)) return this.loading;
@@ -1185,6 +1199,7 @@ export class TopicRail {
       this.queued ??= this.loading.then(() => {
         const again = this.queuedAsked, trigger = this.queuedTrigger;
         this.queued = null; this.queuedAsked = false; this.queuedTrigger = null;
+        // A queued refresh may follow a newer commit. It must read its own root.
         return this.load(false, again, trigger);
       });
       return this.queued;
@@ -1194,6 +1209,9 @@ export class TopicRail {
     const previousIds = new Set(this.lists.flatMap(list => list.pages.items.map(item => item.id)));
     // Keep busy controls focusable; repeated activation shares this read.
     for (const control of [this.retry, ...this.lists.map(list => list.more)]) control.setAttribute('aria-disabled', 'true');
+    // A failed read also retires any first page another list could share.
+    // Only published pages advance serial.
+    ++this.readAttempt;
     const epoch = this.epoch, owner = this.readOwner?.();
     const current = () => epoch === this.epoch && owner?.() !== false;
     const drafts = new Map();
@@ -1205,7 +1223,7 @@ export class TopicRail {
       const scoped = folder ? { folder_id: folder } : this.rootScope &&
         (mode === 'root' || list === this.lists[0] && !args.cursor) ? { scope: 'root' } : {};
       const order = this.levelOrder && (folder || scoped.scope) ? { order_scope: 'level' } : {};
-      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...order, ...args }, openingTrigger, current);
+      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...order, ...args }, openingTrigger, current, sharedRoot);
       if (!this.rootScope || folder) return answer;
       const outlineScope = answer.outline_scope ?? (scoped.scope ? 'root' : 'flat');
       if (list === this.lists[0] && !args.cursor) mode = outlineScope;
@@ -1321,7 +1339,7 @@ const drawn = new WeakMap();
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 // The message the reader is being asked, for a topic-row landing in its feed.
 const questionsOf = (item, reader) => (Array.isArray(item?.asks) ? item.asks : [])
-  .filter(ask => activeAskFor(ask, reader))
+  .filter(ask => activeAskFor(ask, reader) && !ask.until_ms)
   .map(ask => ({ topic_id: item.id, message_id: ask.message_id, ms: ask.since_ms }));
 // Painting is passive; only an actual press advances the reader's questions.
 // Keep Conversation inspection's existing fallback when none waits on this reader.
@@ -1334,6 +1352,19 @@ export const nextQuestionOf = (item, reader) => presses.next('topic:' + item.id,
 function railQuestion(item, reader, advance = false) {
   if (item.kind !== 'conversation' && validWaitCounts(item.wait_counts) && !item.wait_counts.questions) return null;
   return advance ? nextQuestionOf(item, reader) : questionOf(item, reader);
+}
+
+// Only the left outline gives a personal wait precedence over unread.
+// Painting never advances the Ask cycle. An explicit zero clears stale Asks.
+function outlineTopicTarget(item, reader, advance, badges = railBadges(item, item.cover_waiting)) {
+  if (badges.asks || hasReaderWait(item, reader)) {
+    // The topic header retains snoozed questions for Coming up. Neither
+    // the cycle nor its fallback may use those for an active wait.
+    const visible = item.asks?.some(ask => ask.until_ms)
+      ? { ...item, asks: item.asks.filter(ask => !ask.until_ms) } : item;
+    return topicTarget(item.id, railQuestion(visible, reader, advance), 'waiting');
+  }
+  return topicTarget(item.id, null, hasUnread(item) ? 'unread' : 'latest');
 }
 // What a topic's row carries after its title, in the outline and in the right
 // rail alike (item 297): its unread count (marked when part of it was sent to
@@ -1392,7 +1423,7 @@ export function paintRailMarks(host, item, badges = railBadges(item), waiting = 
   if (hasUnread(item) && host.tagName === 'A') {
     const keys = host.ownerDocument.createElement('span');
     keys.className = 'sr-only';
-    keys.textContent = '. Return shows the oldest unread message';
+    keys.textContent = asks || waiting ? '. Return shows what is waiting on you' : '. Return shows the oldest unread message';
     host.append(keys);
   }
   if (!asks && !replies) return;

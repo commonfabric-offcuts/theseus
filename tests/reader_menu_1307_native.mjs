@@ -86,12 +86,16 @@ try {
           ...(phone ? [] : ['floating-window']), 'open-tab', 'open-window',
           'pin-message',
           'Start a new dossier', 'Start a topic from this', 'File to wiki…', ...(phone ? [] : ['layout-wide', 'layout-stacked']),
-          'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold'];
+          'reader-above', 'reader-below', 'reader-close', ...(phone ? [] : ['reader-reply']), 'fold'];
         assert.deepEqual(state.keys, expected);
         assert.equal(await choice('File to wiki…').getAttribute('data-menu-keys'), '⌥K');
         assert.equal(await choice('File to wiki…').getAttribute('data-menu-label'),
           name === 'opening' ? 'File to wiki…' : 'File its dossier to wiki…');
-        assert.deepEqual(await menu.locator('.palette-keys kbd').allTextContents(), ['↑', '↓', 'esc', '⌘↵', 'x']);
+        assert.deepEqual(await menu.locator('.palette-keys kbd').allTextContents(), phone ? [] : ['↑', '↓', 'esc', '⌘↵', 'x']);
+        if (phone) {
+          assert.equal(await menu.locator('.palette-keys, .menu-keys:not([aria-hidden=true])').count(), 0);
+          assert.equal(await choice('reader-close').innerText(), 'Close Reader');
+        }
         assert.equal(await menu.locator('[data-menu-key^="layout-"]').count(), phone ? 0 : 2);
         assert.equal(await choice('floating-window').count(), phone ? 0 : 1);
         if (name === 'other' && !phone) {

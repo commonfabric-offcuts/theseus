@@ -266,8 +266,10 @@ binding as the server and is never exposed over HTTP.
   code accepts only its own version, a committed upgrade fences every older
   writer.
 - After the schema check, a stopped `migrate` without `--to` selects WAL on
-  a qualified SQLite runtime. The selection requires a build containing the
-  [WAL reset fix](https://sqlite.org/wal.html#the_wal_reset_bug). Unqualified
+  a qualified SQLite runtime. The selection requires the verified
+  [managed binding](tools.md#guarded-sqlite-runtime) containing the
+  [WAL reset fix](https://sqlite.org/wal.html#the_wal_reset_bug). A version
+  number alone does not qualify. Unqualified
   installations can still use DELETE databases and must never serve WAL.
   Stop the server and runner and verify a recovery backup before switching.
   The default migration holds the same authority and runner guards through

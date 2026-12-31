@@ -494,6 +494,7 @@ export class Api {
     this.peopleCheck = null;
     this.peopleCheckVersion = 0;
     this.viewsInFlight = new Map();
+    this.viewVersion = 0;
     // Told when the server refused this Api's session, as a restarted server
     // does: the page renews its session then (app.mjs).
     this.refused = () => {};
@@ -506,6 +507,7 @@ export class Api {
       let resume;
       const ready = new Promise(resolve => { resume = resolve; });
       this.peopleCheckVersion++;
+      this.invalidateViews();
       this.peopleCheck = { ready, resume, version: this.peopleCheckVersion };
     } else {
       const check = this.peopleCheck;
@@ -770,9 +772,15 @@ export class Api {
     const repeatDraft = saved.kind === 'draft.save' && saved.args?.source_ref?.kind === 'message' &&
       saved.expected?.draft_revision > 0 && typeof saved.args.body === 'string' && saved.args.body.trim() &&
       !saved.args.attachments?.length && !('for_actor' in saved);
-    const send = () => this.retryBusy(() => repeatDraft && this.live
-      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy, bounded: options?.boundedBusy });
+    const dispatch = () => repeatDraft && this.live
+      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options);
+    // The Notebook journal has already spent its one automatic retry.
+    // Let CommandChecks look up a lost reply, but suppress both the busy
+    // loop and the transport's own replay after a reconnect.
+    const send = saved.kind === 'memory.revise' && options?.notebookSave === 'reload'
+      ? () => this.request('/api/command', saved, { ...options, journaledSend: true })
+      : () => this.retryBusy(dispatch, options?.signal, options?.timing,
+        { current: options?.whileBusy, bounded: options?.boundedBusy });
     const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
     return result.finally(() => { if (changesContent) this.invalidateViews(); });
   }
@@ -796,7 +804,7 @@ export class Api {
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
-  invalidateViews() { this.viewsInFlight.clear(); }
+  invalidateViews() { this.viewVersion++; this.viewsInFlight.clear(); }
 
   holdOpeningReads() {
     const holds = this.openingReadHolds ??= new Set();

@@ -108,10 +108,11 @@ export class OpenDossiers {
   constructor({ title, newMessage, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, snoozeMenu, trash, undo, failed,
     mayMove, planMove, writeMove, prepareJoin,
     focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, feedInvalidated, openNotices,
-    calendarKey = null, doc = title.ownerDocument, win = doc.defaultView }) {
+    calendarKey = null, railView = 'automatic', doc = title.ownerDocument, win = doc.defaultView }) {
     Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, snoozeMenu, trash, undo, failed, mayMove, planMove, writeMove, prepareJoin, focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
     this.openNotices = openNotices;
+    this.railView = railView;
     this.calendarKey = calendarKey;
     if (calendarKey) {
       try {
@@ -332,6 +333,16 @@ export class OpenDossiers {
     this.hideFeedbackButton = null;
   }
 
+  get calendarDefault() {
+    return this.railView === 'calendar' || (this.railView !== 'list' && Boolean(this.automaticCalendar));
+  }
+
+  setRailView(view) {
+    const before = this.calendarEnabled;
+    this.railView = view;
+    if (this.calendarEnabled !== before) this.paint();
+  }
+
   get calendarEnabled() {
     return Boolean(this.calendarKey && (this.calendarChoice ?? this.calendarDefault));
   }
@@ -345,9 +356,11 @@ export class OpenDossiers {
       event.preventDefault();
       event.stopPropagation();
       if (!this.readCurrent()) return;
-      const enabled = this.calendarChoice = !this.calendarEnabled;
+      const enabled = !this.calendarEnabled;
+      this.calendarChoice = enabled === this.calendarDefault ? undefined : enabled;
       try {
-        this.win.localStorage.setItem(this.calendarKey, enabled ? 'calendar' : 'list');
+        if (this.calendarChoice === undefined) this.win.localStorage.removeItem(this.calendarKey);
+        else this.win.localStorage.setItem(this.calendarKey, enabled ? 'calendar' : 'list');
       } catch { /* Keep the choice in this view. */ }
       this.paint();
     };
@@ -979,7 +992,7 @@ export class OpenDossiers {
     if (at < this.countAt) return;
     this.countAt = at;
     this.count = count;
-    if (this.calendarKey && count >= DOSSIER_CALENDAR_THRESHOLD) this.calendarDefault = true;
+    if (this.calendarKey && count >= DOSSIER_CALENDAR_THRESHOLD) this.automaticCalendar = true;
     if (this.button.hidden) this.button.hidden = false;
     const display = this.displayCount(count);
     const words = `(${display})`, label = dockLabel(display);

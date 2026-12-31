@@ -3,13 +3,15 @@ const copy = value => structuredClone(value);
 const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
 const reportMs = value => Math.round(value * 1000) / 1000;
-const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold', 'star', 'choose']);
+const editSample = kind => kind === 'edit_open' || kind === 'edit_save';
+const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold', 'star', 'choose', 'edit_open', 'edit_save']);
 // Only recorder-generated request IDs correlate these phases. The command
 // operation, submission and message identifiers stay off the timing record.
-const privateCommand = kind => kind === 'star' || kind === 'choose';
+const privateCommand = kind => kind === 'star' || kind === 'choose' || editSample(kind);
+const editCommands = new Set(['message.edit', 'message.edit_draft', 'message.edit_close', 'message.edit_open']);
 const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id = () => crypto.randomUUID();
-const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
+const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'edit_focused', 'edit_prior_draft', 'edit_shown', 'edit_confirmed', 'edit_closed', 'edit_read', 'edit_draft_wait', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
 const sendDetailPriority = 5;
 const admissionPriority = 7;
 const requestPriority = 8;
@@ -287,14 +289,16 @@ export class ActionTimings {
     this.idleTimer = this.timers.setTimeout(sample, 5000);
   }
 
-  dispose() {
+  dispose({ departing = false } = {}) {
     if (this.disposed) return;
     const active = [...this.records.values()].filter(trace => trace.row.kind !== 'idle' && trace.row.outcome === 'running');
     const shouldFlush = this.demand || active.length > 0;
     for (const trace of this.records.values()) if (trace.row.outcome === 'running') trace.retire();
     this.disposed = true; this.observer?.disconnect();
     this.timers.clearTimeout(this.idleTimer); this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined;
-    if (shouldFlush) void this.flush(); // Best effort only; page departure is not a receipt.
+    // An in-place switch can still report. A document leaving the browser
+    // cannot reliably start a fetch here, and WebKit reports it as a page error.
+    if (shouldFlush && !departing) void this.flush();
   }
 }
 
@@ -308,6 +312,10 @@ class ActionTrace {
   }
   mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
     if (this.terminalAt !== undefined) return;
+    // A pending edit can repaint on each state change. Keep only the first
+    // visible frame, without completing the save or starting another clock.
+    if (name === 'edit_shown' && (this.row.kind !== 'edit_save' || clock !== 'browser' ||
+        request !== null || duration_ms !== null || this.row.phases.some(p => p.name === name))) return;
     this.change(() => {
       if (this.row.phases.length >= 32) {
         this.row.dropped_phases++;
@@ -317,7 +325,8 @@ class ActionTrace {
       }
       if (privateCommand(this.row.kind)) operation = null;
       const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
-      if (name === 'fetch_dispatch' && request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' &&
+          (editSample(this.row.kind) ? editCommands.has(call) : callIdentifier.test(call))) phase.call = call;
       this.row.phases.push(phase);
     });
   }
@@ -335,6 +344,11 @@ class ActionTrace {
   requestId() { return this.owner.uuid(); }
   wantsResourceTag() { return !terminalSamples.has(this.row.kind); }
   observedMark(name, at, fields) {
+    if (this.row.kind === 'edit_save' && at < this.start && fields?.clock !== 'server') {
+      // A draft can already be in flight. Don't invent a dispatch at Done.
+      if (name === 'fetch_dispatch') this.mark('edit_prior_draft', { at_ms: 0, request: fields.request });
+      return;
+    }
     this.mark(name, { at_ms: finite(at - this.start), ...fields });
   }
   count(name, by = 1) {
@@ -371,6 +385,14 @@ class ActionTrace {
   }
   finish(outcome = 'complete', failure = null) {
     if (this.terminalAt !== undefined) return;
+    // A switch can interrupt the optional frames after focus or redraw.
+    // It cannot undo an endpoint that was already observed while visible.
+    if (outcome === 'incomplete' && editSample(this.row.kind) && this.desired === 'complete' && this.endpoints.size) {
+      for (const token of this.frames) this.owner.cancelFrame?.(token);
+      this.frames.clear();
+      this.settle();
+      return;
+    }
     this.desired = outcome;
     this.change(() => { this.row.failure = failure; this.row.outcome = outcome === 'complete' && this.frames.size ? 'running' : outcome; });
     this.mark('action_end');
@@ -380,13 +402,25 @@ class ActionTrace {
   seal() {
     if (this.terminalAt !== undefined) return;
     this.terminalAt = this.owner.now();
-    this.row.elapsed_ms = finite(this.terminalAt - this.start);
+    // Frames describe later opportunities to paint. Keep the edit's reported
+    // duration at actual focus or redraw, even when a frame is delayed.
+    const end = editSample(this.row.kind) && this.row.outcome === 'complete'
+      ? this.row.phases.find(p => this.endpoints.has(p.name)) : null;
+    this.row.elapsed_ms = end?.at_ms ?? finite(this.terminalAt - this.start);
     this.owner.completed(this);
+    this.releaseObserver();
   }
   settle() { if (this.terminalAt === undefined && !this.frames.size && this.desired === 'complete') { this.change(() => { this.row.outcome = 'complete'; }); this.seal(); this.owner.timers.clearTimeout(this.timeout); } }
+  releaseObserver() {
+    const done = this.onEnd;
+    if (!done) return;
+    this.onEnd = null;
+    timingCall(done, 'call');
+  }
   retire(report = true) {
     if (this.retired) return;
     if (report && this.row.outcome === 'running') this.finish('incomplete', 'retired');
+    this.releaseObserver();
     this.retired = true; this.owner.timers.clearTimeout(this.timeout);
     for (const token of this.frames) this.owner.cancelFrame?.(token);
     this.frames.clear();
@@ -545,11 +579,100 @@ function documentPhases(nav, elapsed) {
   };
 }
 
+// The first module in the document may be look.mjs. Use the exact immutable
+// URLs from this navigation, never another build's hints or a later ?place run.
+function startupTiming(timing, build, end) {
+  if (!/^[0-9a-f]{20}$/.test(build)) return;
+  let dir;
+  try { dir = new URL('.', timing.scriptUrl); } catch { return; }
+  if (dir.pathname !== '/b/' + build + '/') return;
+  const bytes = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const entry = url => {
+    const resource = timing.perf?.getEntriesByName?.(url, 'resource')?.[0];
+    // A later fetch can reuse a missing startup URL while the report drains.
+    for (const time of [resource?.startTime, resource?.responseEnd]) {
+      if (Number.isFinite(time) && (time < timing.start || time > end)) return null;
+    }
+    return resource;
+  };
+  const finish = resource => {
+    const time = resource?.responseEnd;
+    return Number.isFinite(time) && time >= timing.start && time <= end ? time - timing.start : null;
+  };
+  const chunk = name => {
+    const item = entry(dir.href + name);
+    return { transfer_bytes: bytes(item?.transferSize), encoded_bytes: bytes(item?.encodedBodySize),
+      response_end_ms: finish(item) };
+  };
+  const app = chunk('app.mjs'), startup_app = chunk('startup-app.mjs');
+  const marks = [app.response_end_ms, startup_app.response_end_ms];
+  for (const url of timing.dependencies) {
+    if (url.startsWith(dir.href)) marks.push(finish(entry(url)));
+  }
+  return { build, prefetch: timing.prefetch, app, startup_app,
+    dependencies_end_ms: marks.includes(null) ? null : Math.max(...marks) };
+}
+
+const visibilityLimit = 64;
+
+// The shell already hears visibility changes, including while a switch waits
+// for writing to settle. No opening registers a listener or needs to outlive
+// its page. If the start has fallen outside this short history, leave it unknown.
+export class OpeningVisibility {
+  constructor(doc, win) {
+    this.doc = doc;
+    this.changes = [];
+    const perf = win?.performance;
+    try {
+      if (win?.PerformanceObserver?.supportedEntryTypes?.includes('visibility-state')) {
+        for (const entry of perf.getEntriesByType('visibility-state').slice(-visibilityLimit))
+          this.record(entry.startTime, entry.name);
+      }
+    } catch { this.changes.length = 0; }
+    // A current reading cannot fill in an unobserved part of a cold load.
+    const at = perf?.now?.();
+    if (this.changes.length && this.changes.at(-1).state !== doc.visibilityState) this.record(at, null);
+    this.record(at, doc.visibilityState);
+  }
+
+  record(at, state) {
+    if (!Number.isFinite(at) || at < 0) { this.changes.length = 0; return; }
+    if (at < this.changes.at(-1)?.at) this.changes.length = 0;
+    if (state !== 'visible' && state !== 'hidden') state = null;
+    if (state === this.changes.at(-1)?.state) return;
+    this.changes.push({ at, state });
+    if (this.changes.length > visibilityLimit) this.changes.shift();
+  }
+
+  visibleAt(start) {
+    const state = this.changes.findLast(change => change.at <= start)?.state;
+    return state == null ? null : state === 'visible';
+  }
+
+  hiddenDuring(start, end) {
+    let visible = this.visibleAt(start), from = start, hidden = 0;
+    if (visible == null || end < start) return null;
+    for (const { at, state } of this.changes) {
+      if (at <= start || at > end) continue;
+      if (state == null) return null;
+      if (!visible) hidden += at - from;
+      visible = state === 'visible';
+      from = at;
+    }
+    if (this.doc.visibilityState !== (visible ? 'visible' : 'hidden')) return null;
+    return Math.min(end - start, hidden + (visible ? 0 : end - from));
+  }
+}
+
 export class TopicOpeningTiming {
-  constructor(kind, { clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
+  constructor(kind, { prefetch = null, doc, visibility, clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
     perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
-    Object.assign(this, { kind, clock, paint, later, perf, Observer, agent });
+    Object.assign(this, { kind, clock, paint, later, perf, Observer, agent, prefetch });
+    const modules = 'script[type="module"][src], link[rel="modulepreload"][href]';
+    this.dependencies = Array.from(doc?.head?.querySelectorAll?.(modules) ?? [], node => node.src || node.href);
     this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
+    this.visibility = visibility;
+    this.visibleAtStart = visibility?.visibleAt(this.start) ?? null;
     this.reads = [];
     this.waits = {};
     this.pending = 0;
@@ -661,8 +784,11 @@ export class TopicOpeningTiming {
   }
 
   cardsShown(topicId) {
-    this.firstCard ??= new Promise(resolve => this.paint(() => this.paint(() => {
+    if (this.firstCard) return;
+    this.cardsTime = this.clock();
+    this.firstCard = new Promise(resolve => this.paint(() => this.paint(() => {
       const at = this.clock();
+      this.hiddenMs = this.visibleAtStart == null ? null : this.visibility.hiddenDuring(this.start, at);
       if (topicId) globalThis[Symbol.for('theseus.dossierMilestone')]?.(topicId, 'first_card', this.start, at);
       resolve(at);
     })));
@@ -695,6 +821,7 @@ export class TopicOpeningTiming {
       const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
       const nav = this.kind === 'cold' ? this.perf?.getEntriesByType('navigation')[0] : null;
       const script = this.scriptUrl ? this.perf?.getEntriesByName(this.scriptUrl, 'resource').at(-1) : null;
+      const startup = this.kind === 'cold' && build === serverBuild ? startupTiming(this, build, ready) : null;
       const drained = this.pending ? new Promise(resolve => {
         const timer = setTimeout(resolve, 1500);
         this.drained = () => { clearTimeout(timer); resolve(); };
@@ -716,14 +843,21 @@ export class TopicOpeningTiming {
       // Renewal can report a rollback while paint, reads or stars are pending.
       // Older Core rejects the whole report if any new keys are present.
       const cacheReads = row.reads.filter(read => read.transport?.cache_passes);
-      const sameBuild = (this.kind === 'cold' || cacheReads.length) && build && build !== 'unversioned' &&
+      const sameBuild = build && build !== 'unversioned' &&
         build === serverBuild && build === confirmedBuild?.();
-      // Reserve space for document phases and number formatting under Core's 48 KiB limit.
-      if (cacheReads.length && (outcome || !sameBuild || JSON.stringify(row).length > 47 * 1024)) {
-        for (const read of cacheReads) delete read.transport.cache_passes;
-      }
       if (this.kind === 'cold' && sameBuild) {
         Object.assign(row, documentPhases(nav, row.elapsed_ms));
+        if (startup) row.startup = startup;
+      }
+      // Reserve space for number formatting under Core's 48 KiB limit.
+      const room = sameBuild && JSON.stringify(row).length <= 47 * 1024;
+      if (cacheReads.length && (outcome || !room)) {
+        for (const read of cacheReads) delete read.transport.cache_passes;
+      }
+      if (room) {
+        row.visible_at_start = this.visibleAtStart;
+        row.hidden_ms = firstCard == null ? null : this.hiddenMs;
+        row.cards_shown_ms = firstCard == null ? null : elapsed(this.cardsTime);
       }
       if (actions) await actions.reportOpening(row, send);
       else await send(row);

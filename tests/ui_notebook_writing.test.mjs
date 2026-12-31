@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Api } from '../web/api.mjs';
 import { NotebookWriting, mergeCardContent, sameContent, rebaseCardActs } from '../web/notebook-writing.mjs';
 
 import { NotebookPage } from '../web/notebook-page.mjs';
@@ -60,8 +61,7 @@ for (const landed of [true,false]) test(landed
   f.api.view=(name,args)=>{if(name==='operation')checks.push(args);return view(name,args);};
   const next=await f.make();
   assert.deepEqual(checks,[{operation_id:request.operation_id}]);
-  assert.deepEqual(f.calls,[request],'reopening only checks the receipt');
-  if (!landed) {await next.flush();assert.deepEqual(f.calls,[request,request]);}
+  assert.deepEqual(f.calls,landed ? [request] : [request,request],'only an unrecorded save needs another dispatch');
   assert.equal(f.source().source_ref.revision,2,'retry creates no extra revision');
   assert.equal(next.value.body,'Typed after the loss'); await next.flush();
   assert.equal(f.source().body,'Typed after the loss'); assert.deepEqual(f.source().references,[{kind:'message',id:'evidence1'}]);
@@ -165,17 +165,230 @@ test('1989 a refresh queued behind Check again leaves a scoped absence for an ex
   assert.deepEqual(w.pending,f.calls[0]);await w.flush();assert.deepEqual(f.calls[1],f.calls[0]);
 });
 
-test('1989 reopening an interrupted save checks once and waits for Try again before replay', async t => {
-  const f=fixture(t), c=await f.make(), command=f.api.command, view=f.api.view, calls=[];
-  f.api.command=async()=>{throw Error('Not delivered');};
-  c.edit({body:'Waiting'},c.capture());await c.flush();const sent=copy(c.pending);c.close();
-  f.api.view=(name,args)=>{calls.push(name);return view(name,args);};
-  f.api.command=e=>{calls.push('send');return command(e);};
+async function interruptedSave(t) {
+  const f=fixture(t), w=await f.make(), send=f.api.command;
+  f.api.command=async e=>{f.calls.push(copy(e));throw Error('Not delivered');};
+  w.edit({body:'Waiting'},w.capture());await w.flush();w.close();
+  f.api.command=send;
+  return {f,sent:copy(w.pending),send};
+}
+
+test('2032 reopening checks the receipt and durably marks the exact operation before sending it once', async t => {
+  const {f,sent,send}=await interruptedSave(t), view=f.api.view, events=[];
+  f.api.view=(name,args)=>{
+    if(name==='operation')events.push(['check',args.operation_id]);
+    return view(name,args);
+  };
+  f.api.command=e=>{events.push(['send',f.held().reloadAttempt]);return send(e);};
   const next=await f.make();
-  assert.deepEqual(calls,['operation']);assert.deepEqual(f.calls,[]);assert.equal(next.checkRequired,false);
-  await next.flush({automatic:true});assert.deepEqual(f.calls,[]);
-  await next.flush();assert.deepEqual(calls,['operation','send']);assert.deepEqual(f.calls,[sent]);
+  assert.deepEqual(events,[['check',sent.operation_id],['send',sent.operation_id]]);
+  assert.deepEqual(f.calls,[sent,sent]);assert.equal(f.source().source_ref.revision,2);
   assert.equal(next.base.content.body,'Waiting');assert.equal(next.pending,null);
+  assert.equal(next.error,null);assert.equal(f.held(),null);
+  next.close();await f.make();assert.equal(f.calls.length,2);
+});
+
+test('2032 after a failed reload retry, more reloads hold the request for Try again', async t => {
+  const {f,sent,send}=await interruptedSave(t);
+  f.api.command=async e=>{f.calls.push(copy(e));throw Object.assign(Error('Not delivered'),{checkedUnknown:true});};
+  let w=await f.make();
+  assert.doesNotMatch(w.error,/busy/i);
+  assert.deepEqual(f.calls,[sent,sent]);
+  w.edit({body:'Later typing'},w.capture());await w.serial;
+  f.api.command=send;
+  for(let i=0;i<2;i++) {
+    w.close();w=await f.make();
+    assert.equal(w.value.body,'Later typing');assert.deepEqual(w.pending,sent);
+    assert.doesNotMatch(w.error,/busy/i);
+    assert.match(w.error,/Not saved yet/);assert.equal(w.checkRequired,false);
+    assert.equal(w.timer,null);await w.flush({automatic:true});assert.equal(f.calls.length,2);
+  }
+  await w.flush();assert.deepEqual(f.calls,[sent,sent,sent]);
+  assert.equal(f.source().body,'Waiting');assert.equal(w.value.body,'Later typing');
+  await w.flush();assert.notEqual(f.calls[3].operation_id,sent.operation_id);
+  assert.equal(f.source().body,'Later typing');
+});
+
+test('2032 an interrupted retry with a committed receipt is recovered without another dispatch', async t => {
+  const {f,sent,send}=await interruptedSave(t);
+  f.api.command=async e=>{await send(e);throw Error('Reply lost');};
+  const w=await f.make();assert.equal(w.checkRequired,true);w.close();
+  f.api.command=send;
+  const again=await f.make();
+  assert.deepEqual(f.calls,[sent,sent]);assert.equal(again.base.revision,2);
+  assert.equal(again.error,null);assert.equal(f.held(),null);
+});
+
+test('2032 a failed journal write after the receipt check prevents automatic dispatch', async t => {
+  const {f,sent}=await interruptedSave(t), view=f.api.view;
+  f.api.view=(name,args)=>{if(name==='operation')f.storageFails(true);return view(name,args);};
+  const w=await f.make();
+  assert.equal(w.journalError,'Disk full');assert.deepEqual(f.calls,[sent]);
+  assert.deepEqual(f.held().pending,sent);assert.equal(f.held().reloadAttempt,undefined);
+  assert.equal(w.value.body,'Waiting');assert.equal(w.timer,null);
+});
+
+for (const scenario of ['recorded conflict','retry conflict','late conflict','failed conflict read'])
+test('2032 no automatic save of a merge after a ' + scenario, async t => {
+  const {f,sent,send}=await interruptedSave(t), view=f.api.view;
+  f.revise({title:'Changed elsewhere'});
+  const late=scenario==='late conflict', retry=late || scenario==='retry conflict';
+  let checks=0, reads=0;
+  f.api.view=async(name,args)=>{
+    if(name==='operation' && (++checks>1 || !retry))
+      return {instance_id:'i1',operation_id:sent.operation_id,kind:sent.kind,status:'rejected',recorded:true,
+        error:{code:'REVISION_CONFLICT',message:'Changed elsewhere'}};
+    if(name==='memory_current' && ++reads===1 && scenario==='failed conflict read') throw Error('Offline');
+    return view(name,args);
+  };
+  if(late) f.api.command=async e=>{f.calls.push(copy(e));throw Error('Lost reply');};
+  const w=new NotebookWriting({item:'page',bootstrap:f.bootstrap,api:f.api,store:f.store,reconcile:mergeCardContent});
+  t.after(()=>w.close());await w.open();
+  f.api.command=send;
+  if(late) { assert.ok(w.checkRequired);await w.flush({automatic:true}); }
+  assert.equal(w.value.title,'Changed elsewhere');assert.equal(w.value.body,'Waiting');
+  assert.equal(w.pending,null);assert.equal(w.timer,null);assert.match(w.error,/Not saved yet/);
+  assert.equal(w.refusalOperation,sent.operation_id);
+  await w.flush({automatic:true});w.close();
+  const again=await f.make();
+  assert.equal(again.timer,null);assert.equal(again.refusalOperation,sent.operation_id);
+  await again.flush({automatic:true});assert.deepEqual(f.calls,retry ? [sent,sent] : [sent]);
+  await again.flush();assert.equal(f.calls.at(-1).expected.item_revision,2);
+  assert.notEqual(f.calls.at(-1).operation_id,sent.operation_id);
+});
+
+for (const status of [200,503])
+test('2032 one POST on reload when Core reports busy with HTTP ' + status, async t => {
+  const {f,sent}=await interruptedSave(t), posts=[], waits=[];
+  const api=new Api('scratch',async(path,options)=>{
+    posts.push([path,JSON.parse(options.body)]);
+    return {ok:status===200,status,json:async()=>({instance_id:sent.instance_id,kind:sent.kind,
+      operation_id:sent.operation_id,recorded:false,status:'retryable',error:{code:'DATABASE_BUSY',retryable:true}})};
+  },async ms=>waits.push(ms));
+  f.api.command=api.command.bind(api);
+  const w=await f.make();
+  assert.equal(w.error,'Not saved yet: Theseus is busy.');w.close();
+  const again=await f.make();
+  assert.equal(again.error,'Not saved yet: Theseus is busy.');
+  assert.deepEqual(posts,[['/api/command',sent]]);assert.deepEqual(waits,[]);
+  await again.flush(); // Explicit retry keeps the ordinary busy policy.
+  assert.equal(posts.length,5);assert.deepEqual(waits,[250,750,1500]);
+  assert.equal(f.held().reloadBusy,undefined);
+});
+
+test('2032 a lost manual retry supersedes the busy answer for the same request', async t => {
+  const {f,sent}=await interruptedSave(t);
+  f.api.command=async()=>({...sent,status:'retryable',recorded:false,error:{code:'SERVER_BUSY'}});
+  const w=await f.make();
+  assert.equal(w.error,'Not saved yet: Theseus is busy.');
+  f.api.command=async()=>{throw Object.assign(Error('Lost answer'),{checkedUnknown:true});};
+  await w.flush();w.close();
+  const again=await f.make();
+  assert.equal(again.error,'Not saved yet: Theseus has no record of this save.');
+  assert.deepEqual(again.pending,sent);
+});
+
+const restoredNotice = 'Not saved: Theseus went back to an earlier copy. Your words are kept.';
+
+test('2032 a backup restore keeps later words across openings until Try again saves against the restored revision', async t => {
+  const {f}=await interruptedSave(t), journal=f.held(), view=f.api.view, checks=[];
+  // The restored page went backwards, and typing continued after the lost save.
+  journal.base.revision=journal.base.source.source_ref.revision=journal.pending.expected.item_revision=4;
+  journal.pageState.source_ref.revision=4;
+  journal.value.body='Later words';
+  await f.store.put(journal);
+  f.bootstrap.authority.authority_epoch='e2';
+  f.api.view=(name,args)=>{if(name==='operation') checks.push(args.operation_id);return view(name,args);};
+  const w=await f.make();
+  assert.equal(w.pending,null);assert.equal(w.checkRequired,false);assert.equal(w.error,restoredNotice);
+  assert.equal(w.value.body,'Later words');assert.equal(w.base.revision,1);assert.equal(w.pageState.source_ref.revision,1);
+  assert.equal(w.edit({body:'Kept through the restore'},w.capture()),true);
+  await w.serial;await w.flush({automatic:true});await w.flush();w.close();
+  const again=await f.make();
+  assert.equal(again.error,restoredNotice);assert.equal(again.value.body,'Kept through the restore');
+  assert.equal(again.timer,null);assert.equal(f.calls.length,1);assert.deepEqual(checks,[journal.pending.operation_id]);
+  await again.retry();
+  assert.equal(f.calls.length,2);assert.notEqual(f.calls[1].operation_id,journal.pending.operation_id);
+  assert.deepEqual(f.calls[1].expected,{authority:f.bootstrap.authority,item_revision:1});
+  assert.equal(f.source().body,'Kept through the restore');assert.equal(f.held(),null);
+});
+
+for (const clean of [true,false]) test('2032 a second restore rechecks the revision when kept words ' +
+  (clean ? 'matched the previous copy' : 'were still dirty'), async t => {
+  const {f,sent}=await interruptedSave(t);
+  f.bootstrap.authority.authority_epoch='e2';
+  for (let i=0;i<6;i++) f.revise({body:'Second copy'});
+  const w=await f.make();
+  assert.equal(w.base.revision,7);
+  const kept=clean ? 'Second copy' : 'Typing after the first restore';
+  w.edit({body:kept},w.capture());await w.serial;w.close();
+  assert.equal(w.dirty,!clean);assert.deepEqual(f.calls,[sent]);
+  assert.deepEqual(f.held().restoreAuthority,f.bootstrap.authority);
+
+  // Same device and identity, but a different backup was restored while closed.
+  const next=fixture(t);
+  next.bootstrap.authority.authority_epoch='e3';
+  next.revise({body:'Third copy'});next.revise({body:'Third copy'});
+  await next.store.put(f.held());
+  const reopened=await next.make();
+  assert.equal(reopened.base.revision,3);assert.equal(reopened.pageState.source_ref.revision,3);
+  assert.equal(reopened.value.body,kept);assert.equal(reopened.error,restoredNotice);
+  assert.equal(next.held().value.body,kept);assert.deepEqual(next.calls,[]);
+  await reopened.retry();
+  assert.equal(next.calls.length,1);assert.notEqual(next.calls[0].operation_id,sent.operation_id);
+  assert.deepEqual(next.calls[0].expected,{authority:next.bootstrap.authority,item_revision:3});
+  assert.equal(next.source().body,kept);assert.equal(next.source().source_ref.revision,4);
+  assert.equal(next.held(),null);
+});
+
+test('2032 an uncertain lookup stays pending until exact absence, and a failed restored page read cannot authorize a send', async t => {
+  const {f,sent}=await interruptedSave(t),view=f.api.view;
+  f.bootstrap.authority.authority_epoch='e2';
+  f.api.view=async(name,args)=>({...await view(name,args),operation_id:'another'});
+  const w=await f.make();
+  assert.deepEqual(w.pending,sent);assert.equal(w.checkRequired,true);
+  f.api.view=async(name,args)=>{if(name==='operation')return view(name,args);throw Error('Page unavailable');};
+  await w.flush();
+  assert.equal(w.error,restoredNotice);assert.equal(w.checkRequired,false);assert.equal(w.pending,null);
+  await w.retry();await w.flush({automatic:true});assert.deepEqual(f.calls,[sent]);w.close();
+  f.api.view=view;
+  const next=await f.make();
+  assert.equal(next.error,restoredNotice);assert.deepEqual(f.calls,[sent]);
+  await next.retry();assert.equal(f.source().body,'Waiting');assert.equal(f.calls.length,2);
+});
+
+test('2032 a change after restoring the page still requires resolving the conflict before retry', async t => {
+  const {f,sent}=await interruptedSave(t);
+  f.bootstrap.authority.authority_epoch='e2';
+  const w=await f.make();
+  f.revise({body:'Someone else wrote here'});
+  await w.retry();
+  assert.equal(w.conflict.content.body,'Someone else wrote here');assert.equal(w.value.body,'Waiting');
+  await w.resolve(true);await w.flush();assert.deepEqual(f.calls,[sent]);assert.equal(w.error,restoredNotice);
+  await w.retry();assert.equal(f.calls[1].expected.item_revision,2);assert.equal(f.source().body,'Waiting');
+});
+
+test('2032 a recorded receipt still wins even if a later bootstrap reports a new epoch', async t => {
+  const {f,sent,send}=await interruptedSave(t);
+  await send(sent);
+  f.bootstrap.authority.authority_epoch='e2';
+  const w=await f.make();
+  assert.equal(w.error,null);assert.equal(w.pending,null);assert.equal(w.dirty,false);
+  assert.equal(w.base.revision,2);assert.equal(f.calls.length,2);assert.equal(f.held(),null);
+});
+
+test('2032 incomplete or differently scoped saves and mismatched absence replies never dispatch on reload', async t => {
+  const {f,sent}=await interruptedSave(t), held=f.held(), view=f.api.view;
+  for(const damage of [e=>{delete e.args.body;},e=>{e.kind='memory.delete';},e=>{e.target.item_id='elsewhere';},
+    e=>{e.expected.item_revision++;},e=>{delete e.expected.authority.authority_epoch;},e=>{e.expected.authority.authority_epoch=' ';},
+    e=>{e.expected.authority.authority_id='another';},e=>{e.instance_id='elsewhere';}]) {
+    const journal=copy(held);damage(journal.pending);await f.store.put(journal);
+    const w=await f.make();assert.ok(w.error);assert.equal(w.checkRequired,true);assert.deepEqual(w.pending,journal.pending);w.close();
+  }
+  await f.store.put(held);
+  f.api.view=async(name,args)=>({...await view(name,args),operation_id:'different'});
+  const w=await f.make();assert.equal(w.checkRequired,true);assert.deepEqual(w.pending,sent);
+  assert.deepEqual(f.calls,[sent]);
 });
 
 test('a competing revision keeps both versions until the writer chooses, never replacing either silently', async t=>{
@@ -204,6 +417,8 @@ test('a definite refusal clears the envelope but keeps writing and refuses furth
   f.api.command=async e=>({instance_id:'i1',operation_id:e.operation_id,kind:e.kind,recorded:false,status:'rejected',error:{code:'AUTHORITY_CHANGED',message:'Authority changed'}});
   await c.flush(); assert.equal(c.pending,null);assert.equal(c.readOnly,true);assert.equal(c.value.body,'My retained words');
   const next=await f.make();assert.equal(next.pending,null);assert.equal(next.readOnly,false);assert.equal(next.value.body,'My retained words');
+  assert.equal(next.timer,null);assert.equal(next.error,'Authority changed');
+  await next.flush({automatic:true});assert.equal(next.readOnly,false,'reload and close do not repeat a refusal');
   await next.flush();assert.equal(next.readOnly,true,'the current authority still refuses a new request');
 });
 test('a refusal without a record does not poison future valid requests', async t=>{

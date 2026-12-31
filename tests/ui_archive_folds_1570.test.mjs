@@ -20,7 +20,7 @@ function fixture({ counts = { archived: 25, done: 1, trashed: 1 }, store = new M
   const original = doc.getElementById.bind(doc);
   doc.getElementById = id => doc.body.querySelector('#' + id) ?? original(id);
   doc.querySelector = selector => doc.body.querySelector(selector);
-  doc.defaultView = { addEventListener() {}, localStorage: {
+  doc.defaultView = { addEventListener() {}, sessionStorage: {
     getItem: key => store.get(key), setItem: (key, value) => store.set(key, value),
   } };
   const feed = { list, state: {}, archiveTopic: 'survey', instanceId: 'test', arrange() {}, moreChanged() {},

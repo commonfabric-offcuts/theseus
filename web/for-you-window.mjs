@@ -1,3 +1,4 @@
+import { scheduledHero, scheduleGroup } from './scheduled-asks.mjs';
 import { isPictureAttachment, readMessage } from './api.mjs';
 import { noticeTarget, upcomingCommands } from './coming-up.mjs';
 import { swipeLanding } from './after-paint.mjs';
@@ -12,7 +13,7 @@ import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { calendarHeadings, makeCalendarHeading } from './dossier-calendar.mjs';
 import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
-import { FloatingWindow } from './floating-window.mjs';
+import { clamp, FloatingWindow, windowDrag } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
 import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
 import { resizeForYouSheet } from './for-you-sheet.mjs';
@@ -40,6 +41,8 @@ const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' 
 import { appendOutside, outsideMark } from './outside-agent.mjs';
 
 const dockMargin = 12;
+const dockTop = 16 - dockMargin; // Keep the current bottom inset at full height.
+const openingHeight = 300;
 const composerGap = 8;
 const dockMinimumWidth = 280;
 const dockWidth = 344;
@@ -180,11 +183,11 @@ function forYouContext(doc, context, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, headerChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, thumbAsk, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, headerChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments, thumbAsk });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.upcoming = upcoming;
@@ -203,7 +206,6 @@ export class ForYouWindow {
     this.rows = new Map();
     this.checkingRows = new Map();
     this.checkingCount = 0;
-    this.hasHeaderItems = false;
     this.checkingPages = 1;
     this.sourceReads = new Map();
     this.thumbAnswers = new Map();
@@ -215,7 +217,6 @@ export class ForYouWindow {
     this.elsewhere = 0;
     this.elsewhereReleases = 0;
     this.elsewhereDeadlines = 0;
-    this.deadlineCount = 0;
     this.everywhere = false;
     this.pages = 1;
     this.serial = 0;
@@ -442,8 +443,7 @@ export class ForYouWindow {
     this.allPagesOpen = this.wantsMore = false;
     this.checkingPages = 1;
     this.answerPages = 1;
-    this.elsewhere = this.elsewhereReleases = this.elsewhereDeadlines = this.deadlineCount = 0;
-    this.syncHeaderItems();
+    this.elsewhere = this.elsewhereReleases = this.elsewhereDeadlines = 0;
     this.refreshAtDeadline();
     this.loaded = false;
     this.refreshingRail = keepPosition;
@@ -944,7 +944,7 @@ export class ForYouWindow {
         continue;
       }
       if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
-        this.keepRow(old, !itemSame);
+        this.keepRow(old, !itemSame, item);
         next.set(id, old);
       } else {
         const savedFocus = this.captureRowFocus(old);
@@ -980,11 +980,13 @@ export class ForYouWindow {
     // pages until the queued refresh replaces both the rows and the total.
     if (refreshing || this.readEpoch === this.actionEpoch) {
       this.count = answer.count;
+      this.scheduledCount = answer.scheduled_count ?? 0;
+      this.scheduledTopic = this.answerTopic();
+      this.scheduledTopicCount = answer.scheduled_topic_count ?? 0;
       this.outcomeCounts = answer.counts;
       this.elsewhere = answer.elsewhere ?? 0;
       this.elsewhereReleases = answer.elsewhere_releases ?? 0;
       this.elsewhereDeadlines = answer.elsewhere_deadlines ?? 0;
-      this.deadlineCount = answer.wiki_deadline_count ?? 0;
       this.refreshAtDeadline(answer.wiki_deadline_refresh_in_ms);
     }
     if (refreshing && this.arrivals) {
@@ -1000,8 +1002,6 @@ export class ForYouWindow {
       this.loadedContentEpoch = contentEpoch;
       this.groupCursors = groupCursors;
       this.hasActionNotices = notices.length > 0;
-      // A wider window can also list results from other open outcomes.
-      this.hasLocalActionNotices = Boolean(this.workspace) && notices.some(item => item.workspace_id === this.workspace);
       retireReplacedTimers(snoozeOwner(), checking?.snoozed?.items);
       if (!this.upcoming) this.snoozed = timerPage(checking?.snoozed, this.nameOf);
     }
@@ -1023,7 +1023,6 @@ export class ForYouWindow {
     this.fenced = false;
     this.readFailed = false;
     this.loaded = true;
-    this.syncHeaderItems();
     this.paint();
     if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
     if (hadRowFocus && this.doc.activeElement === this.doc.body && !this.frame?.panel.hidden) {
@@ -1225,22 +1224,8 @@ export class ForYouWindow {
     return this.snoozed?.total > 0;
   }
 
-  // Wait and answer counts come from the topic. Coming up belongs to the
-  // reader and must never keep a topic header visible on its own.
-  syncHeaderItems() {
-    const localAction = this.hasLocalActionNotices && this.loadedWorkspace === this.readWorkspace();
-    const visible = !this.fenced && Boolean(this.hasChecking || this.hasDeadlines || localAction);
-    if (this.hasHeaderItems === visible) return;
-    this.hasHeaderItems = visible;
-    this.headerChanged?.();
-  }
-
   get hasChecking() {
     return this.checkingCount > 0 && this.loadedWorkspace === this.readWorkspace();
-  }
-
-  get hasDeadlines() {
-    return this.deadlineCount > 0 || this.elsewhereDeadlines > 0;
   }
 
   applyChecking(answer, append = false) {
@@ -1283,7 +1268,6 @@ export class ForYouWindow {
     const answer = await this.readChecking(this.checkingCursor, true, same);
     if (!answer || !same()) return;
     this.applyChecking(answer, true);
-    this.syncHeaderItems();
     this.checkingPages++;
     this.paint();
   }
@@ -1521,7 +1505,10 @@ export class ForYouWindow {
     };
   }
 
-  keepRow(row, superseded) {
+  keepRow(row, superseded, current) {
+    // The editor stays bound to the old Ask. Only the latest read can
+    // tell whether this dossier still contributes a scheduled wait.
+    row.scheduledWaitGone = Boolean(row.item.wait?.scheduled && !current?.wait?.scheduled);
     if (Boolean(row.superseded) === superseded) return;
     row.superseded = superseded;
     row.actions.inert = superseded;
@@ -1534,26 +1521,28 @@ export class ForYouWindow {
     row.status.textContent = superseded ? 'Close this reply to update the wait.' : '';
   }
 
-  create() {
-    this.windowHeight = 300;
+  loadHeight() {
+    this.windowHeight = openingHeight;
+    this.restoreHeight = null;
     if (this.heightKey) {
       try {
         const height = Number(this.win.localStorage.getItem(this.heightKey));
-        if (Number.isFinite(height) && height >= 44) this.windowHeight = height;
+        if (!Number.isFinite(height) || height < 44) return;
+        this.windowHeight = height;
+        const restore = Number(this.win.localStorage.getItem(this.heightKey + ':restore'));
+        if (restore >= 44 && restore < height) this.restoreHeight = restore;
       } catch { /* Device storage is optional. */ }
     }
+  }
+
+  create() {
+    this.loadHeight();
     const frame = this.frame = new FloatingWindow({
       layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
-      margin: dockMargin, minimumWidth: dockMinimumWidth,
+      margin: dockMargin, topMargin: dockTop, minimumWidth: dockMinimumWidth,
       // Keep the list usable below the sticky scope controls.
       minimumHeight: () => this.scope ? scopedMinimumHeight : 0,
-      onResize: height => {
-        this.windowHeight = height;
-        if (this.heightKey) {
-          try { this.win.localStorage.setItem(this.heightKey, String(height)); }
-          catch { /* Keep the height for this window when storage is unavailable. */ }
-        }
-      },
+      onResize: height => this.saveHeight(height),
       wholeHeader: true, onMore: anchor => this.more(anchor),
       onClose: () => frame.state.folded ? this.close().catch(this.notice) : this.minimize(true),
       changed: () => {
@@ -1563,6 +1552,7 @@ export class ForYouWindow {
       },
     });
     frame.panel.classList.add('for-you-window');
+    this.addTopGrip(frame);
     // Answer controls stop key events before they reach the window.
     // Leave Escape in editors and menus to those controls.
     frame.body.addEventListener('keydown', event => {
@@ -1579,7 +1569,7 @@ export class ForYouWindow {
     frame.newBadge.setAttribute('aria-hidden', 'true');
     frame.title.after(frame.newBadge);
     frame.more.setAttribute('aria-label', 'For you window actions');
-    frame.undock = () => { this.docked = false; };
+    frame.undock = () => { this.docked = false; this.dock = null; };
     frame.dockedPosition = (width, height) => this.docked && this.dock ? this.dockPosition(width, height) : null;
     this.docked = true;
     this.mountRows(frame.body);
@@ -1589,6 +1579,115 @@ export class ForYouWindow {
       for (const element of this.boundary().observe) this.sizes.observe(element);
     }
     return frame;
+  }
+
+  saveHeight(height, restore = null) {
+    this.windowHeight = height;
+    this.restoreHeight = restore;
+    if (this.heightKey) {
+      try {
+        const storage = this.win.localStorage;
+        storage.setItem(this.heightKey, String(height));
+        // A normal resize from either grip supersedes the last full-height toggle.
+        if (restore === null) storage.removeItem(this.heightKey + ':restore');
+        else storage.setItem(this.heightKey + ':restore', String(restore));
+      } catch { /* Keep both heights in memory if storage is unavailable. */ }
+    }
+  }
+
+  topBounds() {
+    const frame = this.frame;
+    const { height, y } = frame.state;
+    // Use display order across all sections. Folded groups can leave rows
+    // mounted under a hidden ancestor, in which case they have no layout box.
+    const rows = frame.body.querySelectorAll(
+      '.for-you-list-row:not([hidden]):not(.for-you-settled), .for-you-answer, .snoozed-row, .for-you-schedule-summary');
+    let content = 44;
+    for (const row of rows) {
+      const box = row.getBoundingClientRect();
+      if (!box.height) continue;
+      // Include the scope controls and any headings, regardless of scroll.
+      content = Math.ceil(box.bottom - frame.body.getBoundingClientRect().top + frame.body.scrollTop);
+      break;
+    }
+    // y is measured from the top inset. A window moved higher has less room.
+    const max = y + height;
+    const fullRow = frame.chromeHeight() + content;
+    // An oversized row must scroll. A row that fits exactly stays intact.
+    const minimum = Math.max(frame.minimumHeight(), fullRow <= max ? fullRow : openingHeight);
+    // A compact corner-grip size below one row must not grow on ArrowDown.
+    return { min: Math.min(minimum, height), max, height };
+  }
+
+  addTopGrip(frame) {
+    const grip = frame.topGrip = node(this.doc, 'div', 'for-you-top-grip');
+    grip.tabIndex = 0;
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-orientation', 'horizontal');
+    grip.setAttribute('aria-label', 'For you height');
+    grip.title = 'Drag or use ↑ and ↓ to resize. Double-click for full height or to restore.';
+    frame.panel.prepend(grip);
+    let drag;
+    frame.layout = () => {
+      if (frame.state.folded) return;
+      const { min, max } = drag ?? this.topBounds();
+      const height = frame.state.height;
+      for (const [name, value] of [['min', min], ['max', max], ['now', height]]) {
+        const key = 'aria-value' + name;
+        if (grip.getAttribute(key) !== String(value)) grip.setAttribute(key, value);
+      }
+    };
+    const commit = ({ height, max }) => {
+      if (frame.state.height === height) return;
+      this.saveHeight(frame.state.height, frame.state.height === max ? height : null);
+    };
+    const resize = (bounds, target) => {
+      const next = clamp(target, bounds.min, bounds.max);
+      if (frame.state.height === next) return;
+      // A narrow dock may have chosen the space above or below the composer.
+      // Keep that choice until its surroundings change.
+      if (this.docked) this.dock.anchor = bounds.max + dockTop;
+      frame.state.y = bounds.max - next;
+      frame.state.height = next;
+      if (!drag) commit(bounds);
+      frame.changed(false);
+    };
+    windowDrag(grip, event => {
+      if (frame.state.folded || frame.resizing) return false;
+      event.preventDefault(); // Keep the current editor and selection during a pointer resize.
+      return true;
+    }, {
+      start: () => {
+        drag = this.topBounds();
+        frame.resizing = true;
+        grip.dataset.dragging = '';
+      },
+      move: (_, dy) => resize(drag, drag.height - dy),
+      end: () => {
+        commit(drag);
+        drag = null;
+        delete grip.dataset.dragging;
+        frame.resizing = false;
+        frame.changed();
+      },
+    });
+    grip.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (frame.resizing || frame.state.folded) return;
+      const bounds = this.topBounds();
+      resize(bounds, bounds.height + (event.key === 'ArrowUp' ? 24 : -24));
+    });
+    grip.addEventListener('dblclick', () => {
+      if (frame.resizing || frame.state.folded) return;
+      const bounds = this.topBounds();
+      if (bounds.height < bounds.max) return resize(bounds, bounds.max);
+      // Only an actual saved size may restore below the one-row minimum.
+      if (this.restoreHeight && this.restoreHeight < bounds.max) {
+        resize({ ...bounds, min: frame.minimumHeight() }, this.restoreHeight);
+      } else resize(bounds, openingHeight);
+    });
   }
 
   mountRows(body) {
@@ -1829,12 +1928,13 @@ export class ForYouWindow {
   }
 
   dockPosition(width, height) {
-    const { right, bottom, composerTop, composerBottom } = this.dock;
+    const { right, bottom, composerTop, composerBottom, anchor } = this.dock;
+    if (anchor != null) return { x: right - width - dockMargin, y: anchor - height - dockTop };
     const corner = bottom - height;
     const above = composerTop == null ? corner : Math.min(corner, composerTop - composerGap - height);
     // If the composer is too high to fit above it, stay in the corner when that clears Send.
-    const top = above < dockMargin && composerBottom + composerGap <= corner ? corner : above;
-    return { x: right - width - dockMargin, y: top - dockMargin };
+    const top = above < dockTop && composerBottom + composerGap <= corner ? corner : above;
+    return { x: right - width - dockMargin, y: top - dockTop };
   }
 
   place() {
@@ -1847,7 +1947,10 @@ export class ForYouWindow {
       this.afterFlight ??= landing.then(() => { this.afterFlight = null; this.schedulePlace(); });
       return;
     }
-    if (this.docked) this.dock = this.dockBounds();
+    if (this.docked) {
+      const bounds = this.dockBounds();
+      if (!this.dock || Object.keys(bounds).some(key => bounds[key] !== this.dock[key])) this.dock = bounds;
+    }
     const height = frame.resizing ? frame.state.height : this.windowHeight;
     frame.place({ width: this.docked ? this.dock.width : frame.state.width, height });
     this.changed();
@@ -2105,6 +2208,15 @@ export class ForYouWindow {
   }
 
   groupOutcomes(rows, visible) {
+    // The scope buttons include every wait. A separate outcome heading
+    // should only offer Show for rows that still belong under it.
+    const counts = { ...this.outcomeCounts };
+    let here = this.topic?.count ?? 0;
+    for (const row of visible) {
+      if (!row.item.wait?.scheduled || row.scheduledWaitGone) continue;
+      if (counts[row.listWorkspace]) counts[row.listWorkspace]--;
+      if (this.topic && this.inTopic(row)) here--;
+    }
     const topic = [], notices = [], groups = new Map(), ordered = [];
     for (const id of this.outcomes.keys()) groups.set(id, []);
     for (const row of rows) {
@@ -2116,10 +2228,11 @@ export class ForYouWindow {
     }
     // The current topic can be entirely on a later page. Its header already
     // has the full tally, while the window knows only the loaded portion.
-    const localCount = this.outcomeCounts?.[this.workspace] ?? 0;
-    const loadedHere = this.topic ? visible.filter(row => !isNotice(row.item) && this.inTopic(row)).length : 0;
+    const localCount = counts[this.workspace] ?? 0;
+    const loadedHere = this.topic ? visible.filter(row =>
+      !isNotice(row.item) && !row.item.wait?.scheduled && this.inTopic(row)).length : 0;
     const topicCount = this.cursor != null
-      ? Math.min(localCount, Math.max(this.topic?.count ?? 0, loadedHere)) : loadedHere;
+      ? Math.min(localCount, Math.max(here, loadedHere)) : loadedHere;
     const addHeading = (heading, id, title, count, pending) => {
       const text = `${title} · ${count}`;
       if (heading.textContent !== text) heading.textContent = text;
@@ -2143,7 +2256,7 @@ export class ForYouWindow {
     ordered.push(...notices);
     const headings = new Map();
     for (const [id, elements] of groups) {
-      const count = this.outcomeCounts?.[id];
+      const count = counts[id];
       const remaining = id === this.workspace ? count - topicCount : count;
       if (count > 0 && (remaining > 0 || elements.length)) {
         const heading = this.outcomeHeadings?.get(id) ?? node(this.doc, 'h3', 'for-you-group');
@@ -2166,12 +2279,14 @@ export class ForYouWindow {
       rows.splice(rows.indexOf(row), 1);
       rows.splice(row.donePosition, 0, row);
     }
-    let ordered = rows.map(row => row.element);
+    const scheduled = row => row.item.wait?.scheduled || row.item.action_notice;
+    const ordinary = rows.filter(row => !scheduled(row));
+    let ordered = ordinary.map(row => row.element);
     const desktopOutcome = this.onDesktopOutcome();
     this.scopeBar.hidden = !scope || desktopOutcome || Boolean(this.sheet?.open);
     const workspace = this.readWorkspace();
     if (Array.isArray(workspace) && workspace === this.loadedWorkspace && (!scope || scope.everywhere)) {
-      ordered = this.groupOutcomes(rows, visible);
+      ordered = this.groupOutcomes(ordinary, visible);
     } else if (scope) {
       const { here: count, elsewhere } = this.scopeCounts(visible, shownCount);
       const headings = [[this.topicName, this.topic.title], [this.topicTally, ` · ${count}`],
@@ -2183,9 +2298,10 @@ export class ForYouWindow {
       }
       this.setScopePressed(this.topicButton, !scope.everywhere);
       this.setScopePressed(this.everywhereButton, scope.everywhere);
-      if (scope.everywhere) ordered = [this.topicHeading, ...rows.filter(here).map(row => row.element),
-        this.elsewhereHeading, ...rows.filter(row => !here(row)).map(row => row.element)];
+      if (scope.everywhere) ordered = [this.topicHeading, ...ordinary.filter(here).map(row => row.element),
+        this.elsewhereHeading, ...ordinary.filter(row => !here(row)).map(row => row.element)];
     }
+    const folded = scheduleGroup(this, rows, ordered);
     const sheetOpen = this.sheet?.open;
     const visibleReply = rows.some(row => (row.result || (sheetOpen && row.superseded &&
       row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
@@ -2228,7 +2344,7 @@ export class ForYouWindow {
       (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
     this.moreRows.hidden = this.cursor == null;
     for (const row of rows) {
-      const hidden = !this.showsRow(row);
+      const hidden = !this.showsRow(row) || Boolean(folded && scheduled(row));
       if (row.element.hidden !== hidden) row.element.hidden = hidden;
       const popped = !row.result && this.poppedRow(row.item);
       const open = !popped && !row.result && this.openRow(row.item);
@@ -2564,6 +2680,8 @@ export class ForYouWindow {
       },
     };
     const heading = card.querySelector('.agent-card-wait-source');
+    if (wait.scheduled) heading.before(scheduledHero(doc, wait.scheduled, (route, anchor) =>
+      this.followLink(route, wait.scheduled.source_title, anchor, currentRow).catch(this.notice)));
     if (wait.snooze?.woke_ms) {
       element.classList.add('for-you-woken');
       heading.before(node(doc, 'span', 'ask-snooze-line', wakeWords(wait.snooze)));
@@ -3101,10 +3219,6 @@ export class ForYouWindow {
       ++this.serial;
     }
     if (!isNotice(row.item) && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
-    if (row.item.wiki_deadline) {
-      this.deadlineCount = Math.max(0, this.deadlineCount - 1);
-      this.syncHeaderItems();
-    }
     const focus = row.element.contains(this.doc.activeElement);
     let undoButton;
     if (receipt !== 'chip') {
@@ -3217,9 +3331,7 @@ export class ForYouWindow {
     this.upcomingTicket = null;
     this.win?.clearTimeout?.(this.upcomingTimer);
     this.hasActionNotices = false;
-    this.hasLocalActionNotices = false;
     if (this.snoozedSection) paintSnoozed(this.snoozedSection, null);
-    this.syncHeaderItems();
     this.answers.clear();
     this.answerCount = 0;
     this.answerCursor = null;

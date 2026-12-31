@@ -634,21 +634,17 @@ def main():
                         path = destination / name
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_bytes(data)
-                    path = destination / ("reader.mjs" if phase in ("reader-tab-boundary", "reader-source-entry") else "cover-refresh.mjs")
-                    data = path.read_bytes()
-                    mutations = {
-                        "reader-tab-boundary": (b"if (target.closest?.('#reader-cover')) {", b"if (false) {"),
-                        "reader-source-entry": (b"if (event.shiftKey && target === this.sourceBody) {", b"if (false) {"),
-                        "lost-pending": (b"const pending = refresh?.state === 'pending';", b"const pending = false;"),
-                        "visible-text": (b"const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;", b"const statusText = error || (pending ? 'Awaiting new cover' : 'Requesting update');"),
-                        "keyboard-target": (b"control.className = 'cover-refresh-glyph';", b"control.tabIndex=-1; control.className = 'cover-refresh-glyph';"),
-                        "small-target": (b"control.className = 'cover-refresh-glyph';", b"control.style.cssText='width:1px;min-height:1px;height:1px;padding:0'; control.className = 'cover-refresh-glyph';"),
-                    }
-                    old, new = mutations[phase]
-                    assert data.count(old) == 1, "Item 738 source marker must apply exactly once: " + phase
-                    path.write_bytes(data.replace(old, new))
-                    assert path.read_bytes() == data.replace(old, new)
+                    if phase != "control":
+                        path = destination / ("reader.mjs" if phase in ("reader-tab-boundary", "reader-source-entry") else "cover-refresh.mjs")
+                        data = path.read_bytes()
+                        from fixtures.cover_refresh_738 import MUTATIONS
+                        old, new = MUTATIONS[phase]
+                        assert data.count(old) == 1, "Item 738 source marker must apply exactly once: " + phase
+                        path.write_bytes(data.replace(old, new))
+                        assert path.read_bytes() == data.replace(old, new)
                 server.build = server_module.web_build.load(destination)
+                if phase != "live":
+                    assert not server.build.startup_modules
             script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
             before, rest = item645_candidate_csp.split("script-src ", 1)
             server.csp = before + "script-src " + script_src + ";" + rest.split(";", 1)[1]
@@ -1262,6 +1258,9 @@ def main():
                                                  request["phase"], server_module.web_build.load)
                     elif request["method"] == "item_738_runtime":
                         answer = item738_runtime(request["phase"])
+                    elif request["method"] == "item_738_legacy":
+                        from fixtures.cover_refresh_738 import seed_legacy
+                        answer = seed_legacy(path, instance, binding, actor, request)
                     elif request["method"] == "item_738_end":
                         version = store().view(actor, "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                         answer = command("outcome.end_set", request["operation_id"], {"state": request["state"]},
@@ -1531,18 +1530,20 @@ def main():
                     elif freshness and request["method"] == "dossier_fold_delegated":
                         topic_id, parent = request["topic_id"], request["reply_to"]
                         writer, workspace = topic_id + "-writer", "w1"
-                        operation = topic_id + "-delegated"
-                        store().register_actor(writer, "agent", "W" * 40)
-                        version = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
-                        command("workspace.member_set", operation + "-member", {"actor_id": writer, "present": True},
-                                {"workspace_id": workspace}, {"workspace_revision": version})
-                        command("workspace.delegation_set", operation + "-grant", {"writer_id": writer, "present": True},
-                                {"workspace_id": workspace})
+                        operation = request.get("operation_id", topic_id + "-delegated")
+                        if not request.get("continuation"):
+                            store().register_actor(writer, "agent", request.get("writer_name", "W" * 40))
+                            version = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
+                            command("workspace.member_set", operation + "-member", {"actor_id": writer, "present": True},
+                                    {"workspace_id": workspace}, {"workspace_revision": version})
+                            command("workspace.delegation_set", operation + "-grant", {"writer_id": writer, "present": True},
+                                    {"workspace_id": workspace})
                         answer = store().command(writer, {
                             "v": 1, "instance_id": instance, "operation_id": operation, "kind": "message.post",
                             "for_actor": actor, "for_workspace": workspace, "target": {"topic_id": topic_id},
                             "expected": {"authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}},
-                            "args": {"body": "A delegated reply continues the workshop record.", "reply_to": parent,
+                            "args": {"body": request.get("body", "A delegated reply continues the workshop record."),
+                                     "reply_to": parent,
                                      "reply_without_quote": "This reply concerns the whole workshop."},
                         })
                     elif freshness and request["method"] == "light_outcome":

@@ -3,6 +3,7 @@ from __future__ import annotations
 """Bounded observations from the authenticated reader's browser."""
 
 import json
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from statistics import median
@@ -84,13 +85,32 @@ def validate_transport(transport, number, require, *, opening):
                     and entry["exchange"] in ("hit", "miss", "mixed", "bypass"))
 
 
+def validate_startup(startup, build, elapsed, number, require):
+    require(type(startup) is dict and startup.keys() ==
+            {"build", "prefetch", "app", "startup_app", "dependencies_end_ms"})
+    require(startup["build"] == build and re.fullmatch("[0-9a-f]{20}", build) is not None)
+    require(startup["prefetch"] in (None, "completed", "timed-out", "skipped", "failed", "pending"))
+    finish = startup["dependencies_end_ms"]
+    require(number(finish, elapsed, optional=True))
+    for key in ("app", "startup_app"):
+        part = startup[key]
+        require(type(part) is dict and part.keys() == {"transfer_bytes", "encoded_bytes", "response_end_ms"})
+        for field in ("transfer_bytes", "encoded_bytes"):
+            size = part[field]
+            require(size is None or type(size) is int and 0 <= size < 2 ** 53)
+        end = part["response_end_ms"]
+        require(number(end, elapsed, optional=True))
+        require(finish is None or end is not None and end <= finish)
+
+
 def validate(row):
     from .action_performance import BUILD, identity, number, require
     from .validation import VIEWS
 
     fields = {"v", "kind", "opening", "id", "topic_id", "messages", "build", "browser", "device",
               "started_ms", "elapsed_ms", "reads", "dropped_reads", "tasks"} | MILESTONES
-    optional = {"waits_ms", "star_reads", "busy_fallbacks", "outcome"}
+    optional = {"waits_ms", "star_reads", "busy_fallbacks", "outcome", "startup",
+                "visible_at_start", "hidden_ms", "cards_shown_ms"}
     require(type(row) is dict and fields <= row.keys() <= fields | DOCUMENT_PHASES | optional)
     require(type(row["v"]) is int and row["v"] == 1 and row["kind"] == "topic_open")
     require(row["opening"] in ("cold", "switch") and identity(row["id"]))
@@ -106,6 +126,13 @@ def validate(row):
     require(type(row["started_ms"]) is int and 0 <= row["started_ms"] < 100000000000000)
     elapsed = row["elapsed_ms"]
     require(number(elapsed) and all(number(row[k], elapsed, optional=True) for k in MILESTONES))
+    require(row.get("visible_at_start") is None or type(row["visible_at_start"]) is bool)
+    for key in ("hidden_ms", "cards_shown_ms"):
+        if row.get(key) is not None:
+            require(row["first_card_ms"] is not None and number(row[key], row["first_card_ms"]))
+    if "startup" in row:
+        require(row["opening"] == "cold")
+        validate_startup(row["startup"], row["build"], elapsed, number, require)
     phases = DOCUMENT_PHASES.intersection(row)
     require(not phases or row["opening"] == "cold")
     require(all(number(row[k], elapsed, optional=True) for k in phases))
@@ -231,6 +258,18 @@ def transport_summary(entry):
     return {"transport": result}
 
 
+def visibility_summary(entry):
+    visible, hidden = entry.get("visible_at_start"), entry.get("hidden_ms")
+    if visible is False or (hidden is not None and hidden > 0):
+        group = "interrupted"
+    elif visible is True and hidden == 0:
+        group = "visible"
+    else:
+        group = "unknown"
+    return {"visibility": group, "visible_at_start": visible, "hidden_ms": hidden,
+            "cards_shown_ms": entry.get("cards_shown_ms")}
+
+
 def display_rows(answer):
     items = []
     for entry in answer["items"]:
@@ -246,11 +285,13 @@ def display_rows(answer):
             "reads": len(reads), "dropped_reads": entry["dropped_reads"],
             "burst_ms": entry["burst_ms"], "first_card_ms": entry["first_card_ms"], "ready_ms": entry["ready_ms"],
             "last_read_end_ms": max(ends, default=None), "missing_read_ends": len(reads) - len(ends),
+            **visibility_summary(entry),
             **transport_summary(entry),
         })
     envelope = {key: answer[key] for key in ("instance_id", "limit") if key in answer}
     attempts = [{"started_ms": entry["started_ms"], "opening": entry["opening"], "browser": entry["browser"],
                  "outcome": entry["outcome"], "elapsed_ms": entry["elapsed_ms"],
+                 **visibility_summary(entry),
                  **transport_summary(entry)} for entry in answer.get("attempts", [])]
     return {**envelope, "items": items, **({"attempts": attempts} if attempts else {})}
 

@@ -14,9 +14,11 @@
 // before it is sent; a retry, a Try again and a reload all send that same
 // envelope, under its operation id, and Core answers with what it recorded for
 // it. Only "Save mine" after a conflict makes a new operation, on the newer base.
+import { SharedReadTiming, timingCall } from './action-timing.mjs';
 import { isBusy, unconfirmed } from './api.mjs';
 import { editImageStorage, MessageEditImages } from './message-edit-images.mjs';
 import { proseNames } from './at-names.mjs';
+import { WaitingWrites } from './waiting-writes.mjs';
 
 const copy = structuredClone;
 const integer = n => Number.isSafeInteger(n) && n >= 1;
@@ -50,9 +52,11 @@ export class MessageEditWriting {
   // authority(): the runtime authority each envelope is fenced on.
   // timers: setTimeout, clearTimeout and now, for the draft's debounce and the renewal's 30 seconds.
   constructor({ message, bootstrap, api, store, read, authority = () => bootstrap.authority, changed = () => {}, timers = realTimers,
-    holdMs = HOLD_MS, saveDelayMs = 450, maxSaveDelayMs = 2000, imageRegistry = null, members = [] }) {
+    openingTiming = null, observeDraft = false, holdMs = HOLD_MS, saveDelayMs = 450, maxSaveDelayMs = 2000, imageRegistry = null, members = [] }) {
     if (typeof message?.id !== 'string' || typeof message.body !== 'string') throw Error('Edit needs the message as the Reader shows it.');
     Object.assign(this, { message: copy(message), bootstrap, api, store, read, authority, changed, timers, holdMs, saveDelayMs, maxSaveDelayMs });
+    this.openingTiming = openingTiming;
+    this.observeDraft = observeDraft;
     this.images = imageRegistry && store.images ? new MessageEditImages(this, imageRegistry) : null;
     this.base = { revision: revisionOf(message), body: message.body, ...(this.images ? { attachments: this.message.attachments ?? [] } : {}) };
     this.value = message.body; this.pending = null; this.conflict = null; this.result = null;
@@ -60,6 +64,7 @@ export class MessageEditWriting {
     this.doNotAsk = false;
     this.state = 'editing'; this.error = null; this.readOnly = false; this.journalError = null;
     this.sending = null; this.closed = false; this.serial = Promise.resolve();
+    this.waitingWrites = new WaitingWrites();
     // The session: this device's holder, the session revision Core last confirmed, the words Core last confirmed
     // (kept), and the operation of a close that got no answer (closing).
     this.holder = null; this.sessionRevision = null; this.kept = null; this.closing = null;
@@ -110,16 +115,15 @@ export class MessageEditWriting {
       ...(this.doNotAsk ? { doNotAsk: true } : {}) };
   }
   // The device copy, one write after another. It stays while the edit is unended, so a reload rejoins its session.
-  persist(row = null) {
+  persist(row = null, typing = false) {
     const snapshot = copy(row ?? this.snapshot());
     // A close with only its receipt left has finished the local writing.
     // Retire its selections in the same write that keeps the close request.
     const closingOnly = this.images && row?.closing && !Object.hasOwn(row, 'value');
-    const next = this.serial.catch(() => {}).then(() =>
-      closingOnly ? this.store.images.end(snapshot) : this.store.put(snapshot))
+    const enqueue = write => this.serial.catch(() => {}).then(write)
       .then(() => { this.journalError = null; }, error => { this.journalError = error.message; throw error; });
-    this.serial = next.catch(() => {});
-    return next;
+    return this.serial = this.waitingWrites.push(this.serial, enqueue, () =>
+      closingOnly ? this.store.images.end(snapshot) : this.store.put(snapshot), typing && this);
   }
   clearDevice() {
     const next = this.serial.catch(() => {}).then(() => this.images ? this.store.images.end(null) : this.store.delete());
@@ -160,19 +164,21 @@ export class MessageEditWriting {
       ['committed', 'rejected', 'retryable'].includes(receipt.status);
   }
   // One message.edit_close of this holder: 'closed' or 'refused' (both end it here), or 'unanswered' with whether Theseus was busy.
-  async sendClose(operationId) {
+  async sendClose(operationId, timing = null) {
     const sent = this.sessionEnvelope('message.edit_close', {}, { holder: this.holder }, operationId);
     let receipt;
-    try { receipt = await this.api.command(copy(sent)); } catch (error) { return { outcome: 'unanswered', busy: isBusy(error) }; }
+    try { receipt = await this.api.command(copy(sent), { timing }); } catch (error) { return { outcome: 'unanswered', busy: isBusy(error) }; }
     if (!this.exact(receipt, sent)) return { outcome: 'unanswered', busy: false };
     if (receipt.status === 'retryable') return { outcome: 'unanswered', busy: true };
     return { outcome: receipt.status === 'committed' ? 'closed' : 'refused' };
   }
   // Opening Edit takes the session. A close kept from an earlier Edit goes first, once, under its own operation;
   // then message.edit_open, and only its answer opens the edit mode. Throws what the Reader says when it cannot.
-  async start() {
+  async start(timing = this.openingTiming) {
+    // Only this opening, including a pending close, belongs to the initiating gesture.
+    this.openingTiming = null;
     if (this.closing) {
-      const answer = await this.sendClose(this.closing);
+      const answer = await this.sendClose(this.closing, timing);
       if (answer.outcome === 'unanswered') throw startFailure(answer.busy ? 'Theseus was busy' : 'Theseus did not answer');
       // Closed, or refused (another device holds it, or the close can never succeed): a fresh holder. The row is
       // written again below without the close, keeping any writing it carried (a journaled Save goes in resume).
@@ -185,7 +191,7 @@ export class MessageEditWriting {
     const sent = this.sessionEnvelope('message.edit_open', {}, { holder: this.holder });
     this.inFlight++;
     let receipt;
-    try { receipt = await this.api.command(copy(sent)); }
+    try { receipt = await this.api.command(copy(sent), { timing }); }
     catch (error) { throw startFailure(isBusy(error) ? 'Theseus was busy' : 'Theseus did not answer'); }
     finally { this.inFlight--; }
     if (!this.exact(receipt, sent)) throw startFailure('Theseus did not answer');
@@ -228,7 +234,7 @@ export class MessageEditWriting {
     // Words still too long for a draft save keep saying so; any other change starts editing again.
     const tooLong = this.tooLong !== null && bytes(body) >= this.tooLong;
     if (!this.conflict && !this.pending && !tooLong) { this.state = 'editing'; this.error = null; }
-    this.persist().catch(() => {}).finally(() => this.notify());
+    this.persist(null, true).catch(() => {}).finally(() => this.notify());
     if (this.live) this.scheduleDraft();
     this.notify();
     return true;
@@ -269,12 +275,15 @@ export class MessageEditWriting {
     // what the person sees, so this answer keeps only what Core confirmed of the session and changes nothing shown.
     let quiet = Boolean(this.pending);
     this.lostDraft = null; this.inFlight++;
-    const request = this.api.command(copy(sent));
+    // Only the draft overlapping an explicit Save can contribute to that action.
+    // Hold at most one request locally and never report on the debounce itself.
+    this.draftTiming = this.observeDraft ? new SharedReadTiming() : null;
+    const request = this.api.command(copy(sent), { timing: this.draftTiming });
     this.draftRequest = request.then(() => {}, () => {});
     let receipt = null;
     try { receipt = await request; }
     catch (error) { this.lostDraft = sent; this.unknown = unconfirmed(error); }
-    finally { this.inFlight--; this.draftRequest = null; }
+    finally { this.inFlight--; this.draftRequest = null; this.draftTiming = null; }
     if (receipt && !this.exact(receipt, sent)) { this.lostDraft = sent; this.unknown = true; receipt = null; }
     if (receipt?.status === 'retryable') { this.lostDraft = sent; this.unknown = false; receipt = null; }
     if (!receipt) { this.settle(null); this.notify(); return; }
@@ -353,33 +362,38 @@ export class MessageEditWriting {
   }
   // Save (⌘Return). Blank words send nothing (Save is off), and so do words
   // the same as the saved ones: that ends the edit as Cancel would.
-  async save() {
-    if (this.closed || this.over || this.sending || this.readOnly || this.conflict) return null;
-    if (this.pending) return this.retry();
+  async save(timing = null) {
+    if (this.closed || this.over || this.sending || this.state === 'saving' || this.readOnly || this.conflict) return null;
+    if (this.pending) return this.retry(timing);
     if (this.empty) return null;
     if (this.images?.block) return null;
     if (!this.dirty) { await this.end('unchanged'); return null; }
     // A Save never waits on the debounce.
     this.cancelDraft();
     // From here the Save's own answer decides what shows: Saving… at once, whatever a draft save said before.
+    const priorDraft = this.draftTiming;
     this.pending = this.envelope(); this.state = 'saving'; this.error = null; this.notify();
     // The whole frozen envelope is on the device before any request leaves.
     try { await this.persist(); }
-    catch (error) { this.pending = null; this.state = 'editing'; this.error = `Not saved: this device could not keep the edit (${error.message}).`; this.notify(); return null; }
-    return this.send();
+    catch (error) { this.pending = null; this.state = 'refused'; this.error = `Not saved: this device could not keep the edit (${error.message}).`; this.notify(); return null; }
+    return this.send(timing, priorDraft);
   }
-  async send() {
+  async send(timing = null, priorDraft = null) {
     if (this.sending) return this.sending;
     this.state = 'saving'; this.error = null; this.notify();
     this.sending = (async () => {
       // A draft save in flight is waited for until its request returns, with an answer or none.
+      const draft = this.draftTiming ?? priorDraft;
+      const waited = this.draftRequest && timingCall(timing, 'span', 'edit_draft_wait');
       await this.draftRequest;
+      timingCall(waited, 'call');
+      if (timing) timingCall(draft, 'apply', timing);
       let receipt;
       this.inFlight++;
-      try { receipt = await this.api.command(copy(this.pending)); }
+      try { receipt = await this.api.command(copy(this.pending), { timing, messageEditSave: true }); }
       catch (error) { this.inFlight--; this.unknown = unconfirmed(error) && !isBusy(error); return this.unanswered(error); }
       this.inFlight--;
-      return this.take(receipt);
+      return this.take(receipt, timing);
     })().finally(() => { this.sending = null; this.notify(); });
     return this.sending;
   }
@@ -391,7 +405,7 @@ export class MessageEditWriting {
     this.settle(null);
     return null;
   }
-  async take(receipt) {
+  async take(receipt, timing = null) {
     const sent = this.pending;
     if (!this.exact(receipt, sent)) { this.state = 'uncertain'; this.unknown = true; return null; }
     this.unknown = false;
@@ -401,9 +415,12 @@ export class MessageEditWriting {
       if (receipt.recorded !== true || result?.message_id !== this.message.id || result.revision !== sent.expected.message_revision + 1) {
         this.state = 'uncertain'; this.unknown = true; return null;
       }
+      timingCall(timing, 'mark', 'edit_confirmed');
       const appended = sent.args.attachments;
       this.result = { revision: result.revision, edited_ms: result.edited_ms ?? null, body: sent.args.body,
         imagesAdded: Boolean(appended?.length),
+        // A resumed save can have the confirmed refs but no local descriptors.
+        ...(appended && { addedImageIds: appended.slice(this.existingAttachments.length).map(ref => ref.id) }),
         added_edit_asks: [...new Set([...this.message.added_edit_asks ?? [], ...result.asked ?? []])],
         attachments: appended ? this.images?.confirmedAttachments(appended) : this.base.attachments };
       this.pending = null;
@@ -411,7 +428,7 @@ export class MessageEditWriting {
       // it; a Save resumed from the device, or a receipt that does not say, closes it whatever it says.
       const said = typeof result.session_closed === 'boolean';
       if (result.session_closed === true && integer(result.session_revision)) this.sessionRevision = result.session_revision;
-      await this.end('saved', { close: this.resumed || !said || (result.session_closed === false && !this.elsewhere) });
+      await this.end('saved', { timing, close: this.resumed || !said || (result.session_closed === false && !this.elsewhere) });
       return receipt;
     }
     this.pending = null;
@@ -440,20 +457,35 @@ export class MessageEditWriting {
   // Try again: after no answer, Core is asked what it recorded for the
   // operation first, and only an operation it does not know is sent again;
   // after a busy answer the same request goes again.
-  async retry() {
-    if (this.closed || this.sending || !this.pending) return null;
+  async retry(timing = null) {
+    // A second Reader shortcut can arrive before send() owns the request.
+    // The envelope must finish its device write (or receipt lookup) first.
+    if (this.closed || this.sending || this.state === 'saving' || !this.pending) return null;
+    const sent = this.pending;
     if (this.state === 'uncertain') {
       this.state = 'saving'; this.notify();
       let answer;
-      try { answer = await this.api.view('operation', { operation_id: this.pending.operation_id }); }
-      catch (error) { this.unanswered(error); if (this.state !== 'busy') this.state = 'uncertain'; this.notify(); return null; }
-      if (answer?.recorded === true && answer.status !== 'unknown') { const taken = await this.take(answer); this.notify(); return taken; }
+      try { answer = await this.api.view('operation', { operation_id: sent.operation_id }); }
+      catch { /* Even a busy read says nothing about the original write. */ }
+      if (this.closed || this.pending !== sent) return null;
+      if (answer?.recorded === true && (answer.status === 'committed' && !answer.error && answer.result ||
+          answer.status === 'rejected' && answer.error?.code && answer.error.code !== 'REQUEST_UNCONFIRMED')) {
+        const taken = await this.take(answer, timing);
+        this.notify();
+        return taken;
+      }
+      const unknown = answer?.instance_id === sent.instance_id && answer.operation_id === sent.operation_id &&
+        answer.status === 'unknown' && answer.recorded === false && Object.keys(answer).length === 4;
+      if (!unknown) {
+        this.unknown = true; this.state = 'uncertain'; this.notify();
+        return null;
+      }
     }
-    return this.send();
+    return this.send(timing);
   }
   // The conflict's choice: "Save mine" saves these words on the newer
   // revision, as a new operation; "Use saved" lets them go.
-  async resolve(mine) {
+  async resolve(mine, timing = null) {
     if (this.state !== 'conflict' || !this.conflict || this.sending) return null;
     if (!Number.isSafeInteger(this.conflict.revision) ||
         (mine && this.images?.hasImages && !Array.isArray(this.conflict.attachments))) return null;
@@ -465,7 +497,7 @@ export class MessageEditWriting {
     if (!mine) { this.value = this.base.body; await this.end('discarded'); return null; }
     this.state = 'editing';
     if (!this.dirty) { await this.end('unchanged'); return null; }
-    return this.save();
+    return this.save(timing);
   }
   // Cancel: the edit's writing goes, and the message stays as it was saved.
   async cancel() {
@@ -477,7 +509,7 @@ export class MessageEditWriting {
   // Every ending goes through here, and sends one message.edit_close of this holder, unless another device holds the
   // edit (close is false). Closed or refused, the device row goes; with no answer it keeps only the holder and the
   // close's operation, which the next Edit of this message sends again first.
-  async end(state, { close = !this.elsewhere } = {}) {
+  async end(state, { close = !this.elsewhere, timing = null } = {}) {
     // Save and Cancel go off at once: the close may be slow to answer.
     this.over = true; this.cancelDraft(); this.notify();
     this.images?.stop();
@@ -486,7 +518,7 @@ export class MessageEditWriting {
     let row = null;
     if (close && this.started && typeof this.holder === 'string') {
       const operation = crypto.randomUUID();
-      if ((await this.sendClose(operation)).outcome === 'unanswered') row = { v: 1, binding: this.binding, holder: this.holder, closing: operation };
+      if ((await this.sendClose(operation, timing)).outcome === 'unanswered') row = { v: 1, binding: this.binding, holder: this.holder, closing: operation };
     }
     try { await (row ? this.persist(row) : this.clearDevice()); } catch (error) { this.journalError = error.message; }
     this.value = value; this.state = state; this.error = null;
@@ -515,31 +547,33 @@ export class MessageEditWriting {
   close(after = null) {
     if (this.closed || this.deviceClosing) return this.deviceClosing;
     this.cancelDraft();
-    if (!this.over && this.images?.captures.size) {
-      const kept = Promise.allSettled([after, this.images.keepCaptures()]).then(() => { this.closed = true; });
-      return this.deviceClosing = this.store.close(kept);
-    }
-    const finish = () => {
+    // The Reader calls close() without an explicit release. Keep the lock
+    // through the last input and any file capture, even if either fails.
+    const capturing = !this.over && this.images?.captures.size ? this.images.keepCaptures() : null;
+    if (!capturing) {
       this.closed = true;
       this.images?.stop();
+    }
+    this.deviceClosing = Promise.allSettled([this.serial, after, capturing]).then(() => {
+      this.closed = true;
       return this.store.close?.();
-    };
-    if (after) return this.deviceClosing = after.finally(finish);
-    return finish();
+    });
+    this.store.keepUntil?.(this.deviceClosing);
+    return this.deviceClosing;
   }
 }
 
 // The device copy of one message's edit, for this instance and person only.
 // A Web Lock keeps a second tab from replacing this tab's unconfirmed Save;
 // another device is fenced by the base revision and the session's holder.
-const keepingImageEdits = new Map();
+const keepingEdits = new Map();
 
 export async function messageEditStore(binding, win = globalThis) {
   if (!win.navigator?.locks || !win.indexedDB) throw Error('Editing a message needs device storage, which this browser does not offer here.');
   const key = JSON.stringify(binding);
-  // A same-page reopen can wait for its own file capture without changing
+  // A same-page reopen can wait for its own writes and captures without changing
   // the exclusive-lock refusal for a different tab.
-  const keeping = keepingImageEdits.get(key);
+  const keeping = keepingEdits.get(key);
   if (keeping) await keeping;
   let release, unlocked;
   const acquired = new Promise((resolve, reject) => {
@@ -560,9 +594,12 @@ export async function messageEditStore(binding, win = globalThis) {
     });
   } catch (error) { release(); throw error; }
   const transaction = (mode, act) => new Promise((resolve, reject) => {
-    const tx = db.transaction('writing', mode);
+    const tx = db.transaction('writing', mode, mode === 'readwrite' ? { durability: 'strict' } : undefined);
     let result;
-    try { result = act(tx.objectStore('writing')); } catch (error) { tx.abort(); reject(error); return; }
+    try {
+      if (mode === 'readwrite' && tx.durability !== 'strict') throw Error('Strict recovery durability is unavailable. Keep this page open.');
+      result = act(tx.objectStore('writing'));
+    } catch (error) { tx.abort(); reject(error); return; }
     tx.oncomplete = () => resolve(typeof result === 'function' ? result() : result);
     tx.onerror = tx.onabort = () => reject(tx.error ?? Error('Device storage failed.'));
   });
@@ -571,14 +608,11 @@ export async function messageEditStore(binding, win = globalThis) {
     put: value => transaction('readwrite', writing => { writing.put(value, key); }),
     delete: () => transaction('readwrite', writing => { writing.delete(key); }),
     images: editImageStorage(key, transaction),
-    close: kept => {
-      const close = () => { db.close(); release(); return unlocked; };
-      if (!kept) return close();
-      const finished = kept.finally(close);
-      keepingImageEdits.set(key, finished);
-      const forget = () => keepingImageEdits.delete(key);
+    close: () => { db.close(); release(); return unlocked; },
+    keepUntil: finished => {
+      keepingEdits.set(key, finished);
+      const forget = () => keepingEdits.delete(key);
       finished.then(forget, forget);
-      return finished;
     },
   };
 }

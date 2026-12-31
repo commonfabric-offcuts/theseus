@@ -28,6 +28,28 @@ function surface(overrides = {}) {
   return { view, messages, opened, admit };
 }
 
+test('2091 an open dossier window repaints the withdrawn opening only for its author', () => {
+  const { view, messages } = surface({
+    viewer: 'owner', messageStarred: () => false, paintDossierNewest() {}, paintWindowReading() {},
+    paintHeader() {}, size() {}, scheduleReading() {},
+  });
+  const item = { id: 'q', body: 'Track open?', intent: 'ask', author_id: 'owner', stack_position: {} };
+  messages.set(item.id, item);
+  const panel = { dataset: {}, setAttribute(key, value) { this[key] = value; } };
+  const index = { panel, id: item.id, first: true, folded: true, coverReplies: [{}], byline: {}, preview: {},
+    body: {}, footer: {}, title: { setAttribute() {} }, star: { setAttribute() {} } };
+  const title = () => { view.paint(index); return panel['aria-label']; };
+  assert.equal(title(), 'Dossier: Track open?');
+  item.withdrawal = { by: 'owner' };
+  assert.equal(title(), 'Dossier: Dossier');
+  view.viewer = 'other';
+  assert.equal(title(), 'Dossier: Track open?');
+  item.stack_position.name = { text: 'Track schedule' };
+  assert.equal(title(), 'Dossier: Track schedule');
+  view.viewer = 'owner';
+  assert.equal(title(), 'Dossier: Track schedule');
+});
+
 test('Three non-resident window histories start together and restore in saved order', async () => {
   const saved = [record('a'), record('b', 'b', { x: 415, folded: true }), record('c', 'c', { y: 200 })];
   const loads = new Map();
@@ -145,6 +167,39 @@ test('Earlier restore reads cannot come back after leaving desktop and starting 
   await next;
   assert.equal(messages.has('old'), false);
   assert.deepEqual(opened.map(saved => saved.id), ['b']);
+});
+
+function sizedWindow(width, rail, clientWidth = 1440) {
+  const { view } = surface({
+    win: { innerWidth: 1440 },
+    doc: {
+      documentElement: { clientWidth },
+      getElementById: () => ({ getBoundingClientRect: () => rail }),
+    },
+    pendingScrollLines: new Set(),
+  });
+  const panel = { style: { removeProperty() {} } };
+  view.size({ width, minWidth: view.minimumWidth(), panel });
+  return panel.style.width;
+}
+
+test('A full-width phone drawer cannot replace a saved width at the desktop breakpoint', () => {
+  assert.equal(sizedWindow(400, { left: 0, width: 1440 }), '400px');
+  assert.equal(sizedWindow(1800, { left: 0, width: 1440 }), '1424px');
+});
+
+test('A phone drawer inset by a classic scrollbar cannot replace a saved width', () => {
+  assert.equal(sizedWindow(400, { left: 0, width: 1423 }, 1423), '400px');
+});
+
+test('A phone drawer still reporting the narrow viewport cannot replace a saved width', () => {
+  assert.equal(sizedWindow(400, { left: 0, width: 740 }), '400px');
+});
+
+test('Right rails keep their measured minimum, with the usual fallback when hidden', () => {
+  assert.equal(sizedWindow(300, { left: 1116.8125, width: 323.1875 }), '323.1875px');
+  assert.equal(sizedWindow(300, { left: 960, width: 352 }), '352px');
+  assert.equal(sizedWindow(200, { left: 0, width: 0 }), '240px');
 });
 
 test('Sizing restored windows batches scroll-line reads after placement', () => {

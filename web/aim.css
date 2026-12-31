@@ -1,4 +1,4 @@
-:root{color-scheme:light dark;--paper:#f9f9f6;--panel:#fff;--ink:#222a30;--muted:#69747c;--line:#dfe4e3;--accent:#23695e;--on-accent:#fff;--soft:#e8f1ec;--focus:#51575b;--row-hover:#f4f4f5;--row-current:#e7e8e8;--select-fill:#edeeee;--select-edge:#858a8d;--text-select:#ced0d1;--warn:#805b19;--warn-bg:#fff4d9;--note:#fcefb5;--alert:#b42318;font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:16px;line-height:1.5;background:var(--paper);color:var(--ink)}
+:root{color-scheme:light dark;--paper:#f9f9f6;--panel:#fff;--ink:#222a30;--muted:#69747c;--line:#dfe4e3;--accent:#23695e;--on-accent:#fff;--soft:#e8f1ec;--focus:#51575b;--row-hover:#f4f4f5;--row-current:#e7e8e8;--select-fill:#edeeee;--select-edge:#858a8d;--text-select:#ced0d1;--warn:#805b19;--warn-bg:#fff4d9;--note:#fcefb5;--alert:#b42318;font-family:var(--look-ui, ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);font-size:16px;line-height:1.5;background:var(--paper);color:var(--ink)}
 /* Content thumbnails show the top of a crop, where screenshots often start. */
 :root { --image-crop-position: 50% 0; }
 .image-thumb { object-position: var(--image-crop-position); }
@@ -129,6 +129,16 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 @media(pointer:coarse){.new-above{min-height:44px}}
 .new-below{position:fixed;bottom:var(--arrival-dock-bottom);z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--highlight);color:var(--highlight-ink);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
 .new-below:hover{background:var(--highlight);color:var(--highlight-ink)}
+/* Only the arrival buttons, page tail and composer use these offsets.
+   Stop them at the feed boundary so a move cannot restyle every stack.
+   setNewArrivalRoom gives the composer its own copy of the gap. */
+#messages {
+  --arrival-above-left: initial;
+  --arrival-room: initial;
+  --arrival-tail: initial;
+  --arrival-inset: initial;
+  --arrival-dock-bottom: initial;
+}
 #main{--arrival-dock-bottom:var(--arrival-inset,calc(env(safe-area-inset-bottom) + 3.25rem))}
 #main[data-arrivals-docked]>.new-above{
   top:auto;bottom:var(--arrival-dock-bottom);
@@ -256,6 +266,8 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
   border-color: #000;
 }
 .message-card.own-message:hover { --message-card-surface: #000; border-color: var(--ink); }
+/* The delegated credit uses the card's ink, so keep its fill on the same surface. */
+.message-card.own-message:not([data-chat-bubble]) .delegated-for { background: var(--message-card-surface); }
 /* Any other card under a pointer that can hover: a neutral ring, the quiet text color, on all four sides, as your own card's border changes; never a colored edge. */
 @media (hover:hover){.message-card:not(.own-message):hover{border-color:var(--muted)}}
 /* On a wide screen the rail scrolls on its own, so nothing it shows can move the conversation, and the conversation cannot move it. Scrolling past its end moves the page, which brings the rail's last rows below the header into view. */
@@ -870,9 +882,9 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .message-fold[data-talk=agents]>.fold-line,.message-card[data-talk=agents]{opacity:.62;transition:opacity .15s ease}
 .message-fold[data-talk=agents] .fold-author{font-weight:500}
 /* Woken by the pointer, the focus or a press (a tap on a phone); a press keeps it woken for the visit. */
-.message-fold[data-talk=agents]>.fold-line:hover,.message-fold[data-talk=agents]>.fold-line:focus-visible,.message-card[data-talk=agents]:hover,.message-card[data-talk=agents]:focus-visible,.message-fold[data-talk=agents]:is([data-woken],:focus-within,.lit)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:is([data-woken],:focus-within,.lit){opacity:1}
+.message-fold[data-talk=agents]>.fold-line:hover,.message-fold[data-talk=agents]>.fold-line:focus-visible,.message-card[data-talk=agents]:hover,.message-card[data-talk=agents]:focus-visible,.message-fold[data-talk=agents]:is([data-woken],:focus-within,.lit)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:is([data-woken],:focus-within,.lit){opacity:1;--talk-frame-opacity:1}
 /* Marked unread, agent talk reads at full strength at once, so its Unread pill is never faint, even while the mark arrives. */
-.message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none}
+.message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none;--talk-frame-opacity:1}
 .replied-mark{position:relative;display:inline-flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;margin:-.4rem 0 -.4rem .2rem;vertical-align:middle;border-radius:.5rem;color:var(--muted);font-weight:400;cursor:pointer}
 @media(hover:hover){.replied-mark:hover{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}}
 .replied-mark[data-shown]{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}
@@ -901,7 +913,7 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .inline-code-click{cursor:pointer}
 .inline-code-editable.feed-fence-anchor{padding-inline-end:1.65rem}
 .md-code[data-copied]{outline:1px solid var(--code-copied-edge,#51b893)}
-.inline-code-badge{position:fixed;z-index:1000;transform:translateY(-100%);width:max-content;padding:.15rem .4rem;border-radius:.25rem;background:var(--code-copied-edge,#51b893);color:#071d17;font:600 .72rem/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;user-select:none}
+.inline-code-badge{position:fixed;z-index:1000;transform:translateY(-100%);width:max-content;padding:.15rem .4rem;border-radius:.25rem;background:var(--code-copied-edge,#51b893);color:#071d17;font:600 .72rem/1.2 var(--look-ui, ui-sans-serif,system-ui,sans-serif);pointer-events:none;user-select:none}
 .md-quote{padding-left:.9rem;color:var(--muted);font-style:italic}
 .md-quote>.md-block+.md-block{margin-top:.35rem}
 /* A table drawn in box lines keeps its lines touching, as a terminal draws them. */
@@ -1255,9 +1267,9 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 /* On a phone the topic comes first: the rail folds away behind "☰ Topics" at the top of the topic and opens as a drawer over it (web/rail-drawer.mjs). Its notices stay above the topic while it is closed. Desktop keeps the rail beside the topic. A tap leaves no highlight, which would show over the drawer it opens. */
 #rail-open,#rail-close,.rail-backdrop{display:none;-webkit-tap-highlight-color:transparent}
 @media(max-width:760px){
-.workspace-layout:not(:has(>.rail[hidden])) .eyebrow-row{display:flex;align-items:center;gap:.6rem;margin-bottom:.3rem;min-width:0}
-.workspace-layout:not(:has(>.rail[hidden])) .eyebrow-row .eyebrow{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.workspace-layout:not(:has(>.rail[hidden])) #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
+.workspace-layout>:where(main):not(.rail[hidden]~:where(main)) .eyebrow-row{display:flex;align-items:center;gap:.6rem;margin-bottom:.3rem;min-width:0}
+.workspace-layout>:where(main):not(.rail[hidden]~:where(main)) .eyebrow-row .eyebrow{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-layout>:where(main):not(.rail[hidden]~:where(main)) #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
 /* The folded rail takes no room, so a short topic starts at the top of the screen too. */
 .workspace-layout{align-content:start}
 .rail:not(.open){padding:0;border:0}
@@ -1282,8 +1294,8 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
   .workspace-eyebrow-link:focus-visible{outline-offset:-6px}
 }
 @media(min-width:761px) and (pointer:coarse){
-.workspace-layout:has(.topic-header[data-topic-header-layout="phone"])>main{grid-column:2}
-.workspace-layout:not(:has(>.rail[hidden])) .topic-header[data-topic-header-layout="phone"] #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
+.workspace-layout>main:has(.topic-header[data-topic-header-layout="phone"]){grid-column:2}
+.workspace-layout>:where(main):not(.rail[hidden]~:where(main)) .topic-header[data-topic-header-layout="phone"] #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
 .topic-header[data-topic-header-layout="phone"] .eyebrow-row{display:flex;align-items:center;gap:.6rem}
 }
 .rail.open{--drawer-top:max(.8rem,env(safe-area-inset-top));position:fixed;inset:0 auto 0 0;z-index:25;width:min(22rem,86vw);overflow:hidden auto;overscroll-behavior:none contain;touch-action:pan-y pinch-zoom;background:var(--paper);border-right:1px solid var(--line);border-bottom:0;padding:var(--drawer-top) var(--drawer-right,1rem) max(1rem,env(safe-area-inset-bottom)) var(--drawer-left,1rem);box-shadow:0 6px 24px rgb(0 0 0 / .25)}
@@ -1609,8 +1621,9 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 /* The shared button stays in the outcome title row. Topics move it to Dossiers. */
 .new-message{flex:0 0 auto;display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;padding:0;color:var(--muted);border-color:transparent;background:transparent}
 .new-message:hover{color:var(--ink);background:var(--soft)}
-.topic-header #new-message:not([data-outcome-pencil]),
-body:has(#inline-composer[hidden]) .new-dossier-action{display:none}
+.topic-header #new-message:not([data-outcome-pencil]){display:none}
+/* The composer controls both copies, including the one in the popup. */
+body:has(#inline-composer[hidden]){--new-dossier-display:none}
 #new-message-sheet[data-outcome-pencil]:not([open]){display:none}
 /* What keeps the sheet's place among the dossiers while it is up (sheet-holder.mjs): drawn only while the sheet just after it is open, so the place comes back the moment it closes. This rule alone decides it: no script takes the holder away. */
 .sheet-holder{display:none}.sheet-holder:has(+dialog[open]){display:block}
@@ -1689,6 +1702,10 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-title{margin:0;font-size:1rem;font-weight:700;line-height:1.35}.deck-words{margin-top:.3rem;font-size:.92rem;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.deck-words:empty{display:none}
 .deck-card:not(.deck-asking)>.deck-words:not(.deck-expanded){-webkit-line-clamp:8}
 .deck-words.deck-expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
+/* Closed cards keep the line clamp's original paragraph margins. Expanded
+   cards use blank line boxes with the same line height as the editor. */
+.deck-words:not(.deck-expanded) > .md-p{margin-block-start:var(--deck-blank-margin,0px)}
+.deck-words.deck-expanded > .md-p::before{content:var(--deck-blank-lines,none);display:flow-root;white-space:pre}
 .deck-disclosure{display:inline-flex;justify-self:start;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
 @media(pointer:coarse){.deck-disclosure{min-height:44px}}
 .deck-writing{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:color-mix(in srgb,var(--soft) 45%,var(--panel))}.deck-editor{overflow:hidden}
@@ -1722,7 +1739,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 /* Keep the phone image cap; its writing uses the shared in-place box. */
 @media(max-width:760px){.deck-image>.image-thumb{max-height:min(30dvh,14rem)}}
 .deck-writing.deck-dropping{outline:2px dashed var(--accent);outline-offset:2px}
-/* A card's image where its page is read (the Reader, a page in place): at the size it reads at, never wider than the words nor taller than most of the screen, its name under it; an image the page does not carry is its name alone. */
+/* Notebook images in the Reader and on a page opened in place use a 3rem thumbnail with its name below. Missing images show their name alone. */
 .md-image{display:block}.page-image{display:flex;flex-direction:column;align-items:flex-start;gap:.25rem;margin:.35rem 0;min-width:0;max-width:100%;white-space:normal}
 .page-image>.image-thumb:not([hidden]){display:block;width:3rem;height:3rem;min-width:3rem;min-height:3rem;max-width:100%;object-fit:contain;object-position:center;border-radius:.5rem;border:1px solid var(--line);background:var(--soft)}
 .page-image-name{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}.page-image[data-state=missing]>.page-image-name{padding:.4rem .6rem;border:1px dashed var(--line);border-radius:.5rem}
@@ -1778,6 +1795,47 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   padding-block:.6rem .15rem;min-width:0;max-width:100%
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
+.deck-page>.notebook-editor-bar:not([hidden]),.notebook-editor-dock>.notebook-editor-bar:not([hidden]){
+  position:sticky;bottom:0;z-index:2;background:var(--panel);
+  border-top:1px solid var(--line);padding:.5rem
+}
+.notebook-editor-dock:has(>.above:not([hidden])){position:sticky;top:0;z-index:2}
+.notebook-editor-dock:has(>.above:not([hidden]))>.deck-keys{opacity:0;pointer-events:none}
+.notebook-editor-dock>.notebook-editor-bar.above:not([hidden]){
+  position:absolute;inset:0 0 auto;border-top:0;border-bottom:1px solid var(--line)
+}
+.notebook-editor-slot{display:contents}
+@media(max-width:760px){
+  /* The phone keyboard can shrink and pan the visible window without
+     resizing the page. Give the last card room to clear it too. */
+  .deck-page:has(>.notebook-editor-slot,>.notebook-editor-bar:not([hidden])){
+    --deck-covered:max(0px,calc(100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)));
+    margin-block-end:var(--deck-covered)
+  }
+  .deck-page>.notebook-editor-bar:not([hidden]){
+    bottom:var(--deck-covered)
+  }
+  /* Phones have no shortcut row. Share the existing New card row,
+     letting the formatting tools scroll between the fixed actions. */
+  .notebook-editor-slot:has(.above:not([hidden])){
+    position:sticky;top:var(--vv-top,0px);z-index:2;display:grid;grid-template-columns:auto minmax(0,1fr);
+    align-items:center;gap:.5rem;width:100vw;justify-self:center;padding-inline:.5rem;background:var(--panel)
+  }
+  .notebook-editor-slot:has(.above:not([hidden]))>.deck-bar,.notebook-editor-dock{display:contents}
+  .notebook-editor-slot .deck-count{grid-column:1/-1}
+  .notebook-editor-slot button{padding-inline:.55rem}
+  .notebook-editor-dock>.notebook-editor-bar.above:not([hidden]){
+    grid-column:2;position:static;flex-wrap:nowrap;padding:0;border:0
+  }
+  .notebook-editor-dock .message-edit-toolbar{flex:1}
+  .notebook-editor-dock .message-edit-tools{--md-edge-fade:min(3.5rem,42%);padding:0;border:0;overflow-x:auto;flex-wrap:nowrap}
+  .notebook-editor-dock .message-edit-text-tools{flex-wrap:nowrap;max-width:none}
+  .notebook-editor-slot:has(.message-edit-link:not([hidden])) :is(.deck-bar button,.notebook-editor-actions){display:none}
+  .notebook-editor-dock>.notebook-editor-bar.above:has(.message-edit-link:not([hidden])){grid-column:1/-1}
+}
+/* A save message or toolbar can move the document's bottom anchor
+   even when the cards themselves keep their exact positions. */
+html:has(.deck-page>.notebook-editor-bar,.deck-page>.notebook-editor-slot){overflow-anchor:none}
 .notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
 .notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
 .notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
@@ -1845,11 +1903,13 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 .notebook-sheet-title{flex:0 1 auto;min-width:0;margin:0;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* The same sheet becomes nonmodal; the existing topic feed keeps scrolling.
    The outline stays at left and the Notebook takes the things rail's space. */
+/* Saved pages and new drafts have separate owners. Check their dock state
+   directly, so inserting a reply need not invalidate the whole workspace. */
 @media(min-width:1280px){
-  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) .workspace-layout{grid-template-columns:18rem minmax(0,1fr) minmax(0,1fr)}
-  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) #things{display:none}
+  :is(body.notebook-docked>.workspace-layout,body>.workspace-layout:has(~.notebook-draft-sheet.notebook-docked[open])){grid-template-columns:18rem minmax(0,1fr) minmax(0,1fr)}
+  body:is(.notebook-docked,[data-notebook-draft-docked])>.workspace-layout>#things{display:none}
+  body:is(.notebook-docked,[data-notebook-draft-docked])>.workspace-layout>main{--main-inline-padding:1rem;min-width:0;padding-inline:var(--main-inline-padding)}
   dialog.notebook-sheet-dialog.notebook-docked[open]{border:0;position:fixed;inset:1rem 1rem 1rem auto;margin:0;width:calc((100vw - 18rem)/2 - 1.5rem);max-width:none;height:calc(100dvh - 2rem);max-height:calc(100dvh - 2rem);z-index:21;animation:none}
-  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) main{--main-inline-padding:1rem;min-width:0;padding-inline:var(--main-inline-padding)}
 }
 .notebook-dossier-picker{flex:none;max-height:35vh;overflow:auto;padding:.5rem 1rem;border-bottom:1px solid var(--line);overscroll-behavior:contain}
 .notebook-dossier-choices{display:flex;flex-direction:column;gap:.2rem}
@@ -1931,6 +1991,12 @@ textarea.message-edit-field:focus-visible{outline:none}
   --soft:color-mix(in srgb,var(--ink) 12%,var(--panel));--on-accent:var(--message-card-surface)
 }
 .message-edit-body{position:relative;min-width:0;margin-block:.55rem}
+.message-edit[data-showing-save] > :not(.message-edit-saving-words,.message-edit-bar,.message-edit-attachments,.reader-pictures){display:none}
+.message-edit[data-showing-save] > .message-edit-bar{
+  position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+}
+.message-edit-saving-words{white-space:pre-wrap;overflow-wrap:anywhere;user-select:none}
+.message-edit-saving-words[hidden]{display:none}
 .message-edit-body>.message-edit-field{
   background:transparent;outline:2px solid var(--accent);outline-offset:4px;border-radius:.45rem;
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
@@ -1979,7 +2045,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-text-tools,.message-edit-tool-group{display:flex;align-items:center;gap:.2rem}
 .message-edit-text-tools{flex-wrap:wrap;max-width:100%}
 .message-edit-tools .stack-tool{color:inherit}
-.message-edit-block-mark{font:650 .95rem/1 ui-sans-serif,system-ui,sans-serif}
+.message-edit-block-mark{font:650 .95rem/1 var(--look-ui, ui-sans-serif,system-ui,sans-serif)}
 :is(.message-edit-field,.notebook-rendered) .md-task-toggle{
   align-self:start;display:grid;place-items:center;padding:0;border:0;border-radius:.3rem;
   min-block-size:0;block-size:1lh;
@@ -2112,7 +2178,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .linked-code-controls>.inline-code-copy{inset-inline-end:auto;transform:none;z-index:2}
 :is(.fence-copy,.inline-code-copy) svg{width:1rem;height:1rem;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .inline-code-copy svg{box-sizing:content-box;width:.85rem;height:.85rem;padding:.15rem .2rem;border-radius:.22rem;background:var(--tip-bg);color:var(--tip-ink)}
-.fence-copy-unavailable{grid-column:1;grid-row:1;padding:.25rem .7rem 0;color:var(--muted);font:500 .75rem/1.3 ui-sans-serif,system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+.fence-copy-unavailable{grid-column:1;grid-row:1;padding:.25rem .7rem 0;color:var(--muted);font:500 .75rem/1.3 var(--look-ui, ui-sans-serif,system-ui,sans-serif);user-select:none;-webkit-user-select:none}
 .fence-copy-unavailable::before{content:'Open message to copy'}
 .md-fence:is(:hover,:focus-within)>.fence-copy,.fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
 .inline-code-editable:hover>.inline-code-copy,.inline-code-copy:focus-visible{opacity:1;pointer-events:auto}
@@ -2120,7 +2186,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 :is(.fence-copy,.inline-code-copy):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 @media(hover:none),(pointer:coarse){.md-fence{--fence-action-size:44px}.fence-copy{width:44px;height:44px;opacity:1}.inline-code-editable>.inline-code-copy{opacity:1;pointer-events:auto}.inline-code-copy[data-linked-code]{display:none}}
 
-:is(.fence-copy-announcement,.deck-copy-status):not(.sr-only){position:fixed;z-index:1000;inset-inline:1rem;bottom:max(1rem,env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;padding:.45rem .75rem;border-radius:.4rem;background:var(--tip-bg);color:var(--tip-ink);font:500 .875rem/1.4 ui-sans-serif,system-ui,sans-serif;overflow-wrap:anywhere;pointer-events:none;user-select:none;-webkit-user-select:none}
+:is(.fence-copy-announcement,.deck-copy-status):not(.sr-only){position:fixed;z-index:1000;inset-inline:1rem;bottom:max(1rem,env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;padding:.45rem .75rem;border-radius:.4rem;background:var(--tip-bg);color:var(--tip-ink);font:500 .875rem/1.4 var(--look-ui, ui-sans-serif,system-ui,sans-serif);overflow-wrap:anywhere;pointer-events:none;user-select:none;-webkit-user-select:none}
 
 .reading-pane>.fence-copy-announcement:not(.sr-only){position:static;display:block;flex:none;max-width:100%;align-self:center;margin:.25rem 0}
 .md-fence>.fence-copy-announcement:not(.sr-only){grid-column:1/-1;grid-row:2;position:static;display:block;margin:.25rem;max-width:calc(100% - .5rem);align-self:start;scroll-margin-block:.5rem}
@@ -2166,7 +2232,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 @media (max-width:760px){.card-images[data-whole-pictures]{--picture-minimum:100px}}
 
 #main:has(>#image-page:not([hidden])){max-width:none;min-height:100dvh;margin:0;padding:0;border-radius:0;box-shadow:none}
-#main:has(>#image-page:not([hidden]))>.topic-header{margin:0;padding:.5rem max(.75rem,env(safe-area-inset-right)) .35rem max(.75rem,env(safe-area-inset-left))}
+#main>.topic-header:has(~#image-page:not([hidden])){margin:0;padding:.5rem max(.75rem,env(safe-area-inset-right)) .35rem max(.75rem,env(safe-area-inset-left))}
 .image-page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .6rem;
   margin:0;padding:0 max(.75rem,env(safe-area-inset-right)) .5rem max(.75rem,env(safe-area-inset-left))}
 .image-page-view{max-width:100%;overflow:auto;touch-action:pan-x pan-y pinch-zoom}
@@ -2383,7 +2449,7 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 .dossier-lift-follower { min-height: 44px; display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; align-items: center; gap: .45rem; padding: .25rem .4rem; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
 .dossier-lift-follower input { width: 1rem; height: 1rem; margin: 0; accent-color: #3d7a62; }
 .dossier-lift-follower span:first-of-type { grid-column: 2; }
-.dossier-lift-follower input + span, .dossier-lift-follower > span:first-child { font-weight: 600; }
+.dossier-lift-follower > span:first-of-type { font-weight: 600; }
 .dossier-lift-reason { text-align: end; max-width: min(12rem, 37vw); }
 .dossier-lift-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-block-start: 1rem; }
 .dossier-lift-actions button { min-width: 44px; padding-inline: .9rem; border: 1px solid var(--line); border-radius: .4rem; text-align: center; }
@@ -2677,6 +2743,15 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 .notebook-card-actions{position:static;grid-column:2;grid-row:1;align-self:start;justify-content:flex-end;flex-wrap:wrap;max-width:10rem}
 .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1;grid-row:1;min-width:0;padding-inline-end:0}
 .notebook-card-copy,.notebook-card-add{min-width:32px;padding:0 .3rem}
+@media(min-width:761px) and (pointer:fine){
+  /* Center the taller action targets on the title's line without pushing
+     the body below the line it occupies in the rendered editor. */
+  .deck-card:is(.deck-worded,:has(>.deck-words:not(:empty)))>.notebook-card-actions{margin-block:-.35rem}
+  /* A title can fit on one line in the editor after wrapping beside its
+     actions. Share the spare room above and below that shorter line. */
+  .deck-writing:not(.deck-worded)>.deck-editor.notebook-rendered{padding-top:clamp(0px,(var(--kept,0px) - 2rem)/2,.5rem)}
+  .deck-worded>.deck-editor.notebook-rendered{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}
+}
 .notebook-card-copy{position:relative}
 .notebook-card-copy-receipt{display:none}
 .notebook-card-copy-receipt.said{position:absolute;z-index:1;inset-inline-end:0;inset-block-end:calc(100% + .2rem);display:block;padding:.15rem .45rem;border-radius:.35rem;background:var(--tip-bg);color:var(--tip-ink);font-size:.78rem;font-weight:650;white-space:nowrap;pointer-events:none;user-select:none}

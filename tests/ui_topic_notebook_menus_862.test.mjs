@@ -70,7 +70,9 @@ test('862 a Conversation row from the actual topic list opens no empty menu', as
   const tabs = [];
   f.doc.defaultView.open = (...args) => tabs.push(args);
   f.shown[0].items[0].act();
-  assert.equal(row.dataset.href, '?topic=t');
+  // This fixture constructs a TopicRail row directly. Its menu follows the
+  // row's latest link. The separate outcome balloon uses conversationTarget.
+  assert.equal(row.dataset.href, '?topic=t&at=latest');
   assert.deepEqual(tabs, [[row.dataset.href, '_blank', 'noopener']]);
   assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
 });

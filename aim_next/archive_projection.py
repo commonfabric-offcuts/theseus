@@ -6,7 +6,7 @@ import json
 
 from .contract import Refusal, _page_size
 from .marks import MARKED_BY_MESSAGE
-from .message_edit import words
+from .withdrawal import dossier_excerpt_sql
 from .stacks import ARCHIVED_ASIDE, MEMBERS, StackRoots, _dossier_totals, human_reader, topic_stars
 from .topic_reading import unread_delivery, unread_groups
 from .whispers import VISIBLE
@@ -116,10 +116,10 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred):
                 break
             continue
         detail = db.execute(
-            "SELECT " + words("m", chars=160) + " AS excerpt,"
+            "SELECT " + dossier_excerpt_sql() + " AS excerpt,"
             " (SELECT json_extract(n.value,'$.name') FROM message_acts n"
             " WHERE n.message_id=m.id AND n.kind='name' AND n.owner='' ORDER BY n.revision DESC LIMIT 1) AS name"
-            " FROM messages m WHERE m.id=?", (root,)).fetchone()
+            " FROM messages m WHERE m.id=:root", {"actor": actor, "root": root}).fetchone()
         items.append({
             "message_id": root, "seq": row["seq"], "author_id": row["author_id"], "author_kind": row["author_kind"],
             "excerpt": detail["excerpt"], "name": detail["name"] or "", "count": count,

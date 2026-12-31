@@ -61,7 +61,8 @@ from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
-from .topic_reading import message_key, sent_to_person, unread_delivery, unread_groups
+from .withdrawal import OWN_WITHDRAWN_ASK, dossier_excerpt_sql
+from .topic_reading import sent_to_person, unread_delivery, unread_groups
 from .marks import MARKED_BY_MESSAGE
 from . import cover_values, dossier_defaults, dossier_order, media_removal
 
@@ -266,8 +267,26 @@ def _manual_done(prior, through, operation_id):
     return value, undo_request
 
 
+def _fold_choice(row):
+    # Item 955 wrote an agent's automatic fold on behalf of the author.
+    # It still fences writes, but neither Fold nor Unfold is a repeat of it.
+    if row["actor_id"] != row["owner"]:
+        return None
+    return json.loads(row["value"])
+
+
+def _fold_snapshot(db, actor, message_id):
+    row = db.execute("SELECT value,revision,owner,actor_id FROM message_acts "
+                     "WHERE message_id=? AND kind='fold' AND owner=? ORDER BY revision DESC LIMIT 1",
+                     (message_id, actor)).fetchone()
+    return (_fold_choice(row), row["revision"]) if row else (NONE["fold"], 0)
+
+
 def _shown(kind, row):
     """An act's row as a reader reads it, in the item's `acts` fields."""
+    if kind == "fold":
+        value = _fold_choice(row) or NONE["fold"]
+        return {"folded": value["folded"]}
     value = json.loads(row["value"])
     if kind == "level":
         return {"level": value["level"], "view": value.get("view")}
@@ -293,8 +312,6 @@ def _shown(kind, row):
         return {"trashed": value["trashed"]}
     if kind == "deal":
         return {"dealt": value["dealt"]}
-    if kind == "fold":
-        return {"folded": value["folded"]}
     if kind == "place":
         return {"placed": value["key"]}
     if kind == "name":
@@ -737,6 +754,7 @@ def dossier_members(seed, *, carried=()):
 
 
 MEMBERS = dossier_members("SELECT :root")
+GROUPED_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
 
 
 # A person's closed or archived dossier returns for a new visible message
@@ -925,15 +943,18 @@ def source_dossier(db, actor, message_id):
     root = StackRoots(db, actor).root(message_id)
     name = current_acts(db, actor, [root]).get(root, EMPTY)["name"]
     first = db.execute("SELECT " + words("m", chars=OPENING) + " AS body,m.attachments,m.author_id,m.sent_ms,t.workspace_id,"
-                       + wordless_sql() + " AS wordless"
-                       " FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?", (root,)).fetchone()
+                       + wordless_sql() + " AS wordless," + OWN_WITHDRAWN_ASK + " AS own_withdrawn"
+                       " FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=:root",
+                       {"root": root, "actor": actor}).fetchone()
     count = db.execute(MEMBERS + " SELECT count(*) FROM (SELECT id FROM members LIMIT 2)", {"root": root, "actor": actor}).fetchone()[0]
     from .dossier_move import move_fields
     from .removal import value
     hidden, removal = withheld(root), value(db, root)
     attachments = [] if hidden else json.loads(first["attachments"])
     opening = {"body": first["body"], "attachments": attachments, "withheld": hidden, "removal": removal}
-    if attachments and first["wordless"] and not (name or removal):
+    if first["own_withdrawn"]:
+        opening["own_withdrawn"] = True
+    elif attachments and first["wordless"] and not (name or removal):
         opening.update(AttachmentTitles(db, [attachments]).fields(
             first["workspace_id"], first["author_id"], first["sent_ms"], attachments))
     return {**move_fields(db, actor, root), "root_id": root, "name": name, "first": opening, "alone": count < 2}
@@ -1465,6 +1486,8 @@ class Stacks:
             latest = db.execute("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='trash' "
                                 "AND owner=? ORDER BY revision DESC LIMIT 1", (message["id"], owner)).fetchone()
             current = latest["revision"] if latest else 0
+        elif kind == "fold":
+            prior, current = _fold_snapshot(db, actor, message["id"])
         else:
             current = self._act_revision(db, message["id"], kind, owner)
         if envelope["expected"][expected_name] != current:
@@ -1476,7 +1499,7 @@ class Stacks:
                 raise Refusal(code, words % namer if "%s" in words else words)
         if kind == "trash":
             prior = json.loads(latest["value"]) if latest else NONE[kind]
-        else:
+        elif kind != "fold":
             prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
         if kind == "level":
             # Normalize legacy rows before comparing. Only a revision-checked
@@ -1747,7 +1770,7 @@ class Stacks:
         return StackRoots(db, reader)._parent(message["id"]) is None
 
     def _fold_answered(self, db, actor, message_id):
-        """A person who replies to a message (its reply_to names it) has dealt with it: it
+        """A person replying to someone else has dealt with that message. It
         folds for them, as their own message.fold would, in the same transaction as the reply, so
         every page, device and the CLI agree (item 377). Their fold only. A starred message never folds this way,
         one already folded stays, an agent's reply folds nothing, and a message read only because it was
@@ -1755,7 +1778,7 @@ class Stacks:
         if self._actor(db, actor)["kind"] != "human":
             return []
         message = db.execute("SELECT id,topic_id,seq,author_id,private_to,attachments FROM messages WHERE id=?", (message_id,)).fetchone()
-        if not (message and visible(message, actor)):
+        if not message or message["author_id"] == actor or not visible(message, actor):
             return []
         try:
             self._topic(db, actor, message["topic_id"])
@@ -1769,36 +1792,6 @@ class Stacks:
             return []
         version = self._record_act(db, "fold", message, actor, actor, {"folded": True}, self._act_revision(db, message_id, "fold", actor) + 1)
         return [{"kind": "acts", "id": message["topic_id"], "version": version}]
-
-    def _fold_author_answered(self, db, actor, message_id):
-        """An agent answer folds an eligible person's message for its author (955).
-
-        The agent remains attributed; the personal act is announced only to
-        its owner. Any prior fold choice, including manual Unfold, wins.
-        """
-        if self._actor(db, actor)['kind'] != 'agent':
-            return []
-        message = db.execute("SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to,m.attachments,a.kind AS author_kind,a.enabled "
-                             "FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message_id,)).fetchone()
-        if not message or message['author_kind'] != 'human' or not message['enabled'] or message['private_to'] is not None:
-            return []
-        owner = message['author_id']
-        try:
-            topic = self._topic(db, owner, message['topic_id'])
-        except Refusal:
-            return []
-        if topic['kind'] != 'topic' or self._act_value(db, message_id, 'fold', owner) is not None:
-            return []
-        if (self._act_value(db, message_id, 'star', owner) or NONE['star'])['starred']:
-            return []
-        note = db.execute("SELECT payload FROM notes WHERE actor_id=? AND source_key=?", (owner, message_key(message_id))).fetchone()
-        if note and json.loads(note['payload']).get('body', '').strip():
-            return []
-        if self._picture_opening(db, message, owner):
-            return []
-        version = self._record_act(db, 'fold', message, owner, actor, {'folded': True}, 1, tell=False)
-        self._change(db, 'actor', owner, 'acts', message['topic_id'], version)
-        return [{'kind': 'acts', 'id': message['topic_id'], 'version': version}]
 
     def _view_message_acts(self, db, actor, args):
         """Read visible acts by message ID, by exact version, or newest first on messages with acts.
@@ -1887,7 +1880,7 @@ class Stacks:
         # before checking for restores, removed roots or changed ancestry.
         budget = limit * 4
         candidates = db.execute(
-            "SELECT a.id AS trash_id,a.message_id,a.revision," + words("m", chars=160) + " AS excerpt,"
+            "SELECT a.id AS trash_id,a.message_id,a.revision," + dossier_excerpt_sql() + " AS excerpt,"
             "coalesce(json_extract(n.value,'$.name'),'') AS name,"
             "coalesce(json_extract(s.value,'$.starred'),0) AS starred,coalesce(s.revision,0) AS star_revision,"
             "(a.revision=(SELECT max(b.revision) FROM message_acts b "
@@ -1986,13 +1979,16 @@ class Stacks:
             for message_id, root in page_roots.items():
                 if root not in dossiers:
                     first = db.execute("SELECT m.id,m.attachments,m.author_id,m.sent_ms," + wordless_sql() + " AS wordless,"
-                                       + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
+                                       + OWN_WITHDRAWN_ASK + " AS own_withdrawn," + words("m", chars=1024) +
+                                       " AS preview FROM messages m WHERE m.id=:root", {"root": root, "actor": actor}).fetchone()
                     name = acts.get(root, {}).get("name")
                     hidden, removal = withheld(root), value(db, root)
                     attachments = [] if hidden else json.loads(first["attachments"])
                     dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": removal,
                                       "withheld": hidden, "attachments": [{"name": a.get("name", "a file")} for a in attachments]}
-                    if attachments and first["wordless"] and not (name or removal):
+                    if first["own_withdrawn"]:
+                        dossiers[root]["own_withdrawn"] = True
+                    elif attachments and first["wordless"] and not (name or removal):
                         openings[root] = (first, attachments)
                 dossiers[message_id] = dossiers[root]
             titles = AttachmentTitles(db, (attachments for _, attachments in openings.values()))

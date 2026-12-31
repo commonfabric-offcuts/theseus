@@ -528,9 +528,15 @@ seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
 The Agents tab in an ordinary topic shows people and agents together on the
-same shelf. In this topic lists current participants. The outcome's Team
-group lists members who can be added. Other agents opens the remaining
-directory agents in place. Press a participant to open their person menu or
+same shelf. When collapsed, the shelf shows the first six participants in
+the same order as **In this topic**. The square **+** opens New agent with
+the cursor in the name field. The round **+** opens Add person. These
+shortcuts leave your saved shelf preference unchanged.
+
+The outcome’s Team group lists members who can join. Under **Other agents**,
+press **+** beside a name to add that agent directly. Press **Other agents**
+or **and N more** to open the full directory in place.
+Press a participant to open their person menu or
 reach their agent card. The balloon opens the addressed pencil sheet.
 Membership changes use the topic's existing add and remove operations and
 Undo. The person who invited an outside agent can remove that agent from
@@ -824,6 +830,13 @@ Press a full card’s name to see that agent’s work in place of the grid.
 Topic-only cards report membership and any wait in this topic.
 Command-click on the card’s name opens the agent’s page in a separate tab
 through the outcome’s Conversation.
+
+When you open a sidebar dossier from the Agents tab, browser Back reopens
+the saved Setup you left on the roster or individual agent page. If several
+roster cards have Setup open, the most recently opened one returns. Closing
+Setup adds no extra Back step. If the agent or Setup access is gone, Back
+shows the roster. A save in progress keeps you in Setup until it finishes.
+Browser history stores the choice of agent and view without any editor text.
 
 The agent page reuses the Team status, queue, recent outputs and calendar.
 On wide desktops it keeps the same rails as the feed. A docked Notebook

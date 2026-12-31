@@ -93,38 +93,87 @@ test('1860 a key during a card read only settles an already acknowledged save', 
   assert.equal(f.b.editor.draft.body, 'new local 3');
 });
 
-test('1860 queued reply extensions wait for one durable copy without crossing a read or a selection change', async t => {
-  const { b: { registry, journal, editor, storage }, state } = await fixture(t);
-  const written = [], settled = [];
-  let start, release;
-  const started = new Promise(resolve => { start = resolve; });
-  const hold = new Promise(resolve => { release = resolve; });
-  storage.beforePut = async row => {
-    written.push(row.snapshot.draft.body);
-    if (written.length === 1) { start(); await hold; }
-  };
-  const type = body => {
-    editor.edit({ body, caret: { start: body.length, end: body.length } });
-    return registry.edited(editor).then(stamp => { settled.push(body); return stamp; });
-  };
-  const first = type('a');
-  await started;
-  const second = type('ab'), third = type('abc'), read = journal.own(editor.key);
-  const fourth = type('abcd'), replaced = type('x');
-  editor.edit({ body: 'xy', addressees: ['different'] });
-  const changed = registry.edited(editor);
-  assert.deepEqual(settled, []);
-  assert.deepEqual(written, ['a']);
-  release();
-  const [a, b, c, kept] = await Promise.all([first, second, third, read, fourth, replaced, changed]);
-  assert.notEqual(a, b);
-  assert.equal(b, c);
-  assert.equal(kept.stamp, c);
-  assert.equal(kept.snapshot.draft.body, 'abc');
-  assert.deepEqual(kept.snapshot.draft.caret, { start: 3, end: 3 });
-  assert.deepEqual(written, ['a', 'abc', 'abcd', 'x', 'xy']);
-  assert.deepEqual((await journal.own(editor.key)).snapshot.draft, editor.draft);
-  assert.notEqual((await state()).draft.body, editor.draft.body);
+test('1860 queued replies preserve the read and share the newest complete write or its refusal (1906)', async t => {
+  const { b, tab, state } = await fixture(t);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  for (const refuse of [false, true]) {
+    const { registry, journal, editor, storage, rows } = refuse ? await tab('C') : b;
+    const attempts = [], settled = [], failure = Error('disk full');
+    const bodies = () => attempts.map(row => row.snapshot.draft.body);
+    let releaseFirst, releaseLast;
+    const firstHold = new Promise(resolve => { releaseFirst = resolve; });
+    const lastHold = new Promise(resolve => { releaseLast = resolve; });
+    storage.beforePut = async row => {
+      attempts.push(copy(row));
+      if (attempts.length === 1) await firstHold;
+      if (row.snapshot.draft.body === 'xy') {
+        await lastHold;
+        if (refuse) throw failure;
+      }
+    };
+    const type = (body, patch = {}) => {
+      editor.edit({ body, caret: { start: body.length, end: body.length }, ...patch });
+      const saved = registry.edited(editor);
+      const done = () => { settled.push(body); };
+      saved.then(done, done);
+      return saved;
+    };
+    const first = type('a', { addressees: ['original'] });
+    await tick();
+    const second = type('ab'), third = type('abc'), before = copy(editor.draft);
+    const read = journal.own(editor.key);
+    const waiting = Promise.allSettled([type('abcd'), type('x'), type('xy', { addressees: ['different'] })]);
+    const newest = copy(editor.draft);
+    try {
+      await tick();
+      assert.deepEqual(bodies(), ['a']);
+      assert.deepEqual(settled, []);
+      releaseFirst();
+      // Drain promise callbacks while the final put still cannot commit.
+      await tick();
+      assert.deepEqual(bodies(), ['a', 'abc', 'xy']);
+      assert.deepEqual([...settled].sort(), ['a', 'ab', 'abc']);
+      assert.deepEqual(rows.get(journal.id(editor.key)), attempts[1]);
+      assert.deepEqual(attempts[2].snapshot.draft, newest);
+      assert.deepEqual(newest.addressees, ['different']);
+      assert.deepEqual(newest.caret, { start: 2, end: 2 });
+    } finally {
+      releaseFirst();
+      releaseLast();
+    }
+    const [a, ab, abc, kept, results] = await Promise.all([first, second, third, read, waiting]);
+    assert.equal(a, attempts[0].stamp);
+    assert.notEqual(a, ab);
+    assert.equal(ab, abc);
+    assert.equal(kept.stamp, abc);
+    assert.deepEqual(kept, attempts[1]);
+    assert.deepEqual(kept.snapshot.draft, before);
+    assert.equal(before.body, 'abc');
+    assert.deepEqual(before.caret, { start: 3, end: 3 });
+    assert.deepEqual(before.addressees, ['original']);
+    assert.deepEqual(bodies(), ['a', 'abc', 'xy']);
+    const reloaded = await new RecoveryJournal(journal.backend, journal.writerId).own(editor.key);
+    const remote = (await state()).draft;
+    assert.notEqual(remote.body, newest.body);
+    assert.deepEqual(editor.draft, newest);
+    assert.deepEqual(restoreEditor(editor.context, remote, reloaded.snapshot).draft, refuse ? before : newest);
+    if (refuse) {
+      for (const result of results) {
+        assert.equal(result.status, 'rejected');
+        assert.equal(result.reason, failure);
+      }
+      assert.deepEqual(reloaded, kept);
+      assert.equal(editor.dirty, true);
+      assert.equal(registry.saveSign(editor).state, 'attention');
+    } else {
+      const stamp = attempts[2].stamp;
+      assert.ok(stamp);
+      assert.notEqual(stamp, a);
+      assert.notEqual(stamp, abc);
+      for (const result of results) assert.deepEqual(result, { status: 'fulfilled', value: stamp });
+      assert.deepEqual(reloaded, attempts[2]);
+    }
+  }
 });
 
 test('1860 a refused queued copy leaves the last durable reply and retries the complete writing', async t => {

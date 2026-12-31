@@ -39,7 +39,7 @@ try {
       visibilityState: { get: () => window.bg ? 'hidden' : 'visible' },
       hidden: { get: () => Boolean(window.bg) },
     });
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
   }, { actor, instance });
   await page.goto(origin + '/?topic=' + topics[0].id);
   await page.locator('body[data-ready=true]').waitFor();

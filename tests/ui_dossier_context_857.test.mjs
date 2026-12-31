@@ -30,13 +30,14 @@ const visible=rows=>rows.filter(r=>r.kind==='reply').map(r=>[r.item.id,r.folded]
 function fixture(items=sample(), unreadIds=['m3'], on={}, options={}) {
  const doc=miniDocument();withReaderArchive(doc);
  const list=doc.createElement('div');list.root=true;
- const messages=new Map(items.map(x=>[x.id,x])),cards=new Map();let unread=new Set(unreadIds),acts=0;
- for(const item of items){const card=doc.createElement('button');card.className='message-card';card.dataset.id=item.id;card.dataset.seq=String(item.seq);
+ const messages=new Map(),cards=new Map();let unread=new Set(unreadIds),acts=0;
+ const add=item=>{const card=doc.createElement('button');card.className='message-card';card.dataset.id=item.id;card.dataset.seq=String(item.seq);
  const author=doc.createElement('span');author.className='message-author';author.textContent=item.author_id;
- const body=doc.createElement('span');body.className='message-preview';body.textContent=item.body;card.append(author,body);list.append(card);cards.set(item.id,card);}
+ const body=doc.createElement('span');body.className='message-preview';body.textContent=item.body;card.append(author,body);list.append(card);cards.set(item.id,card);messages.set(item.id,item);return card;};
+ items.forEach(add);
  const draw=()=>arrangeStacks(list,messages,{doc,viewer:'reader',unread:x=>unread.has(x.id),...options,on:{unfold:()=>{acts++;},...on}});
  const state=stackState(list);state.again=draw;
- return {doc,list,messages,cards,state,draw,read:()=>unread.clear(),acts:()=>acts};
+ return {doc,list,messages,cards,state,draw,add,read:()=>unread.clear(),acts:()=>acts};
 }
 test('857 a fresh ordinary dossier opens; quiet agents and explicit choices keep their levels',()=>{
  const state={levels:new Map(),coordination:new Set(['agent'])};
@@ -550,6 +551,142 @@ test('1541 an unread answer appears once and a fully visible Record keeps its di
   }
 });
 
+for (const focus of ['visible', 'offscreen', 'opening']) {
+  test(`2027 only a visible reply holds the open run through consecutive arrivals (${focus})`, () => {
+    const items = [message(1), ...Array.from({ length: 9 }, (_, i) =>
+      message(i + 2, 'm1', { author_id: i % 2 ? 'agent' : 'human', acts: { folded: i === 0 } }))];
+    const arrivals = new Set(), fresh = new Set();
+    const f = fixture(items, [], {}, { headerUnread: item => fresh.has(item.id), arrivals });
+    f.state.levels.set('m1', 'open');
+    f.draw();
+    const section = f.state.sections.get('m1');
+    const run = section.querySelector('.stack-run');
+    run.onclick();
+    const reader = f.cards.get(focus === 'opening' ? 'm1' : 'm2');
+    f.doc.defaultView = { innerHeight: 900 };
+    const top = focus === 'offscreen' ? -100 : 450;
+    reader.getBoundingClientRect = () => ({ top, height: 48, bottom: top + 48 });
+    reader.focus();
+    f.state.replyPlaces.set('m1', { arrivals: fresh, orderKey: 10, orderTie: 10, placeRevision: 0, asideRevision: 0 });
+    for (const seq of [11, 12]) {
+      const next = message(seq, 'm1');
+      const card = f.add(next);
+      arrivals.clear();
+      arrivals.add(next.id);
+      fresh.add(next.id);
+      f.draw();
+      if (focus !== 'visible') {
+        assert.equal(f.state.deferredArrivalFolds.size, 0);
+        assert.ok(f.state.arrivalFolds.has('m1'));
+        continue;
+      }
+      const pending = f.state.deferredArrivalFolds.get('m1');
+      assert.equal(pending?.readingId, 'm2');
+      assert.deepEqual([...pending.ids].sort(), ['m1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
+      assert.equal(f.state.arrivalFolds.size, 0);
+      assert.equal(section.querySelector('.stack-run'), run);
+      assert.equal(run.getAttribute('aria-expanded'), 'true');
+      assert.equal(section.querySelector('.stack-record-toggle'), null);
+      assert.equal(f.doc.activeElement, reader);
+      assert.equal(reader.dataset.folded, 'true');
+      assert.equal(card.hidden, false);
+    }
+    if (focus === 'visible') {
+      f.doc.activeElement = null;
+      const selected = new Set([section, f.cards.get('m3'), f.cards.get('m4')]);
+      f.doc.getSelection = () => ({ isCollapsed: false, rangeCount: 1, containsNode: node => selected.has(node),
+        getRangeAt: () => ({ intersectsNode: node => selected.has(node) }) });
+      f.add(message(13, 'm1'));
+      arrivals.clear();
+      arrivals.add('m13');
+      fresh.add('m13');
+      f.draw();
+      const pending = f.state.deferredArrivalFolds.get('m1');
+      assert.equal(pending?.readingId, 'm2', 'a new arrival preserves the run while a selection replaces focus');
+      assert.ok(pending.ids.has('m2') && !pending.ids.has('m3') && !pending.ids.has('m4'));
+      assert.equal(section.querySelector('.stack-run'), run);
+      assert.equal(f.state.arrivalFolds.size, 0);
+      f.doc.getSelection = () => null;
+      f.add(message(14, 'm1'));
+      arrivals.clear();
+      arrivals.add('m14');
+      fresh.add('m14');
+      f.draw();
+      assert.equal(f.state.deferredArrivalFolds.size, 0, 'a reply arriving just after blur supersedes the idle release');
+      assert.ok(f.state.arrivalFolds.get('m1').ids.has('m2'));
+    }
+  });
+}
+
+test('2027 an arrival that hides no addressed cards leaves no focused fold to release', () => {
+  const items = Array.from({ length: 10 }, (_, i) => message(i + 1, i ? 'm1' : null, {
+    author_id: i % 2 ? 'agent' : 'human', addressees: ['reader'],
+  }));
+  const arrivals = new Set(), fresh = new Set();
+  const f = fixture(items, [], {}, { headerUnread: item => fresh.has(item.id), arrivals });
+  f.state.levels.set('m1', 'open');
+  f.draw();
+  const reader = f.cards.get('m2');
+  f.doc.defaultView = { innerHeight: 900 };
+  reader.getBoundingClientRect = () => ({ top: 400, height: 50, bottom: 450 });
+  reader.focus();
+  f.state.replyPlaces.set('m1', { arrivals: fresh, orderKey: 10, orderTie: 10, placeRevision: 0, asideRevision: 0 });
+  const arrive = seq => {
+    const item = message(seq, 'm1', { addressees: ['reader'] });
+    f.add(item);
+    arrivals.clear();
+    arrivals.add(item.id);
+    fresh.add(item.id);
+    f.draw();
+    assert.equal(f.doc.activeElement, reader);
+    assert.equal(f.state.arrivalFolds.size, 0);
+    assert.ok(f.state.stayedAtArrival.has('m1'));
+  };
+  arrive(11);
+  assert.equal(f.state.deferredArrivalFolds.size, 0, 'all addressed cards stay whole');
+  f.messages.get('m3').acts = { folded: true };
+  arrive(12);
+  assert.equal(f.state.deferredArrivalFolds.get('m1')?.readingId, 'm2', 'the personal fold makes m3 eligible');
+  f.messages.get('m3').acts = {};
+  arrive(13);
+  assert.equal(f.state.deferredArrivalFolds.size, 0, 'unfolding m3 retires the older snapshot on arrival');
+  assert.equal(f.cards.get('m3').hidden, false);
+  assert.equal(f.state.sections.get('m1').querySelector('.stack-record-toggle'), null);
+});
+
+test('2027 a drag across read replies can hold the first arrival without a focused card', () => {
+  const items = [message(1), ...Array.from({ length: 9 }, (_, i) =>
+    message(i + 2, 'm1', { author_id: i % 2 ? 'agent' : 'human' }))];
+  const arrivals = new Set();
+  let heldReply = null;
+  const f = fixture(items, [], { heldReply: () => heldReply }, { headerUnread: item => arrivals.has(item.id), arrivals });
+  f.state.levels.set('m1', 'open');
+  f.draw();
+  const section = f.state.sections.get('m1'), run = section.querySelector('.stack-run');
+  run.onclick();
+  const start = f.cards.get('m3'), end = f.cards.get('m4');
+  const selected = new Set([section, start, end]);
+  f.doc.activeElement = null;
+  f.doc.defaultView = { innerHeight: 900 };
+  end.getBoundingClientRect = () => ({ top: 400, height: 50, bottom: 450 });
+  f.doc.getSelection = () => ({ isCollapsed: false, rangeCount: 1, anchorNode: start, focusNode: end,
+    containsNode: node => selected.has(node), getRangeAt: () => ({ intersectsNode: node => selected.has(node) }) });
+  f.state.replyPlaces.set('m1', { arrivals, orderKey: 10, orderTie: 10, placeRevision: 0, asideRevision: 0 });
+  assert.ok(start.nextElementSibling === end);
+  heldReply = 'm4';
+  f.add(message(11, 'm1'));
+  arrivals.add('m11');
+  f.draw();
+  const pending = f.state.deferredArrivalFolds.get('m1');
+  assert.equal(pending?.readingId, 'm4');
+  assert.equal(pending.fromSelection, true);
+  assert.equal(start.nextElementSibling === end, true, 'the selection still contains no run control');
+  assert.ok(pending.archive.has('m2') && !pending.archive.has('m3') && !pending.archive.has('m4'));
+  assert.equal(section.querySelector('.stack-run'), run);
+  assert.equal(run.getAttribute('aria-expanded'), 'true');
+  assert.equal(f.state.arrivalFolds.size, 0);
+});
+
 test('1541 an arrival cannot archive a read ask waiting on this reader', () => {
   const items = sample();
   items[1].question = waiting('reader');
@@ -629,6 +766,91 @@ test('1541 an unread Ask leaves the same author’s latest read row in view on a
   assert.equal(drawn(f.list, 'm4'), true);
   assert.equal(f.state.arrivalFolds.get('m1').ids.has('m4'), false);
 });
+
+test('1976 a reader fold releases the focused head in both arrival snapshots and keeps each Record', () => {
+  const items = sample(), arrivals = new Set(['m4']);
+  items[3].author_id = items[4].author_id = 'reader';
+  // The page holds the focused card as its scroll anchor during the arrival paint.
+  let held;
+  const f = fixture(items, [], { heldReply: () => held }, { headerUnread: () => false, arrivals });
+  const { arrivalFolds, deferredArrivalFolds, sections } = f.state;
+  f.messages.delete('m5');
+  f.cards.get('m5').remove();
+  f.cards.get('m1').focus();
+  f.draw();
+  const previous = arrivalFolds.get('m1');
+  assert.deepEqual(previous.ids, new Set(['m2', 'm3']));
+  // Live keeps the reader's own reply visible until they fold its card.
+  items[3].acts.folded = true;
+  f.messages.set('m5', items[4]);
+  f.list.append(f.cards.get('m5'));
+  arrivals.clear();
+  arrivals.add('m5');
+  held = 'm1';
+  f.draw();
+  arrivals.clear();
+  // As in deferRecordFolds, keep the earlier view until this stack leaves the viewport.
+  assert.deepEqual(arrivalFolds.get('m1').ids, new Set(['m2', 'm3', 'm4']));
+  deferredArrivalFolds.set('m1', arrivalFolds.get('m1'));
+  arrivalFolds.set('m1', previous);
+  setLevel(f.state, f.state.stacks[0], 'folded');
+  f.draw();
+  assert.equal(sections.get('m1').dataset.headOpen, 'true', 'passive fold protects the focused head');
+  setLevel(f.state, f.state.stacks[0], 'open', { save: true });
+  f.draw();
+  assert.equal(sections.get('m1').dataset.headOpen, 'true', 'opening keeps the head in view');
+  sections.get('m1').querySelector('.stack-toggle').onclick();
+  assert.equal(sections.get('m1').dataset.fold, 'folded');
+  assert.equal(sections.get('m1').dataset.headOpen, 'false');
+  assert.deepEqual(arrivalFolds.get('m1').ids, new Set(['m1', 'm2', 'm3']));
+  arrivalFolds.set('m1', deferredArrivalFolds.get('m1'));
+  deferredArrivalFolds.delete('m1');
+  f.draw();
+  assert.equal(sections.get('m1').dataset.headOpen, 'false', 'releasing the deferred fold cannot reopen the head');
+  held = undefined;
+  const archived = new Set(['m1', 'm2', 'm3', 'm4']);
+  assert.deepEqual(arrivalFolds.get('m1').ids, archived);
+
+  const section = sections.get('m1');
+  section.querySelector('.stack-toggle').onclick();
+  assert.equal(section.dataset.fold, 'open');
+  assert.equal(section.dataset.headOpen, 'false', 'opening the dossier leaves the original in Record');
+  assert.deepEqual(arrivalFolds.get('m1').ids, archived);
+  const record = section.querySelector('.stack-record-toggle');
+  assert.equal(record.getAttribute('aria-expanded'), 'false');
+  record.onclick();
+  assert.equal(record.getAttribute('aria-expanded'), 'true');
+  assert.equal(section.dataset.headOpen, 'true');
+  assert.ok(f.cards.get('m1').querySelector('.stack-record-row'), 'Record reveals the original as a row');
+  section.querySelector('.stack-toggle').onclick();
+  assert.equal(section.dataset.fold, 'folded');
+  assert.equal(section.dataset.headOpen, 'false');
+  assert.equal(record.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(arrivalFolds.get('m1').ids, archived);
+});
+
+for (const reason of ['selection', 'recent author', 'writing', 'window reference', 'star', 'unread']) {
+  test(`1976 a reader fold keeps a focused head also protected by ${reason}`, () => {
+    const items = sample(), arrivals = new Set(['m5']);
+    if (reason === 'recent author') items[0].author_id = 'other';
+    if (reason === 'star') items[0].acts.starred = true;
+    const f = fixture(items, [], { heldReply: () => 'm1' }, {
+      headerUnread: item => reason === 'unread' && item.id === 'm1', arrivals,
+    });
+    const head = f.cards.get('m1');
+    head.focus();
+    if (reason === 'writing') head.setAttribute('data-card-reply', 'true');
+    if (reason === 'window reference') head.dataset.windowReference = '';
+    if (reason === 'selection') f.doc.getSelection = () => ({ isCollapsed: false, rangeCount: 1,
+      getRangeAt: () => ({ intersectsNode: node => node === head }) });
+    f.draw();
+    arrivals.clear();
+    setLevel(f.state, f.state.stacks[0], 'folded', { save: true });
+    f.draw();
+    assert.equal(f.state.sections.get('m1').dataset.headOpen, 'true');
+    assert.deepEqual(f.state.arrivalFolds.get('m1').ids, new Set(['m2', 'm3']));
+  });
+}
 
 test('1541 explicitly folding after More restores active older replies to time order', () => {
   const items = sample();
@@ -940,3 +1162,223 @@ for (const center of [false, true]) for (const count of [1, 2]) {
     if (count === 2) check('m4', true);
   });
 }
+
+function closedAfterSend(count, { covered = false, extra = {}, on = {}, options = {} } = {}) {
+  const items = [message(1), message(2, 'm1', { author_id: 'reader' }), message(3, 'm2', { author_id: 'reader' })];
+  if (covered) items[0].acts.cover = { stands: 'Updates.' };
+  const fresh = new Set();
+  for (let seq = 4; seq < 4 + count; ++seq) {
+    fresh.add('m' + seq);
+    items.push(message(seq, 'm' + (seq - 1), extra[seq]));
+  }
+  const f = fixture(items, [...fresh], on, { headerUnread: item => fresh.has(item.id), ...options });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1');
+  const rows = section.querySelector('.stack-replies');
+  const visible = () => rows.children.filter(node => !node.hidden && (node.dataset.id || node.classList.contains('stack-more-new')))
+    .map(node => node.dataset.id ?? node.textContent);
+  return { ...f, fresh, visible, more: () => section.querySelector('.stack-more-new') };
+}
+
+for (const covered of [false, true]) {
+  test(`2046 a fresh closed page keeps my last row and opens the first new reply (cover=${covered})`, () => {
+    const landed = [];
+    const f = closedAfterSend(4, { covered, on: { landReply: id => landed.push(id) } });
+    assert.equal(f.state.sentRows.size, 0, 'no visit receipt on reload');
+    for (let turn = 0; turn < 2; turn++) {
+      f.draw();
+      assert.deepEqual(f.visible(), ['m3', '··· 1 more new', 'm5', 'm6', 'm7']);
+      assert.equal(f.cards.get('m3').dataset.folded, 'true');
+      assert.equal(drawn(f.list, 'm4'), false, 'a hidden parent is not a navigation target');
+      for (const id of ['m5', 'm6', 'm7']) {
+        assert.equal(drawn(f.list, id), true);
+        assert.notEqual(f.cards.get(id).dataset.folded, 'true');
+      }
+      assert.equal(f.more().tagName, 'BUTTON');
+      f.more().onclick();
+      assert.equal(levelOf(f.state, 'm1'), 'open');
+      assert.equal(f.more(), null);
+      assert.equal(drawn(f.list, 'm4'), true);
+      assert.notEqual(f.cards.get('m3').dataset.folded, 'true');
+      setLevel(f.state, f.state.stacks[0], 'folded');
+    }
+    assert.deepEqual(landed, ['m4', 'm4']);
+  });
+}
+
+for (const withdrawn of [true, false]) {
+  test(`2046 a reply takes the sent row at the head only after my withdrawn Ask (withdrawn=${withdrawn})`, () => {
+    const position = { root_id: 'm1', at: { messages: 6, acts: 1 }, level: 'folded', level_revision: 1 };
+    const items = [message(2, 'm1', { author_id: 'reader', stack_position: position })];
+    if (withdrawn) items.unshift(message(1, null, { author_id: 'reader', intent: 'ask',
+      withdrawal: { note: 'Withdrawn' }, stack_position: position }));
+    const fresh = ['m3', 'm4', 'm5', 'm6'], landed = [];
+    for (let seq = 3; seq <= 6; seq++) items.push(message(seq, 'm2', { stack_position: position }));
+    const f = fixture(items, fresh, { landReply: id => landed.push(id) }, { headerUnread: item => fresh.includes(item.id) });
+    f.draw();
+    assert.equal(levelOf(f.state, 'm2'), 'folded');
+    if (withdrawn) assert.equal(f.cards.get('m1').hidden, true);
+    assert.equal(drawn(f.list, 'm2'), true);
+    assert.equal(f.cards.get('m2').dataset.folded === 'true', withdrawn);
+    const rows = f.state.sections.get('m2').querySelector('.stack-replies');
+    const more = rows.querySelector('.stack-more-new');
+    if (!withdrawn) {
+      assert.equal(more, null);
+      assert.equal(drawn(f.list, 'm3'), true);
+      return;
+    }
+    assert.deepEqual(rows.children.filter(node => !node.hidden).map(node => node.dataset.id ?? node.textContent),
+      ['··· 1 more new', 'm4', 'm5', 'm6']);
+    for (const id of fresh.slice(1)) assert.notEqual(f.cards.get(id).dataset.folded, 'true');
+    more.onclick();
+    assert.deepEqual(landed, ['m3']);
+    assert.equal(drawn(f.list, 'm3'), true);
+    assert.equal(f.cards.get('m1').hidden, true);
+  });
+}
+
+test('2046 automatic receipts for visible replies do not move the hidden reply into view', () => {
+  const f = closedAfterSend(4);
+  for (const id of ['m5', 'm6', 'm7']) {
+    f.fresh.delete(id);
+    f.draw();
+    assert.deepEqual(f.visible(), ['m3', '··· 1 more new', 'm5', 'm6', 'm7']);
+  }
+});
+
+test('2046 three or fewer new replies leave no more row, even after reading', () => {
+  for (const n of [1, 2, 3]) {
+    const f = closedAfterSend(n);
+    assert.deepEqual(f.visible(), ['m3', ...f.fresh]);
+    f.read();
+    f.fresh.clear();
+    setLevel(f.state, f.state.stacks[0], 'folded');
+    f.draw();
+    assert.equal(f.cards.get('m3').dataset.folded, 'true');
+    assert.equal(drawn(f.list, 'm3'), true);
+    assert.equal(f.more(), null);
+  }
+});
+
+test('2046 earlier new replies keep stars, notes and waiting questions outside the hidden count', () => {
+  const f = closedAfterSend(8, { extra: { 4: { acts: { starred: true } }, 5: { yours: { note: true } },
+    6: { question: waiting('reader') } } });
+  assert.deepEqual(f.visible(), ['m3', '··· 2 more new', 'm4', 'm5', 'm6', 'm9', 'm10', 'm11']);
+  for (const id of ['m4', 'm5', 'm6']) assert.notEqual(f.cards.get(id).dataset.folded, 'true');
+});
+
+test('2046 an arriving reply cannot file the sent row in the Record', () => {
+  const arrivals = new Set(['m7']);
+  const f = closedAfterSend(4, { options: { arrivals } });
+  assert.deepEqual(f.visible(), ['m3', '··· 1 more new', 'm5', 'm6', 'm7']);
+  assert.equal(f.cards.get('m3').dataset.folded, 'true');
+  assert.equal(f.state.arrivalFolds.get('m1').ids.has('m3'), false);
+});
+
+test('2046 the sparse count includes missing replies without counting later arrivals twice', () => {
+  const landed = [];
+  const snapshot = { sent_id: 'm3', count: 12, first_id: 'm4', through: 15 };
+  const items = [message(1), message(3, 'm1', { author_id: 'reader' }),
+    ...[4, 5, 13, 14, 15, 16].map(n => message(n, 'm1', { unread: true }))];
+  const f = fixture(items, [], { earlierReplies: () => ({ cursor: 14, newAfterSent: snapshot }),
+    landReply: id => landed.push(id) }, { headerUnread: item => item.unread });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1');
+  const more = section.querySelector('.stack-more-new');
+  assert.equal(more.textContent, '··· 10 more new');
+  assert.deepEqual(items.filter(item => drawn(f.list, item.id)).map(item => item.id), ['m1', 'm3', 'm14', 'm15', 'm16']);
+  more.onclick();
+  assert.deepEqual(landed, ['m4']);
+});
+
+test('2046 a later reader send resets the boundary and ignores a prior sparse count', () => {
+  const f = closedAfterSend(5, { extra: { 7: { author_id: 'reader' } },
+    on: { earlierReplies: () => ({ cursor: 7, newAfterSent: { sent_id: 'm3', count: 20, first_id: 'm4', through: 6 } }) } });
+  f.fresh.delete('m7');
+  setLevel(f.state, f.state.stacks[0], 'folded');
+  f.draw();
+  assert.equal(f.cards.get('m7').dataset.folded, 'true');
+  assert.equal(f.more(), null);
+  assert.equal(drawn(f.list, 'm8'), true);
+});
+
+test('2057 a reply changes the adjoining card edges only in its own dossier', () => {
+  const incoming = message(5, 'm1');
+  const options = {};
+  const f = fixture([message(1), message(2, 'm1'), message(3), message(4, 'm3'), incoming], [], {}, options);
+  const added = f.cards.get(incoming.id);
+  added.remove();
+  f.messages.delete(incoming.id);
+  f.draw();
+
+  const edges = id => {
+    const { stackOverlap, stackCovered } = f.cards.get(id).dataset;
+    return [stackOverlap, stackCovered];
+  };
+  assert.deepEqual(edges('m4'), ['true', 'false']);
+  assert.deepEqual(edges('m3'), ['false', 'true']);
+  const writes = [];
+  for (const id of ['m3', 'm4']) {
+    const card = f.cards.get(id);
+    card.dataset = new Proxy(card.dataset, {
+      set(data, key, value) {
+        if (['stackOverlap', 'stackCovered'].includes(key)) writes.push([id, key, value]);
+        return Reflect.set(data, key, value);
+      },
+    });
+  }
+  f.list.append(added);
+  f.messages.set(incoming.id, incoming);
+  options.arrivals = new Set([incoming.id]);
+  f.draw();
+  assert.deepEqual(f.state.stacks.map(stack => stack.id), ['m1', 'm3']);
+  assert.deepEqual(edges('m2'), ['true', 'true']);
+  assert.deepEqual(edges('m5'), ['true', 'false']);
+  assert.deepEqual(writes, [], 'never clear and restore the edges of unchanged cards');
+});
+
+test('2057 detached replies and a local send share one arrangement without treating history as a new send', async () => {
+  const { StackFeed } = await import('../web/stack-feed.mjs');
+  const past = message(2, 'm1', { author_id: 'reader' });
+  const remote = message(3, 'm1'), local = message(4, 'm1', { author_id: 'reader' });
+  const options = {}, deals = [];
+  const f = fixture([message(1), past, remote, local], [], {}, options);
+  for (const item of [remote, local]) {
+    f.cards.get(item.id).remove();
+    f.messages.delete(item.id);
+  }
+  const feed = {
+    viewer: 'reader', newestSeen: null, state: f.state,
+    arrange: StackFeed.prototype.arrange,
+    messages: () => f.messages,
+    quietDossierChanges: () => null,
+    paintArrangement(reading, detachedEntries, arrivals) {
+      if (arrivals?.has(local.id)) assert.ok(this.state.kept.has(local.id));
+      Object.assign(options, { reading, detachedEntries, arrivals });
+      f.draw();
+    },
+    deal(item) {
+      assert.ok(f.list.contains(f.cards.get(item.id)));
+      deals.push(item.id);
+    },
+  };
+  const draw = (entries, arrivals) => StackFeed.prototype.arrived.call(feed, [...f.messages.values()], null, entries, arrivals);
+  draw(null, null);
+  assert.deepEqual(deals, []);
+  for (const item of [remote, local]) f.messages.set(item.id, item);
+  f.list.append(f.cards.get(local.id));
+  draw([f.cards.get(remote.id)], new Set([remote.id, local.id]));
+  assert.deepEqual(deals, [local.id]);
+  assert.equal(feed.newestSeen, local.seq);
+  const section = f.state.sections.get('m1');
+  assert.ok(section.contains(f.cards.get(remote.id)));
+  assert.ok(section.contains(f.cards.get(local.id)));
+  feed.arrange();
+  assert.equal(options.detachedEntries, undefined);
+  assert.equal(options.arrivals, undefined);
+  draw(null, null);
+  assert.deepEqual(deals, [local.id]);
+  assert.ok(section.contains(f.cards.get(remote.id)));
+});

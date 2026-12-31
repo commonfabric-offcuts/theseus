@@ -185,7 +185,7 @@ export class TeamAgentDay {
     }
   }
 
-  setup(on) {
+  setup(on, initialSetup) {
     if (!on) {
       this.inlineSetup?.leave();
       return;
@@ -198,6 +198,7 @@ export class TeamAgentDay {
     this.setupPanel.replaceChildren(host);
     const opened = this.inlineSetup = this.side.setup(this.row, host, () => {
       this.setupOpen = false;
+      this.side.setupChanged?.(false);
       this.inlineSetup = null;
       this.retirementPending = false;
       this.gear.setAttribute('aria-expanded', 'false');
@@ -206,7 +207,8 @@ export class TeamAgentDay {
       this.setupPanel.hidden = true;
       host.remove();
       this.gear.focus({ preventScroll: true });
-    });
+    }, initialSetup);
+    this.side.setupChanged?.(true);
     void opened.loading.then(() => {
       if (this.inlineSetup !== opened || !this.current() || !host.contains(this.doc.activeElement)) return;
       const { top, bottom } = opened.done.getBoundingClientRect();
@@ -327,7 +329,14 @@ export class TeamAgentDay {
     const root = card.closest('.agent-day-own-opening')?.dataset.dossier;
     const row = this.with_you.cards.get(root)?.replies.rows.get(card.dataset.id);
     if (row?.card !== card) return null;
-    return { card, current: row.current, get item() { return row.item; }, hold: paint => this.holdOpeningPlace(paint) };
+    return { card, current: row.current, get item() { return row.item; },
+      acceptEdit: fields => {
+        if (row.current() && (row.item.revision ?? 1) < fields.revision) {
+          Object.assign(row.item, fields);
+          row.paint();
+        }
+      },
+      hold: paint => this.holdOpeningPlace(paint) };
   }
 
   sent(topic, receipt, body) {
@@ -617,6 +626,7 @@ export class TeamAgentDay {
   }
 
   unavailable() {
+    if (this.setupOpen) this.side.setupChanged?.(false);
     this.row = null;
     this.composer.unmount(this.composerHost);
     this.recentTopic = null;

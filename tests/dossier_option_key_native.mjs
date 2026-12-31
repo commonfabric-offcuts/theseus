@@ -175,6 +175,9 @@ try {
       const editor = page.locator('#reply-' + id + '-writing-body');
       // Dossier Reply can target the newest reply. Use this message's own action.
       if (!await editor.isVisible()) {
+        // A focused dossier chevron keeps its keyboard selection on hover.
+        // Return focus to this message before testing writing in its reply.
+        if (!phone && await dossier.locator(':scope > .stack-toggle:focus').count()) await card.focus();
         await openCardMenu();
         await activate(menu.locator('[data-menu-key=reply]'));
       }

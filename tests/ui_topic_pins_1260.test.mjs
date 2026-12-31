@@ -236,7 +236,10 @@ test('the name of a pin distinguishes a cover from its dossier when phone labels
 function renderedPins(t, records, messages) {
   const f = setup(t, records);
   const { doc } = f.pins, create = doc.createElement, read = f.pins.read;
-  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
+  doc.createElement = tag => Object.assign(create(tag), {
+    ownerDocument: doc, style: { setProperty() {} },
+    after(node) { this.parent.insertBefore(node, this.parent.children[this.parent.children.indexOf(this) + 1]); },
+  });
   f.pins.nameOf = id => id;
   f.pins.paintCard = (card, item) => { paintCardWords(card, item); };
   f.pins.read = async (name, args, options) => name === 'topic_messages'
@@ -538,6 +541,262 @@ test('a message pin reads and shows just its target before and after a split', a
   }
 });
 
+const pinMessage = (id, seq, more = {}) => ({ id, seq, topic_id: topic, author_id: 'writer',
+  stack_position: { root_id: 'root' }, body: 'Short note', revision: 1, ...more });
+const fullSource = (id, body, revision = 1) => ({ instance_id: instance, topic_id: topic,
+  source_ref: { kind: 'message', id }, body, revision });
+
+test('2159 only open previews need the source, including earlier replies but never a cover', async t => {
+  const root = pinMessage('root', 1, { preview: true }), earlier = pinMessage('earlier', 2, { preview: true });
+  const full = '川と港 '.repeat(420) + 'Last line';
+  const { pins } = renderedPins(t, [source('root'), source('root-cover', { kind: 'cover', root_id: 'root' })],
+    args => args.cursor ? { items: [earlier] } : { items: [root, pinMessage('short', 3)], next_cursor: 3 });
+  const read = pins.read, calls = [];
+  pins.read = async (name, args, options) => {
+    if (name !== 'source') return read(name, args, options);
+    calls.push([args, options.readClass]);
+    return fullSource(args.id, full);
+  };
+  await pins.start();
+  const [dossier, cover] = pins.rows.values();
+  await cover.button.onclick();
+  assert.deepEqual(calls, []);
+  await pins.openPanel(dossier, 'background');
+  assert.deepEqual(calls, [[{ kind: 'message', id: 'root' }, 'background']]);
+  assert.match(dossier.panel.text, /Last line.*Short note/s);
+  await dossier.more.onclick();
+  assert.deepEqual(calls.slice(1), [[{ kind: 'message', id: 'earlier' }, 'foreground']]);
+  assert.equal(dossier.items.get('earlier').body, full);
+  assert.equal(dossier.panel.querySelectorAll('.topic-pin-source').length, 2);
+  assert.equal(dossier.panel.querySelectorAll('.message-preview-cue').length, 0);
+  assert.equal(root.preview, true, 'the feed snapshot is not modified');
+});
+
+test('2159 an edit during Earlier replies retries the full range without adding a third page', async t => {
+  const cursors = [];
+  let revision = 1;
+  const { pins } = renderedPins(t, [source('root')], args => {
+    cursors.push(args.cursor);
+    if (!args.cursor) return { items: [pinMessage('root', 1), pinMessage('recent', 5, { revision })], next_cursor: 5 };
+    assert.equal(args.cursor, 5);
+    return { items: [pinMessage('early', 4, { preview: true, revision })], next_cursor: 4 };
+  });
+  const read = pins.read;
+  pins.read = (name, args, options) => {
+    if (name !== 'source') return read(name, args, options);
+    revision = 2;
+    return fullSource(args.id, 'Revised early reply', revision);
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  await row.more.onclick();
+  assert.deepEqual(cursors, [undefined, 5, undefined, 5]);
+  assert.equal(row.pages, 2);
+  assert.equal(row.items.get('recent').revision, 2);
+  assert.match(row.panel.text, /Revised early reply/);
+  pins.reloadPanel(row, 'background');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cursors.slice(4), [undefined, 5]);
+});
+
+test('2159 Earlier replies during a refresh keeps the edit and extends the fresh range', async t => {
+  let revision = 1, finish;
+  const cursors = [];
+  const { pins } = renderedPins(t, [source('root')], args => {
+    cursors.push(args.cursor);
+    if (args.cursor) return { items: [pinMessage('early', 2)], next_cursor: 2 };
+    return { items: [pinMessage('recent', 3, { preview: true, revision })], next_cursor: 3 };
+  });
+  const read = pins.read;
+  pins.read = (name, args, options) => {
+    if (name !== 'source') return read(name, args, options);
+    if (revision === 2 && !finish) return new Promise(resolve => { finish = resolve; });
+    return fullSource(args.id, revision === 1 ? 'First ending' : 'Updated ending', revision);
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  revision = 2;
+  pins.changed({ resource_kind: 'edit', resource_id: 'recent' });
+  await pins.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finish, 'function');
+  assert.match(row.panel.text, /First ending/);
+  await row.more.onclick();
+  finish(fullSource('recent', 'Updated ending', 2));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(row.panel.text, /Short note.*Updated ending/s);
+  assert.doesNotMatch(row.panel.text, /First ending/);
+  assert.deepEqual(cursors, [undefined, undefined, undefined, 3]);
+  assert.equal(row.pages, 2);
+  pins.reloadPanel(row, 'background');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cursors.slice(4), [undefined, 3]);
+});
+
+test('2159 a summary arriving after an Earlier replies click retains the requested page', async t => {
+  const { pins } = renderedPins(t, [source('root')], args => args.cursor
+    ? { items: [pinMessage('early', 2)] }
+    : { items: [pinMessage('recent', 3)], next_cursor: 3 });
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  const read = pins.read;
+  let finish;
+  pins.read = async (name, args, options) => {
+    if (name === 'topic_messages' && args.cursor && !finish) await new Promise(resolve => { finish = resolve; });
+    return read(name, args, options);
+  };
+  pins.changed({ resource_kind: 'edit', resource_id: 'recent' });
+  const paging = row.more.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finish, 'function');
+  assert.equal(row.pages, 1, 'the extra page is still in flight');
+  await pins.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(row.pages, 2, 'the replacement supplied both pages');
+  finish();
+  await paging;
+  assert.equal(row.pages, 2);
+  assert.ok(row.panel.querySelector('[data-pin-message="early"]'));
+});
+
+test('2159 an edit while an earlier source is pending preserves the requested range without counting it twice', async t => {
+  const cursors = [];
+  let finish, revision = 1;
+  const { pins } = renderedPins(t, [source('root')], args => {
+    cursors.push(args.cursor);
+    return args.cursor
+      ? { items: [pinMessage('early', 2, { preview: true, revision })], next_cursor: 2 }
+      : { items: [pinMessage('recent', 3)], next_cursor: 3 };
+  });
+  const read = pins.read;
+  pins.read = (name, args, options) => {
+    if (name !== 'source') return read(name, args, options);
+    if (revision === 1) return new Promise(resolve => { finish = resolve; });
+    return fullSource(args.id, 'New ending', revision);
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  const paging = row.more.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finish, 'function');
+  assert.equal(row.pages, 1);
+  assert.equal(row.items.has('early'), false);
+  revision++;
+  pins.changed({ resource_kind: 'edit', resource_id: 'early', pin_hit: false });
+  finish(fullSource('early', 'Old ending'));
+  await paging;
+  assert.equal(row.pages, 1);
+  await pins.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cursors, [undefined, 3, undefined, 3]);
+  assert.equal(row.pages, 2);
+  assert.match(row.panel.text, /New ending/);
+  assert.doesNotMatch(row.panel.text, /Old ending/);
+});
+
+test('2159 a short reply counts as seen only in the settled layout, including after a refused read', async t => {
+  const { pins } = renderedPins(t, [source('root')], () => ({ items: [
+    pinMessage('root', 1, { preview: true }), pinMessage('short', 2, { unread: true }),
+  ] }));
+  const read = pins.read, seen = [], frames = [];
+  let finish, visible;
+  pins.doc.defaultView = { requestAnimationFrame: cb => frames.push(cb) };
+  pins.active = () => true;
+  pins.onScreen = card => visible && card.dataset.pinMessage === 'short';
+  pins.see = async item => { seen.push(item.id); return { result: { seen_revisions: { short: 1 } } }; };
+  pins.read = (name, args, options) => name === 'source'
+    ? new Promise(resolve => { finish = resolve; }) : read(name, args, options);
+  await pins.start();
+  const [row] = pins.rows.values();
+  for (const refused of [false, true]) {
+    visible = true;
+    const opening = row.button.onclick();
+    await new Promise(resolve => setImmediate(resolve));
+    frames.splice(0).forEach(cb => cb());
+    pins.readShown();
+    assert.deepEqual(seen, []);
+    visible = refused;
+    finish(refused ? { error: { code: 'FORBIDDEN' } } : fullSource('root', 'Long text '.repeat(300)));
+    await opening;
+    frames.splice(0).forEach(cb => cb());
+    assert.deepEqual(seen, refused ? ['short'] : []);
+    visible = true;
+    pins.readShown();
+    assert.deepEqual(seen.splice(0), ['short']);
+    await row.fold.onclick();
+  }
+});
+
+test('2159 a late source cannot mark an excerpt read, undo an edit or repopulate a closed pin', async t => {
+  let revision = 1;
+  const { pins } = renderedPins(t, [source('b', { kind: 'message', root_id: 'root' })],
+    () => ({ items: [pinMessage('b', 2, { preview: true, unread: true, revision })] }));
+  const read = pins.read, seen = [], requests = [];
+  pins.active = pins.onScreen = () => true;
+  pins.see = async (item, rev) => { seen.push([item.id, rev]); return { result: { seen_revisions: { b: rev } } }; };
+  pins.read = (name, args, options) => {
+    if (name !== 'source') return read(name, args, options);
+    return new Promise(resolve => requests.push({ resolve, live: options.whileBusy }));
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  const first = row.button.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  pins.readShown();
+  assert.deepEqual(seen, []);
+  assert.equal(requests.length, 1);
+  revision++;
+  pins.changed({ resource_kind: 'edit', resource_id: 'b' });
+  assert.equal(requests[0].live(), false);
+  await pins.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  requests[1].resolve(fullSource('b', 'New ending', revision));
+  await new Promise(resolve => setImmediate(resolve));
+  requests[0].resolve(fullSource('b', 'Old ending'));
+  await first;
+  assert.match(row.panel.text, /New ending/);
+  assert.doesNotMatch(row.panel.text, /Old ending/);
+  pins.readShown();
+  pins.readShown();
+  assert.deepEqual(seen, [['b', 2]]);
+  await row.fold.onclick();
+  const reopened = row.button.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  await row.fold.onclick();
+  requests[2].resolve(fullSource('b', 'Too late', revision));
+  await reopened;
+  assert.equal(row.panel.children.length, 0);
+});
+
+test('2159 a newer source needs a fresh page, and unavailable sources cannot leak words or hide siblings', async t => {
+  let pages = 0;
+  const { pins } = renderedPins(t, [source('root')], () => ({ items: [
+    pinMessage('root', 1, { preview: true, revision: ++pages }),
+    pinMessage('wrong', 2, { preview: true }), pinMessage('withheld', 3, { preview: true }),
+    pinMessage('older', 4, { preview: true, revision: 2 }), pinMessage('denied', 5, { preview: true }),
+    pinMessage('short', 6),
+  ] }));
+  const read = pins.read;
+  pins.read = async (name, args, options) => {
+    if (name !== 'source') return read(name, args, options);
+    if (args.id === 'root') return fullSource('root', 'Current ending', 2);
+    if (args.id === 'denied') throw Error('Private');
+    if (args.id === 'wrong') return fullSource('someone-else', 'Private');
+    return { ...fullSource(args.id, 'Private'), withheld: args.id === 'withheld' };
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  assert.equal(pages, 2);
+  assert.match(row.panel.text, /Current ending.*Short note/s);
+  assert.doesNotMatch(row.panel.text, /Private/);
+  assert.deepEqual(row.panel.querySelectorAll('[data-pin-message]').map(card => card.dataset.pinMessage), ['root', 'short']);
+});
+
 test('one message footer follows summary changes, leaves modified clicks alone and expires on close', async t => {
   const record = source('b', { kind: 'message', root_id: 'a', replies: 0 });
   let reads = 0;
@@ -546,11 +805,9 @@ test('one message footer follows summary changes, leaves modified clicks alone a
     return { items: [{ id: 'b', topic_id: topic, author_id: 'writer', stack_position: { root_id: 'a' },
       body: 'The route', preview: true, attachments: [{ id: 'map' }] }] };
   });
-  // The preview cue is inserted after the message words.
-  const create = f.pins.doc.createElement;
-  f.pins.doc.createElement = tag => Object.assign(create(tag), {
-    after(node) { this.parent.insertBefore(node, this.parent.children[this.parent.children.indexOf(this) + 1]); },
-  });
+  const read = f.pins.read;
+  f.pins.read = async (name, args, options) => name === 'source'
+    ? fullSource('b', 'The route in full') : read(name, args, options);
   const visits = [];
   f.pins.openMessage = (...args) => visits.push(args);
   await f.pins.start();

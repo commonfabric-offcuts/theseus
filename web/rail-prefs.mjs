@@ -102,8 +102,8 @@ function searchResults(doc, groups, query, jump) {
     const list = doc.createElement('div');
     list.className = 'prefs-group';
     const name = group.getAttribute('aria-label');
-    const match = (title, find, help = '') => {
-      if (![title, help].some(text => text.toLowerCase().includes(query.toLowerCase()))) return;
+    const match = (title, find, help = '', terms = '') => {
+      if (![title, help, terms].some(text => text.toLowerCase().includes(query.toLowerCase()))) return;
       const hit = doc.createElement('button');
       hit.type = 'button';
       const label = doc.createElement('strong');
@@ -118,8 +118,9 @@ function searchResults(doc, groups, query, jump) {
       list.append(hit);
     };
     for (const row of group.querySelectorAll('.pref-row')) {
-      if (!row.querySelector('[role=group]:not([hidden]), .notification-choice')) continue;
-      match(row.querySelector('strong').textContent, () => row, row.querySelector('[id]').textContent);
+      const control = row.querySelector('[role=group]:not([hidden]), .notification-choice');
+      if (!control) continue;
+      match(row.querySelector('strong').textContent, () => row, row.querySelector('[id]').textContent, control.dataset.searchTerms);
     }
     for (const { title, find, help } of settingsPageRows(name, group)) match(title, find, help);
     if (list.childElementCount) {
@@ -174,7 +175,7 @@ export function railPrefs(doc) {
   let section = 'Appearance', opener, flash, timer, pages, active, landing, account;
   let generation = 0;
   try {
-    const last = win.localStorage.getItem(sectionKey);
+    const last = win.sessionStorage.getItem(sectionKey);
     if (available(last)) section = last;
   } catch { /* Page only. */ }
 
@@ -248,7 +249,7 @@ export function railPrefs(doc) {
     section = name;
     if (remember) {
       remembered = name;
-      try { win.localStorage.setItem(sectionKey, name); } catch { /* Page only. */ }
+      try { win.sessionStorage.setItem(sectionKey, name); } catch { /* Page only. */ }
     }
     search.value = '';
     panel.toggleAttribute('data-drilled', phone.matches);
@@ -428,7 +429,7 @@ export function railPrefs(doc) {
       if (people) {
         link.href = people;
         link.hidden = false;
-        try { if (win.localStorage.getItem(sectionKey) === 'People') remembered = section = 'People'; } catch { /* Page only. */ }
+        try { if (win.sessionStorage.getItem(sectionKey) === 'People') remembered = section = 'People'; } catch { /* Page only. */ }
       }
       permission = read;
       notify.onclick = async () => {

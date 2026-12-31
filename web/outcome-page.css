@@ -151,7 +151,7 @@
   #outcome-page[data-outcome-wide]:not([data-outcome-tab=topics]) :is(#topic-navigation,#outcome-tools,#target-panel,#pipeline-line,#loop-panel,#problems-panel,#page-here){display:none!important}
   #outcome-page[data-outcome-wide]:not([data-outcome-tab=agents]) #outcome-agents{display:none!important}
   #outcome-page[data-outcome-wide]:not([data-outcome-tab=notes]) #outcome-references{display:none!important}
-  #main:has(>#outcome-page[data-outcome-wide]:not([hidden]):not([data-outcome-tab=topics]))>#unfinished-work{display:none!important}
+  #main>#outcome-page[data-outcome-wide]:not([hidden]):not([data-outcome-tab=topics])~#unfinished-work{display:none!important}
   /* The tab names the part, so each part's own heading keeps only its tools (the pencils). */
   #outcome-page[data-outcome-wide] :is(#topics-heading,#outcome-agents-heading){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   #outcome-page[data-outcome-wide] #outcome-references>.rail-heading::before{content:none}

@@ -45,9 +45,10 @@ the choice. Explicit Bring back clears it. A star changes where the archived
 dossier is listed while preserving the archive boundary.
 
 Command–Right Arrow closes a dossier into Dossiers from its chevron, a
-message card, or a folded message row in a topic feed. With a reply picked,
-it closes its containing dossier. Press Command–Right Arrow on a closed
-row in Dossiers to archive it. In a Conversation the shortcut archives the dossier.
+message card, or a folded message row in a topic or Conversation feed.
+With a reply picked, it closes its containing dossier. Press Command–Right
+Arrow on a closed row in Dossiers to archive it. To archive directly from
+the feed, press Control–Command–Right Arrow on a card, cover or title.
 Writing, open menus, other controls and the Reader keep their keys.
 Command-Z undoes the last action from the feed or rail, including Archive,
 Trash or a move.
@@ -138,11 +139,9 @@ the reader or answers one of their messages returns the dossier. The reader
 can also choose Bring back to return it.
 
 Core positions include the reader's visible starred message IDs for the
-dossier, including messages outside the loaded page. In a topic, an archive
-leaves a starred dossier in its place in Dossiers. The feed and Archived
-exclude it. Unstarring its last
-star moves it to Archived. The Conversation keeps its existing Archive star
-ordering.
+dossier, including messages outside the loaded page. In a topic or
+Conversation, a starred dossier keeps its place in Dossiers when archived.
+The feed and Archived exclude it. Removing its last star moves it to Archived.
 
 Schema 38 adds `aside` to the existing act table plus reply/join edge indexes.
 Upgrade preserves act ids, revisions and the sequence high-water mark. Downgrade

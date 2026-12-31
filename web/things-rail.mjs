@@ -428,7 +428,7 @@ export class ThingsRail {
     this.retry.onclick = () => { this.handles?.sharedLinks?.retry(); this.reload(); };
     this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
       controls, holder, this.nothing, this.message, this.retry);
-    this.host.hidden = true;
+    this.setPresent(false);
   }
   // A disclosure is its own stop, like the outline's. Its ↑/↓ continue at
   // the heading's place in the tree; → retains the Notebook pencil's stop.
@@ -787,6 +787,13 @@ export class ThingsRail {
     for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
   }
   readingVisible() { return this.shows() || this.knowledgeResources?.isConnected; }
+  // The joined Feed surface depends on the rail being part of this page,
+  // even when a narrow screen keeps the drawer closed. Change that state
+  // only with the rail, without a workspace-wide :has() on every arrival.
+  setPresent(present) {
+    this.host.hidden = !present;
+    this.doc.body.toggleAttribute('data-things-present', present);
+  }
   // A run starts: on a topic or a Conversation the rail shows, and the page's
   // header gets the button that opens it where it is not beside the page.
   begin(feed, route = null) {
@@ -797,7 +804,7 @@ export class ThingsRail {
     this.close(false);
     this.host.toggleAttribute('data-topic-dock', route?.kind === 'topic');
     const shown = feed && route?.kind !== 'workspace';
-    this.host.hidden = !shown;
+    this.setPresent(shown);
     this.unlisten?.(); this.unlisten = null; this.handles = null;
     for (const creator of this.creators.values()) creator.remove();
     this.notebookCreated?.clear(); this.newNotebookRows?.clear();
@@ -821,7 +828,7 @@ export class ThingsRail {
   ready(handles) {
     if (handles.personPage) {
       this.host.dataset.person = '';
-      this.host.hidden = false;
+      this.setPresent(true);
       this.host.toggleAttribute('data-topic-dock', true);
       this.host.append(handles.personPage.tells);
       return;
