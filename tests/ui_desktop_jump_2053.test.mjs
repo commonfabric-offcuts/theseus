@@ -325,6 +325,60 @@ test('Cmd-K opens the newest sent item even if Return beats the recent read', as
   assert.equal(h.find('dialog'),null);
 });
 
+test('Cmd-K carries early Return through overlapping edit checks but typing still cancels it', async () => {
+  for (const type of [false, true]) {
+    const reads = [];
+    const h = openSheet(async name => ({items:name === 'stars' ? stars : messages}),
+      (name, args, signal) => new Promise(resolve => reads.push({resolve, signal})));
+    h.key('Enter');
+    h.owner.actorChanges([{resource_kind:'edit', resource_id:'other'}]);
+    h.owner.actorChanges(null);
+    if (type) h.type('Annie');
+    for (const old of reads.slice(0,2)) {
+      assert.ok(old.signal.aborted);
+      old.resolve({items:[messages[2]]});
+    }
+    await painted();
+    assert.deepEqual(h.landed,[]);
+    reads[2].resolve({items:[messages[0]]});
+    await painted();
+    assert.deepEqual(h.landed,type ? [] : ['first']);
+    if (type) {
+      assert.equal(h.input.value,'Annie');
+      h.key('Escape');
+    }
+    assert.equal(h.find('dialog'),null);
+  }
+});
+
+test('Cmd-K keeps the first chosen agent message when a newer deep match arrives', async () => {
+  const before = note('short',[ann],'received','Plan pickup',1);
+  const later = {...note('long',[ann],'sent','x'.repeat(1024),2),truncated:true};
+  for (const key of ['Enter','ArrowRight']) {
+    let finish;
+    const h = openSheet(async (name,args) => {
+      if (name === 'stars') return {items:[]};
+      if (args.search) return new Promise(resolve => { finish = resolve; });
+      return {items:[later,before]};
+    });
+    await painted();
+    h.type('pickup');
+    await painted();
+    h.key(key);
+    const list = h.find('.jump-results');
+    const chosen = () => h.find('[aria-selected="true"]').querySelector('.jump-words').text;
+    assert.equal(chosen(),'Plan pickup');
+    list.scrollTop = 37;
+    finish({items:[{...later,matches:true}]});
+    await painted();
+    assert.equal(list.querySelectorAll('.jump-message').length,2);
+    assert.equal(list.scrollTop,37);
+    assert.equal(chosen(),'Plan pickup');
+    h.key('Enter');
+    assert.deepEqual(h.landed,['short']);
+  }
+});
+
 test('Cmd-K leads with words and filenames, restores groups on clear and shows names on drill', async () => {
   const file = {...note('file', [], 'sent', '', 5), filename:'market.png', names:['Dana','Kai'], name_count:4};
   const h = openSheet(async name => ({items:name === 'stars' ? stars : messages}),

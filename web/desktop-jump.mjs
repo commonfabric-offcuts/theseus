@@ -193,7 +193,7 @@ function jumpSheet(win, read, open, current, release) {
     // still be eligible by address. Recheck even if the ID is off screen.
     if (ids && ids.every(id => removed.has(id))) return;
     for (const id of ids ?? []) removed.add(id);
-    queuedOpen = false;
+    // Keep Return pending until the recheck supplies a fresh recent row.
     rememberChoice();
     reread();
   }
@@ -241,7 +241,8 @@ function jumpSheet(win, read, open, current, release) {
     savedTop = undefined;
     if (row?.agent) {
       agent = row.agent;
-      moved = false;
+      // Keep the first selected message by ID when later search results arrive.
+      moved = true;
       active = null;
       shown = 80;
       draw();
