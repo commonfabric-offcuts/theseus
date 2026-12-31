@@ -35,10 +35,8 @@ const wait = (item, topic = item.topic_id) => ({ topic_id: topic, topic_title: '
   wait: { kind: 'ask', message_id: item.id, ask_id: item.id, author_id: 'maple',
     sent_ms: item.sent_ms, text: body, revision: item.revision, can_choose: true, options: ['Yes', 'No'] } });
 
-async function exercise(page, origin, instance, width, engine, message, mine, words) {
+async function exercise(page, origin, instance, width, engine, message, mine, words, expansion) {
   const truncated = width !== 1440;
-  // On the phone, deliver the old full-text response after the first removal.
-  const expansion = width === 390 ? Promise.withResolvers() : null;
   const zip = media('media-zip', 'Tickets.zip', 'application/zip', Buffer.alloc(256));
   const archive = removed => removed ? { ...zip, removal: { kind: 'removed' } } : zip;
   const [pdf] = message.attachments;
@@ -527,13 +525,21 @@ for (const engine of [chromium, webkit]) {
     for (const [width,height] of [[1440,900],[1280,800],[390,844]]) {
       const context = await browser.newContext({viewport: { width, height }, isMobile: width === 390, hasTouch: width === 390});
       const page = await context.newPage();
+      // On the phone, deliver the old full-text response after the first removal.
+      const expansion = width === 390 ? Promise.withResolvers() : null;
       try {
         const errors = [];
         page.setDefaultTimeout(10000);
         page.on('pageerror', error => errors.push(error.message));
-        await exercise(page, origin, instance, width, engine.name(), message, mine, words);
+        await exercise(page, origin, instance, width, engine.name(), message, mine, words, expansion);
         assert.deepEqual(errors, []);
-      } finally { await page.unrouteAll({ behavior: 'wait' }); await page.context().close(); }
+      } finally {
+        // The timeline and Reader tabs can still be fetching a refresh.
+        expansion?.resolve();
+        await Promise.all(context.pages().map(tab => tab.unrouteAll({ behavior: 'wait' })));
+        await context.unrouteAll({ behavior: 'wait' });
+        await context.close();
+      }
     }
   } finally {
     await browser?.close();
