@@ -77,7 +77,7 @@ async function sample(page, name, width, height, retina = false) {
   return { file, bytes };
 }
 
-async function board(page, origin) {
+async function board(page, origin, single = false) {
   const small = await sample(page, 'Key', 48, 32);
   const map = await sample(page, 'Piers', 1200, 800);
   const screen = await sample(page, 'Screen', 360, 180, true);
@@ -115,6 +115,14 @@ async function board(page, origin) {
     json.feed.items = [first, second];
     json.feed.dossiers = [{ root_id: first.id, message_cursor: null, reply_total: 1 }];
     json.feed.newest_seq = second.seq;
+    if (single) {
+      first.acts = { ...first.acts, starred: false, folded: false };
+      first.attachments = [map.file];
+      first.body = first.body.replace('![Key](attachment:media-Key)\n\n', '');
+      json.feed.items = [first];
+      json.feed.dossiers[0].reply_total = 0;
+      json.feed.newest_seq = first.seq;
+    }
     await route.fulfill({ response, json });
   });
   await page.context().route(origin + '/api/media/read', async route => {
@@ -181,6 +189,65 @@ async function touchGestures(page, engine, box) {
     await page.mouse.move(75, y, { steps: 6 });
     await page.mouse.up();
   }
+}
+
+async function checkSingle(page, origin, engine, width) {
+  const visits = watchPage(page);
+  const { gate } = await board(page, origin, true);
+  gate.resolve();
+  await visits.goto(origin + '/clew/?topic=orchard');
+  const button = page.locator('#messages button[data-picture=media-Piers]');
+  const words = page.locator('#messages .message-words').first();
+  await words.evaluate(el => { if (el.closest('article').dataset.foldLines) el.click(); });
+  assert.equal(await button.count(), 1, 'an available picture needs an open button');
+  await button.locator('img').waitFor();
+  if (width === 390) await button.tap();
+  else await button.click();
+  const dialog = page.locator('dialog.picture-viewer[open]');
+  await dialog.locator('img[alt="Piers.png"]:visible').evaluate(el => el.decode());
+  assert(await dialog.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle === 'none'));
+  assert(await dialog.locator('.picture-count').isHidden());
+  assert.equal(await dialog.locator('.picture-arrow:visible').count(), 0);
+  if (process.env.CLEW_PICTURES) await page.screenshot({ path:
+    join(process.env.CLEW_PICTURES, engine.name() + '-' + width + '-single.png') });
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  const text = words.locator('[data-start]').filter({ hasText: 'The middle pier has two boats' }).first();
+  if (width === 390) {
+    await text.tap();
+    // The first tap on unlit text highlights the message.
+    if (!await words.evaluate(el => el.closest('article').dataset.foldLines)) await text.tap();
+  } else await text.click();
+  assert(await words.evaluate(el => !!el.closest('article').dataset.foldLines),
+    'text click should still fold the message. ' + (await page.locator('.fold-note').allTextContents()).join(' '));
+  assert.deepEqual(visits.failures(), []);
+}
+
+async function checkZoom(page, photo, box, phone) {
+  if (phone) {
+    await photo.tap();
+    assert.equal((await photo.boundingBox()).width, box.width);
+    await photo.tap();
+    assert.equal((await photo.boundingBox()).width, 2 * box.width);
+    await photo.tap();
+    await photo.tap();
+  } else {
+    const x = Math.round(box.x + box.width * .6), y = Math.round(box.y + box.height * .45);
+    await page.mouse.click(x, y);
+    const zoomed = await photo.boundingBox();
+    assert.equal(zoomed.width, box.width * 2);
+    assert(Math.abs(zoomed.x - (2 * box.x - x)) < 2 && Math.abs(zoomed.y - (2 * box.y - y)) < 2,
+      'zoom must stay anchored at the click');
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 4, y + 3, { steps: 4 });
+    await page.mouse.up();
+    const panned = await photo.boundingBox();
+    assert.equal(panned.width, zoomed.width, 'a drag must not toggle zoom');
+    assert(panned.x > zoomed.x && panned.y > zoomed.y);
+    await page.mouse.click(x, y);
+  }
+  assert.equal((await photo.boundingBox()).width, box.width);
 }
 
 async function check(page, origin, engine, width) {
@@ -278,8 +345,10 @@ async function check(page, origin, engine, width) {
       } finally { wait.resolve(); }
     } else await press(button);
     const box = await expectImage('Piers', 2);
+    assert(await viewer.evaluate(el => document.activeElement === el), 'pointer open should focus the dialog');
     assert(box.width <= Math.min(width, 1200) && Math.abs(box.width / box.height - 1.5) < .02, JSON.stringify(box));
     await shot(reader ? 'reader' : 'viewer');
+    await checkZoom(page, photo, box, phone);
     assert(await viewer.evaluate(el => !!el.closest('#clew')), 'must stay under the People session cover');
     if (!reader && width === 1280) {
       await page.setViewportSize({ width: 680, height: 840 });
@@ -297,7 +366,9 @@ async function check(page, origin, engine, width) {
     await expectImage('Piers', 2);
     if (phone) await touchGestures(page, engine, box);
     else await viewer.locator('.picture-next').click();
-    assert.equal((await expectImage('Screen', 3)).width, 180);
+    const small = await expectImage('Screen', 3);
+    assert.equal(small.width, 180);
+    if (!phone) await checkZoom(page, photo, small, false);
     if (phone) {
       assert(await page.locator('#all-threads').isHidden(), 'viewer swipe reached the thread list');
       // A drag on the dark space around a tiny picture is not a tap.
@@ -321,6 +392,7 @@ async function check(page, origin, engine, width) {
     await checkReturn();
     await button.press('Enter');
     await expectImage('Piers', 2);
+    assert(await viewer.locator('.picture-close').evaluate(el => document.activeElement === el && el.matches(':focus-visible')));
     await press(viewer.locator('.picture-close'));
     await checkReturn();
     await press(button);
@@ -365,7 +437,13 @@ for (const engine of [chromium, webkit]) {
       assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
       assert.match(instance, /^synthetic-/);
       browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-      const page = await browser.newPage({ viewport: { width, height }, hasTouch: width === 390, isMobile: width === 390 });
+      const options = { viewport: { width, height }, hasTouch: width === 390, isMobile: width === 390 };
+      // The Reader case below leaves a reply open, which protects its message from folding.
+      const single = await browser.newPage(options);
+      single.setDefaultTimeout(7000);
+      try { await checkSingle(single, origin, engine, width); }
+      finally { await single.close(); }
+      const page = await browser.newPage(options);
       page.setDefaultTimeout(7000);
       try {
         await check(page, origin, engine, width);

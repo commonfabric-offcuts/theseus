@@ -65,7 +65,8 @@ for one complete source at the displayed revision.
 
 Click or tap a picture, or focus it and press Return, to open the viewer
 in the thread or Reader. Left and right arrows or a swipe move through
-pictures in the loaded messages. Pinch or double-click to zoom. The + and
+pictures in the loaded messages. Click to zoom at the pointer and click
+again to fit. On touch screens, pinch or double-tap to zoom. The + and
 − keys adjust zoom, 0 fits the image and 1 uses its screen size. Escape,
 Close or a click on the dark surround returns focus to the original picture.
 The desktop pop-out opens the existing image page with the message and

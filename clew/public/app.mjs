@@ -14708,7 +14708,7 @@ function bindPicture(frame, item, attachment, read, signal, bootstrap) {
       const { viewPicture, loadStyles } = await viewer;
       if (request.signal.aborted) return;
       await loadStyles();
-      if (!request.signal.aborted) viewPicture(frame, ref, inOrder(frame), bootstrap, openWindow);
+      if (!request.signal.aborted) viewPicture(frame, ref, inOrder(frame), bootstrap, openWindow, event.detail === 0);
     } catch {
       if (request.signal.aborted) return;
       const note = doc.createElement('span');

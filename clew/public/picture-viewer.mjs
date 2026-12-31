@@ -104,10 +104,11 @@ function node(tag, name, text = '') {
 
 function gestures(stage, image, step) {
   const pointers = new Map();
-  let start, x = 0, y = 0, zoom = 1, swiping = false, dragged = false;
+  let start, lastTap, x = 0, y = 0, zoom = 1, swiping = false, dragged = false;
   function paint(scale, dx = x, dy = y) {
     zoom = Math.max(1, Math.min(4, scale));
-    const limit = (size, space) => Math.max(0, (size * zoom - space) / 2);
+    // Keep small images inside the stage and large ones covering it.
+    const limit = (size, space) => zoom === 1 ? 0 : Math.abs(size * zoom - space) / 2;
     const bound = (offset, max) => Math.max(-max, Math.min(max, offset));
     x = bound(dx, limit(image.width, stage.clientWidth));
     y = bound(dy, limit(image.height, stage.clientHeight));
@@ -117,7 +118,7 @@ function gestures(stage, image, step) {
   function begin() {
     const [a, b] = pointers.values();
     if (!a) return;
-    start = { x, y, zoom, left: a.clientX, top: a.clientY };
+    start = { x, y, zoom, left: a.clientX, top: a.clientY, slop: a.pointerType === 'touch' ? 8 : 2 };
     if (b) {
       swiping = false;
       const rect = stage.getBoundingClientRect();
@@ -139,29 +140,43 @@ function gestures(stage, image, step) {
   stage.onpointermove = event => {
     if (!pointers.has(event.pointerId)) return;
     pointers.set(event.pointerId, event);
-    dragged ||= Math.hypot(event.clientX - start.left, event.clientY - start.top) > 8;
+    dragged ||= Math.hypot(event.clientX - start.left, event.clientY - start.top) > start.slop;
     const [a, b] = pointers.values();
     if (b) {
       const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
       const scale = Math.max(1, Math.min(4, start.zoom * distance / start.distance));
       paint(scale, (a.clientX + b.clientX) / 2 - start.cx - start.left * scale / start.zoom,
         (a.clientY + b.clientY) / 2 - start.cy - start.top * scale / start.zoom);
-    } else if (zoom > 1) paint(zoom, start.x + event.clientX - start.left, start.y + event.clientY - start.top);
+    } else if (zoom > 1 && dragged) paint(zoom, start.x + event.clientX - start.left, start.y + event.clientY - start.top);
   };
+  function zoomAt(event) {
+    const previous = lastTap;
+    lastTap = null;
+    if (event.pointerType === 'touch' && (!previous || event.timeStamp - previous.timeStamp > 350 ||
+        Math.hypot(previous.clientX - event.clientX, previous.clientY - event.clientY) > 28)) {
+      lastTap = event;
+      return;
+    }
+    const rect = stage.getBoundingClientRect();
+    // Keep the same point under the pointer when doubling the fitted image.
+    if (zoom > 1) paint(1);
+    else paint(2, rect.left + rect.width / 2 - event.clientX, rect.top + rect.height / 2 - event.clientY);
+  }
   stage.onpointercancel = stage.onpointerup = event => {
     if (!pointers.delete(event.pointerId)) return;
     const dx = event.clientX - start.left, dy = event.clientY - start.top;
-    dragged ||= Math.hypot(dx, dy) > 8;
+    dragged ||= Math.hypot(dx, dy) > start.slop;
+    if (!dragged && event.type === 'pointerup' && event.target === image) zoomAt(event);
+    else lastTap = null;
     if (swiping && event.type === 'pointerup' && Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.4) {
       step(dx < 0 ? 1 : -1);
     }
     begin();
   };
-  image.ondblclick = () => paint(zoom > 1 ? 1 : 2);
   return {
     resize: () => paint(zoom),
     wasDrag: () => dragged,
-    reset() { pointers.clear(); paint(1); },
+    reset() { pointers.clear(); lastTap = null; paint(1); },
     key(action) {
       if (action === 'screen') paint(image.width ? parseFloat(image.dataset.width) / image.width : 1);
       else paint(action === 'fit' ? 1 : stepZoom(zoom, action === 'in' ? 1 : -1));
@@ -181,7 +196,7 @@ function loadStyles() {
   });
 }
 
-function viewPicture(opener, ref, pictures, bootstrap, openWindow) {
+function viewPicture(opener, ref, pictures, bootstrap, openWindow, keyboard) {
   const page = opener.closest('#clew');
   if (ref.signal.aborted || !opener.isConnected || !page || page.hidden || page.querySelector('.picture-viewer[open]')) return;
   let run = pictureRun({ ...ref, pictures }).pictures;
@@ -191,7 +206,7 @@ function viewPicture(opener, ref, pictures, bootstrap, openWindow) {
   const stage = node('div', 'picture-stage'), image = node('img', ''), status = node('span', 'picture-status');
   dialog.setAttribute('aria-label', 'Picture viewer');
   bar.setAttribute('aria-live', 'polite');
-  close.autofocus = true;
+  close.autofocus = keyboard;
   status.setAttribute('role', 'status');
   image.draggable = false;
   bar.append(name, by, count, pop, close);
@@ -214,7 +229,8 @@ function viewPicture(opener, ref, pictures, bootstrap, openWindow) {
     if (!ref.signal.aborted && opener.isConnected) opener.focus({ preventScroll: true });
   }
   function position() {
-    count.textContent = (index + 1) + ' of ' + run.length;
+    count.hidden = run.length < 2;
+    count.textContent = count.hidden ? '' : (index + 1) + ' of ' + run.length;
     arrows.paint(index, run.length);
   }
   function step(direction) {
@@ -283,6 +299,7 @@ function viewPicture(opener, ref, pictures, bootstrap, openWindow) {
   page.append(dialog);
   document.documentElement.classList.add('viewing-picture');
   dialog.showModal();
+  if (!keyboard) dialog.focus({ preventScroll: true });
   observer.observe(stage);
   void show();
 }

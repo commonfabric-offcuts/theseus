@@ -19,6 +19,7 @@ html.viewing-picture { overflow: hidden; }
   overscroll-behavior: contain;
 }
 .picture-viewer::backdrop { background: transparent; }
+.picture-viewer:focus { outline: none; }
 .picture-bar {
   display: flex;
   align-items: center;
@@ -30,7 +31,7 @@ html.viewing-picture { overflow: hidden; }
 .picture-name, .picture-by { overflow: hidden; text-overflow: ellipsis; }
 .picture-name { font-weight: 650; margin-right: 10px; }
 .picture-by, .picture-count, .picture-status { color: #b8c4c3; }
-.picture-count { margin-right: auto; }
+.picture-window { margin-left: auto; }
 .picture-count::before { content: '·'; margin-right: 12px; }
 .picture-viewer button {
   flex: none;
