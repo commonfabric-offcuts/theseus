@@ -24,7 +24,7 @@ function show(entry, item, session) {
     if (excerpt) excerpt.hidden = shown;
     if (shown) {
       formatWords(changes, item.body, { struck: item.struck, partial: item.preview });
-      where.before(changes);
+      (details.isConnected ? details : where).before(changes);
     } else changes.remove();
   });
   return () => {
