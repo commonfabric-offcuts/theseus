@@ -33,6 +33,9 @@ export async function checkStyle(browser, origin, stamp) {
     });
     const sizes = [];
     for (const width of [1440, 1280, 390, 1920, 760, 761]) {
+      // Keep a fresh document for each size without cancelling the prior
+      // page's visible-message receipts and count refresh in WebKit.
+      if (sizes.length) await page.waitForLoadState('networkidle');
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.goto(origin + '/clew/?topic=orchard');
       await page.locator('#outline a[aria-current=page]').waitFor();

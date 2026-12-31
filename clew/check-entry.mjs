@@ -270,6 +270,9 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
       await opened('trail');
       assert(await retry.isHidden());
       if (mode === 'manual') assert.equal(openingReads, reads);
+      // Let visible-message receipts and the count refresh finish before
+      // replacing the document. In-page switches still race pending reads.
+      if (mode === 'manual') await page.waitForLoadState('networkidle');
     }
     await page.unroute(origin + '/api/view', injectBusy);
     const trail = await opened('trail');
@@ -365,6 +368,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await opened('orchard');
     await entry.waitFor();
     await verifiedOpening(await forward, stamp, 'switch');
+    await page.waitForLoadState('networkidle');
     const linked = openingReport(page, origin, 'cold', 'orchard');
     await page.goto(origin + '/clew/?topic=orchard&message=' + encodeURIComponent(change.id));
     await opened('orchard');
@@ -399,6 +403,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     await page.goBack();
     await entry.waitFor();
     await verifiedOpening(await threadBack, stamp, 'switch');
+    await page.waitForLoadState('networkidle');
     assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), root);
     await page.goto(origin + '/clew/');
     await page.locator(link('harbor')).waitFor();
@@ -444,6 +449,7 @@ async function exercise(browser, origin, probe, nextBody, stamp) {
     assert.equal(await page.locator('#clew').getAttribute('data-topic'), 'trail');
     assert.equal(await entry.count(), 0);
 
+    await page.waitForLoadState('networkidle');
     // A same-token session check can reveal a different build. Simulate
     // this on loopback before retiring the writer on an identity change.
     let changedBuild = false;
