@@ -46,7 +46,7 @@ test('1653 counts only available nonpending covers and sends one fenced batch af
   assert.deepEqual(f.reads, [['dossier_selection', { topic_id: 't', message_ids: [...f.selection.ids] }, 'foreground']]);
   const { heading, rows } = f.menus[0];
   assert.equal(heading, '4 dossiers selected');
-  assert.deepEqual(rows.slice(1, 4).map(row => row.label), ['Star 4', 'Update 2 covers', 'Tags…']);
+  assert.deepEqual(rows.slice(1, 3).map(row => row.label), ['Star 4', 'Update 2 covers']);
   await f.update().act();
   assert.equal(f.calls.length, 1);
   const [request] = f.calls;

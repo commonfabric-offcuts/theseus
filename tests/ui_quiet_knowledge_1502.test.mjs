@@ -12,7 +12,7 @@ function home(outcome = false) {
   host.ownerDocument = doc;
   return new TopicKnowledge({ host, topic: { id: 'topic', workspace_id: 'work' }, current: () => true,
     wikiWriting: { bootstrap: { actor: 'reader' } },
-    outcome: outcome && { makePage: () => ({ setAvailable() {} }), openTag() {} } });
+    outcome: outcome && { makePage: () => ({ setAvailable() {} }) } });
 }
 
 const keeper = { id: 'keeper', name: 'River keeper' };
@@ -36,7 +36,7 @@ for (const outcome of [false, true]) {
     assert.equal(panel.allCount.textContent, outcome ? '· 5 · 2 not in a wiki yet ›' : '· 5 · by subject · 2 not in a wiki yet ›');
     const order = panel.home.children;
     assert.equal(order[order.indexOf(panel.allFacts) - 1], panel.resources.parent);
-    if (outcome) assert.equal(order[order.indexOf(panel.allFacts) + 1], panel.outcomeSections.tags.section);
+    assert.equal(order[order.indexOf(panel.allFacts) + 1], panel.factsSection);
   });
 }
 

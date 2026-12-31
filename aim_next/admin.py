@@ -30,6 +30,7 @@ def _parser():
     verbs = parser.add_subparsers(dest="verb", parser_class=Parser)
     fresh = verbs.add_parser("bootstrap")
     fresh.add_argument("--roster", required=True)
+    fresh.add_argument("--sqlite-build", type=Path)
     fresh.add_argument("--destination", required=True)
     fresh.add_argument("--origin", required=True)
     fresh.add_argument("--codex-executable")
@@ -156,7 +157,8 @@ def _run(options, release_stats):
     if options.verb == "bootstrap":
         from .bootstrap import bootstrap
 
-        return bootstrap(options.roster, options.destination, options.origin, options.codex_executable, options.template)
+        return bootstrap(options.roster, options.destination, options.origin, options.codex_executable,
+                         options.template, sqlite_build_dir=options.sqlite_build)
     if options.verb == "first-start":
         from .first_start import prepare
 
@@ -168,6 +170,8 @@ def _run(options, release_stats):
         profile = read_binding(options.binding)
         if profile.db_path != Path(options.db).resolve() or profile.instance_id != options.instance:
             raise Refusal("BINDING_MISMATCH", "The profile binds another database or instance")
+        if options.journal_mode == "wal" and journal.preferred() != "wal":
+            raise Refusal("SQLITE_UNSUPPORTED", "Install and verify the managed SQLite runtime before selecting WAL")
         result = migrate(profile.db_path, options.instance, profile.binding, options.to, journal_mode=options.journal_mode)
         if options.to is None and not options.journal_mode:
             result['journal_mode'] = journal.preferred()
@@ -216,10 +220,10 @@ def main(argv=None, *, stdout=None, stderr=None):
                 getattr(options, "record", "/"), getattr(options, "seed", "/"),
                 getattr(options, "bundle", "/"), getattr(options, "roster", "/"),
                 getattr(options, "destination", "/"), getattr(options, "instance_dir", "/"),
-                getattr(options, "rules", "/"))):
+                getattr(options, "rules", "/"), getattr(options, "sqlite_build", None) or "/")):
             raise ValueError("absolute paths")
     except ValueError:
-        stderr.write("usage: aim-next-admin bootstrap --roster /abs/team.json --destination /abs/new-instance --origin HTTPS_ORIGIN [--codex-executable /abs/codex --template NAME=/abs/home]\n"
+        stderr.write("usage: aim-next-admin bootstrap [--sqlite-build /abs/output] --roster /abs/team.json --destination /abs/new-instance --origin HTTPS_ORIGIN [--codex-executable /abs/codex --template NAME=/abs/home]\n"
                      "       aim-next-admin first-start --instance-dir /abs/new-instance --rules /abs/rules.md\n"
                      "       aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION | --journal-mode wal|delete]\n"
                      "       aim-next-admin add-actor --profile /abs/profile.json --id ID --kind human|agent --name NAME\n"

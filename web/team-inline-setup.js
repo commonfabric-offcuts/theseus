@@ -3,6 +3,8 @@ import { ROLE_LABELS } from './role-chips.mjs';
 import { seatModels } from './seat-journal.mjs';
 import { TeamAgentEditor } from './team-agent-editor.mjs';
 
+const SAVE_WARNING = 'Wait for Setup to finish saving.';
+
 function element(doc, tag, words, cls) {
   const node = doc.createElement(tag);
   if (words !== undefined) node.textContent = words;
@@ -51,12 +53,12 @@ export class TeamInlineSetup {
     return section;
   }
 
-  async load() {
+  async load(initialSetup) {
     this.page.paintIdentityColors();
     this.done.focus({ preventScroll: true });
     this.notice.textContent = 'Opening setup…';
     try {
-      const setup = await this.read();
+      const setup = initialSetup ?? await this.read();
       if (!setup) return;
       this.facts = setup;
       this.notice.textContent = '';
@@ -78,7 +80,10 @@ export class TeamInlineSetup {
           host: this.editorHost, actor: this.actor, name: this.name, workspace: this.page.workspace,
           hosted: this.row.kind === 'hosted', attempts, read: this.page.read, send: this.page.send,
           current: this.current, cancel: () => this.leave(), updated: () => this.page.reload(), inline: true,
-          setBusy: busy => { this.done.disabled = this.writing || busy; },
+          setBusy: busy => {
+            this.done.disabled = this.writing || busy;
+            if (!busy) this.clearSaveWarning();
+          },
         });
         await this.editor.load();
         if (this.current() && this.editor.advanced) this.editor.advanced.append(this.connections());
@@ -122,10 +127,31 @@ export class TeamInlineSetup {
     return true;
   }
 
+  clearSaveWarning() {
+    if (!this.warningPaint && !this.writing && !this.editor?.saving && this.notice.textContent === SAVE_WARNING)
+      this.notice.textContent = '';
+  }
+
+  showSaveResult(words) {
+    // Keep the refused frame even if a save succeeds immediately. Errors still take priority.
+    if (this.warningPaint && this.notice.textContent === SAVE_WARNING) this.warningPaint.result = words;
+    else this.notice.textContent = words;
+  }
+
   prepareToLeave() {
     if (!this.current()) return true;
     if (this.writing || this.editor?.saving) {
-      this.notice.textContent = 'Wait for Setup to finish saving.';
+      this.notice.textContent = SAVE_WARNING;
+      this.notice.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      // A receipt may arrive before the refused press paints. Never hold up a retry.
+      const win = this.doc.defaultView;
+      const pending = this.warningPaint = {};
+      win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+        if (this.warningPaint !== pending) return;
+        this.warningPaint = null;
+        if (pending.result && this.notice.textContent === SAVE_WARNING) this.notice.textContent = pending.result;
+        else this.clearSaveWarning();
+      }));
       return false;
     }
     if (this.holdsRetirement()) {
@@ -163,7 +189,10 @@ export class TeamInlineSetup {
           else if (this.current()) this.notice.textContent = receipt?.error?.message ?? 'The color could not be saved.';
         } catch (error) {
           if (this.current()) this.notice.textContent = error.message;
-        } finally { this.writing = false; }
+        } finally {
+          this.writing = false;
+          this.clearSaveWarning();
+        }
       }, `agent-${color} agent-setup-swatch`);
       chip.dataset.color = color;
       chip.setAttribute('aria-label', color);
@@ -261,7 +290,7 @@ export class TeamInlineSetup {
         const result = await this.seatWrite(select, runtime, 'workspace.hosted_seat_runtime_set', { [field]: selected });
         if (result) {
           runtime[field] = result.seat[field];
-          this.notice.textContent = 'Saved. Applies from the next fresh turn.';
+          this.showSaveResult('Saved. Applies from the next fresh turn.');
         }
         select.value = runtime[field] ?? '';
       };
@@ -278,7 +307,7 @@ export class TeamInlineSetup {
         if (!result) return;
         for (const control of selectors.querySelectorAll('select')) control.disabled = true;
         controls.remove();
-        this.notice.textContent = 'The seat is ending.';
+        this.showSaveResult('The seat is ending.');
         this.done.focus({ preventScroll: true });
         void this.page.reload();
       }, 'agent-setup-danger');
@@ -357,13 +386,16 @@ export class TeamInlineSetup {
   }
 
   async previewRetirement() {
-    if (!this.current() || this.writing) return;
+    if (!this.current() || this.writing || this.editor?.saving || this.warningPaint) return;
     const opener = this.stage.firstElementChild;
     opener.disabled = true;
-    this.notice.textContent = 'Checking what closes with this retirement…';
+    const checking = 'Checking what closes with this retirement…';
+    this.notice.textContent = checking;
+    // A newer status, including a refused switch, supersedes this preview and its focus.
+    const previewCurrent = () => this.current() && this.notice.textContent === checking;
     try {
       const preview = await this.page.read('agent_retirement_preview', { workspace_id: this.page.workspace, actor_id: this.actor });
-      if (!this.current()) return;
+      if (!previewCurrent()) return;
       if (preview.actor_id !== this.actor || preview.workspace_id !== this.page.workspace) throw Error('The retirement preview could not be confirmed.');
       const form = this.el('section', undefined, 'agent-setup-retire');
       const select = this.el('select');
@@ -385,7 +417,7 @@ export class TeamInlineSetup {
             ? `${preview.requests_and_answers} requests and answers close.` : '';
           return;
         }
-        counts.textContent = 'Checking what closes with this retirement…';
+        counts.textContent = checking;
         try {
           const answer = await this.page.read('agent_retirement_preview',
             { workspace_id: this.page.workspace, actor_id: this.actor, handoff_to: successor });
@@ -413,7 +445,7 @@ export class TeamInlineSetup {
       this.notice.textContent = '';
       select.focus();
     } catch (error) {
-      if (this.current()) this.notice.textContent = error.message;
+      if (previewCurrent()) this.notice.textContent = error.message;
     } finally { opener.disabled = false; }
   }
 
@@ -464,7 +496,7 @@ export class TeamInlineSetup {
       if (!setup || this.settingsRead !== request) return;
       this.facts = setup;
       this.paintSettings(setup);
-      if (words) this.notice.textContent = words;
+      if (words) this.showSaveResult(words);
     } catch (error) {
       if (this.current() && this.settingsRead === request) this.notice.textContent = error.message;
     }
@@ -486,7 +518,7 @@ export class TeamInlineSetup {
   async sendAttempt(control, key, attempt) {
     if (!this.current() || this.writing || this.editor?.saving || !this.page.send || !this.facts) return null;
     this.writing = this.done.disabled = control.disabled = this.retry.disabled = true;
-    this.notice.textContent = '';
+    this.showSaveResult('');
     try {
       const receipt = await this.page.send(attempt.kind, attempt.target, attempt.args, attempt.expected, attempt.operation);
       if (receipt?.operation_id !== attempt.operation || receipt.kind !== attempt.kind || receipt.instance_id !== this.facts.instance_id)
@@ -510,6 +542,7 @@ export class TeamInlineSetup {
       return null;
     } finally {
       this.writing = control.disabled = this.retry.disabled = false;
+      this.clearSaveWarning();
       this.done.disabled = Boolean(this.editor?.saving);
       this.retry.hidden = !this.pending.size;
     }

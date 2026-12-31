@@ -891,6 +891,16 @@ burst, first-card and ready offsets alongside its transport measurements.
 Timing reports never record a topic title or message content. These displays
 read saved observations without adding a request to topic opening.
 
+In JSON, `visible_at_start` records whether the tab was visible when opening
+began. `hidden_ms` counts time hidden through the second animation frame that
+marks the first card, even if writing was ready earlier. `cards_shown_ms`
+records the time from opening to the first call that showed cards, before
+either frame. Missing observations are null. Zero is measured.
+The `visibility` group is `visible` for a visible start with zero hidden time,
+`interrupted` for a hidden start or positive hidden time, and `unknown` otherwise.
+Older reports and cold loads without initial visibility history can be unknown.
+Speed uses the original times and targets. It never subtracts hidden time.
+
 
 ## Mail watcher
 
@@ -927,3 +937,28 @@ Durations use a monotonic clock. Implicit reads such as
 the live feed's commit-sequence polling have connection bounds only.
 The file contains no SQL, parameters, actor names, message text or request
 IDs.
+
+Foreground HTTP reads also write a `foreground_admission` entry to the
+same private window. The fields `request_kind` and `holder_kind` give the
+requested view and the kind holding the slot at arrival. They use supported
+view names, `bootstrap`, or `other`. An idle slot has a null holder.
+
+- `queue_wait_ms` measures this caller's queue time.
+- `holder_write_wait_overlap_ms` counts only the portion of that time the
+  original holder spent acquiring the write lock.
+- `write_lock_wait_ms` measures this request's own `BEGIN IMMEDIATE` call,
+  including a failed acquisition. It is zero for a read without a write attempt.
+
+A lone request granted immediately on an idle slot records zero queue
+time. Each caller of a shared read counts from its own arrival until
+grant or expiry. While waiting, a traced joiner checks for a socket
+reset every 50 ms without consuming the error used by admission.
+A half-close alone still lets the caller receive a response. A caller
+that only joins the shared read has no exposure write of its own.
+
+The overlap excludes time before that caller arrived, after its deadline
+or observed withdrawal, and time spent waiting on a later holder.
+These entries carry kinds and durations only. They are written
+outside the admission lock and after the request's own slot is released
+or refused. A holder that started outside the trace window may be
+unobserved.

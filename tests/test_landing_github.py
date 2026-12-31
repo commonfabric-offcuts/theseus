@@ -78,7 +78,8 @@ sys.exit(status)
     def read_pr(self):
         return json.loads(self.read())
 
-    def merge(self, parents=(BASE, HEAD), tree=TREE, board=None, reuse_combine=False, on_retry_refusal=None):
+    def merge(self, parents=(BASE, HEAD), tree=TREE, board=None, reuse_combine=False, on_retry_refusal=None,
+              capture=None):
         checked = []
 
         def read_merge(oid):
@@ -94,6 +95,7 @@ sys.exit(status)
             [str(self.gh), 'pr', 'merge', str(PR), '--match-head-commit', HEAD],
             self.read_pr, number=PR, branch=BRANCH, base=BASE, head=HEAD,
             tree=TREE, read_merge=read_merge, before_merge=before_merge, on_retry_refusal=on_retry_refusal,
+            capture=capture,
         )
         self.assertEqual(checked, [MERGE])
         return pr
@@ -144,6 +146,53 @@ sys.exit(status)
         self.assertEqual(self.merge()['state'], 'MERGED')
         self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view']] * 2)
         self.assertEqual(self.gate_attempts, [1, 2])
+
+    def test_premerge_trailer_is_reserved_and_existing_records_are_immutable(self):
+        records = dict(pr={'number': PR}, run={'id': 11}, verdict={'id': 12})
+        body = 'Fixture\n\nPipeline: 133\n'
+        with self.assertRaisesRegex(RuntimeError, 'reserved'):
+            github.save_premerge(self.root, body + 'theseus-premerge: injected\n', records, Path.write_bytes)
+        self.assertEqual(list(self.root.glob('PREMERGE-*')), [])
+        digest = github.save_premerge(self.root, body, records, Path.write_bytes)
+        self.assertEqual(github.save_premerge(self.root, body, records, Path.write_bytes), digest)
+        saved = self.root / ('PREMERGE-' + digest + '.json')
+        saved.write_bytes(b'changed')
+        with self.assertRaisesRegex(RuntimeError, 'records changed'):
+            github.save_premerge(self.root, body, records, Path.write_bytes)
+        self.assertEqual(saved.read_bytes(), b'changed')
+
+    def test_late_first_merge_requires_the_same_authority_and_git_identity(self):
+        def capture():
+            if self.gate_attempts:
+                raise github.CaptureRefused('capture refused')
+
+        for state, options, reason in (
+            ('OPEN', {}, 'capture refused'),
+            ('CLOSED', {}, 'capture refused'),
+            ('MERGED', {'parents': (HEAD, BASE)}, 'unexpected merge parents'),
+            ('MERGED', {'board': lambda n: board_item(approval={'at_ms': 2000, 'seq': n})},
+             'board approval changed'),
+            ('MERGED', {}, None),
+        ):
+            with self.subTest(state=state, reason=reason):
+                self.gate_attempts.clear()
+                (self.root / 'calls').write_text('')
+                self.responses(TRANSIENT, pull('OPEN'), pull(state))
+                if reason:
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        self.merge(capture=capture, **options)
+                else:
+                    self.assertEqual(self.merge(capture=capture)['state'], 'MERGED')
+                    self.assertEqual(self.gate_attempts, [1, 2])
+                self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view'], ['pr', 'view']])
+
+    def test_first_capture_refusal_never_reads_or_merges_the_pr(self):
+        def capture():
+            raise github.CaptureRefused('capture refused')
+
+        with self.assertRaisesRegex(github.CaptureRefused, 'capture refused'):
+            self.merge(capture=capture)
+        self.assertFalse((self.root / 'calls').exists())
 
     def test_resource_refusal_after_confirmed_open_retry_reconciles_the_reservation(self):
         self.responses(TRANSIENT, pull('OPEN'), pull('OPEN'))

@@ -4017,7 +4017,7 @@ test('923 actual commit refresh leaves unrelated private work alone and refreshe
   const { f, calls, changes, add } = scopedOutcome923(), live = stream(); f.useLive(live);
   await f.initialize(); await drain(); calls.length = changes.length = 0;
   add('actor', 'draft', 'private-draft'); await commit(live, 10);
-  const lists = new Set(['workspaces', 'workspace', 'workspace_topics', 'conversation', 'workspace_members', 'outcome_checks', 'outcome_light', 'tools', 'memory_items', 'pipeline_row', 'stars', 'memory_stars', 'dossier_tag_names']);
+  const lists = new Set(['workspaces', 'workspace', 'workspace_topics', 'conversation', 'workspace_members', 'outcome_checks', 'outcome_light', 'tools', 'memory_items', 'pipeline_row', 'stars', 'memory_stars']);
   assert.deepEqual(calls.filter(call => lists.has(call.name)), [], 'a private writing key changes none of these lists');
   assert.equal(changes.length, 2, 'both exact scopes are checked');
   calls.length = 0;
@@ -4025,8 +4025,8 @@ test('923 actual commit refresh leaves unrelated private work alone and refreshe
   assert.deepEqual(calls.filter(call => lists.has(call.name)).map(call => call.name).sort(), ['outcome_checks', 'outcome_light']);
   calls.length = 0;
   add('actor', 'acts', 't1'); await commit(live, 12);
-  assert.deepEqual(calls.filter(call => lists.has(call.name)).map(call => call.name).sort(), ['dossier_tag_names', 'stars'],
-    'personal dossier changes refresh the tag list and the actual star owner, once each');
+  assert.deepEqual(calls.filter(call => lists.has(call.name)).map(call => call.name).sort(), ['stars'],
+    'personal dossier changes refresh the actual star owner once');
 });
 
 test('923 scoped access refusal hides the outcome and its cards, and a later permitted change recovers', async () => {

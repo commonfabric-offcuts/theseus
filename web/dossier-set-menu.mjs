@@ -1,4 +1,3 @@
-import { openDossierTagPicker } from './dossier-tag-picker.mjs';
 import { pageLink, placeLink } from './links.mjs';
 import { copyText, openMessageMenu } from './message-menu.mjs';
 import { imageAddress } from './image-rail-menu.mjs';
@@ -11,7 +10,6 @@ const coverUpdates = count => `${count} cover update${count === 1 ? '' : 's'}`;
 const pageCount = count => `${count} ${count === 1 ? 'page' : 'pages'}`;
 const fileCount = count => `${count} ${count === 1 ? 'file' : 'files'}`;
 const linkCount = count => `${count} ${count === 1 ? 'link' : 'links'}`;
-const tagChoice = tag => ({ ...tag, applied: tag.state === 'all', tag_revision: 0 });
 const batchTarget = ({ message_id }, revision, fields = {}) => ({ message_id, revision, ...fields });
 const archiveBusyMessage = 'A dossier change is still running. Swipe again when it finishes.';
 
@@ -63,7 +61,7 @@ export class DossierSetMenu {
     });
   }
 
-  async open(anchor, at, { status = null, tags = false, focusKey = null } = {}) {
+  async open(anchor, at, { status = null, focusKey = null } = {}) {
     const handles = this.handles();
     if (!handles?.topic || !this.current(handles)) return;
     const ids = [...this.selection.ids], limit = this.selection.limit;
@@ -85,9 +83,8 @@ export class DossierSetMenu {
     try {
       const state = await this.read(session);
       if (!state) return;
-      if (state.unavailable.length) return this.refresh(session, state.unavailable, { tags });
-      if (tags) this.tags(session, state, status);
-      else if (session.notebook) this.notebookMenu(session, state, status, focusKey);
+      if (state.unavailable.length) return this.refresh(session, state.unavailable);
+      if (session.notebook) this.notebookMenu(session, state, status, focusKey);
       else if (session.files) this.fileMenu(session, state, status, focusKey);
       else if (session.links) this.linkMenu(session, state, status, focusKey);
       else this.menu(session, state, status, focusKey);
@@ -118,7 +115,7 @@ export class DossierSetMenu {
     }
   }
 
-  async read(session, tagName) {
+  async read(session) {
     if (!session.current()) return null;
     if (session.files) return this.readFiles(session);
     if (session.links) {
@@ -135,7 +132,7 @@ export class DossierSetMenu {
     const answer = session.notebook
       ? await handles.view('memory_selection', { topic_id, item_ids: ids }, 'foreground')
       : await handles.view('dossier_selection', {
-        topic_id, message_ids: ids, ...(tagName === undefined ? {} : { tag_name: tagName }),
+        topic_id, message_ids: ids,
       }, 'foreground');
     if (!session.current()) return null;
     const admitted = new Set(answer.items?.map(item => session.notebook ? item.item_id : item.message_id));
@@ -271,11 +268,6 @@ export class DossierSetMenu {
       ...updateCoversItem, label: `Update ${covers.length} ${covers.length === 1 ? 'cover' : 'covers'}`,
       act: () => this.batch(session, 'stack.cover_refresh', {}, covers, updateCoversItem.key),
     });
-    if (handles.bootstrap.actor_kind === 'human') {
-      items.push({ key: 'tags', label: 'Tags…', glyph: 'dossier', act: () => {
-        if (session.current()) this.tags(session, state);
-      } });
-    }
     items.push({ key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session) }, {
       key: 'aside', label: archiveLabel, glyph: archived === 0 ? 'close' : 'archive',
       act: () => this.changeDossiers(session, state.items, 'aside'),
@@ -339,46 +331,7 @@ export class DossierSetMenu {
         : session.notebook ? 'Could not copy the page links.' : 'Could not copy the dossier links.');
   }
 
-  tags(session, state, status = null) {
-    const { anchor, handles, ids } = session;
-    const tags = new Map(state.tags.map(tag => [tag.key, tagChoice(tag)]));
-    const name = `${dossierCount(ids.length)} selected`;
-    session.overlay = openDossierTagPicker({
-      anchor, dossierName: name, outcomeName: handles.workspaceTitle, set: true, statusNote: status,
-      isCurrent: session.current, undoSet: handles.undoFeed,
-      loadTags: async () => ({ tags: [...tags.values()].filter(tag => tag.state !== 'none'), name }),
-      readNames: async prefix => {
-        const label = prefix.toLowerCase();
-        const matches = [...tags.values()].filter(tag => tag.name.toLowerCase().startsWith(label));
-        return { items: matches.slice(0, 24), exact: matches.find(tag => tag.name.toLowerCase() === label) };
-      },
-      writeTag: async (tag, applied, callbacks) => {
-        try {
-          const latest = await this.read(session, tag.name);
-          if (!latest) return;
-          if (latest.unavailable.length) return this.refresh(session, latest.unavailable, { tags: true });
-          const key = latest.requested_tag.key;
-          const now = latest.tags.find(each => each.key === key);
-          if ((now?.state ?? 'none') !== (tag.state ?? 'none')) {
-            this.message('Nothing changed. Tag assignments changed. Choose the tag again.');
-            session.overlay?.close(true);
-            return this.open(anchor, session.at, { tags: true, status: 'Tag assignments changed. Choose the tag again.' });
-          }
-          const name = latest.requested_tag.name;
-          const reply = await this.batch(session, 'stack.tag', { name, applied },
-            latest.items.map(item => batchTarget(item, item.tag_revision)), 'tags');
-          if (!reply) return callbacks.refused(Error('The tag change needs confirmation below.'));
-          const row = tagChoice({ key, name, state: applied ? 'all' : 'none' });
-          tags.set(key, row);
-          callbacks.committed({ ...row, changed: reply.changed });
-        } catch (error) {
-          callbacks.refused(error);
-        }
-      },
-    });
-  }
-
-  refresh(session, unavailable, { count = unavailable.length, tags = false, focusKey = null, reason } = {}) {
+  refresh(session, unavailable, { count = unavailable.length, focusKey = null, reason } = {}) {
     if (!session.sameSet()) return;
     const { anchor, at } = session;
     if (unavailable.length) this.selection.drop(unavailable);
@@ -391,7 +344,7 @@ export class DossierSetMenu {
     if (reason && next) this.dismissNotice();
     else if (reason) this.message(words, null, undefined, 'trouble');
     else this.message(size ? `${words} Choose the action again.` : words);
-    if (next) this.open(next, at, { status: words, tags, focusKey });
+    if (next) this.open(next, at, { status: words, focusKey });
   }
 
   changeDossiers(session, items, key) {
@@ -616,7 +569,7 @@ export class DossierSetMenu {
           const unavailable = fileArchive ? [] : notebook
             ? refused.filter(each => each.code === 'PAGE_DELETED').map(each => each.item_id)
             : refused.filter(each => ['FORBIDDEN', 'STACK_CHANGED'].includes(each.code)).map(each => each.message_id);
-          this.refresh(session, unavailable, { count: refused.length, tags: operation.key === 'tags', focusKey: operation.key, reason });
+          this.refresh(session, unavailable, { count: refused.length, focusKey: operation.key, reason });
         } else if (reason) this.message(reason, null, undefined, 'trouble');
         else this.message(`Nothing changed. ${(notebook ? pageCount : dossierCount)(refused.length)} could not be used.`);
       } else {

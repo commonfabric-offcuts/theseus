@@ -621,14 +621,67 @@ function startupTiming(timing, build, end) {
     dependencies_end_ms: marks.includes(null) ? null : Math.max(...marks) };
 }
 
+const visibilityLimit = 64;
+
+// The shell already hears visibility changes, including while a switch waits
+// for writing to settle. No opening registers a listener or needs to outlive
+// its page. If the start has fallen outside this short history, leave it unknown.
+export class OpeningVisibility {
+  constructor(doc, win) {
+    this.doc = doc;
+    this.changes = [];
+    const perf = win?.performance;
+    try {
+      if (win?.PerformanceObserver?.supportedEntryTypes?.includes('visibility-state')) {
+        for (const entry of perf.getEntriesByType('visibility-state').slice(-visibilityLimit))
+          this.record(entry.startTime, entry.name);
+      }
+    } catch { this.changes.length = 0; }
+    // A current reading cannot fill in an unobserved part of a cold load.
+    const at = perf?.now?.();
+    if (this.changes.length && this.changes.at(-1).state !== doc.visibilityState) this.record(at, null);
+    this.record(at, doc.visibilityState);
+  }
+
+  record(at, state) {
+    if (!Number.isFinite(at) || at < 0) { this.changes.length = 0; return; }
+    if (at < this.changes.at(-1)?.at) this.changes.length = 0;
+    if (state !== 'visible' && state !== 'hidden') state = null;
+    if (state === this.changes.at(-1)?.state) return;
+    this.changes.push({ at, state });
+    if (this.changes.length > visibilityLimit) this.changes.shift();
+  }
+
+  visibleAt(start) {
+    const state = this.changes.findLast(change => change.at <= start)?.state;
+    return state == null ? null : state === 'visible';
+  }
+
+  hiddenDuring(start, end) {
+    let visible = this.visibleAt(start), from = start, hidden = 0;
+    if (visible == null || end < start) return null;
+    for (const { at, state } of this.changes) {
+      if (at <= start || at > end) continue;
+      if (state == null) return null;
+      if (!visible) hidden += at - from;
+      visible = state === 'visible';
+      from = at;
+    }
+    if (this.doc.visibilityState !== (visible ? 'visible' : 'hidden')) return null;
+    return Math.min(end - start, hidden + (visible ? 0 : end - from));
+  }
+}
+
 export class TopicOpeningTiming {
-  constructor(kind, { prefetch = null, doc, clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
+  constructor(kind, { prefetch = null, doc, visibility, clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
     perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
     Object.assign(this, { kind, clock, paint, later, perf, Observer, agent, prefetch });
     const modules = 'script[type="module"][src], link[rel="modulepreload"][href]';
     this.head = doc?.head;
     this.dependencies = Array.from(doc?.head?.querySelectorAll?.(modules) ?? [], node => node.src || node.href);
     this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
+    this.visibility = visibility;
+    this.visibleAtStart = visibility?.visibleAt(this.start) ?? null;
     this.reads = [];
     this.waits = {};
     this.pending = 0;
@@ -740,8 +793,11 @@ export class TopicOpeningTiming {
   }
 
   cardsShown(topicId) {
-    this.firstCard ??= new Promise(resolve => this.paint(() => this.paint(() => {
+    if (this.firstCard) return;
+    this.cardsTime = this.clock();
+    this.firstCard = new Promise(resolve => this.paint(() => this.paint(() => {
       const at = this.clock();
+      this.hiddenMs = this.visibleAtStart == null ? null : this.visibility.hiddenDuring(this.start, at);
       if (topicId) globalThis[Symbol.for('theseus.dossierMilestone')]?.(topicId, 'first_card', this.start, at);
       resolve(at);
     })));
@@ -796,15 +852,21 @@ export class TopicOpeningTiming {
       // Renewal can report a rollback while paint, reads or stars are pending.
       // Older Core rejects the whole report if any new keys are present.
       const cacheReads = row.reads.filter(read => read.transport?.cache_passes);
-      const sameBuild = (this.kind === 'cold' || cacheReads.length) && build && build !== 'unversioned' &&
+      const sameBuild = build && build !== 'unversioned' &&
         build === serverBuild && build === confirmedBuild?.();
       if (this.kind === 'cold' && sameBuild) {
         Object.assign(row, documentPhases(nav, row.elapsed_ms));
         if (startup) row.startup = startup;
       }
       // Reserve space for number formatting under Core's 48 KiB limit.
-      if (cacheReads.length && (outcome || !sameBuild || JSON.stringify(row).length > 47 * 1024)) {
+      const room = sameBuild && JSON.stringify(row).length <= 47 * 1024;
+      if (cacheReads.length && (outcome || !room)) {
         for (const read of cacheReads) delete read.transport.cache_passes;
+      }
+      if (room) {
+        row.visible_at_start = this.visibleAtStart;
+        row.hidden_ms = firstCard == null ? null : this.hiddenMs;
+        row.cards_shown_ms = firstCard == null ? null : elapsed(this.cardsTime);
       }
       if (actions) await actions.reportOpening(row, send);
       else await send(row);

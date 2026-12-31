@@ -634,21 +634,17 @@ def main():
                         path = destination / name
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_bytes(data)
-                    path = destination / ("reader.mjs" if phase in ("reader-tab-boundary", "reader-source-entry") else "cover-refresh.mjs")
-                    data = path.read_bytes()
-                    mutations = {
-                        "reader-tab-boundary": (b"if (target.closest?.('#reader-cover')) {", b"if (false) {"),
-                        "reader-source-entry": (b"if (event.shiftKey && target === this.sourceBody) {", b"if (false) {"),
-                        "lost-pending": (b"const pending = refresh?.state === 'pending';", b"const pending = false;"),
-                        "visible-text": (b"const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;", b"const statusText = error || (pending ? 'Awaiting new cover' : 'Requesting update');"),
-                        "keyboard-target": (b"control.className = 'cover-refresh-glyph';", b"control.tabIndex=-1; control.className = 'cover-refresh-glyph';"),
-                        "small-target": (b"control.className = 'cover-refresh-glyph';", b"control.style.cssText='width:1px;min-height:1px;height:1px;padding:0'; control.className = 'cover-refresh-glyph';"),
-                    }
-                    old, new = mutations[phase]
-                    assert data.count(old) == 1, "Item 738 source marker must apply exactly once: " + phase
-                    path.write_bytes(data.replace(old, new))
-                    assert path.read_bytes() == data.replace(old, new)
+                    if phase != "control":
+                        path = destination / ("reader.mjs" if phase in ("reader-tab-boundary", "reader-source-entry") else "cover-refresh.mjs")
+                        data = path.read_bytes()
+                        from fixtures.cover_refresh_738 import MUTATIONS
+                        old, new = MUTATIONS[phase]
+                        assert data.count(old) == 1, "Item 738 source marker must apply exactly once: " + phase
+                        path.write_bytes(data.replace(old, new))
+                        assert path.read_bytes() == data.replace(old, new)
                 server.build = server_module.web_build.load(destination)
+                if phase != "live":
+                    assert not server.build.startup_modules
             script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
             before, rest = item645_candidate_csp.split("script-src ", 1)
             server.csp = before + "script-src " + script_src + ";" + rest.split(";", 1)[1]
@@ -1262,6 +1258,9 @@ def main():
                                                  request["phase"], server_module.web_build.load)
                     elif request["method"] == "item_738_runtime":
                         answer = item738_runtime(request["phase"])
+                    elif request["method"] == "item_738_legacy":
+                        from fixtures.cover_refresh_738 import seed_legacy
+                        answer = seed_legacy(path, instance, binding, actor, request)
                     elif request["method"] == "item_738_end":
                         version = store().view(actor, "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                         answer = command("outcome.end_set", request["operation_id"], {"state": request["state"]},
@@ -1743,14 +1742,6 @@ def main():
                             expected = {"cover_revision": cover["cover_revision"]}
                         elif request["kind"] in ("action.result", "message.withdraw"):
                             expected = {}
-                        elif request["kind"] == "stack.tag":
-                            sender = request["sender"]
-                            topic = store().view(sender, "topic", {"topic_id": request["topic_id"]})["topic"]
-                            names = store().view(sender, "dossier_tag_names", {
-                                "workspace_id": topic["workspace_id"], "message_id": request["message_id"],
-                                "prefix": request["args"]["name"]})
-                            assert "error" not in names, names
-                            expected = {"tag_revision": (names.get("exact") or {}).get("tag_revision", 0)}
                         else:
                             field = "cover_revision" if request["kind"] in ("stack.cover", "stack.cover_refresh") else STACK_KINDS[request["kind"]][1]
                             revision = stack_acts(request["sender"], request["message_id"]).get(field, 0)

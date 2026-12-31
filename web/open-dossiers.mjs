@@ -13,7 +13,6 @@ import { dossierRailRow, flashKeptRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 import { dossierUndoNotice, showDossierUndo, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { mountToast } from './toast-tray.mjs';
-import { noTagMatches } from './dossier-tag-panel.mjs';
 import { revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
 import { clock, dayStart, nextDayStart } from './times.mjs';
@@ -100,12 +99,11 @@ export function dossierWakeTime(ms, now = clock.now()) {
   return when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ' + time;
 }
 
-function dossierPage(tag = null) {
-  return { tag, items: new Map(), snoozed: [], cursor: null, moreRequest: null, dirty: true };
+function dossierPage() {
+  return { items: new Map(), snoozed: [], cursor: null, moreRequest: null, dirty: true };
 }
 
-// The popup and rail share the unfiltered page. A selected tag gives only the
-// rail its own page. Exposed rows are metadata until an explicit jump or menu.
+// The popup and rail share one page of metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, newMessage, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, snoozeMenu, trash, undo, failed,
     mayMove, planMove, writeMove, prepareJoin,
@@ -451,7 +449,7 @@ export class OpenDossiers {
     }
     part.body.append(view.box, view.below.button);
     part.details.hidden = false;
-    part.details.open = open || Boolean(this.narrowed);
+    part.details.open = open;
     part.paintDisclosure();
     this.paintViewMode();
     this.paint(this.holdScroll({ includeRail: false }));
@@ -649,7 +647,7 @@ export class OpenDossiers {
     }
   }
 
-  get railPage() { return this.singleDossier ? this.unfiltered : this.narrowed ?? this.unfiltered; }
+  get railPage() { return this.unfiltered; }
 
   // An empty Map is also the initial state while the first list is in flight.
   get hasFullRows() { return this.unfiltered.listCount !== undefined; }
@@ -858,7 +856,6 @@ export class OpenDossiers {
     if (changed) {
       this.finishAddress();
       this.unfiltered = dossierPage();
-      if (this.narrowed) this.narrowed = dossierPage(this.narrowed.tag);
       for (const fold of this.archiveFolds.values()) fold.page = fold.rail ? this.railPage : this.unfiltered;
       this.setCurrent(null, true);
       this.ringRailDossier(null);
@@ -985,27 +982,6 @@ export class OpenDossiers {
       placement: { ...row.placement, ...local } };
   }
 
-  setTag(tag) {
-    if (tag?.key === this.narrowed?.tag.key) return;
-    finishRailWheel(this.rail?.list.box, false);
-    this.narrowed = tag ? dossierPage(tag) : null;
-    // A pending rail fold follows the active page, including the first tag.
-    for (const fold of this.archiveFolds.values()) if (fold.rail) fold.page = this.railPage;
-    if (!this.singleDossier && !this.popup.open) {
-      this.unfiltered.request = null;
-      this.unfiltered.loading = null;
-      this.unfiltered.busy = false;
-      this.unfiltered.moreRequest = null;
-      this.unfiltered.dirty = true;
-    }
-    if (tag && this.rail) {
-      this.rail.part.details.open = true;
-      this.rail.part.paintDisclosure();
-    }
-    this.paint();
-    this.shown();
-  }
-
   seen(page, measuredRail = null) {
     if (!this.readCurrent() || this.doc.visibilityState !== 'visible') return false;
     return page === this.unfiltered && (this.singleDossier || this.noticesOpen || this.noticesLoading || this.popup.open) ||
@@ -1036,7 +1012,6 @@ export class OpenDossiers {
   invalidate() {
     this.localArchive = null;
     this.unfiltered.dirty = true;
-    if (this.narrowed) this.narrowed.dirty = true;
     this.shown();
     // A closed phone rail may never refill its own page.
     if (!this.singleDossier) this.feedInvalidated?.();
@@ -1047,7 +1022,7 @@ export class OpenDossiers {
   archivedChange(topic, version) {
     const saved = this.localArchive;
     if (saved && topic === saved.topic_id && version === saved.acts_version) return true;
-    if (!topic || !Number.isSafeInteger(version) || version <= 0 || this.narrowed ||
+    if (!topic || !Number.isSafeInteger(version) || version <= 0 ||
         this.archiveFolds.size !== 1) return false;
     const [[id, fold]] = this.archiveFolds;
     if (!fold.center || fold.settled) return false;
@@ -1075,13 +1050,12 @@ export class OpenDossiers {
     // changes cursor was just opened. An all-read topic has no unread dots
     // to reconcile. Live content, membership and forced reads stay separate.
     return (trigger === 'reading' || trigger === 'commit') &&
-      answer.oldest_unread === null && answer.commit_seq >= this.countAt && !this.narrowed &&
+      answer.oldest_unread === null && answer.commit_seq >= this.countAt &&
       this.count === this.unfiltered.items.size && ![...this.unfiltered.items.values()].some(row => row.unread);
   }
 
   shown({ deferVisibility = false } = {}) {
     this.queuePage(this.unfiltered, deferVisibility);
-    if (this.narrowed && !this.singleDossier) this.queuePage(this.narrowed, deferVisibility);
   }
 
   queuePage(page, deferVisibility) {
@@ -1158,7 +1132,7 @@ export class OpenDossiers {
 
   async readRows(page, loadingHold = this.holdLoading(page)) {
     const requestId = page.request = Symbol();
-    const ownsRequest = () => page.request === requestId && (page === this.unfiltered || page === this.narrowed);
+    const ownsRequest = () => page.request === requestId && page === this.unfiltered;
     const current = () => ownsRequest() && this.readCurrent();
     // A live change replaces the cursor, but the reader still asked for another page.
     const request = page.moreRequest;
@@ -1177,9 +1151,9 @@ export class OpenDossiers {
       let noticeCount = page.noticeCount, noticeUnread = page.noticeUnread;
       let moving = append ? page.moving : null;
       do {
-        const summary = !cursor && !full && !page.tag && this.feedInvalidated;
+        const summary = !cursor && !full && this.feedInvalidated;
         answer = await this.read({ limit: PAGE, ...(cursor && { cursor }),
-          ...(summary && { include_moving: true }) }, current, page.tag);
+          ...(summary && { include_moving: true }) }, current);
         if (!current()) return;
         if (page.dirty) return;
         if (answer.commit_seq < this.countAt) {
@@ -1247,16 +1221,12 @@ export class OpenDossiers {
         page.cursor = cursor;
         page.moving = cursor ? moving : null;
         page.listCount = count;
-        if (page.tag) page.counts = answer.counts;
         if (page.moreRequest === request || cursor === null) page.moreRequest = null;
         // A refill can reopen the scroll range the fold temporarily clamped.
         // Keep the pre-fold anchor unless the reader scrolled or asked for More.
         const refillHold = !request && foldHold?.unchanged() ? foldHold : undefined;
-        if (page.tag) this.paint(refillHold);
-        else {
-          this.setCount(page.listCount, answer.commit_seq, refillHold);
-          if (full && (this.noticesOpen || this.singleDossier)) this.rowsChanged?.();
-        }
+        this.setCount(page.listCount, answer.commit_seq, refillHold);
+        if (full && (this.noticesOpen || this.singleDossier)) this.rowsChanged?.();
         const focus = request?.focus;
         if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body)) {
           const next = [...focus.list.querySelectorAll(ROW)].find(row => !focus.prior.has(row.dataset.openDossier));
@@ -1329,7 +1299,6 @@ export class OpenDossiers {
     const pending = () => roots.some(id => this.placements.get(id)?.pending || this.archiveFolds.has(id));
     if (pending()) return { reason: 'A dossier change is still saving' };
     const rows = roots.map(id => this.projectPlacement(page.items.get(id)));
-    if (page.tag && rows.some(row => row.kept)) return { reason: 'Clear the Dossiers tag to move past closed dossiers' };
     const plan = this.planMove(rows, way);
     const current = () => {
       if (!this.readCurrent() || !this.mayMove() || !row.isConnected || this.pageFor(row) !== page ||
@@ -1378,13 +1347,13 @@ export class OpenDossiers {
   }
 
   // Only Core projects the Dock's exact fallback (first prose line, file or
-  // picture). Recheck just the pages containing unnamed roots, even by tag.
+  // picture). Recheck just the pages containing unnamed roots.
   async checkJoinTitles(page, rows, current) {
     const cursors = new Set(rows.map(row => rowCursors.get(page.items.get(row.root_id))));
     const titles = new Map();
     for (const cursor of cursors) {
       if (!current()) return false;
-      const answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current, page.tag, { whileBusy: current });
+      const answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current, { whileBusy: current });
       if (!current()) return false;
       for (const item of answer.items) titles.set(item.root_id, attachmentTitle(item) || item.title);
     }
@@ -1579,8 +1548,8 @@ export class OpenDossiers {
       confirmed: (result, latest) => {
         if (!current()) return;
         // Only consume a known row in a stable projection. A concurrent
-        // reply, star, tag filter or list read still needs server ordering.
-        if (saved?.placement && !saved.kept && !saved.notice && !this.narrowed && page === this.unfiltered &&
+        // reply, star or list read still needs server ordering.
+        if (saved?.placement && !saved.kept && !saved.notice && page === this.unfiltered &&
             !page.busy && !page.dirty && page.items === items && items.get(id) === saved &&
             Number.isSafeInteger(page.listCount) && page.listCount >= items.size &&
             result?.changed && result.message_id === id && Number.isSafeInteger(result.acts_version) &&
@@ -1947,7 +1916,7 @@ export class OpenDossiers {
     this.paintViewMode();
     if (this.rail) {
       const { part } = this.rail;
-      const count = (this.railPage.tag ? this.railPage.listCount : this.displayCount(this.count)) ?? '';
+      const count = this.displayCount(this.count) ?? '';
       if (part.sum.textContent !== String(count)) part.sum.textContent = count;
     }
     this.paintList(this.popList);
@@ -2075,21 +2044,18 @@ export class OpenDossiers {
   paintList(view, { releaseOrder = false } = {}) {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
-    const count = page.tag ? page.listCount : this.count;
-    const label = dockLabel(page.tag ? count : this.displayCount(count));
-    const before = this.doc.activeElement;
-    const noticeCount = this.openNotices && !page.tag ? this.noticeCount() : 0;
+    const count = this.count;
+    const label = dockLabel(this.displayCount(count));
+    const noticeCount = this.openNotices ? this.noticeCount() : 0;
     const notices = noticeCount >= 2 ? this.noticeRows() : [];
     const grouped = new Set(notices.map(row => row.root_id));
     const shown = grouped.size ? new Map([...page.items].filter(([id]) => !grouped.has(id))) : page.items;
-    let lostFocus = false;
     if (list.getAttribute('aria-label') !== label) list.setAttribute('aria-label', label);
     // Remove rows that have left the list before ordering the survivors.
     // Moving the newly focused neighbor past an archived row would blur it.
     for (const [id, { item, button }] of rows) {
       if (shown.has(id)) continue;
       const menu = this.activeMenu?.anchor === button ? this.activeMenu : null;
-      lostFocus ||= Boolean(page.tag && (item.contains(before) || menu?.root?.contains(before)));
       menu?.close(false);
       if (item.contains(this.doc.activeElement)) {
         if (this.doc.activeElement !== button) button.focus({ preventScroll: true });
@@ -2182,8 +2148,6 @@ export class OpenDossiers {
     if (restoreFocus && list.contains(restoreFocus) &&
         (this.doc.activeElement === this.doc.body || restoreFocus !== focused && this.doc.activeElement === focused))
       restoreFocus.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
-    if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body)
-      (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
     this.paintNoticesRow(view, noticeCount);
     this.paintSnoozed(view, page.snoozed);
     const { words, hideMore, moreWords } = this.listStatus(page);
@@ -2286,11 +2250,11 @@ export class OpenDossiers {
 
   listStatus(page, { busy = page.busy, error = page.error } = {}) {
     if (error && this.reconnecting) return { words: '', hideMore: true };
-    const count = page.tag ? page.listCount : this.count;
+    const count = this.count;
     const remaining = unloadedCount(page);
     const loadingMore = Boolean(page.moreRequest) && !error;
     const loadingFirst = !page.items.size && count !== 0 && (busy || count === undefined);
-    const empty = page.tag ? noTagMatches(page.tag) : 'No dossiers yet.';
+    const empty = 'No dossiers yet.';
     const words = error ? 'Could not load Dossiers.' : loadingMore ? `Loading ${remaining} more…` :
       loadingFirst ? 'Loading Dossiers…' : !page.items.size && !page.snoozed?.length && count === 0 ? empty : '';
     const hideMore = loadingMore || !error && (this.singleDossier || page.cursor === null);
@@ -2434,7 +2398,6 @@ export class OpenDossiers {
     this.menuRequest = null;
     this.epoch++;
     this.unfiltered = dossierPage();
-    this.narrowed = null;
     this.setCurrent(null, true);
     this.ringRailDossier(null);
     this.archivedFromRail.clear();

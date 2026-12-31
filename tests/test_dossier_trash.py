@@ -30,8 +30,6 @@ class TrashCase(ReaderCase):
         root = self.committed(self.command("message.post", {"body": "Count the root once", "addressees": ["agent-a"]},
                                            target={"topic_id": "t1"}))["message_id"]
         self.post("A reply", reply_to=root)
-        self.committed(self.command("stack.tag", {"name": "Project", "applied": True},
-                                    {"message_id": root}, {"tag_revision": 0}))
         for revision, trashed in enumerate((False, True, False, True)):
             if revision:
                 result = self.committed(self.trash(root, trashed, revision - 1))
@@ -45,8 +43,6 @@ class TrashCase(ReaderCase):
                     counts = self.store.view(actor, view, {"topic_id": "t1"})["counts"]
                     self.assertEqual(counts["trashed"], expected, (actor, view, revision))
                     self.assertEqual((counts["archived"], counts["done"]), (0, 0))
-            tagged = self.store.view("owner", "topic_open_dossiers_by_tag", {"topic_id": "t1", "name": "Project"})
-            self.assertEqual(tagged["counts"], {"open": int(not trashed), "done": 0, "archived": 0})
             with sqlite3.connect(str(self.path)) as db:
                 db.row_factory = sqlite3.Row
                 topic = {"id": "t1"}

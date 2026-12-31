@@ -701,6 +701,10 @@ class GuardedPaths(unittest.TestCase):
         self.assertEqual(sorted(path for path in loaded | pinned if not deploy.train_check.guarded([path])),
                          ["tools/ci-input-reads.json", "tools/unit_shards.py"])
 
+    def test_release_snapshot_cannot_change_on_an_ordinary_train(self):
+        paths = ["aim_next/backup.py", "aim_next/backup_clone.py", "tools/landing/backup_live.py"]
+        self.assertEqual(deploy.train_check.guarded(paths), paths)
+
     def test_the_service_its_tests_and_docs_are_not_guarded(self):
         # The negative: an ordinary train changes these.
         self.assertEqual(deploy.train_check.guarded(["aim_next/releases.py", "aim_next/admin.py", "tools/native.py",

@@ -156,10 +156,10 @@ for (const superseded of [false, true]) {
     const win = {}, reads = Promise.withResolvers(), landing = Promise.withResolvers(), painted = [];
     const rail = Object.assign(Object.create(ThingsRail.prototype), {
       doc: { defaultView: win }, serial: 0,
-      handles: { topic: { id: 'trail' }, pickedTag: () => ({ name: 'map' }) },
+      handles: { topic: { id: 'trail' }, view: async () => ({ linked: [] }) }, readingVisible: () => false,
       host: { getAttribute: () => null }, holder: { removeAttribute() {} },
       topicPlace: () => ({ id: 'trail' }), readNotebook: async () => null,
-      readTaggedFiles: () => reads.promise, paint: data => painted.push(data.topicId), paintReadStatus() {},
+      readPipeline: async () => null, readPlace: () => reads.promise, paint: data => painted.push(data.topicId), paintReadStatus() {},
     });
     const loaded = rail.load();
     holdAfterPaint(win, landing.promise);

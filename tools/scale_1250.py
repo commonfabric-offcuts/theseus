@@ -49,65 +49,6 @@ def diagnostic(root, view="topic_messages", args=None):
             "statements": statements, "scope": "Instrumented diagnostic; not uninstrumented request latency"}
 
 
-def check_tags(root):
-    root = Path(root).resolve()
-    root.mkdir(parents=True, exist_ok=False)
-    control = Seed(root / "control", SEARCH_COUNT)
-    tagged_root = root / "tagged"
-    path, ledger = copy_seed(control.root, tagged_root, keep_ledger=True)
-    tagged, _ = open_seed(tagged_root)
-    hold = {key: ledger["binding"][key] for key in ("authority_id", "authority_epoch")}
-    roots = [row["id"] for row in ledger["messages"] if row["topic_id"] == "surrounding"][-80:]
-    expected = {}
-    with construction_batch(path):
-        for index, identity in enumerate(roots):
-            names = ["Tag %04d" % (number % 1000) for number in range(index * 15, (index + 1) * 15)]
-            expected[identity] = set(names)
-            for ordinal, name in enumerate(names):
-                receipt = tagged.command("reader", {"v": 1, "instance_id": ledger["instance_id"],
-                    "operation_id": "tags-check-%d-%d" % (index, ordinal), "kind": "stack.tag",
-                    "target": {"message_id": identity}, "args": {"name": name, "applied": True},
-                    "expected": {"authority": hold, "tag_revision": 0}})
-                assert receipt["status"] == "committed", receipt
-    args = {"topic_id": "surrounding", "direction": "before", "limit": 30}
-    control_page = control.store.view("reader", "topic_messages", args)
-    tagged_page = tagged.view("reader", "topic_messages", args)
-    assert [item["id"] for item in control_page["items"]] == [item["id"] for item in tagged_page["items"]]
-    assert len(tagged_page["items"]) == 30
-    for empty, item in zip(control_page["items"], tagged_page["items"]):
-        assert not empty["acts"].get("tags")
-        assert {tag["name"] for tag in item["acts"]["tags"]} == expected[item["id"]]
-    prefix = tagged.view("reader", "dossier_tag_names", {"workspace_id": "w", "prefix": "Tag 0", "limit": 10})
-    assert [item["name"] for item in prefix["items"]] == ["Tag %04d" % number for number in range(10)]
-    assert all(item["dossier_count"] == 2 for item in prefix["items"])
-    report = {"history_messages": ledger["count"], "tagged_dossiers": len(roots), "tag_rows": 1200,
-              "names_in_use": 1000, "feed_dossiers": 30, "prefix_names": len(prefix["items"])}
-    search_cases = (("tagged", 'tag:"Tag 0000" surrounding'), ("untagged", "surrounding"))
-    report["search"] = {}
-    for label, query in search_cases:
-        samples = []
-        for _ in range(20):
-            started = time.perf_counter_ns()
-            answer = tagged.view("reader", "search", {"workspace_id": "w", "query": query, "kinds": ["dossier"]})
-            elapsed = (time.perf_counter_ns() - started) / 1_000_000
-            assert "error" not in answer, answer
-            group = answer["groups"][0]
-            if label == "tagged":
-                assert not answer["partial"] and group["total"] == 2, answer
-                assert {row["id"] for row in group["results"]} == {
-                    identity for identity, names in expected.items() if "Tag 0000" in names}
-            samples.append({"ms": elapsed, "partial": answer["partial"]})
-        report["search"][label] = timings(samples)
-    for name, path in (("control", control.root), ("tagged", tagged_root)):
-        case = diagnostic(path, args=args)
-        tag_query = [statement for statement in case["statements"] if "SELECT g.target_id,g.name_key" in statement["sql"]]
-        assert len(tag_query) == 1, "one bulk tags query per feed page"
-        report[name] = {"feed_vm_steps": case["vm_steps"], "tag_read_vm_steps": tag_query[0]["vm_steps"]}
-    (root / "tags.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report))
-    return 0
-
-
 @contextlib.contextmanager
 def served(root):
     store, ledger = open_seed(root)
@@ -279,7 +220,7 @@ def measure_search(root, copied, proof, ledger):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["seed", "verify", "diagnose", "run", "search", "tags", "production", "verify-production"])
+    parser.add_argument("mode", choices=["seed", "verify", "diagnose", "run", "search", "production", "verify-production"])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--count", type=int, default=30000)
     parser.add_argument("--notebooks", type=int, default=Shape.notebooks)
@@ -303,10 +244,6 @@ def main():
         if args.fixture and args.out.resolve().is_relative_to(REPO):
             parser.error("Keep the generated database outside the repository")
         return run_search(args.out, fixture=args.fixture)
-    if args.mode == "tags":
-        if args.out.resolve().is_relative_to(REPO):
-            parser.error("Keep the generated database outside the repository")
-        return check_tags(args.out)
     if args.mode == "run":
         return run(args.out, args.node, view=args.view)
     if args.mode == "seed":

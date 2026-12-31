@@ -65,33 +65,6 @@ def _trim_topic_messages(answer, byte_limit, *, named, backwards, dossier, previ
     # additional item beyond the first contributes one comma.
     list_bytes = sum(item_bytes) + max(0, len(items) - 1)
 
-    if envelope_bytes + list_bytes > byte_limit:
-        from .file_tags import FILE_MARK_PREVIEW
-
-        optional_bytes = {}
-        for index, item in enumerate(items):
-            marks = item.get("file_tags")
-            if not marks:
-                continue
-            full_marks = measured["items"][index]["file_tags"]
-            item["file_tag_counts"] = {media: len(tags) for media, tags in marks.items()}
-            item["file_tags"] = {media: tags[:FILE_MARK_PREVIEW] for media, tags in marks.items()}
-            # Each property in a nonempty row contributes its encoded key and
-            # value plus a comma. The one-property object has two braces.
-            fields = {key: _json_bytes(plain({key: item[key]})) - 1
-                      for key in ("file_tags", "file_tag_counts")}
-            optional_bytes[index] = fields
-            delta = sum(fields.values()) - (_json_bytes({"file_tags": full_marks}) - 1)
-            item_bytes[index] += delta
-            list_bytes += delta
-        for key in ("file_tags", "file_tag_counts"):
-            if envelope_bytes + list_bytes <= byte_limit:
-                break
-            for index, fields in optional_bytes.items():
-                del items[index][key]
-                item_bytes[index] -= fields[key]
-                list_bytes -= fields[key]
-
     while envelope_bytes + list_bytes > byte_limit:
         if named:
             raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
@@ -1541,9 +1514,9 @@ class Conversation:
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, ATTENTION_REPLIES, OPENING_CARDS, PAGE_SIZE, REPLIES,
             attention_preview_ids, collect_unread_preview,
-            chat_reply_totals, cursor_key, key, page_roots, recent_members,
+            cursor_key, key, page_roots, recent_members,
         )
-        from .edit_placement import latest_moved_reply
+        from .edit_placement import latest_moved_reply, reply_summaries
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
@@ -1555,8 +1528,9 @@ class Conversation:
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
             counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
-        sent = {}
-        members = recent_members(db, actor, topic["id"], roots[:limit], sent=sent)
+        members = recent_members(db, actor, topic["id"], roots[:limit])
+        summaries = reply_summaries(db, actor, members, context)
+        sent = {root: row for root, row in summaries.items() if row["id"] is not None}
         required = {}
         for root, replies in members.items():
             group = required[root] = [root, *(row["id"] for row in replies[:REPLIES])]
@@ -1659,17 +1633,17 @@ class Conversation:
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
             dossiers.append({"root_id": root, "message_cursor": earlier,
                              "view": handed[root]["stack_position"]["view"]})
+            if earlier is not None:
+                total = summaries[root]["reply_total"]
+                dossiers[-1]["reply_total"] = total
+                if dossiers[-1]["view"] == "chat":
+                    dossiers[-1]["earlier_count"] = total - len(shown)
             # The bounded preview can omit the middle of a long unread run.
             # Give the page its size and landing target, never the omitted text.
             if earlier and root in followups and followups[root][0] > 3 and sent[root]["id"] in handed:
                 count, (_, first), _ = followups[root]
                 dossiers[-1]["new_after_sent"] = {"sent_id": sent[root]["id"], "count": count,
                                                    "first_id": first, "through": replies[0]["seq"]}
-        chat_reply_totals(db, actor, dossiers)
-        for row in dossiers:
-            if "reply_total" in row:
-                recent = members[row["root_id"]][:REPLIES]
-                row["earlier_count"] = row["reply_total"] - sum(r["id"] in handed for r in recent)
         if roots and not dossiers:
             raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,
@@ -1685,7 +1659,7 @@ class Conversation:
         topic = self._topic(db, actor, args.get("topic_id"))
         return self._open_dossier_page(db, actor, topic, args)
 
-    def _open_dossier_page(self, db, actor, topic, args, *, tag=None):
+    def _open_dossier_page(self, db, actor, topic, args):
         from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, notice_read_counts, open_list_items, page_roots, sleeping_rows
 
         limit = min(OPEN_LIST_SIZE, _page_size(args))
@@ -1694,9 +1668,9 @@ class Conversation:
         notice_summary = [] if before is None and args.get("include_notices") and not args.get("one_dossier") else None
         context = {}
         roots, counts, _ = page_roots(db, actor, topic, limit, before,
-                                     include_kept=True, context=context, tag=tag, binding=self.binding,
+                                     include_kept=True, context=context, binding=self.binding,
                                      collect_open=notice_summary, collect_snoozed=sleeping)
-        stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
+        stars = topic_stars(db, actor, topic["id"], context) if roots else None
         question_counts = {} if args.get("one_dossier") else None
         waits, wakes = self._dossier_list_waits(db, actor, topic, question_counts) if roots or sleeping else ({}, {})
         items = open_list_items(db, actor, topic, roots[:limit], waits, wakes,
@@ -1905,7 +1879,7 @@ class Conversation:
             wiki_done.enrich(db, actor, {item["id"]: item for item in items
                                          if not (item["withheld"] or item["removal"] or item["withdrawal"])})
         self._answered_in_fields(db, actor, items)
-        self._mark_message_files(db, actor, topic["id"], items, human=human)
+        self._mark_message_files(db, actor, items)
         self._question_fields(db, actor, items)
         from .message_edit import edit_ask_fields
         edit_ask_fields(db, items, actor)
@@ -2005,21 +1979,16 @@ class Conversation:
         return _bounded_topic_messages(answer, args, byte_limit, named=args.get("message_ids") is not None,
                                        backwards=backwards, dossier=branch, preview_ids=dossier_preview_ids)
 
-    def _mark_message_files(self, db, actor, topic, items, *, human):
-        from .file_tags import file_carrier_pairs, file_marks
+    def _mark_message_files(self, db, actor, items):
+        from .file_tags import file_carrier_pairs
 
         pairs = [(item["id"], attachment["id"]) for item in items for attachment in item["attachments"]]
         visible = file_carrier_pairs(db, actor, pairs)
-        marks = file_marks(db, actor, topic, [media for _, media in visible]) if human else {}
         for item in items:
-            eligible, unavailable = [], []
-            for attachment in item["attachments"]:
-                media = attachment["id"]
-                (eligible if (item["id"], media) in visible else unavailable).append(media)
+            unavailable = [attachment["id"] for attachment in item["attachments"]
+                           if (item["id"], attachment["id"]) not in visible]
             if unavailable:
                 item["unavailable_file_ids"] = unavailable
-            if human and eligible:
-                item["file_tags"] = {media: marks[media] for media in eligible if media in marks}
 
     def _named_messages(self, db, actor, topic, ids):
         """The ids topic_messages was asked for, each once: one to 100 messages of this topic the actor can see, or a
@@ -2087,7 +2056,7 @@ class Conversation:
                         if download:
                             item["download"] = True
                         found.append((row["seq"], item))
-        from .file_tags import add_image_file_marks, file_carrier_pairs, file_marks
+        from .file_tags import file_carrier_pairs
         visible = file_carrier_pairs(db, actor, [
             (item["source_ref"]["id"], item["attachment"]["id"]) for _, item in found
         ])
@@ -2113,23 +2082,7 @@ class Conversation:
             items = sorted(thumbnails + downloads, key=lambda item: -item["sent_ms"])[:limit]
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items,
                   "topics": [place["id"] for place in topics], "window": IMAGE_WINDOW}
-        if self._actor_kind(db, actor) == "human" and items:
-            marks = {
-                place["id"]: file_marks(db, actor, place["id"], [
-                    item["attachment"]["id"] for item in items if item["topic_id"] == place["id"]
-                ]) for place in topics
-            }
-            if include_files:
-                for item in items:
-                    item["file_tag_labels"] = [tag["name"] for tag in marks[topic["id"]].get(item["attachment"]["id"], [])]
-            else:
-                remaining = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
-                if remaining > 0:
-                    add_image_file_marks(items, marks, remaining)
         if include_files:
-            # Preserve complete labels on every returned tile. In the rare
-            # case that file descriptors plus names exceed the wire budget,
-            # leave whole rows at the far end of the inventory.
             size = len(_json(answer).encode("utf-8"))
             while items and size > LIMITS["summary_utf8_bytes"]:
                 size -= len(_json(items.pop()).encode("utf-8")) + bool(items)

@@ -266,7 +266,9 @@ def now():
 
 def record(evidence, name, data):
     (evidence / (name + ".json")).write_text(json.dumps(data, indent=1, default=str) + "\n")
-    print(name, json.dumps(data, default=str)[:400])
+    # Landing reads the complete migration receipt from this line, even with long diagnostics.
+    line = json.dumps(data, default=str)
+    print(name, line if name == "06-migrate" else line[:400])
 
 
 def run(argv, **kw):
@@ -960,10 +962,16 @@ def take_backup(config, destination, verify, candidate=None, *, database=None):
     if database is not None:
         copy += ("if str(p.db_path) != %r:\n"
                  "    raise ProfileError('the server profile database changed after backup admission')\n" % str(database))
+    # An older deployed checkout still owns its own backup/inspection pair.
+    if verify:
+        bounded_copy += ", **({'release_copy': True} if hasattr(recovery, 'inspect_release') else {})"
     copy += ("r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r%s)\n"
              % (str(destination), bounded_copy))
     if verify:
-        copy += "recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+        copy += ("if r.get('streamed'):\n"
+                 "    recovery.inspect_release(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+                 "else:\n"
+                 "    recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n")
     if candidate is None:
         script += copy
     else:
@@ -1003,7 +1011,11 @@ def online_backup_receipt(destination, probe):
                     and receipt['bundle_identity'] == [dest.st_dev, dest.st_ino]
                     and type(receipt['snapshot_at_ms']) is int
                     and re.fullmatch(r'[0-9a-f]{64}', receipt['bundle_digest'])):
-                return receipt
+                if receipt.get('streamed') is True:
+                    if type(receipt['pinned_at_ms']) is int and 0 <= receipt['pinned_at_ms'] <= receipt['snapshot_at_ms']:
+                        return receipt
+                elif 'streamed' not in receipt and 'pinned_at_ms' not in receipt:
+                    return receipt
         except (OSError, KeyError, ValueError, TypeError):
             pass
     raise Refused('the online backup failed or could not be confirmed; nothing was stopped')
@@ -1033,7 +1045,8 @@ def take_train(config, sha, evidence, train, known_reds, github):
     return trained
 
 
-def admit(config, candidate, *, started_landing=False, trained=None, producer=None, github=None, judgment=None):
+def admit(config, candidate, *, started_landing=False, trained=None, producer=None, github=None, judgment=None,
+          capture=None):
     """987: callable before a launcher boundary/merge or a human hosted dispatch."""
     try:
         producer = gauntlet_admission.producer_selectors(producer)
@@ -1046,7 +1059,8 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
             if 'lookahead' in trained:
                 producer['lookahead'] = trained['lookahead']
         return gauntlet_admission.admit(config, candidate, run, started_landing=started_landing,
-                                       producer=producer, github=github, judgment=judgment)
+                                       producer=producer, github=github, judgment=judgment,
+                                       capture=capture, merged_train=trained)
     except (gauntlet_admission.Refused, train_check.Refused, OSError, ValueError, TypeError, KeyError) as error:
         raise Refused(str(error))
 
@@ -1190,6 +1204,56 @@ def settle_mail_watcher(config, watcher):
         return watcher
     save_mail_watcher_plan(config, result)
     return result
+
+
+def migration_busy(answer):
+    if not isinstance(answer, dict) or set(answer) != {"ok", "error"} or answer["ok"] is not False:
+        return False
+    error = answer["error"]
+    return (isinstance(error, dict) and set(error) == {"code", "message", "retryable"}
+            and error["code"] == "AUTHORITY_BUSY" and error["retryable"] is True
+            and isinstance(error["message"], str) and bool(error["message"]))
+
+
+def migration_confirmed(answer):
+    if not isinstance(answer, dict) or answer.get("ok") is not True or "error" in answer:
+        return False
+    old, new = answer.get("from_version"), answer.get("schema_version")
+    if not all(isinstance(v, str) and re.fullmatch(r"[0-9]+", v) for v in (old, new)):
+        return False
+    if answer.get("migrated") is False:
+        return old == new
+    old, new = old.lstrip("0"), new.lstrip("0")
+    return answer.get("migrated") is True and (len(new), new) > (len(old), old)
+
+
+def migrate_stopped(argv, evidence):
+    # Bound new starts, never interrupt a migration that may already be committing.
+    deadline = time.monotonic() + 30
+    while True:
+        result = run(argv, errors="surrogateescape")
+        receipt = {"exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+        # A reader can still hold the shared guard. Keep each attempt before
+        # waiting, but print just one 06-migrate line for the landing reader.
+        with (evidence / "06-migration-attempts.jsonl").open("a", encoding="utf-8") as attempts:
+            attempts.write(json.dumps(receipt) + "\n")
+        try:
+            # Preserve undecodable bytes in evidence but refuse them, and reject duplicate keys.
+            result.stdout.encode("utf-8", errors="strict")
+            answer = train_check.loads(result.stdout)
+        except (ValueError, TypeError, RecursionError, train_check.ScopedRefused):
+            answer = None
+        if result.returncode != 75 or not migration_busy(answer):
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.5, remaining))
+        if time.monotonic() >= deadline:
+            break
+
+    record(evidence, "06-migrate", receipt)
+    require(result.returncode == 0 and migration_confirmed(answer), "the migration failed")
 
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
@@ -1441,7 +1505,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                 record(evidence, "04-backup", dict(online_evidence, discarded=True))
         raise
     if online:
-        online_evidence['snapshot_to_stop_seconds'] = max(0, server_stop_ms - receipt['snapshot_at_ms']) / 1000
+        # Older SQLite writers report only copy completion. A streamed
+        # backup already excluded later writes when its read was pinned.
+        boundary_ms = receipt.get('pinned_at_ms', receipt['snapshot_at_ms'])
+        online_evidence['snapshot_to_stop_seconds'] = max(0, server_stop_ms - boundary_ms) / 1000
         record(evidence, "04-backup", online_evidence)
     old_runner_dir = run_dirs(config, "runner")[-1]
     final = (old_runner_dir / "stdout.log").read_text().splitlines()[-1:] if runner_pids else []
@@ -1473,10 +1540,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         kept_runner(config, host_policy, held_owner, runner_pids)
         record(evidence, '06-migrate', {'skipped': True, 'schema': host_policy['source']['schema'], 'why': 'compatible hosted source'})
     else:
-        mig = run([config.python, "-I", "-B", str(config.live / "bin/aim-next-admin"), "migrate", "--db", db,
-                   "--instance", binding, "--binding", str(config.server_profile)])
-        record(evidence, "06-migrate", {"exit": mig.returncode, "stdout": mig.stdout, "stderr": mig.stderr})
-        require(mig.returncode == 0, "the migration failed")
+        migrate_stopped([config.python, "-I", "-B", str(config.live / "bin/aim-next-admin"), "migrate", "--db", db,
+                         "--instance", binding, "--binding", str(config.server_profile)], evidence)
 
     # 6. Restart the server, wait for its ready line, then the runner.
     numbers = [int(p.name.rsplit("-", 1)[1]) for p in run_dirs(config, "server")]

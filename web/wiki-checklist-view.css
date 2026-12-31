@@ -62,7 +62,7 @@
   border: 0;
   background: none;
   color: var(--knowledge-accent);
-  font: 600 .9rem/1.4 system-ui, sans-serif;
+  font: 600 .9rem/1.4 var(--look-ui, system-ui, sans-serif);
 }
 .topic-knowledge .wiki-task-add:hover { text-decoration: underline; text-underline-offset: .2em; }
 .wiki-task-input {

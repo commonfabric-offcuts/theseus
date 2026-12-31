@@ -148,9 +148,9 @@ to the restored row unless you moved focus while it was working.
 Left-rail destinations live in `data-href` so hovering or focusing a row does
 not put a URL preview over the rail. The tree keeps one Tab stop and arrow
 navigation. Standalone rows have the link role and their own Tab stop.
-Enter follows the row’s normal click path. Middle-click opens its current
-address in a new tab, including the private topic once two people have a
-thread. Message text and the cards on the outcome page keep ordinary links.
+Enter follows the row’s normal click path when the row shows its focus ring.
+Middle-click opens its current address in a new tab, including the private
+topic once two people have a thread. Message text and the cards on the outcome page keep ordinary links.
 
 Choose **Open in new tab** from a topic, outcome, Conversation balloon or
 starred dossier in the left rail, or from the topic header. The new tab
@@ -697,7 +697,7 @@ on screen, and reads a place's messages and images again only when that topic
 has moved on (its version), when one of its files changes, or after an
 update gap. On an in-place return, the rail checks the reader's actor
 changes through the opening checkpoint and confirms topic access before
-showing a saved pair. A file-tag or carrier change drops the pair for its topic,
+showing a saved pair. A file carrier change drops the pair for its topic,
 even when that topic is closed. Changes to the messages that supply Files,
 Links and PRs also expire the affected pair. A missed update window drops
 every saved pair before updates resume. Changes to the reader's workspace

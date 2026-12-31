@@ -1,18 +1,6 @@
 /* The outcome bench (960), on every screen (985): three columns from 1100px, one column below, with the
    Notebook as a section after the agents. These extra words come from the same list projections. */
 .outcome-topic-latest,.outcome-topic-footer,.outcome-page-opening,#outcome-agents{display:none}
-.outcome-tags{margin:1.35rem 0 0;min-width:0}
-.outcome-tags>ul{display:flex;flex-wrap:wrap;gap:.4rem;list-style:none;margin:0;padding:0;min-width:0}
-.outcome-tags>ul>li{max-width:100%;min-width:0}
-.outcome-tags .outcome-tag{display:inline-flex;align-items:center;gap:.45rem;max-width:100%;min-height:1.8rem;
-  padding:.2rem .6rem;border:1px solid var(--op-hair,var(--line));border-radius:1rem;background:transparent;color:var(--ink);
-  font-size:.8rem;line-height:1.25;text-align:left;overflow-wrap:anywhere}
-.outcome-tags .outcome-tag:hover{background:var(--soft)}
-.outcome-tags .outcome-tag small{color:var(--op-quiet,var(--muted));font-size:.72rem;font-variant-numeric:tabular-nums}
-.outcome-tags .outcome-tags-more{min-height:1.8rem;margin:.35rem 0 0;padding:0 .55rem;border:0;background:transparent;
-  color:var(--op-quiet,var(--muted));font-size:.78rem}
-.outcome-tags .outcome-tags-more[aria-disabled=true]{opacity:.65}
-.outcome-tags .outcome-tags-status{color:var(--op-quiet,var(--muted));font-size:.78rem}
 @media all{
   #outcome-page[data-outcome-wide]{
     --op-hair:color-mix(in srgb,var(--line) 70%,transparent);
@@ -58,8 +46,8 @@
     margin:0;align-items:center;gap:0 .35em;font-size:.85rem;overflow-wrap:anywhere}
   #outcome-page[data-outcome-wide] #outcome-standing .end-summary::before{content:attr(data-words) ' ·'}
   #outcome-page[data-outcome-wide] #outcome-standing .end-word{max-width:100%;white-space:normal}
-  #outcome-page[data-outcome-wide] :is(#topic-navigation,#outcome-tools,#outcome-agents,#outcome-tags,#outcome-references)>.rail-heading{display:flex;align-items:center;justify-content:space-between;min-height:1.6rem;margin:0 0 .45rem;padding:0 .1rem}
-  #outcome-page[data-outcome-wide] :is(#topics-heading,#tools-heading,#outcome-agents-heading,#outcome-tags-heading){margin:0;font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--op-quiet)}
+  #outcome-page[data-outcome-wide] :is(#topic-navigation,#outcome-tools,#outcome-agents,#outcome-references)>.rail-heading{display:flex;align-items:center;justify-content:space-between;min-height:1.6rem;margin:0 0 .45rem;padding:0 .1rem}
+  #outcome-page[data-outcome-wide] :is(#topics-heading,#tools-heading,#outcome-agents-heading){margin:0;font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--op-quiet)}
   #outcome-page[data-outcome-wide] .rail-heading .notebook-create:not(.notebook-window-create){width:1.6rem;height:1.6rem;min-height:0;min-width:0;opacity:.7}
   /* The New page label needs its full width, even behind a docked Notebook. */
   #outcome-page[data-outcome-wide] .rail-heading .notebook-window-create{flex:none;min-width:44px;min-height:44px}
@@ -134,9 +122,8 @@
 .outcome-tabs{display:none}
 @media(max-width:1099px){
   #outcome-page[data-outcome-wide]:not([hidden]){column-gap:0;grid-template-columns:minmax(0,1fr);grid-template-rows:none;
-    grid-template-areas:"purpose" "wheelhouse" "tabs" "topics" "tags" "tools" "agents" "notes" "target" "pipe" "loop" "problems"}
+    grid-template-areas:"purpose" "wheelhouse" "tabs" "topics" "tools" "agents" "notes" "target" "pipe" "loop" "problems"}
   #outcome-page[data-outcome-wide] #outcome-aside{display:contents}
-  #outcome-page[data-outcome-wide] #outcome-tags{grid-area:tags}
   #outcome-page[data-outcome-wide] #outcome-tools{grid-area:tools}
   #outcome-page[data-outcome-wide] #outcome-agents{grid-area:agents}
   #outcome-page[data-outcome-wide] #outcome-purpose{margin-bottom:.9rem}
@@ -161,10 +148,10 @@
   #outcome-page[data-outcome-wide] .outcome-tab-count{min-width:1.35rem;padding:0 .4rem;border-radius:.7rem;background:var(--op-tile);font-size:.72rem;line-height:1.25rem;text-align:center}
   #outcome-page[data-outcome-wide] .outcome-tab-count:empty{display:none}
   /* Only the chosen tab's part shows; the tools and the rest go with the topics. */
-  #outcome-page[data-outcome-wide]:not([data-outcome-tab=topics]) :is(#topic-navigation,#outcome-tags,#outcome-tools,#target-panel,#pipeline-line,#loop-panel,#problems-panel,#page-here){display:none!important}
+  #outcome-page[data-outcome-wide]:not([data-outcome-tab=topics]) :is(#topic-navigation,#outcome-tools,#target-panel,#pipeline-line,#loop-panel,#problems-panel,#page-here){display:none!important}
   #outcome-page[data-outcome-wide]:not([data-outcome-tab=agents]) #outcome-agents{display:none!important}
   #outcome-page[data-outcome-wide]:not([data-outcome-tab=notes]) #outcome-references{display:none!important}
-  #main:has(>#outcome-page[data-outcome-wide]:not([hidden]):not([data-outcome-tab=topics]))>#unfinished-work{display:none!important}
+  #main>#outcome-page[data-outcome-wide]:not([hidden]):not([data-outcome-tab=topics])~#unfinished-work{display:none!important}
   /* The tab names the part, so each part's own heading keeps only its tools (the pencils). */
   #outcome-page[data-outcome-wide] :is(#topics-heading,#outcome-agents-heading){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   #outcome-page[data-outcome-wide] #outcome-references>.rail-heading::before{content:none}
@@ -179,7 +166,6 @@
 }
 /* A finger: the agent rows, the pencil and the quiet controls get a full-size target. */
 @media(pointer:coarse){
-  #outcome-tags :is(.outcome-tag,.outcome-tags-more){min-height:2.75rem}
   #outcome-page[data-outcome-wide] .outcome-agent{min-height:2.75rem;padding:.5rem .55rem}
   #outcome-page[data-outcome-wide] .outcome-agent-dot{margin-top:.4rem}
   #outcome-page[data-outcome-wide] #outcome-purpose .purpose-pencil{position:relative}

@@ -114,9 +114,9 @@ test('an unchanged shelf read preserves the pasted tile signature used by Remove
   await links.paste(handles, url);
   const pending = shelf([]);
   assert.equal(pending.length, 1);
-  assert.equal(JSON.stringify(pending), JSON.stringify(shelf([{...link, tags: []}])));
-  assert.notDeepEqual(pending, shelf([{...link, revision: 2, title: 'Renamed', tags: []}]));
-  assert.deepEqual(shelf([{...link, revision: 3, removed: true, tags: []}]), []);
+  assert.equal(JSON.stringify(pending), JSON.stringify(shelf([{...link}])));
+  assert.notDeepEqual(pending, shelf([{...link, revision: 2, title: 'Renamed'}]));
+  assert.deepEqual(shelf([{...link, revision: 3, removed: true}]), []);
 });
 
 test('repeat pastes share one Link write and Undo, even before the rail reads the new revision', async () => {

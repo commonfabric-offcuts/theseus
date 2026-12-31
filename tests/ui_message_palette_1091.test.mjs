@@ -46,7 +46,7 @@ test('2109 dossier and loaded rail palettes put both view choices directly above
   for (const label of ['This dossier', 'This message']) for (const view of ['cards', 'chat']) {
     const calls = [];
     const { first } = stackMenuItems({ head: true, view }, (...args) => calls.push(args));
-    const items = [item('pin-dossier', 'Whole dossier', 'pin'), item('Tags…'), ...first,
+    const items = [item('pin-dossier', 'Whole dossier', 'pin'), ...first,
       item('open-tab', 'Tab', 'openpage')];
     const { menu, doc } = opening(t, { label, items });
     const groups = menu.root.querySelectorAll('.palette-pair');
@@ -223,7 +223,7 @@ test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds
     'Withdraw question', 'Start a new dossier', 'Start a topic from this', 'floating-window', 'open-tab', 'open-window',
     'pin-message', 'File to wiki…', 'layout-wide', 'layout-stacked', 'Quote selection',
     'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold', 'retract-message'];
-  const excluded = ['Discarded reply drafts', 'keep-dossier', 'mark-done', 'aside', 'trash', 'Tags…', 'pin-dossier', 'pin-cover',
+  const excluded = ['Discarded reply drafts', 'keep-dossier', 'mark-done', 'aside', 'trash', 'pin-dossier', 'pin-cover',
     'Move dossier to a new topic', 'Move to topic…', 'Add to pipeline', 'Mark topic done', 'Archive topic', 'split', 'rename'];
   const labels = { 'pin-message': 'This message' };
   const keys = { 'reader-above': '↑', 'reader-below': '↓', 'reader-close': 'esc', 'reader-reply': '⌘↵', fold: 'x' };
@@ -286,25 +286,25 @@ test('1495 the opening card and dossier palettes offer three ordered pin choices
 
 // Preserve release comparison identities for these amended order checks.
 for (const [label, glyph] of [['Update cover', 'refresh'], ['Ask for a cover', 'coverplus'], ['Open the cover request', 'link']]) {
-  test('1650 dossier presents one labeled cover action before filing and tags: ' + label, t => {
+  test('1650 dossier presents one labeled cover action before filing: ' + label, t => {
     const calls = [];
     const { menu } = opening(t, { label: 'This dossier', items: [
-      item('star', 'Star for me', 'star'), item('Tags…'), item('File to wiki…'),
+      item('star', 'Star for me', 'star'), item('File to wiki…'),
       item('cover-refresh', label, glyph, { act: () => calls.push(label) }),
     ] });
     assert.deepEqual(names(menu.root.querySelector('.palette-marks')), ['Star for me']);
     const rows = menu.root.querySelector('.palette-rows');
-    assert.deepEqual(names(rows), ['Tags…', 'File to wiki…', label]);
-    assert.equal(buttons(rows)[2].textContent, label);
-    press(buttons(rows)[2]);
+    assert.deepEqual(names(rows), ['File to wiki…', label]);
+    assert.equal(buttons(rows)[1].textContent, label);
+    press(buttons(rows)[1]);
     assert.deepEqual(calls, [label]);
   });
 }
 
 test('1650 a pending cover cannot be requested from the dossier menu again', t => {
-  const { menu } = opening(t, { label: 'This dossier', items: [item('Tags…'),
+  const { menu } = opening(t, { label: 'This dossier', items: [
     item('cover-refresh', 'Awaiting Sam’s new cover', 'refresh', { awaiting: true, act: assert.fail })] });
-  const row = buttons(menu.root.querySelector('.palette-rows'))[1];
+  const [row] = buttons(menu.root.querySelector('.palette-rows'));
   assert.equal(row.textContent, 'Awaiting Sam’s new cover');
   assert.equal(row.getAttribute('aria-disabled'), 'true');
   press(row);
@@ -313,13 +313,13 @@ test('1650 a pending cover cannot be requested from the dossier menu again', t =
 
 for (const [variant, expected] of [
   [{ label: 'This dossier' }, ['mark-done', 'aside', 'keep-dossier', 'Snooze', 'Start a new dossier', 'open-tab',
-    'pin-message', 'Tags…', 'File to wiki…', 'cover-refresh', 'fold', 'trash', 'retract-opening']],
+    'pin-message', 'File to wiki…', 'cover-refresh', 'fold', 'trash', 'retract-opening']],
   [{ card: true }, ['mark-done', 'keep-dossier', 'Snooze', 'Withdraw question', 'Start a new dossier', 'open-reader',
     'pin-message', 'File to wiki…', 'Show full message', 'retract-message']],
   [{ reader: true }, ['Snooze', 'Withdraw question', 'Start a new dossier', 'open-tab', 'pin-message',
     'File to wiki…', 'fold', 'retract-message']],
   [{}, ['mark-done', 'aside', 'keep-dossier', 'Snooze', 'Withdraw question', 'Start a new dossier', 'open-tab', 'open-reader', 'open-link-tab',
-    'pin-message', 'Tags…', 'File to wiki…', 'cover-refresh', 'Show full message',
+    'pin-message', 'File to wiki…', 'cover-refresh', 'Show full message',
     'fold', 'trash', 'retract-message']],
 ]) {
   test('1755 commands share the menu order with only applicable rows (' + (variant.label ??
@@ -327,7 +327,7 @@ for (const [variant, expected] of [
     const retract = variant.label === 'This dossier' ? 'retract-opening' : 'retract-message';
     const items = [
       item(retract, 'Unsend', 'trash'), item('trash', 'Move to Trash', 'trash'),
-      item('Show full message'), item('cover-refresh', 'Update cover'), item('Tags…'), item('File to wiki…'),
+      item('Show full message'), item('cover-refresh', 'Update cover'), item('File to wiki…'),
       item('pin-message', 'This card', 'pin', { openingPin: true }), item('open-tab', 'Tab'),
       item('open-reader', 'Open in Reader'), item('open-link-tab', 'Open in new tab'),
       item('Start a new dossier'), item('Snooze', 'Snooze', 'clock'), item('Withdraw question', 'Withdraw question', 'waits'),
@@ -351,3 +351,57 @@ for (const [variant, expected] of [
     }
   });
 }
+
+test('2095 touch sheets keep the Move or join action in the rows and skip shortcut buttons during navigation', t => {
+  const calls = [];
+  const moves = item('moves', 'Move or join…', 'move', { submenu: true, act: () => calls.push('moves') });
+  const win = { matchMedia: () => ({ matches: true }) };
+  for (const label of ['This message', 'This dossier']) {
+    const { menu, doc } = opening(t, { win, label, sheet: true, items: [...offered(), moves] });
+    const root = menu.root;
+    assert.equal(root.querySelectorAll('.palette-keys').length, 0);
+    assert.deepEqual(root.querySelectorAll('.menu-keys').map(el => el.textContent), ['▸']);
+    const rows = buttons(root.querySelector('.palette-rows'));
+    assert.deepEqual(rows.slice(-4).map(el => el.dataset.menuKey), ['fold', 'move-up', 'join-down', 'moves']);
+    const button = rows.at(-1);
+    assert.equal(button.getAttribute('aria-haspopup'), 'menu');
+    key(root, 'End');
+    assert.equal(doc.activeElement, button);
+    press(button);
+  }
+  assert.deepEqual(calls, ['moves', 'moves']);
+});
+
+test('2182 the touch dossier sheet keeps every offered action once, with its words and handler', t => {
+  const win = { matchMedia: () => ({ matches: true }) };
+  for (const folded of [false, true]) {
+    const calls = [];
+    const state = { head: true, found: true, hasReplies: true, folded, open: !folded, centerDossier: true,
+      foldable: !folded, openable: folded, placed: true, undo: true };
+    const { first, last } = stackMenuItems({ ...state, phone: true }, (...args) => calls.push(args));
+    const open = () => opening(t, { win, label: 'This dossier', sheet: true, items: [...first, ...last] }).menu.root;
+    const root = open(), rows = buttons(root.querySelector('.palette-rows'));
+    assert.deepEqual(rows.map(b => b.textContent), [folded ? 'Unfold' : 'Fold',
+      folded ? 'Show all messages' : 'Fold dossier', 'Move or join…▸']);
+    assert.equal(root.querySelectorAll('.palette-keys').length, 0);
+    press(rows[0]);
+    press(buttons(open().querySelector('.palette-rows'))[1]);
+    assert.deepEqual(calls, [['fold', !folded], ['level', folded ? 'open' : 'folded']]);
+    press(buttons(open().querySelector('.palette-rows'))[2]);
+    const [key, moves] = calls.at(-1);
+    assert.equal(key, 'moves');
+    const desktop = stackMenuItems(state, () => {});
+    assert.deepEqual(moves.map(i => i.key), desktop.last.map(i => i.key));
+    assert.deepEqual(moves.slice(-2).map(i => i.key), ['reset', 'undo']);
+  }
+});
+
+test('2095 a narrow mouse sheet and an anchored touch menu keep shortcut groups', t => {
+  for (const sheet of [true, false]) {
+    const win = { matchMedia: query => ({ matches: !sheet || query === '(max-width: 760px)' }) };
+    const { menu } = opening(t, { win, sheet });
+    assert.equal(menu.root.classList.contains('menu-sheet'), sheet);
+    assert.deepEqual(names(menu.root.querySelector('.palette-keys')), ['Fold', 'Move its stack up', 'Join the stack below']);
+    menu.close(false);
+  }
+});

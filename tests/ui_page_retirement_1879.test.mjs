@@ -13,14 +13,14 @@ function section(first, next) {
   return app.slice(start, end);
 }
 
-test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pictures', () => {
+test('the page retires every active feature and cleans up the outgoing feed pictures', () => {
   const reply = {}, calls = [], ports = { isolatedChatReply: reply, messageEdit: {} };
   const expected = [
     'finishIsolatedChatReply', 'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
     'forYouWindow.dispose', 'closeTopicKnowledge', 'wikiFiling.close', 'dossierLift.close', 'desktopTopicBar.dispose',
     'participantsPanel.clearTopicUndo', 'stopImageUpdates', 'imageWindows.dispose', 'closeWindowAgentCard',
     'closeTopicAgents', 'teamRefresh.dispose', 'stopPeopleAdminSessionCheck', 'peopleAdminPage.leave',
-    'dossierTags.close', 'actionTimings.dispose', 'anchorWatch.stop', 'roomy', 'clearPendingSends',
+    'actionTimings.dispose', 'anchorWatch.stop', 'roomy', 'clearPendingSends',
     'desktopJump.dispose', 'clearConnectionRows', 'leaveEdit', 'dropCardDocuments', 'retireFeedPictures', 'olderFeed.dispose', 'railSetting.dispose', 'openDossiers.dispose',
     'singleDossier.wheelhouse.clear', 'mentionNotices.dispose', 'notebookWindows.dispose', 'notebookSheet.retire',
     'outcomeColorPicker.dispose', 'conversationMenu.close', 'outcomeTitle.dispose', 'outcomeReferences.dispose',

@@ -46,18 +46,6 @@ class NamedActReads(fixtures.StackCase):
         self.assertEqual([r["message_id"] for r in self.read(message_ids=excluded)["items"]], [secret])
         self.rejected(self.read("other-reader", message_ids=[here]), "FORBIDDEN")
 
-    def test_personal_tags_and_last_removal_match_pages(self):
-        root = self.opening["id"]
-        for revision, applied in enumerate((True, False)):
-            self.committed(self.command("stack.tag", {"name": "Shore", "applied": applied},
-                                        {"message_id": root}, {"tag_revision": revision}))
-            page, batch = self.read(), self.read(message_ids=[root])
-            self.assertEqual(batch["version"], page["version"])
-            row, = batch["items"]
-            self.assertEqual(row, next(item for item in page["items"] if item["message_id"] == root))
-            self.assertEqual([tag["name"] for tag in row["acts"]["tags"]], ["Shore"] if applied else [])
-            self.assertNotIn("tags", self.read("agent-a", message_ids=[root])["items"][0]["acts"])
-
     def test_one_hundred_ids_allowed_and_all_other_modes_exclusive(self):
         ids = [self.opening["id"]] + ["unknown-%d" % n for n in range(99)]
         self.assertEqual(self.read(message_ids=ids), self.read(message_ids=ids[:1]))

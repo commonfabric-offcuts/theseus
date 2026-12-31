@@ -1,14 +1,15 @@
 dialog.desktop-jump {
   color-scheme: dark;
   position: fixed;
-  /* Anchor the search field at the top of the centered 70vh area. */
-  inset: 15vh 0 auto;
+  /* Anchor the search field at the top of the centered 86vh area. */
+  inset: 7vh 0 auto;
   margin: 0 auto;
   padding: 0;
   box-sizing: border-box;
-  width: min(560px, 100vw - 32px);
+  width: min(660px, 100vw - 32px);
   height: fit-content;
-  max-height: 70vh;
+  max-height: 86vh;
+  container-type: inline-size;
   border: 1px solid #39393d;
   border-radius: 16px;
   background: #09090a;
@@ -54,7 +55,7 @@ dialog.desktop-jump[open] { display: flex; flex-direction: column; }
 .desktop-jump .jump-back[hidden], .desktop-jump .jump-results:empty, .desktop-jump .jump-status:empty { display: none; }
 .desktop-jump .jump-results { overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
 .desktop-jump .jump-section {
-  padding: 14px 10px 5px;
+  padding: 12px 10px 4px;
   font-size: .68rem;
   line-height: 1.2;
   font-weight: 650;
@@ -66,19 +67,77 @@ dialog.desktop-jump[open] { display: flex; flex-direction: column; }
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px;
+  padding: 8px 10px;
   border-radius: 8px;
   cursor: pointer;
   line-height: 1.35;
 }
-.desktop-jump .jump-option:hover { background: #202023; }
-.desktop-jump .jump-option[aria-selected="true"] { background: #35353b; }
+.desktop-jump .jump-option:not(.jump-message)[aria-selected="true"] { background: #35353b; }
 .desktop-jump .jump-main { flex: 1; min-width: 0; font-size: .94rem; font-weight: 550; }
 .desktop-jump :is(.jump-main, .jump-line, .jump-section) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .desktop-jump .jump-line { display: block; margin-top: 2px; color: #d2d2d7; font-weight: 400; font-size: .84rem; }
+.desktop-jump .jump-message {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-block: 5px;
+  background: transparent;
+}
+.desktop-jump .jump-sent { align-items: flex-end; }
+.desktop-jump .jump-byline {
+  display: grid;
+  grid-template-areas: "peer clock dossier";
+  grid-template-columns: minmax(0, max-content) max-content minmax(0, 1fr);
+  width: max-content;
+  align-items: baseline;
+  gap: .48em;
+  max-width: 100%;
+  color: #d2d2d7;
+  font-size: .8rem;
+  line-height: 1.25;
+}
+.desktop-jump .jump-sent .jump-byline {
+  grid-template-areas: "peer dossier clock";
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content;
+  text-align: right;
+}
+.desktop-jump .jump-peer { grid-area: peer; overflow-wrap: anywhere; }
+.desktop-jump .jump-received .jump-peer { font-weight: 700; color: #fafafa; }
+.desktop-jump .jump-byline .jump-meta { grid-area: clock; }
+.desktop-jump .jump-dossier {
+  grid-area: dossier;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.desktop-jump .jump-bubble {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 84%;
+  max-width: min(84cqi, 100%);
+  padding: 6px 12px;
+  border-radius: 1.15rem;
+  border: 1px solid transparent;
+  background: #262628;
+  color: #fafafa;
+}
+.desktop-jump .jump-sent .jump-bubble { background: #000; border-color: #77777f; }
+.desktop-jump .jump-message[aria-selected="true"] .jump-bubble { outline: 2px solid white; }
+.desktop-jump .jump-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.3;
+}
 .desktop-jump .jump-star { color: #ffd36b; }
 .desktop-jump .jump-arrow { font-size: 1.25rem; line-height: 1; }
 .desktop-jump :is(.jump-meta,.jump-arrow,.jump-status,.jump-hints) { color: #bfbfc7; }
-.desktop-jump .jump-meta { font-variant-numeric: tabular-nums; font-size: .8rem; }
+.desktop-jump .jump-meta { font-variant-numeric: tabular-nums; font-size: .8rem; white-space: nowrap; text-align: right; }
 .desktop-jump .jump-status { padding: 18px; font-size: .9rem; }
 .desktop-jump .jump-hints { padding: 10px 18px; border-top: 1px solid #323235; font-size: .76rem; white-space: pre-wrap; }

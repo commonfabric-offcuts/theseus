@@ -6,16 +6,10 @@ from unittest.mock import patch
 from aim_next import knowledge, media_removal
 from aim_next.contract import LIMITS, _json
 from reader_fixture import ReaderCase
-import test_file_tags_253
+from resource_fixture import FileCarriers
 
 
-class KnowledgeViewsCase(ReaderCase):
-    begin = test_file_tags_253.FileTagsCase.begin
-    publish = test_file_tags_253.FileTagsCase.publish
-    ready = test_file_tags_253.FileTagsCase.ready
-    other_topic = test_file_tags_253.FileTagsCase.other_topic
-    carrier = test_file_tags_253.FileTagsCase.carrier
-
+class KnowledgeViewsCase(FileCarriers, ReaderCase):
     def add(self, subject, words, *, actor="owner", topic="t1", when=10, **overrides):
         with patch.object(knowledge, "_now_ms", return_value=when):
             args = {"subject": subject, "words": words, "sources": [], **overrides}

@@ -42,7 +42,7 @@ function fixture(bootstrap = offered, openingMessageLink = false) {
     authorityReviewPending: () => context.denied, reloader, recordedActionRefresh, checkedView, outcomeScope: scope,
     refreshesContent, refreshesReading, checkpoint: null, actorCheckpoint: null,
     loadConversation: load('conversation'), loadMarks: load('marks'), loadUnread: load('unread'), loadReadState: load('read'),
-    views: { unreadAt: 0 }, stackFeed: { shelf: { tags: { refreshRows: load('tagRows') } } },
+    views: { unreadAt: 0 }, stackFeed: {},
     loadShownPage: load('shown'), wakeLights: { load: load('wakes') }, participantsPanel: { paint: () => loads.push('participants') },
     refreshSeatPeople: load('participants'),
     document: { visibilityState: 'visible', addEventListener: (name, fn) => { events[name] = fn; } },
@@ -144,9 +144,9 @@ test('1246 reaction-only does not reread marks but recorded mark/delivery conseq
   const f = fixture(); await ready(f);
   f.set([key('actor', 'reaction', 1, 'm')], 1); await f.reload(); assert.deepEqual(f.loads, []);
   f.set([key('actor', 'mark', 2, 'm')], 2); await f.reload();
-  assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread']);
+  assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'topics', 'unread']);
   f.loads.length = 0; f.state.serverCount = 0; f.set([key('actor', 'delivery', 3)], 3); f.emit(); await f.flush();
-  assert.deepEqual(sorted(f.loads), ['conversation', 'read', 'tagRows', 'topics', 'unread', 'wakes']); assert.equal(f.state.shownCount, 0);
+  assert.deepEqual(sorted(f.loads), ['conversation', 'read', 'topics', 'unread', 'wakes']); assert.equal(f.state.shownCount, 0);
 });
 
 test('1246 topic access and unknown changes retain full/required owners, while memory read selects page state', async () => {
@@ -244,7 +244,7 @@ test('1246 actual foreground recovery ownership defers change reads without acce
   const f = fixture(); await ready(f); const foreground = f.cleanup.foreground();
   f.set([key('actor', 'mark', 1)], 1); await f.reload(); assert.deepEqual(sorted(f.loads), all); assert.equal(f.calls.length, 0);
   foreground.release(); f.loads.length = 0; await f.reload();
-  assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread']);
+  assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'topics', 'unread']);
   assert.ok(f.calls.every(call => call.args.cursor.after_seq === 0));
 });
 
@@ -253,7 +253,7 @@ test('a linked arrival keeps scoped change reads through foreground ownership', 
   const foreground = f.cleanup.foreground();
   try {
     f.set([key('actor', 'mark', 1)], 1); f.emit(); await f.flush();
-    assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread']);
+    assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'topics', 'unread']);
     assert.equal(f.calls.length, 3);
     assert.ok(f.calls.every(call => call.options.readClass === 'background'));
   } finally { foreground.release(); }

@@ -19,7 +19,9 @@ LOOKAHEAD_CHECK_INPUTS = ('.github/workflows/checks.yml', '.github/check-baselin
 
 
 class Refused(Exception):
-    pass
+    def __init__(self, reason, *, waiter_decision=None):
+        super().__init__(reason)
+        self.waiter_decision = waiter_decision
 
 
 def require(holds, words):
@@ -152,6 +154,93 @@ def _approval(piece):
     require(piece.get('freeze') is not None and value['at_ms'] >= piece['freeze']['at_ms'],
             'The approval predates the current frozen source')
     return value
+
+
+def _release_sources(piece):
+    """A one-item Combine exposes the same freeze twice, before and after the source leaves Wait."""
+    sources = piece.get('train_sources')
+    require(isinstance(sources, list), 'The open judged release has no source snapshot')
+    if len(piece['items']) == 1:
+        require(len(sources) == 1 and isinstance(sources[0], dict),
+                'The single judged release needs one frozen source')
+        source = sources[0]
+        # Core reads the current source version for the outer freeze. The
+        # train keeps the source version at Combine, before leaving Wait.
+        outer = dict(_freeze(piece) or {})
+        owner = outer.pop('source_piece_id', None)
+        version = outer.pop('source_piece_version', None)
+        require(owner == source.get('id') and type(version) is int and
+                type(source.get('version')) is int and version >= source['version'] and
+                outer == _freeze(source),
+                'The single judged release freeze differs from its recorded source')
+    return sources
+
+
+def _own_sources(pieces, waiting, items):
+    """The approved frozen judged source(s) of the candidate's item, from the pipeline alone; None when unreadable.
+
+    Returns (approval time, sources, recorded release candidate or None). No Git is read here."""
+    try:
+        selected, recorded = [], None
+        for piece in pieces:
+            if not set(piece['items']) & items:
+                continue
+            if not set(piece['items']) <= items:
+                return None
+            if piece.get('release'):
+                if not isinstance(piece.get('train_candidate'), str):
+                    return None
+                recorded = piece['train_candidate']
+                selected.extend(_release_sources(piece))
+            elif not set(piece['items']) <= waiting:
+                return None
+            else:
+                selected.append(piece)
+        times, seen, identities = [], set(), set()
+        for source in selected:
+            if not (isinstance(source, dict) and isinstance(source.get('id'), str) and source['id'] not in identities and
+                    isinstance(source.get('items'), list) and bool(source['items']) and
+                    all(type(n) is int and n > 0 for n in source['items']) and
+                    len(set(source['items'])) == len(source['items']) and not seen.intersection(source['items'])):
+                return None
+            identities.add(source['id']); seen.update(source['items'])
+            freeze = _freeze(source)
+            if freeze is None or not freeze['judged']:
+                return None
+            times.append(_approval(source)['at_ms'])
+        return (min(times), selected, recorded) if times and seen == items else None
+    except (Refused, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _lands_own_source(config, sources, recorded, candidate, base, run, git):
+    """Whether this exact candidate lands those frozen sources; an item number in a trailer is never enough.
+
+    The candidate must be the approved frozen head, the landing's carry of it (live merged into that head,
+    parents [approved, live]), or the merge of one of those onto live with the same tree. An open release must
+    record this candidate or the source it merges. The frozen files must be the source's actual diff."""
+    try:
+        def parents(commit):
+            return git('rev-list', '--parents', '-n', '1', commit).split()[1:]
+
+        def tree(commit):
+            return git('rev-parse', commit + '^{tree}').strip()
+
+        heads, merged = [candidate], parents(candidate)
+        if len(merged) == 2 and merged[0] == base and tree(candidate) == tree(merged[1]):
+            heads.append(merged[1])
+        if recorded is not None and recorded not in heads:
+            return False
+        for source in sources:
+            freeze = source['freeze']
+            approved_head = freeze['head_commit']
+            if not any(head == approved_head or parents(head) == [approved_head, base] for head in heads):
+                return False
+            if sorted(source_diff(config.live, freeze['base_commit'], approved_head, run=run)) != sorted(freeze['files']):
+                return False
+        return bool(sources)
+    except (Refused, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return False
 
 
 def producer_selectors(value):
@@ -298,7 +387,74 @@ def _dev_verdict(get, config, producer, judgment):
     return verdicts[producer['check']]
 
 
-def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
+def _merge_evidence(git, candidate, trained):
+    """Read only the file identified by the actual merge commit, beside TRAIN.json."""
+    trailer = git('show', '-s', '--format=%(trailers:key=Theseus-Premerge,separator=%x1d)', candidate).strip()
+    if not trailer:
+        return None, None  # Older merges still require both live PR associations.
+    match = re.fullmatch(r'Theseus-Premerge: ([0-9a-f]{64})', trailer)
+    require(match is not None, 'Expected exactly one well-formed Theseus-Premerge trailer')
+    digest = match[1]
+    path = Path(trained['file']).parent / ('PREMERGE-' + digest + '.json')
+    try:
+        require(path.is_file() and not path.is_symlink(), 'Missing local pre-merge GitHub records')
+        raw = path.read_bytes()
+        require(base_move.digest(raw) == digest, 'The pre-merge records differ from the merge commit')
+        records = base_move.loads(raw)
+        base_move.fields(records, 'pr run verdict')
+        require(all(isinstance(record, dict) for record in records.values()), 'Malformed pre-merge records')
+    except (OSError, ValueError, RecursionError, base_move.Refused) as error:
+        raise Refused('Unreadable pre-merge GitHub records: ' + str(error)) from error
+    return records, {'sha256': digest, 'records': {
+        key: base_move.digest(base_move.canonical(record)) for key, record in records.items()}}
+
+
+def _check_saved_owners(trained, candidate, tree, saved, pull, run, check):
+    """GitHub may drop both PR lists after merge. Match all other stable identities independently."""
+    require(trained['kind'] == 'judged-first' and trained['merge_commit'] == candidate and
+            trained['merged_tree'] == tree and trained['live'] == pull['base']['sha'] and
+            trained['release_branch'] == pull['base']['ref'] and trained['pr'] == pull['number'] and
+            trained['judgment']['head'] == run['head_sha'] and pull.get('merged') is True and
+            pull.get('merge_commit_sha') == candidate, 'The deployed train differs from the merged PR')
+    prior = saved['pr']
+    require(prior['merged'] is False and prior['state'] == 'open' and prior['number'] == pull['number'] and
+            type(prior['id']) is int and prior['id'] > 0 and prior['id'] == pull['id'] and
+            isinstance(prior['head']['ref'], str) and bool(prior['head']['ref']) and all(
+                prior[side]['repo']['full_name'] == pull[side]['repo']['full_name'] and
+                prior[side]['sha'] == pull[side]['sha'] and prior[side]['ref'] == pull[side]['ref']
+                for side in ('head', 'base')), 'The merged PR differs from its pre-merge record')
+    producer, verdict = saved['run'], saved['verdict']
+    for old, current, key, kind, fields in (
+            (producer, run, 'producer_runs', 'run', ('run_attempt', 'run_started_at', 'workflow_id', 'event', 'path')),
+            (verdict, check, 'verdict_checks', 'check', ('external_id', 'details_url'))):
+        require(all(old[k] == current[k] for k in train.LISTED + fields) and
+                dict({k: old[k] for k in train.LISTED}, kind=kind) in trained['judgment'][key],
+                'The merged judgment differs from the preserved producer or Verdict')
+    require(producer.get('head_branch') == run.get('head_branch') and
+            all(producer[key]['full_name'] == run[key]['full_name'] for key in ('repository', 'head_repository')) and
+            all(verdict['app'][k] == v for k, v in train.VERDICT_APP.items()),
+            'The preserved repository or Verdict application differs')
+    return producer, verdict
+
+
+def _check_repository_ids(pull, run, check, controller, saved):
+    """A direct judgment has one repository. Sparse PR links may omit its numeric ID."""
+    repos = [controller['repository']]
+    snapshots = [(pull, run, check)]
+    if saved is not None:
+        snapshots.append((saved['pr'], saved['run'], saved['verdict']))
+    for pr, producer, verdict in snapshots:
+        repos.extend((producer['repository'], producer['head_repository']))
+        # The associations have already been validated, including the two-empty-lists exception.
+        for linked in [pr] + producer['pull_requests'] + verdict['pull_requests']:
+            repos.extend(linked[side].get('repo', {}) for side in ('head', 'base'))
+    ids = [repo['id'] for repo in repos if 'id' in repo]
+    require(all(type(i) is int and i > 0 for i in ids) and len(set(ids)) <= 1,
+            'The GitHub repository IDs are invalid or inconsistent')
+
+
+def _producer(config, candidate, base, git, selectors, github, *, verdict=None, waive_success=False,
+              capture=None, merged_train=None, saved=None):
     get, github = _github_reader(config, github)
     repository, branch = config.repository, config.release_branch
     lookahead = selectors.get('lookahead')
@@ -338,17 +494,46 @@ def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
     check, controller, early = verdict or _verdict_provenance(get, repository, branch, selectors['check'])
     _require_archive(early, lookahead)
     require(controller['id'] != selectors['run'], 'The Verdict has no separate controller run')
-    require(check.get('head_sha') == head and check.get('conclusion') == 'success' and
+    # Only an explicit Dev failure can qualify. All other authentication checks still apply.
+    allowed_failure = waive_success and branch == DEV_LOOKAHEAD_BRANCH and check.get('conclusion') == 'failure'
+    require(check.get('head_sha') == head and (check.get('conclusion') == 'success' or allowed_failure) and
             check.get('external_id') == '%d-%d' % (selectors['run'], run['run_attempt']),
             'The exact producer attempt has no successful protected Verdict')
-    def check_association(owner, expected):
+
+    def check_association(owner):
         prs = owner.get('pull_requests')
-        require(isinstance(prs, list) and len(prs) == 1 and bound_pr(prs[0], expected),
+        require(isinstance(prs, list) and len(prs) == 1 and bound_pr(prs[0]),
                 'The producer/Verdict PR binding is missing or stale')
+        if capture is not None or saved is not None:
+            # GitHub embeds sparse PRs. No optional identity it does supply may contradict the PR.
+            linked = prs[0]
+            require(linked.get('id', pull['id']) == pull['id'] and
+                    linked['head'].get('ref', pull['head']['ref']) == pull['head']['ref'],
+                    'The associated PR identity or source branch differs')
+            for side in ('head', 'base'):
+                repo = linked[side].get('repo', {})
+                require(repo.get('full_name', repository) == repository,
+                        'The associated PR repository differs')
 
     if lookahead is None:
-        for owner in (run, check):
-            check_association(owner, base)
+        if capture is not None or saved is not None:
+            require(run.get('head_branch', pull['head']['ref']) == pull['head']['ref'],
+                    'The producer source branch differs from the PR')
+        if saved is not None:
+            previous = _check_saved_owners(merged_train, candidate, git('rev-parse', candidate + '^{tree}').strip(),
+                                           saved, pull, run, check)
+            for owner in previous:
+                check_association(owner)
+        if saved is None or run.get('pull_requests') != [] or check.get('pull_requests') != []:
+            for owner in (run, check):
+                check_association(owner)
+        if capture is not None or saved is not None:
+            _check_repository_ids(pull, run, check, controller, saved)
+        if capture is not None:
+            require(pull.get('merged') is False and pull.get('state') == 'open' and type(pull.get('id')) is int and
+                    pull['id'] > 0 and isinstance(pull['head'].get('ref'), str) and bool(pull['head']['ref']),
+                    'Pre-merge evidence requires the exact open PR')
+            capture.update(pr=pull, run=run, verdict=check)
     protected = None
     if lookahead is not None:
         default = get('').get('default_branch')
@@ -384,9 +569,9 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
             continue
         require(set(piece['items']) <= items, 'A judged bundle omits items of its frozen piece')
         if piece.get('release'):
-            require(piece.get('train_candidate') in (candidate, judged_head) and isinstance(piece.get('train_sources'), list),
+            require(piece.get('train_candidate') in (candidate, judged_head),
                     'The open judged bundle has no exact candidate/source snapshot')
-            selected.extend(piece['train_sources'])
+            selected.extend(_release_sources(piece))
         else:
             require(set(piece['items']) <= waiting, 'The judged bundle includes an unapproved source')
             selected.append(piece)
@@ -466,10 +651,14 @@ def verify_lookahead_facts(frozen, observed):
         require(frozen[key] == value, 'The protected lookahead ' + key + ' changed')
 
 
-def admit(config, candidate, run, *, started_landing=False, producer=None, github=None, judgment=None):
+def admit(config, candidate, run, *, started_landing=False, producer=None, github=None, judgment=None,
+          capture=None, merged_train=None):
     producer = producer_selectors(producer)
     require(judgment is None or producer is not None, 'A retained judgment needs its producer selectors')
     lookahead = producer is not None and 'lookahead' in producer
+    require(capture is None or (type(capture) is dict and not capture and not started_landing and
+                                producer is not None and not lookahead and merged_train is None),
+            'Pre-merge capture requires a new buffer and a direct judged preflight')
     require(isinstance(candidate, str) and SHA.fullmatch(candidate), 'Admission names the full candidate commit')
     def git(*args):
         answer = run(['git', '-C', str(config.live)] + list(args))
@@ -486,6 +675,7 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
         raise Refused('The admission candidate/base diff could not be read: ' + str(error))
     guarded = train.guarded(paths)
     if not guarded:
+        require(capture is None, 'Pre-merge records require a judged change')
         require(not lookahead, 'Protected lookahead is only used for a judged Dev train')
         return {'judged': False, 'base_commit': base, 'head_commit': candidate, 'blocked': []}
     git('merge-base', '--is-ancestor', base, candidate)
@@ -509,6 +699,44 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
             continue
         blocked.append({'piece_id': piece['id'], 'items': pending, 'unclassified': freeze is None, 'piece': piece})
     context, sources, passed = None, [], []
+    # Do not expose a snapshot until source, approval order and all other gates pass.
+    pending_capture = {} if capture is not None else None
+    saved = receipt = None
+    if (started_landing is True and merged_train is not None and merged_train.get('kind') == 'judged-first'
+            and not lookahead and 'scoped' not in merged_train and 'base_move' not in merged_train):
+        saved, receipt = _merge_evidence(git, candidate, merged_train)
+    bound = []
+
+    def approval_order(rows):
+        """(later, remaining) of these blockers by approval order, or None when the rule does not apply.
+
+        A single judged change waits only for ordinary work approved no later than itself.
+        Unclassified pieces, an open release and an own approval that is unreadable or not
+        bound to this exact candidate block as before. Git is read only when a waiter would pass."""
+        if not rows or len(items) != 1 or lookahead:
+            return None
+        own = _own_sources(pieces, waiting, items)
+        if own is None:
+            return None
+        later, remaining = [], []
+        for row in rows:
+            piece = row['piece']
+            try:
+                approval = None if row['unclassified'] or piece.get('release') else _approval(piece)
+            except Refused:
+                approval = None
+            if approval is not None and approval['at_ms'] > own[0]:
+                later.append({'piece_id': piece['id'], 'items': row['items'], 'approved_at_ms': approval['at_ms'],
+                              'after_judged_approval_ms': own[0]})
+            else:
+                remaining.append(row)
+        if later:
+            if not bound:
+                bound.append(_lands_own_source(config, own[1], own[2], candidate, base, run, git))
+            if not bound[0]:
+                return None
+        return later, remaining
+
     if producer is not None:
         try:
             verdict = None
@@ -516,14 +744,27 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
                 # Every retained Verdict is classified before selecting the admission path.
                 get, github = _github_reader(config, github)
                 verdict = _dev_verdict(get, config, producer, judgment)
-            if len(items) > 1 or blocked or lookahead:
-                context = _producer(config, candidate, base, git, producer, github, verdict=verdict)
+            needs_producer = len(items) > 1 or bool(blocked) or lookahead
+            if needs_producer or capture is not None or saved is not None:
+                # Even an empty queue can gain a waiter between preflight and deploy.
+                # In that case authenticate the records, without granting producer credit.
+                cleared = approval_order(blocked)
+                waive = cleared is not None and bool(cleared[0]) and not cleared[1]
+                verified = _producer(config, candidate, base, git, producer, github, verdict=verdict,
+                                     waive_success=waive or not needs_producer, capture=pending_capture,
+                                     merged_train=merged_train, saved=saved)
+                if needs_producer:
+                    context = verified
         except (AttributeError, KeyError, IndexError, TypeError) as error:
             raise Refused('The authenticated producer context is malformed: ' + str(error))
     if len(items) > 1 or (blocked or lookahead) and context is not None:
         sources = _sources(config, pieces, waiting, items, candidate, run, git, context['head_commit'])
         require(all(source['approval']['at_ms'] <= context['started_at_ms'] for source in sources),
                 'The judged bundle contains a source approved after its producer began')
+        if context['verdict_conclusion'] == 'failure':
+            # Validate the same sources and timing as a successful producer before discarding it.
+            passed.extend(cleared[0])
+            blocked, context, sources = [], None, []
     if lookahead:
         frozen = context.pop('protected_lookahead')
         observed = lookahead_facts(config.live, config.release_branch, candidate, sources,
@@ -545,11 +786,19 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
             else:
                 remaining.append(row)
         blocked = remaining
+    cleared = approval_order(blocked)
+    if cleared is not None and cleared[0]:
+        passed.extend(cleared[0])
+        blocked = cleared[1]
     if blocked:
         names = '; '.join('%s (items %s%s)' % (p['piece_id'], ', '.join(map(str, p['items'])),
                          ', classification missing' if p['unclassified'] else '') for p in blocked)
         raise Refused('Approved, unshipped work is waiting: %s. Land ordinary heads first (classify unknown freezes), '
-                      'then carry and rerun the judged head on live; nothing else waits on its gauntlet.' % names)
+                      'then carry and rerun the judged head on live; nothing else waits on its gauntlet.' % names,
+                      waiter_decision={'pipeline_revision': version, 'passed_waiters': passed})
+    if capture is not None:
+        capture.update(pending_capture)
     return {'judged': True, 'base_commit': base, 'head_commit': candidate, 'guarded_paths': guarded,
             'items': sorted(items), 'pipeline_revision': version, 'blocked': [],
-            'sources': sources, 'producer': context, 'passed_waiters': passed}
+            'sources': sources, 'producer': context, 'passed_waiters': passed,
+            **({'premerge': receipt} if receipt is not None else {})}

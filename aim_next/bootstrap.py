@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
+import sys
 
-from . import broker_routes, codex_host
+from . import broker_routes, codex_host, sqlite_runtime
 from .agent_prompts import _prompt_body
 from .agent_roles import AGENT_ROLES
 from .initialization import _sync_directory
@@ -239,7 +241,33 @@ def _seed(store, roster, team):
                   {"actor_id": outcome["coordinator"]}, workspace_revision=versions[outcome["id"]])
 
 
-def bootstrap(roster_path, destination, origin, executable, templates):
+def _prepare_sqlite(build, roster, destination, origin, executable, templates):
+    if build is None and sqlite_runtime.BINARY is None:
+        return  # Unmanaged, DELETE only.
+    try:
+        from tools import sqlite_build
+
+        if build is not None:
+            sqlite_runtime.check_abi()
+            sqlite_runtime.check_binary(build / sqlite_runtime.FILENAME)
+        if sqlite_runtime.BINARY is None:
+            sqlite_build.publish(CHECKOUT.parent, sqlite_runtime.DIRECTORY, output=build)
+            # This interpreter has already loaded system SQLite. Restart before
+            # any account probe, destination creation or database operation.
+            argv = [sys.executable, "-IB", str(CHECKOUT / "bin/aim-next-admin"), "bootstrap",
+                    "--sqlite-build", str(build), "--roster", str(roster),
+                    "--destination", str(destination), "--origin", origin]
+            if executable:
+                argv.extend(["--codex-executable", str(executable)])
+            for template in templates:
+                argv.extend(["--template", template])
+            os.execv(sys.executable, argv)
+        sqlite_build.verify(CHECKOUT)
+    except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        raise Refusal("SQLITE_UNSUPPORTED", f"Cannot prepare the managed SQLite runtime: {error}") from error
+
+
+def bootstrap(roster_path, destination, origin, executable, templates, *, sqlite_build_dir=None):
     roster = _read_roster(roster_path)
     try:
         # JSON permits escaped lone surrogates, which are not valid Core writing.
@@ -254,6 +282,7 @@ def bootstrap(roster_path, destination, origin, executable, templates):
              "Choose a new canonical absolute destination.")
     if os.path.lexists(destination):
         raise Refusal("BOOTSTRAP_DESTINATION_OCCUPIED", "The destination already exists and was preserved.")
+    _prepare_sqlite(sqlite_build_dir, roster_path, destination, origin, executable, templates)
     # Several templates and agents may share one home. Probe that account once
     # before the destination or any threads exist, and check again at provision.
     checked = set()
@@ -271,6 +300,15 @@ def bootstrap(roster_path, destination, origin, executable, templates):
     except FileExistsError:
         raise Refusal("BOOTSTRAP_DESTINATION_OCCUPIED", "The destination already exists and was preserved.") from None
     _sync_directory(destination.parent)
+    if sqlite_runtime.BINARY is not None:
+        from tools import sqlite_build
+
+        runners = destination / "runner-sources"
+        runners.mkdir(mode=0o700)
+        try:
+            sqlite_build.publish(runners, sqlite_runtime.DIRECTORY, output=sqlite_runtime.BINARY.parent)
+        except (RuntimeError, ValueError) as error:
+            raise Refusal("SQLITE_UNSUPPORTED", f"Cannot stage SQLite for runner snapshots: {error}") from error
     db = destination / "data.sqlite3"
     authority = destination / "authority.json"
     owner_profile = destination / "owner.profile.json"

@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import time
 
+from . import backup_clone
 from .authority import Authority
 from .media_removal import blob_lock
 from . import recovery_io as io
@@ -26,6 +27,7 @@ class _CopyProgress:
     def __init__(self, root, bounded):
         self.root = root
         self.bounded = bounded
+        self.started = None
         self.remaining = self.min_remaining = None
         self.repeated = False
         self.stall_since = None
@@ -33,8 +35,14 @@ class _CopyProgress:
         self.copy_seconds = self.busy_seconds = self.stall_seconds = 0.
         self.busy_callbacks = self.stalled_steps = 0
 
+    def tick(self):
+        self._sample()
+        if self.bounded and self.copy_seconds >= SQLITE_COPY_TIMEOUT_SECONDS:
+            raise self.busy_error()
+
     def copy(self, source, snapshot):
-        self.started = time.perf_counter()
+        if self.started is None:
+            self.started = time.perf_counter()
         try:
             source.backup(snapshot, pages=64, progress=self, sleep=.01)
             self.copy_seconds = time.perf_counter() - self.started
@@ -104,13 +112,16 @@ class _CopyProgress:
 def _pin_wal_snapshot(source):
     # A long read in rollback mode would block writers between backup steps.
     if source.execute('PRAGMA main.journal_mode').fetchone() != ('wal',):
-        yield None
+        yield None, None
         return
     source.execute('BEGIN')
     try:
         # BEGIN is deferred. Read the boundary now to establish the snapshot
         # before the first step, and check it against the private copy later.
-        yield io.metadata(source, 'BUNDLE_INVALID')
+        # Sample immediately before the first SELECT. Waiting for metadata
+        # after that read starts can already exclude newer commits.
+        pinned_at_ms = time.time_ns() // 1_000_000
+        yield io.metadata(source, 'BUNDLE_INVALID'), pinned_at_ms
     finally:
         source.rollback()
 
@@ -170,18 +181,35 @@ def read_manifest(bundle, *, require_writer_record=False):
 
 def inspect(bundle_path, *, expected_digest=None):
     """Read/verify a completed bundle. Never opens a writable Store or changes it."""
+    return _inspect(bundle_path, expected_digest, streamed=False)
+
+
+def inspect_release(bundle_path, *, expected_digest):
+    """Verify a just-streamed release bundle against the writer's exact receipt."""
+    require(expected_digest is not None, 'BUNDLE_INVALID')
+    return _inspect(bundle_path, expected_digest, streamed=True)
+
+
+def _inspect(bundle_path, expected_digest, *, streamed):
     try:
         root = io.canonical(bundle_path)
         with reading_bundle(root):
             manifest, digest = read_manifest(root)
             require(expected_digest is None or digest == expected_digest, 'BUNDLE_INVALID')
-            io.hash_file(root/'data.sqlite3', expected=manifest['database'], code='BUNDLE_INVALID')
-            with io.connection(root/'data.sqlite3', code='BUNDLE_INVALID') as db:
-                db.execute('BEGIN')
-                require(io.metadata(db, 'BUNDLE_INVALID') == manifest['metadata'], 'BUNDLE_INVALID')
-                require(media_rows(db) == manifest['media'], 'BUNDLE_INVALID')
+            target = root/'data.sqlite3'
+            if streamed:
+                require(backup_clone.scan(target) == manifest['database'], 'BUNDLE_INVALID')
+                _single_file(target, 'BUNDLE_INVALID')
+            else:
+                io.hash_file(target, expected=manifest['database'], code='BUNDLE_INVALID')
+                with io.connection(target, code='BUNDLE_INVALID') as db:
+                    db.execute('BEGIN')
+                    require(io.metadata(db, 'BUNDLE_INVALID') == manifest['metadata'], 'BUNDLE_INVALID')
+                    require(media_rows(db) == manifest['media'], 'BUNDLE_INVALID')
             io.checked(root/'media', True, 'BUNDLE_INVALID')
             for row in manifest['media']:
+                # Release verification has no SQLite query to cross-check filenames.
+                require(re.fullmatch(r'[a-zA-Z0-9_-]{1,200}', row['name']), 'BUNDLE_INVALID')
                 io.hash_file(root/'media'/row['name'], expected={k: row[k] for k in ('size', 'sha256')}, code='BUNDLE_INVALID')
             return manifest
     except RecoveryError as error:
@@ -192,14 +220,35 @@ def inspect(bundle_path, *, expected_digest=None):
         raise RecoveryError('BUNDLE_INVALID') from error
 
 
-def backup(db_path, instance_id, *, expected_binding, bundle_path, bounded_copy=False):
+def _single_file(path, code):
+    for suffix in ('-journal', '-wal', '-shm'):
+        if os.path.lexists(str(path) + suffix):
+            raise RecoveryError(code, 'The snapshot has a SQLite sidecar')
+
+
+def _online(source, target, progress):
+    fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    os.close(fd)
+    snapshot = sqlite3.connect(str(target), isolation_level=None)
+    try:
+        snapshot.execute('PRAGMA main.locking_mode=EXCLUSIVE')
+        progress.copy(source, snapshot)
+        snapshot_at_ms = time.time_ns() // 1_000_000
+        if snapshot.execute('PRAGMA main.journal_mode=DELETE').fetchone() != ('delete',):
+            raise RecoveryError('BACKUP_UNCONFIRMED', 'The snapshot could not switch to DELETE journaling')
+        return snapshot_at_ms
+    finally:
+        snapshot.close()
+
+
+def backup(db_path, instance_id, *, expected_binding, bundle_path, bounded_copy=False, release_copy=False):
     """Online SQLite snapshot plus all ready immutable media; complete marker last."""
     timings = io.Timings()
     with timings.scope():
-        return _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounded_copy)
+        return _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounded_copy, release_copy)
 
 
-def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounded_copy):
+def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounded_copy, release_copy):
     root = io.canonical(bundle_path)
     path = io.canonical(str(db_path))
     authority = Authority(path, instance_id, expected_binding)
@@ -208,41 +257,46 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
     require(not authority.path.is_relative_to(root) and not path.is_relative_to(root), 'INVALID_REQUEST')
     bundle_identity = None
     complete = False
-    discard_partial = bounded_copy
+    discard_partial = bounded_copy or release_copy
     progress = _CopyProgress(root, bounded_copy)
     try:
         root.mkdir(mode=0o700)
         bundle_identity = io.identity(io.checked(root, True, 'BUNDLE_INVALID'))
         (root/'media').mkdir(mode=0o700)
         target = root/'data.sqlite3'
-        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        os.close(fd)
+        database = None
         with authority.shared() as fence, blob_lock(authority):
             with io.connection(path, code='ORIGINAL_UNAVAILABLE', require_delete=False, policy='live') as source:
-                snapshot = sqlite3.connect(str(target), isolation_level=None)
-                try:
-                    with timings.phase('copy'):
-                        # The target is private. Exclusive locking keeps SQLite
-                        # from leaving shared-memory sidecars during conversion.
-                        snapshot.execute('PRAGMA main.locking_mode=EXCLUSIVE')
-                        with _pin_wal_snapshot(source) as pinned:
-                            progress.copy(source, snapshot)
-                            snapshot_at_ms = time.time_ns() // 1_000_000
-                        if snapshot.execute('PRAGMA main.journal_mode=DELETE').fetchone() != ('delete',):
-                            raise RecoveryError('BACKUP_UNCONFIRMED', 'The snapshot could not switch to DELETE journaling')
-                finally:
-                    snapshot.close()
-                for suffix in ('-journal', '-wal', '-shm'):
-                    if os.path.lexists(str(target) + suffix):
-                        raise RecoveryError('BACKUP_UNCONFIRMED', 'The snapshot has a SQLite sidecar')
-                fence.verify()
-            with io.connection(target, code='BUNDLE_INVALID') as snapshot:
-                snapshot.execute('BEGIN')
-                metadata = io.metadata(snapshot, 'BUNDLE_INVALID')
-                require(pinned is None or metadata == pinned, 'BACKUP_UNCONFIRMED')
-                require(metadata['instance_id'] == instance_id and all(metadata[k] == v for k,v in expected_binding.items()),
-                        'BUNDLE_INVALID')
-                media = media_rows(snapshot)
+                eligible = release_copy and source.execute('PRAGMA main.journal_mode').fetchone() == ('wal',)
+                if eligible:
+                    progress.started = time.perf_counter()
+                with timings.phase('copy'), backup_clone.staging(path, eligible) as stage:
+                    if eligible:
+                        progress.tick()
+                    pin_start = time.perf_counter()
+                    with _pin_wal_snapshot(source) as (pinned, pinned_at_ms):
+                        private = None
+                        if stage and pinned is not None:
+                            private = backup_clone.capture(path, stage)
+                            progress.tick()
+                        if private is None:
+                            snapshot_at_ms = _online(source, target, progress)
+                            _single_file(target, 'BACKUP_UNCONFIRMED')
+                    pin_seconds = time.perf_counter() - pin_start
+                    fence.verify()
+                    with io.connection(private or target, code='BUNDLE_INVALID') as snapshot:
+                        snapshot.execute('BEGIN')
+                        metadata = io.metadata(snapshot, 'BUNDLE_INVALID')
+                        require(pinned is None or metadata == pinned, 'BACKUP_UNCONFIRMED')
+                        require(metadata['instance_id'] == instance_id and all(metadata[k] == v for k,v in expected_binding.items()),
+                                'BUNDLE_INVALID')
+                        media = media_rows(snapshot)
+                    if private is not None:
+                        stream_start = time.perf_counter()
+                        database = backup_clone.stream(private, target, progress.tick)
+                        snapshot_at_ms = time.time_ns() // 1_000_000
+                        stream_seconds = time.perf_counter() - stream_start
+                        _single_file(target, 'BACKUP_UNCONFIRMED')
             with timings.phase('copy'):
                 if media:
                     media_root = Path(str(path)+'.media')
@@ -252,7 +306,7 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                                          {k: row[k] for k in ('size','sha256')}, clone=True, defer_full_flush=True)
             fence.verify()
         with timings.phase('verification'):
-            manifest = dict(v=1, metadata=metadata, database=io.hash_file(target), media=media)
+            manifest = dict(v=1, metadata=metadata, database=database or io.hash_file(target), media=media)
         with timings.phase('full_flush'):
             # The database and media share this destination volume. Every fallback
             # copy has already sent its data to the drive with fsync.
@@ -268,6 +322,9 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
         result = dict(bundle_path=str(root), bundle_digest=io.digest_record(manifest), bundle_identity=bundle_identity,
                       commit_seq=metadata['commit_seq'], commit_id=metadata['commit_id'],
                       snapshot_at_ms=snapshot_at_ms, timings_seconds=timings.seconds, **progress.telemetry())
+        if database is not None:
+            result.update(streamed=True, pinned_at_ms=pinned_at_ms, pin_seconds=pin_seconds,
+                          stream_seconds=stream_seconds)
         complete = True
         return result
     except RecoveryError as error:

@@ -1269,9 +1269,10 @@ test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
   assert.equal(plan.current(), true);
   page.items.set('d', { root_id: 'd' });
   assert.equal(plan.current(), false, 'a different bounding row invalidates the move');
-  page.tag = { key: 'trail' };
+  page.items.delete('d');
+  assert.equal(plan.current(), true);
   page.items.set('c', { root_id: 'c', kept: true });
-  assert.equal(choose('down').reason, 'Clear the Dossiers tag to move past closed dossiers');
+  assert.equal(plan.current(), false, 'a newly closed neighbor invalidates the move');
   assert.equal(calls.length, 1);
   assert.equal(choose('up', { selected: true }).reason, 'Move one dossier at a time');
   assert.equal(choose('up', { selectedText: true }).reason, 'Clear the text selection');

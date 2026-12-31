@@ -50,7 +50,7 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
 
 // Record only authenticated terminal attempts. The refused destination is
 // deliberately absent, so the observation belongs solely to this reader.
-export function reportFailedOpening(timing, api, bootstrap, error, current) {
+export function reportFailedOpening(timing, api, bootstrap, error, current, shell) {
   const attempt = attemptOf(error);
   if (!timing?.reads.some(read => read.transport?.tries) || !api || !bootstrap?.actor || !bootstrap.authority ||
       api.signedOut || !current() || sessionRefused(attempt) || attempt?.cancelled ||
@@ -65,6 +65,7 @@ export function reportFailedOpening(timing, api, bootstrap, error, current) {
     authority: () => bootstrap.authority,
   });
   timing.finish({ outcome, build: bootstrap.build ?? 'unversioned',
+    serverBuild: bootstrap.build, confirmedBuild: () => shell?.build === bootstrap.build ? shell?.confirmedBuild : null,
     current: () => !api.signedOut && current(), send: row => report([row], row.id) });
 }
 
