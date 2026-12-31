@@ -75,6 +75,8 @@ try {
     };
     try {
       await visit('?topic=' + topic);
+      // The phone Feed starts with a summary. Reveal the Asks before using More.
+      if (phone) await press(page.locator('#feed-wheelhouse').getByRole('button', { name: 'Show all', exact: true }));
       const row = page.locator('.wh-wait[data-ask="' + shore + '"]');
       const opening = row.locator('.ask-opening'), link = opening.locator('a[href="' + map + '"]');
       for (const attempt of [1, 2]) {

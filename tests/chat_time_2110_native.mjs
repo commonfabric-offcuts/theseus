@@ -115,8 +115,8 @@ async function scene({ url, root, first, hidden, next, linked, yesterday, today 
     report.tail = await read();
     assert.deepEqual(report.tail.map(r => [r.id, r.text]), expected);
     for (const stamp of report.tail) {
-      // The referenced reply stays a Card with its own parent echo.
-      assert.equal(stamp.echo, stamp.id === linked || stamp.id === next);
+      // Only linked answers another reply. The other three answer the stack root.
+      assert.equal(stamp.echo, stamp.id === linked);
       assert.equal(stamp.side, stamp.id === linked ? 'own' : undefined);
       assert.equal(stamp.weight, '600');
       assert.equal(stamp.align, 'center');
