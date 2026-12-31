@@ -158,6 +158,9 @@ class ChartBoard(Seed):
         self.release_count = len(data['releases'])
         self.command('stack.cover', cover,
                      {'message_id': self.first}, {'cover_revision': int(mode == 'day-promises')})
+        if mode == 'rollback':
+            self.command('topic_pin.set', {'kind': 'cover', 'pinned': True},
+                         {'topic_id': 'target', 'message_id': self.first}, actor='reader')
         self.topic('surrounding')
         for index in range(self.dossiers):
             self.post('surrounding', f'Unrelated field dossier {index}')
