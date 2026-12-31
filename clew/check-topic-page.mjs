@@ -233,11 +233,15 @@ async function exercise(browser, origin, width, post) {
       const draft = 'Keep this separate reply.';
       await box.fill(draft);
       const other = find('#threads a[data-thread-id="' + prior + '"]');
+      // The receipt and notice can precede the list refresh. Confirm
+      // removal before Undo so the next menu targets the restored row.
       await menu('aside', other);
       await toast.getByText('Archived').waitFor();
       await ready(latest);
       assert.equal(await box.inputValue(), draft);
+      await other.waitFor({ state: 'detached' });
       await press(undo);
+      await toast.waitFor({ state: 'detached' });
       await other.waitFor();
       await ready(latest);
       // A popup for a different thread must return its receipt without
@@ -249,7 +253,9 @@ async function exercise(browser, origin, width, post) {
       await toast.getByText('Marked done').waitFor();
       await ready(latest);
       assert.equal(await box.inputValue(), draft);
+      await other.waitFor({ state: 'detached' });
       await press(undo);
+      await toast.waitFor({ state: 'detached' });
       await other.waitFor();
       await ready(latest);
       assert.equal(await box.inputValue(), draft);
