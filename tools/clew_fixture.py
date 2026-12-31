@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import copy
+import hashlib
 import shutil
 import json
 import os
@@ -132,6 +133,7 @@ def main():
     sys.path[:0] = [str(checkout), str(ROOT / "tests"), str(ROOT / "tools")]
     from clew_shapes import samples
     topics = dict(samples(args.shapes, args.sample_only) if args.shapes else placeholders())
+    shape = hashlib.sha256(json.dumps(topics, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     with TemporaryDirectory(prefix="source-", dir=scratch) as source:
         seed = None
         if args.paired:
@@ -142,7 +144,7 @@ def main():
             with running(checkout, scratch, topics.items(), seed) as (server, board):
                 def send(record):
                     print(json.dumps(dict(record, nextBody=f"New field note {board.serial + 1}")), flush=True)
-                send({"origin": server.origin, "actor": "reader", "instance": board.instance,
+                send({"shape": shape, "origin": server.origin, "actor": "reader", "instance": board.instance,
                       "topics": {k: len(v) for k, v in topics.items()}, "build": server.build.stamp})
                 for line in sys.stdin:
                     command = line.strip()

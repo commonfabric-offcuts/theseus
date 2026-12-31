@@ -1,0 +1,116 @@
+// External test runner only. Both pages come from one clean checkout.
+import assert from 'node:assert/strict';
+import {execFileSync, spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {once} from 'node:events';
+import {fstatSync, readdirSync, statSync} from 'node:fs';
+import {appendFile, mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises';
+import {getPriority, loadavg, userInfo} from 'node:os';
+import {join} from 'node:path';
+import {createInterface} from 'node:readline';
+import {setTimeout as delay} from 'node:timers/promises';
+import {parseArgs} from 'node:util';
+import {runCase} from './clew_case.mjs';
+import {chromium, safari} from './clew_drivers.mjs';
+import {metrics, order, score, topics} from './clew_score.mjs';
+
+process.umask(0o077);
+const {values} = parseArgs({options: {
+  mode: {type:'string', default:'smoke'}, engine: {type:'string', default:'chromium'},
+  scratch: {type:'string'}, shapes: {type:'string'}, checkout: {type:'string'},
+  baseline: {type:'string'}, topic: {type:'string'}, 'sample-only': {type:'boolean'},
+  selectors: {type:'string'},
+}});
+const {mode, engine} = values;
+const timed = ['dry','compare'].includes(mode);
+assert(['dry','compare','smoke','stress'].includes(mode) && ['chromium','safari'].includes(engine));
+assert(values.scratch && values.shapes, 'Pass --scratch and --shapes');
+assert(mode === 'smoke' || !(values.topic || values['sample-only']), 'Only smoke accepts a subset');
+assert(!values.topic || topics.includes(values.topic));
+if (mode === 'stress') { assert.equal(engine,'chromium'); values.topic = 'harbor'; }
+assert.equal(!!values.baseline, mode === 'compare', 'Compare needs --baseline dry-run/cases.ndjson');
+const dir = import.meta.dirname;
+const source = await realpath(values.checkout || join(dir,'..'));
+const git = (...args) => execFileSync('git', ['-C', source, ...args], {encoding:'utf8'}).trim();
+const checkout = git('rev-parse', 'HEAD');
+const clean = () => {
+  assert.equal(git('rev-parse', 'HEAD'), checkout);
+  assert.equal(git('status', '--porcelain', '--', 'web', 'aim_next'), '', 'Page or Core differs from commit');
+};
+clean();
+const limit = timed ? 2.5 : 12;
+const running = statSync(join(process.env.THESEUS_LOCK_DIR || join(userInfo().homedir, '.local/share/theseus/locks'), 'landing-running'));
+const inherited = readdirSync('/dev/fd').some(fd => {
+  try {
+    const s = fstatSync(Number(fd));
+    return s.dev === running.dev && s.ino === running.ino;
+  } catch { return false; }
+});
+assert(inherited && getPriority() >= 15 && process.env.THESEUS_LANE_SEAT, 'Use lane_lock.py run --background with THESEUS_LANE_SEAT');
+assert(loadavg()[0] < limit, 'Wait for load below ' + limit);
+const selectors = {path:'/clew/', ...(values.selectors && JSON.parse(await readFile(values.selectors, 'utf8')))};
+const baseline = values.baseline ? score((await readFile(values.baseline, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line))) : null;
+const digest = createHash('sha256');
+for (const name of ['fixture.py','shapes.py','probe.mjs','drivers.mjs','case.mjs','score.mjs','pairs.mjs']) {
+  digest.update(await readFile(join(dir, 'clew_' + name)));
+}
+const harness = digest.digest('hex');
+const out = await mkdtemp(join(await realpath(values.scratch), mode + '-' + engine + '-'));
+console.log(out);
+const flags = ['-IB', join(dir,'clew_fixture.py'), '--checkout', source, '--scratch', out,
+  '--shapes', await realpath(values.shapes), '--paired'];
+if (values['sample-only']) flags.push('--sample-only');
+const child = spawn('/usr/bin/python3', flags, {stdio:['pipe','pipe','inherit']});
+const exited = once(child,'exit');
+const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+const send = async key => {
+  if (key) child.stdin.write(key + '\n');
+  const {value, done} = await lines.next();
+  assert(!done, 'Fixture stopped unexpectedly');
+  return JSON.parse(value);
+};
+const rows = [];
+async function measure(topic, pair, arm) {
+  const side = mode === 'compare' && arm === 'B' ? 'clew' : 'today';
+  const info = await send(rows.length ? 'fresh' : undefined);
+  const {build, shape, topics} = info;
+  const row = {mode, engine, checkout, harness, shape, build, topics, topic, pair, arm, side, nice:getPriority()};
+  let browser;
+  try {
+    // Let boot work clear before starting a case. Never retry a slow sample.
+    for (let i = 0; i < (timed ? 24 : 6) && loadavg()[0] >= limit; ++i) await delay(5000);
+    row.before = loadavg()[0];
+    assert(row.before < limit, 'Load too high before case');
+    browser = await (engine === 'safari' ? safari : chromium)();
+    row.version = browser.version;
+    await runCase(browser, info, topic, side, send, row, side === 'clew' ? selectors : {});
+    row.after = loadavg()[0];
+    row.summary = metrics(row, timed);
+  } catch (error) {
+    row.error = error.message;
+    throw error;
+  } finally {
+    row.after ??= loadavg()[0];
+    try { await browser?.close(); }
+    finally { await appendFile(join(out,'cases.ndjson'), JSON.stringify(row) + '\n'); }
+  }
+  console.log(topic, pair, arm, side, row.before, row.after, row.summary.opening);
+  rows.push(row);
+}
+try {
+  for (const topic of values.topic ? [values.topic] : topics) {
+    for (let pair = 1; pair <= (timed ? 15 : 1); pair++) {
+      for (const arm of timed ? order(pair) : ['A']) await measure(topic, pair, arm);
+    }
+  }
+} finally {
+  child.stdin.end();
+  const [code] = await exited;
+  if (code) process.exitCode = 1;
+}
+clean();
+assert(!process.exitCode, 'Fixture failed to close');
+const report = timed ? score(rows, baseline) : {verdict:mode + ' only', cases:rows.length};
+await writeFile(join(out,'report.json'), JSON.stringify(report,null,2) + '\n');
+console.log(report.verdict);
+if (report.verdict === 'fail') process.exitCode = 1;

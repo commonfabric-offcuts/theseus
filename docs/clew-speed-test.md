@@ -1,0 +1,47 @@
+# Testing the two feeds on synthetic messages
+
+These tools are for an isolated checkout. They create a disposable board and never accept a database or a server URL as input. Keep the numeric samples, worktrees, scratch parent and results on the scratch volume. Use a new directory for each source checkout. No service, package installation or sign-in is needed for the fixture.
+
+## Start a board
+
+Run this from the harness checkout. Set SEAT to your own lane, SCRATCH to an existing private directory and SHAPES to the folder of approved numeric samples. CHECKOUT is the absolute path of the clean source tree to serve. Omit --checkout to serve the harness checkout itself.
+
+```sh
+THESEUS_LANE_SEAT="$SEAT" /usr/bin/python3 -I tools/lane_lock.py run --background --label clew-fixture -- /usr/bin/python3 -IB tools/clew_fixture.py --scratch "$SCRATCH" --shapes "$SHAPES" --checkout "$CHECKOUT"
+```
+
+The one-line answer names the private loopback origin, instance, loaded build, topic sizes and shape digest. Open /?topic=trail there. On a checkout that also supplies the experimental entry, use /clew/?topic=trail on the same origin. Type harbor, orchard or trail on stdin for a real commit from another writer. Type stop or close stdin to shut down and remove the board. Use --paired to enable the fresh command, which starts another private copy from the unserved synthetic seed. It has a new session. Never forward this local listener to the network. Port 61616 is reserved for a separate, supervised phone trial.
+
+Omitting --shapes selects tiny placeholders. With the three supplied files the sizes are as follows.
+
+| Key | Input file | Construction |
+| --- | --- | --- |
+| harbor | largest.json | Repeat 900 rows to 11,230, keeping parent links within each cycle. --sample-only keeps the first 900. |
+| orchard | long-tables.json | 48 rows plus the separately counted 116,623-character table outlier. |
+| trail | ordinary.json | 125 rows plus 17 invented drawings on 13 rows, seven delayed by one second. |
+
+Only the numeric descriptions and fixed categories enter the generator. The texts, identities, option words, media, stars, covers and fold state are artificial. A missing parent outside the sample starts a new dossier. Markdown balances length and line count before inline decoration. The samples represent Build traffic and cannot establish the speed of every outcome.
+
+## Drive the browser
+
+Use Node 22 and the system Python. For Chromium set AIM_PLAYWRIGHT_CORE to the Playwright Core directory and AIM_CHROME_FOR_TESTING to the Chrome for Testing executable. For Safari use a Mac whose owner has already enabled Safari automation. The runner starts its own safaridriver and closes its session. It never changes Safari preferences. The working window stays in front.
+
+```sh
+THESEUS_LANE_SEAT="$SEAT" /usr/bin/python3 -I tools/lane_lock.py run --background --label clew-smoke -- node tools/clew_pairs.mjs --checkout "$CHECKOUT" --scratch "$SCRATCH" --shapes "$SHAPES" --engine chromium --mode smoke --sample-only --topic trail
+```
+
+Use the same command with --engine safari for a real Safari check. Omit --topic for all three. Smoke exercises all seven lines and accepts the older opening record. It never returns a speed verdict. Wait for the machine's admission limit before launching. The raw samples and any interruption are in cases.ndjson in the printed results directory.
+
+| Mode | Required changes to the smoke command | Result |
+| --- | --- | --- |
+| stress | Remove --sample-only and --topic. Use Chromium once. | Keeps 5,700 distinct messages in an additional TopicViews model in the tab while driving the ordinary capped page. The number of mounted cards is reported separately. No score. |
+| dry | Remove --sample-only and --topic. Use a released checkout with opening visibility records. | 15 alternating pairs of today's page against itself on each topic. |
+| compare | Remove --sample-only and --topic. Add --baseline /absolute/path/to/dry/cases.ndjson. | Recompute the spread from raw calibration rows. A is today's page and B is Clew on the same checkout. |
+
+For the two timed modes run alone on the quiet Mac, Chromium first and real Safari last. One-minute load must be under 2.5 before and after every case. Run each engine's calibration and comparison with the same harness, machine, samples, browser version and viewport. Use --selectors FILE only if the new page needs different CSS selectors for card, box, rail or fold, or a different same-origin path. The rail links must identify topics with data-topic-id, cards use data-id and folded rows use aria-expanded. Keep the reply input a text control. Each arm starts a new browser session on a fresh private board. Invalid runs stop and retain the offending sample. Do not substitute a new arm for a slow sample.
+
+## Read a result
+
+Cold Resource Timing entries give request counts and decoded script and style bytes. The runner rejects today's page without startup-app.mjs or a Clew page that loads it. The probe adds speedtest:opening-read-answered, speedtest:first-message-shown and speedtest:reply-box-ready from outside the product. The first mark follows decoding the opening response. Two animation callbacks bound the first visible frame and input and update frame estimates. For a live response while reading older messages the new card must be laid out, even if it is below the viewport. The probe follows the old visible card, the typing box or the fold control for 1.25 seconds.
+
+The score checks an acknowledged topic_open with initial visibility, zero hidden time, the opening read and card timestamps. It compares the median of 30 keys in each fold state, each live update and fold direction separately, readiness from pointer press, and the count of intervals above 33 ms in five seconds. A comparison loses a metric only with at least 12 positive differences and a median paired increase above the dry median absolute difference. Any candidate anchor movement or loss fails the corresponding topic. At least 13 of 15 candidate openings must take at most 300 ms on each topic. Bytes are informational. Chromium is diagnostic. Only Safari returns a desktop pass or fail. Typing on the actual phone and the one-second readiness check on the real board are separate.

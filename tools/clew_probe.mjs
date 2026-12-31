@@ -1,0 +1,204 @@
+// Each function sent to the browser is self-contained. No early Playwright-
+// only injections: WebDriver and Chromium see exactly the same instrumentation.
+export function coldResources() {
+  return performance.getEntriesByType('resource').map(r => ({
+    path: new URL(r.name).pathname, bytes: r.decodedBodySize, transfer: r.transferSize,
+    end: r.responseEnd, type: r.initiatorType,
+  })).filter(r => /\.(?:m?js|css)$/.test(r.path));
+}
+
+export function weight(resources, side) {
+  const bundle = resources.some(r => r.path.endsWith('/startup-app.mjs') && r.end > 0);
+  if (!['today', 'clew'].includes(side) || bundle !== (side === 'today')) {
+    throw new Error('Invalid startup-app.mjs on ' + side + ' — discard the run');
+  }
+  function sum(ext) {
+    const entries = resources.filter(r => ext.test(r.path));
+    if (!entries.length || entries.some(r => !Number.isFinite(r.bytes) || r.bytes <= 0)) {
+      throw new Error('Missing cold script or style sizes');
+    }
+    return {requests: entries.length, bytes: entries.reduce((n, r) => n + r.bytes, 0)};
+  }
+  return {bundle, scripts: sum(/\.m?js$/), styles: sum(/\.css$/)};
+}
+
+export function installProbe({topic, link, box, card, fold}) {
+  const now = () => performance.now();
+  const mark = name => performance.mark('speedtest:' + name).startTime;
+  const painted = callback => requestAnimationFrame(() => requestAnimationFrame(callback));
+  const sized = node => node?.isConnected && node.getBoundingClientRect().height > 0 &&
+    node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility === 'visible';
+  const visible = node => {
+    if (!sized(node)) return false;
+    const r = node.getBoundingClientRect();
+    return r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+  };
+  const cards = () => Array.from(document.querySelectorAll(card));
+  const state = window.speedtest = {
+    hidden: document.hidden, keys: [], updates: [], folds: [], maxCards: 0, pictures: 0,
+    viewport: [innerWidth, innerHeight, devicePixelRatio],
+  };
+  document.addEventListener('visibilitychange', () => { state.hidden ||= document.hidden; });
+  window.addEventListener('error', e => { state.fault = e.message || 'script failure'; });
+  window.addEventListener('unhandledrejection', () => { state.fault = 'unhandled rejection'; });
+  let ids, pendingKey, pendingLive, pendingFold, operation, openingFrame = false;
+  const responses = Response.prototype.json;
+  Response.prototype.json = async function(...args) {
+    const value = await responses.apply(this, args);
+    if (state.press == null) return value;
+    if (value?.kind === 'performance.record' && operation && value.operation_id === operation) {
+      state.committed = value.status === 'committed' && value.recorded === true;
+    }
+    const feed = value?.feed ?? value;
+    if (value?.topic_id === topic && value.feed?.items?.length && !ids) {
+      state.answer = mark('opening-read-answered');
+      ids = new Set(feed.items.map(m => m.id));
+      state.returned = ids.size;
+    }
+    if (pendingLive && !pendingLive.id && Array.isArray(feed?.items)) {
+      const message = feed.items.find(m => m.topic_id === topic && (m.body ?? m.preview)?.includes(pendingLive.body));
+      if (message) Object.assign(pendingLive, {id: message.id, answer: now()});
+    }
+    return value;
+  };
+  const stringify = JSON.stringify;
+  JSON.stringify = function(value, ...args) {
+    if (state.press != null && value?.kind === 'performance.record') {
+      const record = value.args?.records?.find(row => row.kind === 'topic_open' && row.topic_id === topic);
+      if (record) {
+        state.record = record;
+        operation = value.operation_id;
+      }
+    }
+    return stringify.call(this, value, ...args);
+  };
+  document.addEventListener('pointerdown', e => {
+    if (e.isTrusted && e.target.closest(link) && state.press == null) state.press = now();
+  }, true);
+  // The current app removes listeners owned by the outgoing page on a rail
+  // switch. Attach the input and fold observers to the incoming page.
+  function observeIncoming() {
+    document.addEventListener('visibilitychange', () => { state.hidden ||= document.hidden; });
+    window.addEventListener('error', e => { state.fault = e.message || 'script failure'; });
+    window.addEventListener('unhandledrejection', () => { state.fault = 'unhandled rejection'; });
+    document.addEventListener('pointerdown', e => {
+      const button = e.target.closest(fold);
+      if (e.isTrusted && button && state.shown != null) {
+        pendingFold = {button, start: now(), y: button.getBoundingClientRect().top,
+          before: cards().filter(sized).length, open: button.getAttribute('aria-expanded') === 'false'};
+      }
+    }, true);
+    window.addEventListener('keydown', e => {
+      if (state.answer != null && e.isTrusted && e.target.matches(box) && e.key.length === 1) {
+        pendingKey = {start: now(), key: e.key, before: e.target.value.length};
+      }
+    }, true);
+    window.addEventListener('input', e => {
+      if (!pendingKey || !e.isTrusted || !e.target.matches(box)) return;
+      const key = pendingKey;
+      pendingKey = null;
+      state.ready ??= mark('reply-box-ready');
+      const value = e.target.value;
+      if (value.length !== key.before + 1 || value[key.before] !== key.key) state.fault = 'unexpected input';
+      const sample = {start: key.start, input: now()};
+      state.keys.push(sample);
+      painted(() => {
+        if (!visible(e.target) || !e.target.value.startsWith(value)) state.fault = 'typed character lost or hidden';
+        sample.ms = now() - key.start;
+      });
+    }, true);
+  }
+  const measureShift = (row, node, y) => {
+    if (node.dataset.id) node = document.querySelector(card + '[data-id="' + node.dataset.id + '"]');
+    if (!sized(node)) { row.lostAnchor = true; return; }
+    row.shift = Math.max(row.shift ?? 0, Math.abs(node.getBoundingClientRect().top - y));
+  };
+  const settle = (row, node, y) => {
+    measureShift(row, node, y);
+    const end = now() + 1250;
+    const sample = () => {
+      measureShift(row, node, y);
+      if (now() < end) requestAnimationFrame(sample);
+      else row.settled = true;
+    };
+    requestAnimationFrame(sample);
+  };
+  state.arm = (body, typing) => {
+    const anchor = typing ? document.querySelector(box) : cards().find(visible);
+    if (!visible(anchor)) throw new Error('No visible reading anchor');
+    pendingLive = {body, typing, anchor, y: anchor.getBoundingClientRect().top, start: now()};
+  };
+  const changed = () => {
+    if (!ids) return;
+    const items = cards();
+    state.maxCards = Math.max(state.maxCards, items.length);
+    if (!openingFrame && !state.shown && items.some(n => ids.has(n.dataset.id) && visible(n))) {
+      openingFrame = true;
+      painted(() => {
+        openingFrame = false;
+        if (cards().some(n => ids.has(n.dataset.id) && visible(n))) {
+          state.shown = mark('first-message-shown');
+          observeIncoming();
+        }
+      });
+    }
+    if (pendingLive?.id) {
+      const update = pendingLive;
+      const node = items.find(n => n.dataset.id === update.id && sized(n) && n.textContent.includes(update.body));
+      if (node) {
+        pendingLive = null;
+        painted(() => {
+          if (!sized(node)) state.fault = 'live card disappeared';
+          const row = {id: update.id, typing: update.typing, answer: update.answer,
+            ms: now() - update.answer, start: update.start};
+          state.updates.push(row);
+          settle(row, update.anchor, update.y);
+        });
+      }
+    }
+    if (pendingFold && pendingFold.button.getAttribute('aria-expanded') === String(pendingFold.open) &&
+        (!pendingFold.open || (sized(pendingFold.button.previousElementSibling) &&
+         !pendingFold.button.previousElementSibling.classList.contains('stack-run-more')))) {
+      const change = pendingFold;
+      pendingFold = null;
+      painted(() => {
+        const row = {open: change.open, ms: now() - change.start, before: change.before,
+            after: cards().filter(sized).length};
+        if (change.button.getAttribute('aria-expanded') !== String(change.open)) state.fault = 'fold reverted';
+        state.folds.push(row);
+        settle(row, change.button, change.y);
+      });
+    }
+  };
+  new MutationObserver(changed).observe(document.body, {subtree: true, childList: true,
+    attributes: true, attributeFilter: ['aria-expanded', 'hidden', 'data-id']});
+  state.scroll = () => {
+    let el = cards().find(sized)?.parentElement;
+    while (el && !(el.scrollHeight > el.clientHeight && /(auto|scroll)/.test(getComputedStyle(el).overflowY))) {
+      el = el.parentElement;
+    }
+    el ??= document.scrollingElement;
+    const distance = el.scrollHeight - el.clientHeight;
+    if (distance <= 0) throw new Error('No scrollable history');
+    const frames = [];
+    let start, last;
+    function step(t) {
+      start ??= t;
+      if (last != null) frames.push(t - last);
+      last = t;
+      el.scrollTop = Math.round(distance * Math.min(1, (t - start) / 5000));
+      if (t - start < 5000) requestAnimationFrame(step);
+      else state.scrollResult = {frames, distance, moved: el.scrollTop, duration: t - start};
+    }
+    el.scrollTop = 0;
+    requestAnimationFrame(step);
+  };
+  state.snapshot = () => {
+    const {arm, scroll, snapshot, ...data} = state;
+    const held = window[Symbol.for('theseus.topicWorkingSet')]?.();
+    if (held) data.loaded = held.fullRecords;
+    if (window.stressHistory) data.stressRecords = window.stressHistory.messages.size;
+    data.pictures = Array.from(document.images).filter(i => i.src.startsWith('blob:') && i.naturalWidth > 1).length;
+    return data;
+  };
+}

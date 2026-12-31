@@ -1,0 +1,124 @@
+import {setTimeout as delay} from 'node:timers/promises';
+import {coldResources, installProbe, weight} from './clew_probe.mjs';
+
+export async function runCase(browser, info, topic, side, send, result, options = {}) {
+  const {js, click, go, key} = browser;
+  const wait = async (name, fn, arg, timeout = 11000) => {
+    const until = Date.now() + timeout;
+    do {
+      if (await js(fn, arg)) return;
+      await delay(25);
+    } while (Date.now() < until);
+    throw new Error('Timeout waiting for ' + name);
+  };
+  const {card = '#messages .message-card[data-id]', box = '#inline-writing-body',
+    fold = '#messages button.stack-run', rail = '#outline a[data-topic-id]'} = options;
+  const link = rail + '[data-topic-id="' + topic + '"]';
+  const from = topic === 'trail' ? 'harbor' : 'trail';
+  const entry = new URL(side === 'today' ? '/' : options.path, info.origin);
+  if (entry.origin !== info.origin || !/^http:\/\/127\.0\.0\.1:\d+$/.test(info.origin)) throw Error('Local fixture only');
+  entry.searchParams.set('topic', from);
+  // Setting the rail preference on a non-HTML endpoint keeps the first page load cold.
+  await go(info.origin + '/api/bootstrap');
+  await js(({instance,actor}) => {
+    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify({every:true,marks:{}}));
+  }, {instance: info.instance, actor: info.actor});
+  await go(entry.href);
+  await wait('initial page', c => document.querySelector(c)?.getBoundingClientRect().height, card);
+  result.resources = await js(coldResources);
+  result.weight = weight(result.resources, side);
+  await wait('topic link', s => document.querySelector(s)?.getBoundingClientRect().width, link);
+  if (result.mode === 'stress') result.stress = await js(loadHistory, info);
+  await js(installProbe, {topic, link, box, card, fold});
+  const type = async text => {
+    for (const letter of text) {
+      await key(box, letter);
+      await delay(60);
+    }
+  };
+  const refocus = async () => {
+    await click(box);
+    await js(selector => {
+      const el = document.querySelector(selector);
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, box);
+  };
+  const position = selector => js(s => document.querySelector(s).scrollIntoView({block:'center', behavior:'instant'}), selector);
+  const toggle = async (open, n) => {
+    let selector = fold + '[aria-expanded="' + !open + '"]';
+    if (open) {
+      const loaded = selector + ':not(:has(.stack-run-until:not(:empty)))';
+      if (await js(s => !!document.querySelector(s), loaded)) selector = loaded;
+    }
+    await wait('fold button', s => !!document.querySelector(s), selector);
+    await position(selector);
+    await delay(150);
+    await click(selector);
+    await wait('folded row frame', i => window.speedtest.folds[i]?.settled, n);
+  };
+  let nextBody = info.nextBody;
+  const update = async typing => {
+    const n = typing ? 0 : 1;
+    await js(args => window.speedtest.arm(...args), [nextBody, typing]);
+    const pending = send(topic);
+    if (typing) await type('typingasupdatesarrive');
+    const posted = await pending;
+    if (posted.body !== nextBody) throw Error('Unexpected synthetic reply');
+    nextBody = posted.nextBody;
+    await wait('live reply frame', i => window.speedtest.updates[i]?.settled, n);
+    if (await js(i => window.speedtest.updates[i].id, n) !== posted.id) throw Error('Wrong live reply');
+  };
+  try {
+    await click(link);
+    await wait('target rendered', s => window.speedtest?.shown && !document.querySelector(s)?.disabled, box);
+    await click(box);
+    await key(box, 'x');
+    await wait('first input', () => window.speedtest.ready, null, 2500);
+    await delay(100);
+    const letters = 'abcdefghijklmnopqrstuvwxyzabcd';
+    await type(letters);
+    await toggle(true, 0);
+    await refocus();
+    await type(letters);
+    await toggle(false, 1);
+    await refocus();
+    await key(box, 'j');
+    await delay(100);
+    await update(true);
+    await position(card);
+    await delay(200);
+    await update(false);
+    await js(() => window.speedtest.scroll());
+    await wait('five seconds of scrolling', () => !!window.speedtest.scrollResult);
+    await wait('committed topic_open', () => window.speedtest.committed, null, 15000);
+    weight(await js(coldResources), side);
+  } finally {
+    result.probe = await js(() => window.speedtest?.snapshot());
+  }
+}
+
+// Report-only heap stress. Keep 5,700 distinct records in the actual client
+// model in this tab while driving the normal capped page. Do not manufacture
+// a 5,700-card DOM, change the product's cap or use this run in either score.
+async function loadHistory({instance, actor, build}) {
+  const {TopicViews} = await import('/b/' + build + '/topic-views.mjs');
+  const model = new TopicViews({instanceId:instance, topicId:'harbor', reader:actor});
+  const token = document.querySelector('meta[name="aim-next-session"]').content;
+  const start = performance.now();
+  let pages = 0;
+  while (model.messages.size < 5700) {
+    const cursor = model.olderCursor;
+    const args = {topic_id:'harbor', direction:'before', limit:Math.min(100,5700-model.messages.size)};
+    if (pages) args.cursor = cursor;
+    const res = await fetch('/api/view', {method:'POST', redirect:'error', headers:{
+      'Content-Type':'application/json', 'Authorization':'Bearer ' + token, 'X-AIM-Read-Class':'foreground',
+    }, body:JSON.stringify({name:'topic_messages', args})});
+    if (!res.ok) throw Error('Stress read ' + res.status);
+    const page = await res.json();
+    if (!page.items?.length || !model.messagesPage(page, {initial:!pages, cursor, draw:false}) ||
+        (pages && model.olderCursor >= cursor)) throw Error('Stress paging stopped');
+    ++pages;
+  }
+  window.stressHistory = model;
+  return {records:model.messages.size, pages, loadMs:performance.now() - start};
+}
