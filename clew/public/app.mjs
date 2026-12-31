@@ -10457,7 +10457,7 @@ function showAsk(entry, ask, session, handlers) {
     else host.scrollIntoView({ block: 'start', behavior: 'instant' });
     host.focus({ preventScroll: true });
   };
-  entry.meta.append(jump);
+  entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
   entry.askHost = host;
   mountAsk(host, {
     ask, api, signal: AbortSignal.any([handlers.signal, life.signal]),
@@ -11250,6 +11250,8 @@ let namer = () => null, shareOrigin = null;
 // name(topicId): the topic's name, null when it is unknown or cannot be read,
 // or a promise of either.
 let holdCards = draw => draw();
+// The link to one of this Theseus's places, from any device that reaches the instance.
+const placeLink = route => new URL(routeHref(route), globalThis.location.origin).href;
 
 // Sentence punctuation and a mark's closer after an address stay outside it,
 // and so does a closing bracket the address did not open: "(see
@@ -14642,6 +14644,53 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   };
 }
 
+function fileGlyph(doc) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const icon = doc.createElementNS(ns, 'svg'), path = doc.createElementNS(ns, 'path');
+  for (const [key, value] of Object.entries({ viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+    'stroke-width': '1.3', 'aria-hidden': 'true' })) icon.setAttribute(key, value);
+  path.setAttribute('d', 'M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13');
+  icon.append(path);
+  return icon;
+}
+
+const fileKind = attachment => attachment.content_type === 'application/pdf' ? 'PDF' : 'FILE';
+
+function fileSize(bytes) {
+  if (!Number.isFinite(bytes)) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${Number((bytes / 1024).toFixed(1))} KB`;
+  return `${Number((bytes / 1024 ** 2).toFixed(1))} MB`;
+}
+
+// Images while writing (item 121): the #img list that picks one of the
+// topic's recent images, the thumbnail on each image row, and whether the
+// image button can say "Paste image".
+
+// Theseus reads one image at a time and refuses a second read while one is
+// under way, so this page's image reads take turns: each starts when the one
+// before it has finished. A read the person is waiting on (a picked image)
+// goes ahead of thumbnails not yet started. A read that can wait (later: a
+// topic card's thumbnail, card-images.mjs) waits behind every other read, so
+// the composer's own thumbnails, the Reader's and the right rail's never
+// queue behind a topic's cards.
+const reads = [];
+let reading = false;
+function readInTurn(read, { first = false, later = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const job = { read, resolve, reject, later };
+    const behind = later ? -1 : reads.findIndex(each => each.later);
+    if (first) reads.unshift(job); else reads.splice(behind < 0 ? reads.length : behind, 0, job);
+    nextRead();
+  });
+}
+function nextRead() {
+  if (reading || !reads.length) return;
+  reading = true;
+  const job = reads.shift();
+  Promise.resolve().then(job.read).then(job.resolve, job.reject).finally(() => { reading = false; nextRead(); });
+}
+
 const lineText = line => (line ?? '').replace(/\r$/, '');
 
 // A card's images (item 321): each line of its words, outside a fenced block, that holds only one of the page's
@@ -14653,6 +14702,241 @@ const IMAGE_LINE = /^[ \t]*!\[([^\]\n]*)\]\(attachment:([A-Za-z0-9._-]{1,200})\)
 function lineImage(line) {
   const image = IMAGE_LINE.exec(lineText(line));
   return image && { name: image[1], id: image[2] };
+}
+
+const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
+
+function mayReact(item, viewer) {
+  return Boolean(item && !item.removal && !item.withheld && item.author_id !== viewer);
+}
+
+function emojiGroups(item, viewer, nameOf, pending = []) {
+  const groups = new Map();
+  if (item?.removal || item?.withheld) return groups;
+  const newer = new Set(pending.map(({ emoji }) => emojiKey(emoji)));
+  const add = (emoji, id, name) => {
+    if (!groups.has(emoji)) groups.set(emoji, { names: [], mine: false });
+    const group = groups.get(emoji);
+    group.names.push(id === viewer ? 'You' : (name || nameOf(id)));
+    group.mine ||= id === viewer;
+  };
+  for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
+    if (id !== viewer || !newer.has(emojiKey(emoji))) add(emoji, id, name);
+  }
+  for (const { emoji, reacted } of pending) {
+    if (!reacted) continue;
+    const shown = [...groups.keys()].find(value => emojiKey(value) === emojiKey(emoji));
+    add(shown ?? emoji, viewer);
+  }
+  return groups;
+}
+
+const imageAddress = (image, origin = null) => origin
+  ? new URL(routeHref({ kind: 'image', id: image.attachment.id, message: image.source_ref.id }), origin).href
+  : placeLink({ kind: 'image', id: image.attachment.id, message: image.source_ref.id });
+
+let messageAttachmentActions = null, picturePins = null;
+
+function attachmentActions({ attachment, source, topicId, scope, api, instanceId, current, notice, inline = false }) {
+  const pageScope = scope?.kind === 'workspace' ? { kind: 'workspace', id: scope.id }
+    : topicId ? { kind: 'topic', id: topicId } : null;
+  const address = inline && source?.kind === 'message' ? () => imageAddress({ attachment, source_ref: source })
+    : source?.kind === 'message' && topicId ? () => placeLink({ kind: 'topic', id: topicId, message: source.id })
+    : source?.kind === 'memory' && pageScope ? () => placeLink({ ...pageScope, page: source.id })
+    : null;
+  const read = () => readInTurn(async () => {
+    if (!current()) throw Error('This attachment is no longer displayed.');
+    const media = await api.media(instanceId, attachment, source, { messagePicture: inline });
+    return { ...media, attachment };
+  });
+  const label = inline ? 'Image' : fileKind(attachment) === 'PDF' ? 'PDF' : 'File';
+  const additional = source?.kind === 'message' && topicId && messageAttachmentActions
+    ? (anchor, active) => messageAttachmentActions({ attachment, source_ref: source, topic_id: topicId }, anchor, active, notice) : null;
+  const pinItems = source?.kind === 'message' && topicId
+    ? () => picturePins?.({ attachment, source_ref: source, topic_id: topicId, inline }) : null;
+  return { inline, label, current, notice, address, read, additional, pinItems };
+}
+
+function fileOpenActions(control, options) {
+  const { attachment, source, api, instanceId, current, notice, downloads } = options;
+  const actions = attachmentActions(options), doc = control.ownerDocument;
+  let observedDownloads;
+  const open = () => {
+    if (!current()) return;
+    if (attachment.content_type === 'application/pdf' && source) {
+      try { api.openPdfPreview(instanceId, attachment, source, doc); notice(''); }
+      catch (error) { notice(error); }
+      return;
+    }
+    observedDownloads ??= downloads ?? watchFileDownloads(control, current);
+    return openAttachment(control, { name: attachment.name, size: attachment.size_bytes,
+      read: async () => (await actions.read()).blob, current, notice, downloads: observedDownloads });
+  };
+  return { ...actions, open };
+}
+
+// Some surfaces retire with their row or a containing panel. Watch for those
+// changes only while the source has an open file download.
+function watchFileDownloads(host, current) {
+  const releases = new Set();
+  const doc = host.ownerDocument, win = doc.defaultView;
+  const retire = () => { for (const release of releases) release(); };
+  let observer;
+  return {
+    add(release) {
+      if (!releases.size) {
+        observer ??= new win.MutationObserver(() => { if (!current()) retire(); });
+        observer.observe(doc.documentElement, { subtree: true, childList: true,
+          attributes: true, attributeFilter: ['hidden', 'open'] });
+        win.addEventListener('pagehide', retire);
+      }
+      releases.add(release);
+    },
+    delete(release) {
+      releases.delete(release);
+      if (releases.size) return;
+      observer.disconnect();
+      win.removeEventListener('pagehide', retire);
+    },
+  };
+}
+
+// A file page shows verified metadata, with a picture when its source allows it.
+// The separate Download URL carries opaque bytes.
+async function openAttachment(control, { name, size, read, current, notice, downloads }) {
+  if (control.getAttribute('aria-busy') === 'true' || !current()) return;
+  downloads ??= watchFileDownloads(control, current);
+  control.setAttribute('aria-busy', 'true');
+  let tab, releaseDownload;
+  try {
+    tab = control.ownerDocument.defaultView.open('about:blank', '_blank');
+    if (!tab) throw Error('Allow pop-ups to open the file.');
+    tab.opener = null;
+    const doc = tab.document;
+    doc.title = name;
+    doc.body.textContent = 'Opening file…';
+    const result = await read();
+    if (result.preview) {
+      if (tab.closed) return;
+      if (!current()) { tab.close(); return; }
+      result.preview(tab);
+      notice('');
+      return;
+    }
+    const bytes = result.blob ?? result;
+    const filename = result.blob ? result.name ?? name : name;
+    if (tab.closed) return;
+    if (!current()) { tab.close(); return; }
+    const main = doc.createElement('main'), title = doc.createElement('h1'), details = doc.createElement('p');
+    const download = doc.createElement('a');
+    doc.title = title.textContent = filename;
+    details.textContent = fileSize(size ?? bytes.size);
+    const urls = tab.URL;
+    const url = urls.createObjectURL(bytes.slice(0, bytes.size, 'application/octet-stream'));
+    let picture;
+    if (result.picture) {
+      picture = doc.createElement('img');
+      picture.className = 'attachment-file-picture';
+      picture.alt = filename;
+      picture.src = urls.createObjectURL(bytes);
+    }
+    releaseDownload = () => {
+      // A closed tab has already released the URLs it created.
+      if (!tab.closed && download.href === url) {
+        urls.revokeObjectURL(url);
+        download.removeAttribute('href');
+        // The picture stays, as a PDF's tab does: its URL belongs to this tab and goes when the tab closes.
+        download.textContent = picture ? 'To download, open this file again' : 'File no longer available';
+      }
+      downloads?.delete(releaseDownload);
+    };
+    download.href = url;
+    downloads?.add(releaseDownload);
+    tab.addEventListener('pagehide', releaseDownload, { once: true });
+    download.download = filename;
+    download.textContent = 'Download';
+    main.className = 'attachment-file-page';
+    main.toggleAttribute('data-picture', Boolean(picture));
+    main.append(...(picture ? [picture] : []), title, details, download);
+    // A new tab has no width of its own, so a phone would draw it at desktop scale.
+    const viewport = doc.createElement('meta');
+    viewport.name = 'viewport';
+    viewport.content = 'width=device-width, initial-scale=1';
+    doc.head.append(viewport);
+    const styles = doc.createElement('link');
+    styles.rel = 'stylesheet';
+    styles.href = new URL('/aim.css', control.ownerDocument.location.href).href;
+    doc.head.append(styles);
+    doc.body.replaceChildren(main);
+    notice('');
+  } catch (error) {
+    releaseDownload?.();
+    tab?.close();
+    if (current()) notice(error);
+  } finally {
+    control.removeAttribute('aria-busy');
+  }
+}
+
+// Keep the timestamp and its link separate from the change control. Core
+// only supplies a comparison when this reader actually saw an older text.
+function editMark(after, item, redraw) {
+  if (!after || !(item.edited_ms || item.struck || item.revision > 1)) return;
+  const mark = after.ownerDocument.createElement(item.struck ? 'button' : 'span');
+  mark.className = 'message-edited';
+  mark.textContent = 'Edited';
+  if (item.struck) {
+    mark.type = 'button';
+    const label = shown => {
+      mark.setAttribute('aria-label', shown ? 'Edited, hide changes' : 'Edited, show changes');
+      mark.setAttribute('aria-expanded', String(shown));
+    };
+    label(false);
+    mark.onclick = event => {
+      event.stopPropagation();
+      const show = mark.getAttribute('aria-expanded') !== 'true';
+      label(show);
+      redraw(show);
+    };
+  }
+  after.after(mark);
+  return mark;
+}
+
+function fileRow(host, item, attachment, { api, bootstrap }) {
+  const doc = host.ownerDocument;
+  const missing = attachment.removal || item.unavailable_file_ids?.includes(attachment.id);
+  const row = doc.createElement(missing ? 'span' : 'button');
+  row.className = 'message-file';
+  const name = doc.createElement('span'), details = doc.createElement('small');
+  name.textContent = attachment.name || 'File';
+  const ext = name.textContent.match(/\.([a-z0-9]{1,8})$/i)?.[1].toUpperCase();
+  const kind = fileKind(attachment) === 'PDF' ? 'PDF' : ext || 'File';
+  details.textContent = [kind, fileSize(attachment.size_bytes)].filter(Boolean).join(', ');
+  row.append(fileGlyph(doc), name, details);
+  host.append(row);
+  if (missing) {
+    details.append(attachment.removal ? ' · Removed' : ' · Unavailable');
+    return;
+  }
+  row.type = 'button';
+  const status = doc.createElement('span');
+  status.setAttribute('role', 'status');
+  row.append(status);
+  const { open } = fileOpenActions(row, {
+    attachment, source: { kind: 'message', id: item.id }, topicId: item.topic_id,
+    api, instanceId: bootstrap.instance_id,
+    current: () => row.isConnected && !api.peopleChecking && !row.closest('[hidden], dialog:not([open])'),
+    notice(error) { status.textContent = error ? error.message || 'File unavailable' : ''; },
+  });
+  row.onclick = event => { event.stopPropagation(); void open(); };
+}
+
+function messageDetails(host, item, session) {
+  if (item.withheld || item.removal) return;
+  for (const file of item.attachments ?? []) {
+    if (!isPictureAttachment(file)) fileRow(host, item, file, session);
+  }
 }
 
 // Preserve the formatter’s mapped text nodes. The original paragraph
@@ -14680,7 +14964,8 @@ function spacePassages(host) {
 
 // A URL in the text never fetches an image. Only the message's own live
 // attachment can be read, through the authenticated, verified media API.
-function paint(host, item, { api, bootstrap }) {
+function paint(host, item, session, showChanges) {
+  const { api, bootstrap } = session;
   const doc = host.ownerDocument;
   const pictures = new Map((item.attachments ?? [])
     .filter(file => !file.removal && !item.unavailable_file_ids?.includes(file.id) && isPictureAttachment(file)).map(file => [file.id, file]));
@@ -14740,11 +15025,12 @@ function paint(host, item, { api, bootstrap }) {
   }
   const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
-    struck: item.struck, images: { of: lineImage, node: picture },
+    struck: item.struck, showChanges, images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
       spacePassages(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
+      messageDetails(host, item, session);
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
     },
   };
@@ -14763,11 +15049,24 @@ function paint(host, item, { api, bootstrap }) {
 
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-function drawWords(host, item, session, onExpanded) {
-  let retire = paint(host, item, session);
-  if (!item.preview) return retire;
+function drawWords(host, item, session, onExpanded, stamp) {
+  let more, shown = false;
+  let retire = paint(host, item, session, shown);
+  function redraw(next) {
+    retire();
+    shown = next;
+    retire = paint(host, item, session, shown);
+    if (item.preview) host.append(more);
+    onExpanded?.();
+  }
+  const edited = editMark(stamp, item, redraw);
+  function dispose() {
+    edited?.remove();
+    retire();
+  }
+  if (!item.preview) return edited ? dispose : retire;
   const { api, bootstrap } = session;
-  const more = host.ownerDocument.createElement('button');
+  more = host.ownerDocument.createElement('button');
   more.className = 'message-more';
   more.type = 'button';
   more.textContent = 'Read more';
@@ -14785,9 +15084,8 @@ function drawWords(host, item, session, onExpanded) {
           source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
         throw Error('Message changed.');
       }
-      retire();
-      retire = paint(host, { ...item, ...source, preview: false }, session);
-      onExpanded?.();
+      item = { ...item, ...source, preview: false };
+      redraw(shown);
     } catch {
       if (signal.aborted) return;
       more.disabled = false;
@@ -14796,7 +15094,7 @@ function drawWords(host, item, session, onExpanded) {
   }, { signal });
   return () => {
     controller.abort();
-    retire();
+    dispose();
   };
 }
 
@@ -14910,7 +15208,9 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     card.dataset.space = String(gap.space);
   }
   const hideDivider = !gap.day && !gap.wait;
-  const hideMeta = gap.sameMinute;
+  const revised = !item.removal && !item.withheld && Boolean(item.edited_ms || item.struck || item.revision > 1);
+  const hideMeta = gap.sameMinute && !revised;
+  meta.classList.toggle('was-edited', revised);
   if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
   if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
@@ -14945,15 +15245,22 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     } else name.replaceChildren();
     card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
   }
-  // A live refresh may arrive just after the receipt. Keep the confirmed
-  // line until a different revision, reopening, wake or removal.
-  if (entry.answered?.revision === item.revision && !item.removal && !item.withdrawal && !item.withheld &&
-      (entry.answered.until ? ask?.snoozed === entry.answered.until && Date.now() < ask.snoozed :
-       item.question?.state === 'answered')) return;
-  const style = JSON.stringify([ask, item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer), item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
-  if (entry.style === style && entry.body === item.body) return;
-  entry.answered = null;
+  // A receipt outlives the question controls. File access
+  // can still change on this revision, so keep its lifetime separate.
+  const keepReceipt = entry.answered && entry.answered.revision === item.revision &&
+    !item.removal && !item.withdrawal && !item.withheld &&
+    (entry.answered.until ? ask?.snoozed === entry.answered.until && Date.now() < ask.snoozed :
+     item.question?.state === 'answered');
+  const askStyle = ask && JSON.stringify(ask);
+  const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
+    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
+  if (entry.style === style && entry.body === item.body &&
+      (keepReceipt || !entry.answered && entry.askStyle === askStyle)) return;
+  if (!keepReceipt) {
+    entry.releaseAsk?.();
+    entry.releaseAsk = entry.answered = null;
+    entry.askStyle = askStyle;
+  }
   entry.style = style;
   entry.body = item.body;
   if (entry.retire) {
@@ -14963,15 +15270,12 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     entry.words = words.cloneNode(false);
     words.replaceWith(entry.words);
   }
-  if (ask) {
-    const retire = drawWords(entry.words, item, session, onExpanded);
-    const release = showAsk(entry, ask, session, handlers);
-    entry.retire = () => { retire?.(); release(); };
-  } else if (item.removal || item.withheld) {
+  if (item.removal || item.withheld) {
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session, onExpanded);
+    entry.retire = drawWords(entry.words, item, session, onExpanded, name);
+    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
   }
 }
 
@@ -14983,8 +15287,12 @@ function mountCards(host, signal, session, onRead, handlers) {
   const cover = mountCover(host.ownerDocument, signal, session);
   const doc = host.ownerDocument;
   const reading = observeReading(host, signal, session, cards, onRead);
+  function retire(entry) {
+    entry.releaseAsk?.();
+    entry.retire?.();
+  }
   signal.addEventListener('abort', () => {
-    for (const entry of cards.values()) entry.retire?.();
+    for (const entry of cards.values()) retire(entry);
     cards.clear();
   }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
@@ -15001,7 +15309,7 @@ function mountCards(host, signal, session, onRead, handlers) {
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
-      entry.retire?.();
+      retire(entry);
       entry.card.remove();
       cards.delete(id);
     }
@@ -15525,33 +15833,6 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place
 const rails = '#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #held-more, #window-actions';
 const threadId = node => node?.id === 'thread-title' || node?.id === 'held-more' || node?.id === 'window-actions' ? node.ownerDocument.getElementById('messages').dataset.threadId :
   node?.dataset.threadId;
-
-const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
-
-function mayReact(item, viewer) {
-  return Boolean(item && !item.removal && !item.withheld && item.author_id !== viewer);
-}
-
-function emojiGroups(item, viewer, nameOf, pending = []) {
-  const groups = new Map();
-  if (item?.removal || item?.withheld) return groups;
-  const newer = new Set(pending.map(({ emoji }) => emojiKey(emoji)));
-  const add = (emoji, id, name) => {
-    if (!groups.has(emoji)) groups.set(emoji, { names: [], mine: false });
-    const group = groups.get(emoji);
-    group.names.push(id === viewer ? 'You' : (name || nameOf(id)));
-    group.mine ||= id === viewer;
-  };
-  for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
-    if (id !== viewer || !newer.has(emojiKey(emoji))) add(emoji, id, name);
-  }
-  for (const { emoji, reacted } of pending) {
-    if (!reacted) continue;
-    const shown = [...groups.keys()].find(value => emojiKey(value) === emojiKey(emoji));
-    add(shown ?? emoji, viewer);
-  }
-  return groups;
-}
 
 const label = (button, text) => {
   button.title = text;
@@ -16077,7 +16358,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
   }, { signal });
   host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
   host.addEventListener('pointerleave', () => { hovered = null; }, { signal });
-  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .md-code, .md-pre, .md-table-wrap');
+  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .message-file, .message-answered-in, .md-code, .md-pre, .md-table-wrap');
   host.addEventListener('click', event => {
     const card = cardAt(event.target);
     if (!card || event.defaultPrevented) return;
@@ -16131,7 +16412,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
         reading.stop(false);
       } else if (reading && wordsOf(reading.card)?.firstChild !== reading.first) {
         const live = items.get(reading.card.dataset.id);
-        if (room.keepingEdit?.(live)) {
+        if (room.refreshReader?.(live)) {
           reading.first = wordsOf(reading.card)?.firstChild;
           room.navigate?.();
         } else reading.stop(false);
@@ -16707,34 +16988,6 @@ function mountKeys(page, signal, actions) {
     remember(row);
     remember(next);
   }, { signal });
-}
-
-// Images while writing (item 121): the #img list that picks one of the
-// topic's recent images, the thumbnail on each image row, and whether the
-// image button can say "Paste image".
-
-// Theseus reads one image at a time and refuses a second read while one is
-// under way, so this page's image reads take turns: each starts when the one
-// before it has finished. A read the person is waiting on (a picked image)
-// goes ahead of thumbnails not yet started. A read that can wait (later: a
-// topic card's thumbnail, card-images.mjs) waits behind every other read, so
-// the composer's own thumbnails, the Reader's and the right rail's never
-// queue behind a topic's cards.
-const reads = [];
-let reading = false;
-function readInTurn(read, { first = false, later = false } = {}) {
-  return new Promise((resolve, reject) => {
-    const job = { read, resolve, reject, later };
-    const behind = later ? -1 : reads.findIndex(each => each.later);
-    if (first) reads.unshift(job); else reads.splice(behind < 0 ? reads.length : behind, 0, job);
-    nextRead();
-  });
-}
-function nextRead() {
-  if (reading || !reads.length) return;
-  reading = true;
-  const job = reads.shift();
-  Promise.resolve().then(job.read).then(job.resolve, job.reject).finally(() => { reading = false; nextRead(); });
 }
 
 function replyContext(bootstrap, topicId, target) {
@@ -17864,7 +18117,7 @@ let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('
 let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
-let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
 const forYouButton = get('for-you'), retry = get('retry');
 
 function forYouArrivals(counts, sequence) {
@@ -17919,7 +18172,7 @@ async function openForYou() {
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount,
+      updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -18185,7 +18438,7 @@ function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
   knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
-  forYouWorkspace = null;
+  forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
   reload = null;
@@ -18329,7 +18582,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
     room.commit = opening.commit;
-    currentMessages = views.messages;
+    currentMessages = forYouMessages = views.messages;
     // Remove the empty-page notice before paging anchors the first card.
     // Otherwise the reading spacer preserves the old notice's height.
     status.textContent = views.messages.size ? '' : 'Nothing here yet';
@@ -18562,6 +18815,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     else if (page.hidden) closeSearch();
     if (page.hidden) {
       dismissMenus?.();
+      forYouMessages = null;
       forYou?.conceal();
     } else {
       forYou?.reveal();
@@ -18589,7 +18843,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
@@ -18658,6 +18912,8 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     const waitingChanged = event.kind === 'commit' &&
       (event.forYouChanged ?? (event.contentChanged !== false));
     if (arrivalsChanged || waitingChanged || event.kind === 'commit' && event.readingChanged) {
+      // Until the next thread paint the old delivery can have stale access.
+      forYouMessages = null;
       const countsFromPanel = forYou?.refresh();
       if (waitingChanged && !countsFromPanel) readWaitingCount();
     }
@@ -18667,4 +18923,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { opaquePersonId as $, same$1 as A, pendingReturn as B, rememberReturn as C, rails as D, threadId as E, menuRouteHash as F, dossierMenuRoute as G, dayStart as H, nextDayStart as I, spokenTime as J, imageTypes as K, fileAttachmentType as L, fileDigest as M, shownTime as N, writtenLink as O, actorName as P, messagePreview as Q, watchDays as R, initials as S, faceTone as T, actorChoice as U, sourcePosition as V, rangeOf as W, drawWords as X, mountReply as Y, fenceOpen as Z, fenceEnd as _, listLineParts as a, paintActorChoice as a0, appendOutside as a1, sourceSpan as a2, atomicLinkSpan as a3, inlineSpanAt as a4, listIndentColumns as a5, hasBlockMarker as a6, parseBlocks as a7, caretRangeOf as a8, cells as a9, paintEdges as aa, inheritSourceSpan as ab, markSourceDecoration as ac, drawnText as ad, formatWords as ae, caretPosition as af, rejectedPaste as ag, WRITING_FIELDS as ah, RecoveryJournal as ai, imageBarrier as aj, editorKey as ak, restoreEditor as al, Editor as am, EditorSession as an, Uploads as ao, WaitingWrites as ap, isBusy as aq, SharedReadTiming as ar, unconfirmed as as, timingCall as at, pngPicture as au, shownSize as av, afterPaint as aw, RuntimeAuthority as ax, actorId as ay, nameForId as az, linkNode as b, literalTextAt as c, mayAskForUpdate as d, literalHTMLNodes as e, formatNodes as f, inlineNodes as g, checkedView as h, inlineWords as i, reloader as j, glyph as k, laterMenu as l, mountAsk as m, attemptOf as n, mayReact as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, reactionChips as s, label as t, reactionsOf as u, thumbed as v, orderOf as w, arrangeItems as x, moved as y, toSave as z };
+export { drawWords as $, orderOf as A, arrangeItems as B, moved as C, toSave as D, same$1 as E, pendingReturn as F, rememberReturn as G, rails as H, threadId as I, menuRouteHash as J, dossierMenuRoute as K, dayStart as L, nextDayStart as M, spokenTime as N, imageTypes as O, fileAttachmentType as P, fileDigest as Q, shownTime as R, writtenLink as S, actorName as T, messagePreview as U, watchDays as V, initials as W, faceTone as X, actorChoice as Y, sourcePosition as Z, rangeOf as _, mountAsk as a, mountReply as a0, fenceOpen as a1, fenceEnd as a2, opaquePersonId as a3, paintActorChoice as a4, appendOutside as a5, sourceSpan as a6, atomicLinkSpan as a7, inlineSpanAt as a8, listIndentColumns as a9, fileGlyph as aA, afterPaint as aB, RuntimeAuthority as aC, actorId as aD, nameForId as aE, hasBlockMarker as aa, parseBlocks as ab, caretRangeOf as ac, cells as ad, paintEdges as ae, inheritSourceSpan as af, markSourceDecoration as ag, drawnText as ah, caretPosition as ai, rejectedPaste as aj, WRITING_FIELDS as ak, RecoveryJournal as al, imageBarrier as am, editorKey as an, restoreEditor as ao, Editor as ap, EditorSession as aq, Uploads as ar, WaitingWrites as as, isBusy as at, SharedReadTiming as au, unconfirmed as av, timingCall as aw, pngPicture as ax, shownSize as ay, fileSize as az, listLineParts as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, mayAskForUpdate as g, formatNodes as h, inlineWords as i, literalHTMLNodes as j, inlineNodes as k, laterMenu as l, messageDetails as m, checkedView as n, reloader as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, glyph as s, timeNode as t, attemptOf as u, mayReact as v, reactionChips as w, label as x, reactionsOf as y, thumbed as z };

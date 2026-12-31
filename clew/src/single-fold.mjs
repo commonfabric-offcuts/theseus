@@ -168,7 +168,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   }, { signal });
   host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
   host.addEventListener('pointerleave', () => { hovered = null; }, { signal });
-  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .md-code, .md-pre, .md-table-wrap');
+  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .message-file, .message-answered-in, .md-code, .md-pre, .md-table-wrap');
   host.addEventListener('click', event => {
     const card = cardAt(event.target);
     if (!card || event.defaultPrevented) return;
@@ -222,7 +222,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
         reading.stop(false);
       } else if (reading && wordsOf(reading.card)?.firstChild !== reading.first) {
         const live = items.get(reading.card.dataset.id);
-        if (room.keepingEdit?.(live)) {
+        if (room.refreshReader?.(live)) {
           reading.first = wordsOf(reading.card)?.firstChild;
           room.navigate?.();
         } else reading.stop(false);
