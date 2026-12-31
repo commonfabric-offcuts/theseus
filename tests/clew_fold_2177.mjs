@@ -47,6 +47,26 @@ async function check(page) {
   const button = page.locator(fold).first();
   const below = html => button.evaluate((b, html) => b.insertAdjacentHTML('afterend', html), html);
 
+  // A starred or unanswered message may remain visible inside a run.
+  await open('clew', '', row('before','hidden') + row('starred') + row('after','hidden'));
+  await page.locator('[hidden]').evaluateAll(nodes => nodes.forEach(n => { n.hidden = false; }));
+  await page.waitForFunction(() => window.speedtest.folds[0]?.settled);
+  await page.click(await page.evaluate(() => window.speedtest.opened()));
+  await pending('closing only the history before a protected message is incomplete', 1);
+  await page.locator('[data-id="after"]').evaluate(n => { n.hidden = true; });
+  await page.waitForFunction(() => window.speedtest.folds[1]?.settled);
+  assert.equal((await snapshot()).fault, undefined);
+
+  await open('clew', '', '<button class="stack-run">Another fold</button>' + row('other','hidden'));
+  await page.locator('[data-id="other"]').evaluate(n => { n.hidden = false; });
+  await pending('matching hidden IDs after another fold are outside the run');
+
+  await open('clew', '', row('starred') + row('after','hidden'));
+  await pending('a protected opener is not revealed history');
+  await page.locator('[data-id="after"]').evaluate(n => { n.hidden = false; });
+  await frames();
+  assert.equal((await snapshot()).folds.length, 1, 'history may begin after a protected opener');
+
   await open('clew', '', row('history','hidden'));
   await pending('an expanded first child and a hidden card are insufficient');
   await button.evaluate(b => { b.nextElementSibling.hidden = false; });

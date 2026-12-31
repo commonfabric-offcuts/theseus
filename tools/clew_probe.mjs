@@ -109,8 +109,12 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
         const shown = cards().filter(sized);
         const open = button.getAttribute('aria-expanded') === 'false';
         if (side === 'clew') {
-          if (open) run = {known: new Set(shown.map(n => n.dataset.id)), history: new Set()};
-          else if (!run || !rememberHistory(button, run)) state.fault = 'Missing history before refold';
+          if (open) {
+            const known = new Set(shown.map(n => n.dataset.id));
+            const hidden = new Set();
+            for (const n of runCards(button)) if (!known.has(n.dataset.id)) hidden.add(n.dataset.id);
+            run = {known, hidden, history: new Set()};
+          } else if (!run || !rememberHistory(button, run)) state.fault = 'Missing history before refold';
         }
         pendingFold = {button, start, sameButton: button === openedButton, y, before: shown.length, open, run};
       }
@@ -135,14 +139,21 @@ export function installProbe({topic, link, box, card, fold, side = 'today'}) {
       });
     }, true);
   }
-  // Clew keeps the button above its run. A later arrival beyond the
-  // next fold or previously laid-out message is outside this run.
+  function* runCards(button) {
+    for (let n = button.nextElementSibling; n && !n.matches(fold); n = n.nextElementSibling) {
+      if (n.matches(card) && n.dataset.id) yield n;
+    }
+  }
   function* historyCards(button, run) {
-    for (let n = button.nextElementSibling; n; n = n.nextElementSibling) {
-      if (n.matches(fold)) break;
-      if (!n.matches(card) || !sized(n)) continue;
-      if (!n.dataset.id || run.known.has(n.dataset.id)) break;
-      yield n;
+    // Stars and outstanding questions stay visible within a fold. Beyond
+    // one of those, only a previously hidden ID can prove a reveal.
+    let pastKnown = false;
+    for (const n of runCards(button)) {
+      if (run.known.has(n.dataset.id)) {
+        pastKnown = true;
+        continue;
+      }
+      if ((!pastKnown || run.hidden.has(n.dataset.id)) && sized(n)) yield n;
     }
   }
   function rememberHistory(button, run) {
