@@ -106,7 +106,8 @@ async function run(browser, data, width) {
     await result('dossier:' + other).locator('.clew-search-name-label').getByText(/^Other workshop \//).waitFor();
     await input.fill('seabird chart');
     await result(star).waitFor();
-    await input.fill('oak shelf');
+    await input.fill('oak shelves');
+    await result(peer).locator('strong.clew-search-match').getByText('Oak shelves', { exact: true }).waitFor();
     await result('dossier:' + peer).waitFor();
     const held = Promise.withResolvers();
     let reject = false;

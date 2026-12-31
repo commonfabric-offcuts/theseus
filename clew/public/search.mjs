@@ -102,7 +102,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
   const running = new Set(), failed = new Map();
   let recent, person, selected, query = '', lookup, timer, pointer, previous, nextRow = 0;
   let queue = enter, concealedFocus, filterOrigin, pattern, indexPending = false;
-  const indexed = new Map(), needsExcerpt = new Map(), visible = new Set();
+  const indexed = new Map(), needsExcerpt = new Map(), visible = new Set(), attempted = new Set();
   // Only excerpts are kept. A publication invalidates the revision shortcut.
   const excerpts = new Map(), revisions = new Map();
   let outstanding = 0, excerptGeneration = 0;
@@ -141,8 +141,9 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
       const term = query, match = pattern, generation = excerptGeneration;
       const cached = excerpts.get(JSON.stringify([item.message, revisions.get(item.message), term]));
       stopExcerpt(row);
+      attempted.add(row);
       if (cached) {
-        putMatch(item.excerpt, cached.context, item.excerpt.textContent);
+        putMatch(item.words, cached.context, item.words.textContent);
         if (cached.name) item.title.textContent = cached.name;
         continue;
       }
@@ -156,7 +157,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
         revisions.set(item.message, source.revision);
         if (excerpts.size >= 80) excerpts.delete(excerpts.keys().next().value);
         excerpts.set(JSON.stringify([item.message, source.revision, term]), { context, name });
-        if (context) putMatch(item.excerpt, context, item.excerpt.textContent);
+        if (context) putMatch(item.words, context, item.words.textContent);
         if (name) item.title.textContent = name;
       }).catch(() => {}).finally(() => {
         outstanding--;
@@ -214,15 +215,33 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     list.append(node);
     if (!selected) pick(entry);
   }
+  function showExcerpt(item, entry, text) {
+    const { node, excerpt } = entry;
+    const context = matchingContext(text, pattern) ?? indexed.get(item.message_id);
+    if (context) {
+      stopExcerpt(node);
+      putMatch(excerpt.words, context, text);
+    } else if (item.matches && item.truncated && !needsExcerpt.has(node) && !attempted.has(node)) {
+      needsExcerpt.set(node, excerpt);
+      onScreen.observe(node);
+    }
+  }
   function addMessage(item, heading) {
     if (!item.message_id || !item.topic_id || item.withheld || item.removal) return;
+    const raw = item.words || item.excerpt || item.filename || '';
+    const excerpt = compact(raw.trimStart().startsWith('>') ? readWords(raw) : inlineWords(raw));
+    const existing = rows.get(item.message_id);
+    if (existing) {
+      if (item.matches && !existing.excerpt.words.querySelector('.clew-search-match')) {
+        showExcerpt(item, existing, excerpt);
+      }
+      return;
+    }
     const sent = item.direction === 'sent' || item.author_id === session.bootstrap.actor;
     const name = item.names?.[0] || item.agents?.[0]?.name || '';
     const row = button('clew-search-row ' + (sent ? 'clew-search-sent' : 'clew-search-received'));
     const byline = make('span', 'clew-search-byline');
     const stamp = item.sent_ms == null ? '' : time.format(item.sent_ms);
-    const raw = item.words || item.excerpt || item.filename || '';
-    const excerpt = compact(raw.trimStart().startsWith('>') ? readWords(raw) : inlineWords(raw));
     const root = today.get(item.dossier_id) ?? recent?.find(row => row.message_id === item.dossier_id);
     const opening = compact(inlineWords(root?.words ?? excerpt));
     const dossier = compact(item.dossier_title).replace(/…$/, '').trimEnd();
@@ -235,19 +254,15 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
       row.append(face);
       byline.append(make('strong', '', name), make('span', 'clew-search-time', stamp), title);
     }
-    if (rows.has(item.message_id)) return;
     const bubble = make('span', 'clew-search-bubble');
-    const words = make('span', 'clew-search-excerpt');
-    const context = matchingContext(excerpt, pattern) ?? indexed.get(item.message_id);
-    putMatch(words, context, excerpt);
+    if (query && item.truncated) bubble.classList.add('clew-search-context');
+    const words = make('span', 'clew-search-excerpt', excerpt);
     bubble.append(words);
     row.append(byline, bubble);
     append(item.message_id, { topic: item.topic_id, message: item.message_id }, row, heading);
-    if (item.matches && item.truncated) bubble.classList.add('clew-search-context');
-    if (item.matches && item.truncated && !context) {
-      needsExcerpt.set(row, { message: item.message_id, excerpt: words, title });
-      onScreen.observe(row);
-    }
+    const entry = rows.get(item.message_id);
+    entry.excerpt = { message: item.message_id, words, title };
+    showExcerpt(item, entry, excerpt);
   }
   function addNames(answer) {
     const uncertainAccounts = [];
@@ -273,11 +288,10 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
         const messageContext = hit.match?.field === 'message' && matchingContext(text, pattern);
         if (messageContext) {
           indexed.set(message, messageContext);
-          const result = rows.get(message)?.node;
-          if (needsExcerpt.has(result)) {
-            const waiting = needsExcerpt.get(result);
-            stopExcerpt(result);
-            putMatch(waiting.excerpt, messageContext, waiting.excerpt.textContent);
+          const entry = rows.get(message);
+          if (entry && !entry.excerpt.words.querySelector('.clew-search-match')) {
+            stopExcerpt(entry.node);
+            putMatch(entry.excerpt.words, messageContext, entry.excerpt.words.textContent);
           }
         }
         const excerpt = make('span', 'clew-search-name-excerpt');
@@ -372,6 +386,7 @@ function openSearch({ page, opener, selection, scroll, session, workspace, curre
     previous = null;
     rows.clear();
     indexed.clear();
+    attempted.clear();
     for (const row of needsExcerpt.keys()) stopExcerpt(row);
     onScreen.disconnect();
     queue = false;
