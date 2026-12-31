@@ -30,7 +30,10 @@ for(const draft of [true,false])test(`878 Private Draft ${draft?'checked':'unche
   p.writing={pageState:{},value:{draft}};p.drafted=NotebookPage.prototype.drafted;p.readOnly=false;
   p.markDraft=value=>writes.push(value);
   const get=()=>NotebookPage.prototype.menuItems.call(p).find(x=>x.key==='draft');
-  const item=get();assert.equal(item.label,'Private draft');assert.equal(item.checked,draft);assert.equal(item.description,undefined);assert.equal(item.disabled,false);
+  const item=get();assert.equal(item.label,'Private draft');assert.equal(item.checked,draft);assert.equal(item.disabled,false);
+  assert.equal(item.description,draft
+    ? 'A draft: agents do not read this page until the mark is cleared. Press to clear it'
+    : 'Mark as a draft: agents see its title and that it is a draft, never its words');
   item.act();assert.deepEqual(writes,[!draft]);writes.length=0;
   p.readOnly=true;assert.equal(get().disabled,true);item.act();assert.deepEqual(writes,[],'a menu opened before permission loss cannot write');
 });

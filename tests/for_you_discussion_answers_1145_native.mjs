@@ -16,6 +16,9 @@ try {
   const { origin } = await control({ method: 'ready' });
   const { wiki, project_name: project } = await control({ method: 'wiki_frame_setup', discussions: true, records: true });
   const setup = await control({ method: 'wiki_frame_unread_start', wiki, questions: true });
+  // Keep the header opener available while answers arrive and clear. The
+  // answer-only rail and hidden opener are covered in for_you_topic_header_2064.
+  await control({ method: 'wiki_for_you_waits' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: Number(width), height: 900 },
     colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
@@ -27,6 +30,8 @@ try {
   await page.locator('body[data-ready=true]').waitFor();
   assert.equal(await page.locator('html').getAttribute('data-look'), look);
   const chip = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
+  const waitsOnly = () => chip.and(page.locator(phone ? '[aria-label="For you · 2"]' : '[aria-label="2 for you"]')).waitFor();
+  const withAnswer = () => chip.and(page.locator('[aria-label="2 for you · 1 answer"]')).waitFor();
   const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
   const card = words => panel.locator('.for-you-answer').filter({ hasText: words });
   const knowledge = page.getByRole('tab', { name: /^Knowledge/ });
@@ -51,12 +56,12 @@ try {
   await page.route(knowledgeModule, holdKnowledge);
   await Promise.all([page.waitForRequest(knowledgeModule), knowledge.click()]);
   await send(setup.unrelated, 'The other person is the intended reader.');
-  await chip.waitFor({ state: 'hidden' });
+  await waitsOnly();
   const first = 'The inventory sits in the archive.';
   await send(setup.fact_root, first);
-  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  await withAnswer();
   await chip.click();
-  assert.equal(await chip.locator(phone ? '.for-you-chip-mark' : '.topic-header-wait-mark').isVisible(), false);
+  assert.equal(await chip.locator(phone ? '.for-you-chip-mark' : '.topic-header-wait-mark').isVisible(), true);
   const answer = card(first);
   await answer.waitFor();
   await panel.getByRole('heading', { name: 'ANSWERS TO YOU' }).waitFor();
@@ -87,28 +92,31 @@ try {
   await page.unroute(knowledgeModule, holdKnowledge);
   await page.locator('.wiki-discussion').getByText(first, { exact: true })
     .waitFor().catch(error => { throw Error('The newer answer did not open after the first Knowledge import.\n' + error.message); });
-  await chip.waitFor({ state: 'hidden' });
+  await waitsOnly();
   await knowledge.locator('.discussion-unread').waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '‹ Wikis', exact: true }).click();
 
   const file = 'The checklist is on the shared drive.';
   await send(setup.file_root, file);
-  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  await withAnswer();
   if (!await panel.isVisible()) await chip.click();
   await card(file).locator('footer').getByText('Checklist.txt', { exact: true }).waitFor();
   await card(file).getByRole('button', { name: 'Give a thumbs-up' }).click();
   await card(file).waitFor({ state: 'detached' });
-  await chip.waitFor({ state: 'hidden' });
+  await waitsOnly();
 
   const dismissed = 'The survey is due on Tuesday.';
   await send(setup.fact_root, dismissed);
-  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  await withAnswer();
   if (!await panel.isVisible()) await chip.click();
   await card(dismissed).getByRole('button', { name: 'Dismiss answer from For you' }).click();
   await card(dismissed).waitFor({ state: 'detached' });
-  await chip.waitFor({ state: 'hidden' });
-  if (await panel.isVisible())
-    await panel.getByRole('button', { name: 'Close For you', exact: true }).click();
+  await waitsOnly();
+  if (await panel.isVisible()) {
+    if (!phone) await panel.getByRole('button', { name: 'Minimize', exact: true }).click();
+    await panel.getByRole('button', { name: phone ? 'Close For you' : 'Close window', exact: true }).click();
+    await panel.waitFor({ state: 'hidden' });
+  }
   await knowledge.locator('.discussion-unread').getByText('1 new').waitFor();
   await openProject();
   const discuss = page.locator('.wiki-section-prose [data-subject="fact:' + setup.fact_id + '"]');
@@ -118,18 +126,18 @@ try {
   await page.getByRole('button', { name: '‹ Wikis', exact: true }).click();
   const standalone = 'The field notes are in the upper drawer.';
   await send(setup.loose_root, standalone);
-  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  await withAnswer();
   if (!await panel.isVisible()) await chip.click();
   await card(standalone).locator('footer').getByText('Field notes.txt', { exact: true }).waitFor();
   await card(standalone).getByRole('button', { name: 'Open', exact: true }).click();
   const fileThread = page.locator('.knowledge-file-discussion');
   await fileThread.getByRole('heading', { name: 'Field notes.txt' }).waitFor();
   await fileThread.locator('.wiki-discussion').getByText(standalone, { exact: true }).waitFor();
-  await chip.waitFor({ state: 'hidden' });
+  await waitsOnly();
   await fileThread.getByRole('button', { name: 'Back to Knowledge', exact: true }).click();
   const lateFile = 'The drawer also has the revised field notes.';
   await send(setup.loose_root, lateFile);
-  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  await withAnswer();
   if (!await panel.isVisible()) await chip.click();
 
   let release, fulfilled;
@@ -161,27 +169,24 @@ try {
   if (!await panel.isVisible()) await chip.click();
   await card(lateFile).getByRole('button', { name: 'Open', exact: true }).click();
   await fileThread.locator('.wiki-discussion').getByText(lateFile, { exact: true }).waitFor();
-  await chip.waitFor({ state: 'hidden' });
+  await waitsOnly();
   await fileThread.getByRole('button', { name: 'Back to Knowledge', exact: true }).click();
   const feed = 'The archive also holds an index.';
   await send(setup.fact_root, feed);
-  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  await withAnswer();
   await page.getByRole('tab', { name: /^Feed/ }).click();
   await page.locator('#messages').getByText(feed, { exact: true }).scrollIntoViewIfNeeded();
-  await chip.waitFor({ state: 'hidden' });
+  await waitsOnly();
   await knowledge.click();
-  await control({ method: 'wiki_for_you_waits' });
-  const waitingName = phone ? 'For you · 2' : '2 for you';
-  await chip.and(page.locator('[aria-label="' + waitingName + '"]')).waitFor();
   const mixed = 'Both survey entries are ready for review.';
   await send(setup.fact_root, mixed);
-  await chip.and(page.locator('[aria-label="2 for you · 1 answer"]')).waitFor();
+  await withAnswer();
   if (!await panel.isVisible()) await chip.click();
   await card(mixed).getByRole('button', { name: 'Reply…' }).click();
   await card(mixed).locator('.card-reply-composer').waitFor();
   await card(mixed).getByRole('button', { name: 'Close and clear the reply' }).click();
   await card(mixed).getByRole('button', { name: 'Give a thumbs-up' }).click();
-  await chip.and(page.locator('[aria-label="' + waitingName + '"]')).waitFor();
+  await waitsOnly();
   assert.deepEqual(pageErrors, []);
   console.log(JSON.stringify({ engine, look, width, opening: true, thumb: true, dismissalLeavesWikiUnread: true, feedClears: true, waitingCountsStaySeparate: true }));
 } finally {

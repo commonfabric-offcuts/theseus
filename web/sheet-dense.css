@@ -123,7 +123,7 @@ dialog.composer-home[open]:not(.notebook-mode){
     .pencil-search-scopes button, .pencil-search-detail :is(button, a) { min-height: 44px; }
     .pencil-search-detail .knowledge-source-list a.knowledge-source { align-content: center; }
   }
-  .pencil-search [role=group]+[role=group]{margin-top:.4rem;border-top:1px solid var(--sheet-hair)}
+  .pencil-search :nth-child(n+2 of [role=group]){margin-top:.4rem;border-top:1px solid var(--sheet-hair)}
   .pencil-search [role=group]>h3{padding:.4rem .6rem .2rem;color:var(--sheet-quiet);font-size:.76rem;font-weight:650}
   .pencil-search [role=group]>h3>span{margin-left:.35rem;font-weight:450}
   .pencil-search-layout>[role=listbox]>[role=option]:not(:first-child){margin-top:.4rem;border-top:1px solid var(--sheet-hair)}
