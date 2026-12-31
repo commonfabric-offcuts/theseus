@@ -61,10 +61,12 @@ document can report a card once half of it or the viewport midpoint is
 visible and the reader can see its text. Skip collapsed messages, incomplete
 previews, unavailable content and the reader’s own posts. Report only
 consecutive sequences in the displayed thread with the revisions shown.
-Recheck the sighting before each send. A refused read waits for another
-sighting. A confirmed read refreshes topic counts while the current thread
-keeps its original New separator until the next visit. Its count grows
-as the initial pages fill in. Later arrivals do not inflate that count.
+Recheck the sighting before each send. If the reader scrolls while a
+receipt is pending, check the affected rows again and report only the
+ones still visible. A refused read waits for a fresh sighting. A confirmed
+read refreshes topic counts while the current thread keeps its original
+New separator until the next visit. Its count grows as pages fill in and
+new messages arrive.
 
 Run `node clew/check-reading.mjs "$TMPDIR"` with the browser settings below.
 It starts a temporary loopback board in each engine, simulates tab visibility,

@@ -146,6 +146,53 @@ async function check(page, name, { origin, messages }, ask) {
   assert.deepEqual(await ask('unread'), [3,8]);
 
   const garden = numbers();
+  await page.evaluate(() => window.releaseFolds());
+  // On a fresh visit, delay the receipt for already-read 1 while the
+  // reader scrolls from 4–5 to 5–6. No later gesture should be needed.
+  const strip = page.locator('#messages');
+  const fold = strip.locator('button.stack-run[aria-expanded="false"]');
+  const gaps = strip.locator('button.history-gap:visible');
+  for (let i = 0; i < 8 && await strip.locator('.message-card').count() < 8; i++) {
+    if (await fold.count()) await fold.click();
+    else await gaps.last().click();
+    await strip.locator('.history-gap:disabled').first().waitFor({ state: 'detached' });
+    await frame();
+  }
+  assert.equal(await strip.locator('.message-card').count(), 8);
+  await strip.evaluate(host => {
+    host.style.cssText = 'position:fixed;top:120px;left:50px;width:640px;height:240px;overflow:auto;z-index:10';
+    for (const card of host.querySelectorAll('.message-card')) {
+      card.hidden = false;
+      delete card.dataset.foldLines;
+      card.style.cssText = 'height:120px;box-sizing:border-box';
+    }
+    host.querySelectorAll('.message-card')[1].hidden = true;
+    host.scrollTop = 0;
+  });
+  await frame();
+  const delay = Promise.withResolvers();
+  const command = origin + '/api/command';
+  const wait = page.waitForRequest(r => r.url() === command && r.postDataJSON().kind === 'topic.read_through');
+  await page.route(command, async route => {
+    if (route.request().postDataJSON().kind === 'topic.read_through') await delay.promise;
+    await route.continue();
+  });
+  await page.evaluate(() => window.showTab(true));
+  const pending = await wait;
+  for (const offset of [120, 240]) {
+    await strip.evaluate((host, y) => { host.scrollTop = y; }, offset);
+    await frame();
+  }
+  delay.resolve();
+  await (await pending.response()).finished();
+  await frame();
+  await page.waitForLoadState('networkidle');
+  const scrolled = numbers().slice(garden.length);
+  assert.deepEqual(scrolled, [[1,1],[5,6]]);
+  assert.deepEqual(await ask('unread'), [3,8]);
+  await page.evaluate(() => window.showTab(false));
+  await page.unroute(command);
+
   const meadow = await ask('gap');
   const badgeForMeadow = n => page.locator('#outline a[data-topic-id=meadow][data-unread="' + n + '"]').waitFor({ state: 'attached' });
   const unread = meadow.slice(1).map(m => m.seq);
@@ -300,7 +347,7 @@ async function check(page, name, { origin, messages }, ask) {
     }
   }
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ name, garden, bursts: [36, 120], lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
+  console.log(JSON.stringify({ name, garden, scrolled, bursts: [36, 120], lineTop, stableLine: before.positions, widths: [1440,1280,390], refused, sparse,
     omitted, remainingAfterPaging: [], expanded: preview.seq, otherThread: [3,8] }));
 }
 

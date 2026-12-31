@@ -13816,7 +13816,7 @@ function observeReading(host, signal, { api, bootstrap }, cards, onRead) {
     bootstrap.authority.authority_id === authority_id && bootstrap.authority.authority_epoch === authority_epoch;
   const active = () => current() && doc.visibilityState === 'visible' && doc.hasFocus() && !doc.querySelector('dialog[open]');
   const candidates = new Set(), observed = new Set(), confirmed = new WeakMap();
-  let frame, paint, topic, thread, observer, folds, refresh;
+  let frame, paint, topic, thread, observer, folds, refresh, recheck;
   function shown(id) {
     const entry = cards.get(id), item = entry?.item;
     if (!item || item.author_id === actor || item.withheld || item.removal || item.topic_id !== topic ||
@@ -13825,10 +13825,17 @@ function observeReading(host, signal, { api, bootstrap }, cards, onRead) {
     return item;
   }
   const reports = new ReadThrough({ async send(topicId, from, through, versions) {
-    const automaticRead = () => active() && topic === topicId && [...versions].every(([seq, { id, revision }]) => {
-      const item = shown(id);
-      return item?.seq === seq && revisionOf(item) === revision;
-    });
+    const automaticRead = () => {
+      if (!active() || topic !== topicId) return false;
+      const valid = [...versions].every(([seq, { id, revision }]) => {
+        const item = shown(id);
+        return item?.seq === seq && revisionOf(item) === revision;
+      });
+      // Overlapping sightings can merge while an earlier receipt is pending.
+      // Let ReadThrough drop the stale range before measuring its survivors.
+      if (!valid) requestScan(versions);
+      return valid;
+    };
     if (!automaticRead()) return;
     const request = { v: 1, instance_id, operation_id: win.crypto.randomUUID(), kind: 'topic.read_through',
       target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
@@ -13853,6 +13860,7 @@ function observeReading(host, signal, { api, bootstrap }, cards, onRead) {
     if (!active() || paint) return;
     const items = [];
     for (const card of candidates) {
+      if (recheck && !recheck.has(card.dataset.id)) continue;
       const entry = cards.get(card.dataset.id);
       if (entry?.card !== card || confirmed.get(card) === revisionOf(entry.item)) continue;
       const item = shown(card.dataset.id);
@@ -13862,9 +13870,18 @@ function observeReading(host, signal, { api, bootstrap }, cards, onRead) {
       void reports.seen(topic, from, through, [], versions);
     }
   }
-  function schedule() {
-    if (!signal.aborted && !frame) frame = win.requestAnimationFrame(report);
+  function requestScan(versions) {
+    if (signal.aborted) return;
+    // A scroll or paint checks all candidates. A stale range alone must
+    // never retry a refused read elsewhere on the page.
+    if (!frame) {
+      recheck = versions && new Set();
+      frame = win.requestAnimationFrame(report);
+    }
+    if (!versions) recheck = null;
+    else if (recheck) for (const { id } of versions.values()) recheck.add(id);
   }
+  function schedule() { requestScan(); }
   function bind() {
     paint = null;
     if (signal.aborted) return;
