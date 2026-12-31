@@ -3,17 +3,32 @@
 export function teamPage(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
   const host = doc.getElementById('team-list');
-  const buttons = page.querySelectorAll('[aria-controls=team-list]');
+  const tabs = doc.querySelector('#topic-views .topic-tabs');
+  const button = tabs.querySelector('.open-team');
+  const topic = actions.topicId;
+  tabs.querySelector('[data-knowledge]').href = '/?' + new URLSearchParams({ topic, view: 'knowledge' });
+  tabs.querySelector('[data-more]').href = '/?' + new URLSearchParams({ topic });
   let pending, view, restore, afterClose, behind;
   function hide() {
     pending?.abort();
     pending = view = null;
     host.hidden = true;
+    // Move the same controls back, including any actions added at the join.
+    if (host.contains(tabs)) {
+      const holder = doc.getElementById('topic-views');
+      holder.append(tabs);
+      holder.style.removeProperty('height');
+      const feed = tabs.querySelector('.open-feed');
+      feed.setAttribute('aria-current', 'page');
+      feed.disabled = true;
+      button.disabled = false;
+      button.removeAttribute('aria-current');
+    }
     host.replaceChildren();
     doc.documentElement.classList.remove('show-team');
     for (const node of behind ?? []) node.inert = false;
     behind = null;
-    for (const button of buttons) button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-expanded', 'false');
     if (!signal.aborted) {
       restore?.focus({ preventScroll: true });
       afterClose?.();
@@ -36,21 +51,21 @@ export function teamPage(page, signal, session, actions) {
       try { history.pushState({ ...history.state, clewTeam: true }, ''); }
       catch { /* Feed and Escape still work without a history entry. */ }
     }
-    for (const button of buttons) button.setAttribute('aria-expanded', 'true');
+    button.setAttribute('aria-expanded', 'true');
     behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
       node.id !== 'for-you' && !node.inert);
     for (const node of behind) node.inert = true;
     try {
       const module = await import('./team.mjs');
       owner.signal.throwIfAborted();
-      const opened = await module.openTeam(host, { ...session, ...actions, signal: owner.signal, close });
+      const opened = await module.openTeam(host, { ...session, ...actions, signal: owner.signal, tabs, close });
       if (!owner.signal.aborted) view = opened;
     } catch {
       if (owner.signal.aborted) return;
       close(() => { doc.getElementById('reader-status').textContent = 'Couldn’t open Team. Try again.'; });
     }
   }
-  for (const button of buttons) button.addEventListener('click', () => show(button), { signal });
+  button.addEventListener('click', () => show(button), { signal });
   doc.addEventListener('keydown', event => {
     if (!pending || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
         doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;

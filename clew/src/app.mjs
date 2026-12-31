@@ -10,6 +10,7 @@ import { readingPlace } from './reading-place.mjs';
 import { threadHistory } from './history.mjs';
 import { mountMenus } from './menu-load.mjs';
 import { mountFolds } from './folds.mjs';
+import { shownTime } from '../../web/times.mjs';
 import { teamPage } from './team-load.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
@@ -241,6 +242,9 @@ async function open(timing, write, replyTo) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
+    const activity = views.topic.activity_ms;
+    get('topic-views').querySelector('.topic-summary').textContent =
+      activity > 0 ? 'Last ' + shownTime(activity) : '';
     if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
     room.views = views;
     room.commit = opening.commit;

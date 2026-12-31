@@ -2913,7 +2913,7 @@ function connector(rail, signal) {
   let current, frame;
   function topicPath() {
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get$1('all-threads').hidden ? title : get$1('overview-title');
+    const target = get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
@@ -2950,8 +2950,12 @@ function connector(rail, signal) {
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const size = new ResizeObserver(schedule);
   for (const node of [rail, title, outcome, panel, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
+  const team = get$1('team-list');
+  size.observe(team);
+  team.addEventListener('scroll', schedule, { signal, passive: true });
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
+  words.observe(team, { childList: true, characterData: true, subtree: true });
   words.observe(held, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
@@ -15366,17 +15370,32 @@ function mountFolds(host, signal, room, topicId, place, menus) {
 function teamPage(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
   const host = doc.getElementById('team-list');
-  const buttons = page.querySelectorAll('[aria-controls=team-list]');
+  const tabs = doc.querySelector('#topic-views .topic-tabs');
+  const button = tabs.querySelector('.open-team');
+  const topic = actions.topicId;
+  tabs.querySelector('[data-knowledge]').href = '/?' + new URLSearchParams({ topic, view: 'knowledge' });
+  tabs.querySelector('[data-more]').href = '/?' + new URLSearchParams({ topic });
   let pending, view, restore, afterClose, behind;
   function hide() {
     pending?.abort();
     pending = view = null;
     host.hidden = true;
+    // Move the same controls back, including any actions added at the join.
+    if (host.contains(tabs)) {
+      const holder = doc.getElementById('topic-views');
+      holder.append(tabs);
+      holder.style.removeProperty('height');
+      const feed = tabs.querySelector('.open-feed');
+      feed.setAttribute('aria-current', 'page');
+      feed.disabled = true;
+      button.disabled = false;
+      button.removeAttribute('aria-current');
+    }
     host.replaceChildren();
     doc.documentElement.classList.remove('show-team');
     for (const node of behind ?? []) node.inert = false;
     behind = null;
-    for (const button of buttons) button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-expanded', 'false');
     if (!signal.aborted) {
       restore?.focus({ preventScroll: true });
       afterClose?.();
@@ -15399,21 +15418,21 @@ function teamPage(page, signal, session, actions) {
       try { history.pushState({ ...history.state, clewTeam: true }, ''); }
       catch { /* Feed and Escape still work without a history entry. */ }
     }
-    for (const button of buttons) button.setAttribute('aria-expanded', 'true');
+    button.setAttribute('aria-expanded', 'true');
     behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
       node.id !== 'for-you' && !node.inert);
     for (const node of behind) node.inert = true;
     try {
       const module = await import('./team.mjs');
       owner.signal.throwIfAborted();
-      const opened = await module.openTeam(host, { ...session, ...actions, signal: owner.signal, close });
+      const opened = await module.openTeam(host, { ...session, ...actions, signal: owner.signal, tabs, close });
       if (!owner.signal.aborted) view = opened;
     } catch {
       if (owner.signal.aborted) return;
       close(() => { doc.getElementById('reader-status').textContent = 'Couldn’t open Team. Try again.'; });
     }
   }
-  for (const button of buttons) button.addEventListener('click', () => show(button), { signal });
+  button.addEventListener('click', () => show(button), { signal });
   doc.addEventListener('keydown', event => {
     if (!pending || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
         doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
@@ -16594,6 +16613,9 @@ async function open(timing, write, replyTo) {
     // Set the actions' height before paging records the first visible line.
     // Adding New afterwards would look like a late header pushing it down.
     page.dataset.topic = topicId;
+    const activity = views.topic.activity_ms;
+    get('topic-views').querySelector('.topic-summary').textContent =
+      activity > 0 ? 'Last ' + shownTime(activity) : '';
     if (initial) get('new-thread').hidden = Boolean(views.topic.archived || views.topic.replaced_by);
     room.views = views;
     room.commit = opening.commit;

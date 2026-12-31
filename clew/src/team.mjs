@@ -60,13 +60,18 @@ export async function openTeam(host, options) {
   button(phone, 'Threads', () => switchPanel('all-threads'));
   const path = node(host, 'div', 'team-path', get('topic-path').textContent);
   const title = node(host, 'h1', '', get('topic-title').textContent);
-  const summary = node(host, 'div', 'team-summary');
-  const tabs = node(host, 'nav', 'team-tabs');
-  tabs.setAttribute('aria-label', 'Topic views');
-  const feed = button(tabs, 'Feed', () => close());
-  node(tabs, 'strong', '', 'Team').setAttribute('aria-current', 'page');
-  outside(tabs, 'Knowledge', { topic: topicId, view: 'knowledge' });
-  outside(tabs, 'More', { topic: topicId });
+  title.id = 'team-topic-title';
+  const summary = node(host, 'div', 'topic-summary');
+  // Keep the reader at the same height while the tabs scroll with Team.
+  const { tabs } = options, holder = get('topic-views');
+  holder.style.height = holder.getBoundingClientRect().height + 'px';
+  host.append(tabs);
+  const feed = tabs.querySelector('.open-feed'), team = tabs.querySelector('.open-team');
+  feed.disabled = false;
+  feed.removeAttribute('aria-current');
+  feed.addEventListener('click', () => close(), { signal });
+  team.disabled = true;
+  team.setAttribute('aria-current', 'page');
   const bar = node(host, 'div', 'team-bar');
   const heading = node(bar, 'h2', '', 'Team');
   heading.id = 'team-title';
@@ -252,7 +257,11 @@ export async function openTeam(host, options) {
       if (!group.length) continue;
       node(matches, 'h3', '', label);
       for (const person of group) {
-        const choice = button(matches, actorChoice(person, directory), () => change(person.id, true));
+        const choice = button(matches, '', () => change(person.id, true));
+        const face = node(choice, 'span', 'message-face', initials(actorName(person)));
+        face.setAttribute('aria-hidden', 'true');
+        face.dataset.tone = faceTone(person.id);
+        node(choice, 'strong', 'team-name', actorChoice(person, directory));
         choice.dataset.id = person.id;
       }
     }

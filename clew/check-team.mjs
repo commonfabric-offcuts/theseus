@@ -62,6 +62,20 @@ async function exercise(engine, browser, width) {
     assert.equal(assets.length, 0);
     assert.equal(requests.some(read => read.name === 'actors' || read.args.window_snapshot), false);
     assert.equal(await entry.count(), 1, 'Team entry must exist');
+    const layout = () => find('.topic-tabs').evaluate(nav => [...nav.children].map(el => {
+      const { x, y, height } = el.getBoundingClientRect();
+      return [el.textContent, Math.round(x), Math.round(y), Math.round(height)];
+    }));
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      scrollTo(0, 0);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    const feedLayout = await layout();
+    assert.deepEqual(feedLayout.map(row => row[0]), ['Feed','Team','Knowledge','More']);
+    assert.equal(await find('.topic-tabs [aria-current]').textContent(), 'Feed');
+    assert.equal(new URL(await find('.topic-tabs [data-knowledge]').getAttribute('href'), origin).searchParams.get('topic'), 'orchard');
+    await capture('feed');
     const prior = 'Keep the pear tree draft ' + width;
     await writer.fill(prior);
     await open();
@@ -80,6 +94,17 @@ async function exercise(engine, browser, width) {
     const forYou = find('#for-you');
     await forYou.waitFor();
     await capture('team');
+    assert.deepEqual(await layout(), feedLayout);
+    assert.equal(await find('.topic-tabs [aria-current]').textContent(), 'Team');
+    if (!phone) {
+      await page.waitForFunction(() => {
+        const line = document.getElementById('topic-line');
+        if (!line.getAttribute('d')) return false;
+        const tip = line.getPointAtLength(line.getTotalLength());
+        const title = document.getElementById('team-topic-title').getBoundingClientRect();
+        return Math.abs(tip.x - title.x + 10) < 1 && Math.abs(tip.y - title.y - title.height / 2) < 1;
+      });
+    }
     await page.keyboard.press('Alt+d');
     assert.equal(await find('#clew[data-new-thread]').count(), 0);
     await press(forYou);
@@ -98,6 +123,9 @@ async function exercise(engine, browser, width) {
       const choices = sheet.locator('.team-matches');
       await choices.locator('[data-id=' + actor + ']').waitFor();
       assert.deepEqual(await choices.locator('h3').allTextContents(), ['People','Agents']);
+      assert.equal(await choices.locator('button .message-face').count(), 2);
+      assert.equal(await choices.locator('button .team-name').count(), 2);
+      assert.equal(await sheet.locator('input').evaluate(el => getComputedStyle(el).outlineStyle), 'none');
       if (actor === 'visitor') await capture('add');
       await sheet.locator('input').fill(actor.slice(0, 3));
       assert.equal(await choices.locator('button').count(), 1);

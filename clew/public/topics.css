@@ -386,20 +386,35 @@
 /* Let the 44px hit area share the heading's existing vertical padding. */
 #thread-heading #new-thread { margin-block: -12px; }
 
-/* The Team entry shares the breadcrumb or phone navigation line.
-   The list and its stylesheet are requested only when opened. */
-.open-team {
-  float: right;
-  border: 0;
-  background: transparent;
-  padding: 0 0 0 12px;
+/* The tabs scroll away under the sticky title. Both views use one row. */
+#clew[data-topic] #topic-title { margin-bottom: 4px; }
+#clew:not([data-topic]) #topic-views, #clew[data-new-thread] #topic-views { display: none; }
+.show-threads #topic-views, .show-team #topic-views { visibility: hidden; }
+#topic-views { margin-bottom: 24px; }
+.topic-summary { color: var(--read); min-height: 1.5em; font-size: 13.5px; }
+.topic-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  padding-top: 8px;
   font-size: 15px;
-  font-weight: 600;
   color: var(--read);
 }
-.open-team:hover { color: var(--ink); text-decoration: underline; }
-#clew:not([data-topic]) .open-team, #clew[data-new-thread] .open-team,
-.show-threads .open-team, .show-team .open-team { visibility: hidden; }
-@media (max-width: 1199px) {
-  #clew > header > .open-team { display: none; }
+.topic-tabs :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  background: none;
+  border: none;
+  padding: 0;
+  text-decoration: none;
+}
+.topic-tabs .open-feed { min-width: 2.5em; }
+.topic-tabs .open-team { min-width: 2.8em; }
+#clew .topic-tabs [aria-current] { color: var(--ink); font-weight: 650; opacity: 1; }
+.topic-tabs :is(button:enabled, a):hover { color: var(--ink); text-decoration: underline; }
+@media (max-width: 760px) {
+  .topic-tabs :is(button, a) { min-height: 44px; }
+  #topic-views { margin-bottom: 18px; }
 }

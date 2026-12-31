@@ -388,7 +388,8 @@ the bar, reactions, rows and menus. The optional checkout serves the base to the
 
 ## Team list
 
-Team opens in the reading column. It keeps the visit and the reply draft
+Feed and Team share one tab row beneath the title. It scrolls away
+under the desktop header. Team opens in the reading column. It keeps the visit and the reply draft
 mounted. Back and Feed uncover them. The Team module, stylesheet and list
 reads start only on open. Add reads the directory only when selected.
 Message opens a public thread addressed to the selected participant.
@@ -407,4 +408,4 @@ Run `node clew/check-team.mjs FIXTURE SCRATCH [CHECKOUT]` in the same
 browser environment as the entry checks. The driver adds and removes
 synthetic members and publishes an addressed message on a disposable
 loopback board per engine and width. Set `CLEW_PICTURES` to an existing
-directory to capture List and Add.
+directory to capture Feed, List and Add.
