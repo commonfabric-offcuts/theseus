@@ -1,3 +1,5 @@
+import { rails } from './menu-targets.mjs';
+
 // No menu nodes, per-row listeners, or menu data until the user opens one.
 // Each invocation owns its listeners and the identity it was opened on.
 export function presentMenu({ anchor, label, excerpt, groups, choose, current, point, closed, restoreTo = anchor }) {
@@ -100,14 +102,19 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
   doc.addEventListener('pointerdown', outside, { signal, capture: true });
   doc.addEventListener('focusin', outside, { signal });
   win.addEventListener('resize', () => close(true), { signal });
-  // Momentum wheel events also arrive against a stationary rail. Dismiss
-  // only when the anchor moves, even if the page scrolls behind it.
-  const origin = anchor.getBoundingClientRect();
-  doc.addEventListener('scroll', event => {
-    if (!event.target.contains(anchor)) return;
-    const rect = anchor.getBoundingClientRect();
-    if (rect.left !== origin.left || rect.top !== origin.top) close();
-  }, { signal, capture: true });
+  if (anchor.matches(rails)) {
+    // Ignore wheel momentum against a stationary topic or thread.
+    const origin = anchor.getBoundingClientRect();
+    doc.addEventListener('scroll', event => {
+      if (!event.target.contains(anchor)) return;
+      const rect = anchor.getBoundingClientRect();
+      if (rect.left !== origin.left || rect.top !== origin.top) close();
+    }, { signal, capture: true });
+  } else {
+    // A focused message menu keeps earlier history expanded while the
+    // reader scrolls. Preserve explicit wheel dismissal outside the menu.
+    doc.addEventListener('wheel', outside, { signal, passive: true });
+  }
   anchor.setAttribute('aria-expanded', 'true');
   const dialog = anchor.closest('dialog[open]');
   (dialog ?? doc.body).append(menu);

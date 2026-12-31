@@ -211,9 +211,13 @@ export async function checkFolds(browser, origin) {
         await page.locator('#reply[data-writing]').waitFor({ state: 'detached' });
         await light(8);
         await card(8).locator('.message-actions').press('Enter');
-        await page.locator('.fold-menu button').first().waitFor();
+        const foldAction = page.locator('.fold-menu button').first();
+        await foldAction.waitFor();
         await idle(19, true);
+        assert(await foldAction.isVisible());
         await page.keyboard.press('Escape');
+        assert.equal(await foldAction.isVisible(), false);
+        assert(await card(8).locator('.message-actions').evaluate(node => node === document.activeElement));
         await words(8).dblclick();
         await page.locator('.fold-reader[open]').waitFor();
         await page.evaluate(() => getSelection().removeAllRanges());
