@@ -139,7 +139,7 @@ async function checkAttachments(page, box, frame) {
     await page.evaluate(() => window.releaseFile?.());
     await page.unroute('**/api/command', hold);
   }
-  await page.locator('#reply .reply-files').getByText('field.txt · Ready', { exact: false }).last().waitFor({ state: 'attached' });
+  await page.locator('#reply .reply-files').getByText('field.txt · Ready', { exact: false }).last().waitFor();
   assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.src)), urls);
   await page.getByRole('button', { name: 'Remove field.txt' }).click();
   await page.locator('[aria-controls=topic-panel]').click();
