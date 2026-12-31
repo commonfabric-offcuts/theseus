@@ -55,7 +55,7 @@ function paint(host, item, { api, bootstrap, place }) {
     if (picture) showPicture(frame, file, picture, place);
     else {
       frame.disabled = true;
-      frame.textContent = file.name + ' · Picture unavailable';
+      frame.querySelector('.picture-placeholder').textContent = file.name + ' · Picture unavailable';
       frame.removeAttribute('aria-label');
     }
   }
@@ -68,10 +68,13 @@ function paint(host, item, { api, bootstrap, place }) {
     }
     if (signal?.aborted) return frame;
     used.add(id);
-    frame.textContent = file.name;
+    const label = doc.createElement('span');
+    label.className = 'picture-placeholder';
+    label.textContent = file.name;
+    frame.append(label);
     frame.dataset.picture = file.id;
-    // Reserve the slot before the bytes arrive, even for older media with
-    // no dimensions. Dropping this row cancels any read and releases its URL.
+    // Known dimensions reserve the final frame. For older media without
+    // them, showPicture preserves the reader's position while sizing it.
     if (Number.isSafeInteger(file.width) && file.width > 0 && Number.isSafeInteger(file.height) && file.height > 0) {
       sizeFrame(frame, file.width, file.height);
     }

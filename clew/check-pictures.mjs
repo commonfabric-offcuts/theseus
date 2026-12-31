@@ -78,13 +78,16 @@ async function sample(page, name, width, height, retina = false) {
 }
 
 async function board(page, origin, single = false, layout) {
-  const small = await sample(page, 'Key', 48, 32);
+  const sizes = layout === 'sizes';
+  const small = sizes ? await sample(page, 'Key', 24, 16) : await sample(page, 'Key', 48, 32);
   const map = layout === 'own' ? await sample(page, 'Piers', 48, 32) : await sample(page, 'Piers', 1200, 800);
-  const screen = await sample(page, 'Screen', 360, 180, true);
+  const screen = sizes ? await sample(page, 'Screen', 300, 900) : await sample(page, 'Screen', 360, 180, true);
   const media = [small, map, screen];
   const gate = Promise.withResolvers();
-  delete map.file.width;
-  delete map.file.height;
+  if (!sizes) {
+    delete map.file.width;
+    delete map.file.height;
+  }
   let instance, first, second;
   const views = [], reads = [], loaded = [];
   page.on('request', request => {
@@ -118,6 +121,14 @@ async function board(page, origin, single = false, layout) {
     }
     Object.assign(second, { reply_to: first.id, stack_position: stack, preview: false,
       body: 'Screen detail\n\n![Screen](attachment:media-Screen)', attachments: [screen.file] });
+    if (sizes) {
+      first.body = 'Boat assignments\n\n![Piers](attachment:media-Piers)\n\n' +
+        '![Screen](attachment:media-Screen)\n\n![Key](attachment:media-Key)\n\nThe map ends here.';
+      first.attachments = [map.file, screen.file, small.file];
+      first.acts = { ...first.acts, starred: true };
+      second.body = 'End of the boat assignments.';
+      second.attachments = [];
+    }
     json.feed.items = [first, second];
     json.feed.dossiers = [{ root_id: first.id, message_cursor: null, reply_total: 1 }];
     json.feed.newest_seq = second.seq;
@@ -135,8 +146,8 @@ async function board(page, origin, single = false, layout) {
     const args = route.request().postDataJSON();
     reads.push(args);
     const { file, bytes } = media.find(m => m.file.id === args.media_id);
-    assert.deepEqual(args.source_ref, { kind: 'message', id: file === screen.file ? second.id : first.id });
-    if (file === map.file) await gate.promise;
+    assert.deepEqual(args.source_ref, { kind: 'message', id: !sizes && file === screen.file ? second.id : first.id });
+    if (sizes || file === map.file) await gate.promise;
     return route.fulfill({ body: bytes, contentType: 'image/png', headers: {
       'X-AIM-Media': JSON.stringify({ ...file, instance_id: instance, media_id: file.id }),
     } });
@@ -227,6 +238,81 @@ async function checkSingle(page, origin, engine, width) {
   assert(await words.evaluate(el => !!el.closest('article').dataset.foldLines),
     'text click should still fold the message. ' + (await page.locator('.fold-note').allTextContents()).join(' '));
   assert.deepEqual(visits.failures(), []);
+}
+
+async function checkSizes(page, origin, engine, width) {
+  const visits = watchPage(page);
+  const { gate } = await board(page, origin, false, 'sizes');
+  const card = page.locator('#messages > .message-card').first();
+  const words = card.locator('.message-words');
+  const slots = words.locator('[data-picture]');
+  const tail = words.getByText('The map ends here.', { exact: true });
+  const press = target => width === 390 ? target.tap() : target.click();
+  const bounds = () => slots.evaluateAll(elements => elements.map(slot => slot.getBoundingClientRect().toJSON()));
+  const clear = (actual, expected) => assert(Math.abs(actual - expected) < 1, actual + ' vs ' + expected);
+  let before, line;
+  try {
+    await visits.goto(origin + '/clew/?topic=orchard');
+    await tail.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await tail.evaluate(node => node.scrollIntoView({ block: 'end' }));
+    await frames(page);
+    assert.equal(await slots.locator('img').count(), 0);
+    before = await bounds();
+    line = await tail.boundingBox();
+    assert.equal(before.length, 3);
+    const available = await card.evaluate((node, phone) => {
+      const style = getComputedStyle(node.querySelector('.message-words'));
+      return node.clientWidth - (phone ? 0 : 108) -
+        parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd);
+    }, width === 390);
+    clear(before[0].width, Math.min(600, available));
+    clear(before[0].height, before[0].width * 2 / 3);
+    clear(before[1].width, 140);
+    clear(before[1].height, 420);
+    clear(before[2].width, 24);
+    clear(before[2].height, 16);
+  } finally { gate.resolve(); }
+  for (const slot of await slots.all()) {
+    await slot.locator('img').evaluate(image => image.decode());
+  }
+  await frames(page);
+  const after = await bounds();
+  const images = await slots.locator('img').evaluateAll(elements => elements.map(image => image.getBoundingClientRect().toJSON()));
+  for (const key of ['x', 'y', 'width', 'height']) {
+    after.forEach((slot, index) => {
+      clear(slot[key], before[index][key]);
+      clear(images[index][key], slot[key]);
+    });
+  }
+  clear((await tail.boundingBox()).y, line.y);
+  if (process.env.CLEW_PICTURES) {
+    await words.screenshot({ path: join(process.env.CLEW_PICTURES, engine.name() + '-' + width + '-sizes.png') });
+  }
+
+  // A wide Feed frame still opens the viewer and returns to the same card.
+  for (let repeat = 0; repeat < 2; repeat++) {
+    await press(slots.first());
+    const viewer = page.locator('dialog.picture-viewer[open]');
+    await viewer.locator('img[alt="Piers.png"]:visible').evaluate(image => image.decode());
+    assert.equal(await viewer.locator('.picture-count').innerText(), '1 of 3');
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'detached' });
+  }
+  await openActions(page, card);
+  await page.locator('[role=menu] [data-command=reader]').click();
+  const reader = page.locator('dialog.room[open] .room-words');
+  await reader.locator('[data-picture=media-Piers] img').evaluate(image => image.decode());
+  const wide = await reader.locator('[data-picture=media-Piers]').boundingBox();
+  clear(wide.width, Math.min(600, (await reader.boundingBox()).width));
+  clear(wide.height, wide.width * 2 / 3);
+  await press(reader.locator('[data-picture=media-Piers]'));
+  const viewer = page.locator('dialog.picture-viewer[open]');
+  await viewer.locator('img[alt="Piers.png"]:visible').evaluate(image => image.decode());
+  await page.keyboard.press('Escape');
+  await viewer.waitFor({ state: 'detached' });
+  assert.deepEqual(visits.failures(), []);
+  console.log(engine.name(), width, 'wide, tall and tiny frames stayed in place', before.map(({ width, height }) => [width, height]));
 }
 
 async function checkZoom(page, photo, box, phone) {
@@ -381,7 +467,7 @@ async function check(page, origin, engine, width) {
   await frames(page);
   assert.equal((await pictures.first().locator('img').boundingBox()).width, 48);
   const thumb = await pictures.nth(1).locator('img').boundingBox();
-  assert(thumb.width <= 360 && thumb.width > 200 && Math.abs(thumb.width / thumb.height - 1.5) < .02);
+  assert(thumb.width <= 600 && thumb.width > 200 && Math.abs(thumb.width / thumb.height - 1.5) < .02);
   assert.deepEqual(loaded, []);
   await shot('thread');
   const room = page.locator('dialog.room[open]');
@@ -526,6 +612,10 @@ for (const engine of [chromium, webkit]) {
       assert.match(instance, /^synthetic-/);
       browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
       const options = { viewport: { width, height }, hasTouch: width === 390, isMobile: width === 390 };
+      const sizes = await browser.newPage(options);
+      sizes.setDefaultTimeout(7000);
+      try { await checkSizes(sizes, origin, engine, width); }
+      finally { await sizes.close(); }
       for (const [reader, layout] of [[false, 'own'], [false, 'long'], [true, 'long'], [true, 'short']]) {
         const selection = await browser.newPage(options);
         selection.setDefaultTimeout(7000);
