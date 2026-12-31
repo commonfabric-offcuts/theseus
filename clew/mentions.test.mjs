@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mentionMembers, threadAuthors } from './src/mentions.mjs';
-import { mentionChoices } from '../web/mention-pick.mjs';
+import { mentionMembers, mountMentions, threadAuthors } from './src/mentions.mjs';
+import { miniDocument } from '../tests/fixtures/mini_dom.mjs';
+import { mentionChoices, MentionPick } from '../web/mention-pick.mjs';
 
 test('only receiving participants other than the reader are offered', () => {
   const roster = [
@@ -26,7 +27,7 @@ test('an unnamed person has no invented handle, and incomplete names cannot be t
     { actor_id: id, kind: 'human' },
     { actor_id: 'short', name: 'Ann', name_truncated: true, kind: 'human' },
     { actor_id: 'public', name: 'Pat', kind: 'human' },
-  ], 'me');
+  ], 'me', []);
   assert.equal(unknown.name, undefined);
   assert(!unknown.choiceLabel().includes(id));
   assert.equal(cropped.preferName, false);
@@ -45,4 +46,80 @@ test('thread priority follows the visible writer and excludes other and retired 
   assert.deepEqual([...threadAuthors(messages, reply)], ['root', 'guest', 'other']);
   assert.deepEqual([...threadAuthors(messages, root)], ['root', 'guest', 'other']);
   assert.equal(threadAuthors(messages, null).size, 0);
+});
+
+// Use the actual shared token selection, including its opaque ID fallback.
+function tokens(people, team) {
+  const doc = miniDocument(), field = doc.createElement('textarea');
+  field.ownerDocument = doc;
+  field.after = () => {};
+  const picker = new MentionPick({ field, members: () => mentionMembers(people, 'me', team), broadcast: () => null });
+  picker.query = { filter: '' };
+  picker.paint();
+  return [...picker.list?.children ?? []].map(row => row.dataset.token);
+}
+
+test('a name must resolve to the selected person across the whole outcome', () => {
+  const pat = { actor_id: 'p-' + 'a'.repeat(32), name: 'Pat', kind: 'human' };
+  assert.deepEqual(tokens([pat]), [], 'the team has not loaded');
+  assert.deepEqual(tokens([pat], [{ actor_id: 'pat' }]), [], 'an outcome handle wins');
+  assert.deepEqual(tokens([pat], [{ actor_id: 'buddy', name: 'PAT' }]), []);
+  assert.deepEqual(tokens([pat], [{ ...pat, name: 'New' }]), [], 'rename on a newer team page');
+  assert.deepEqual(tokens([pat], [{ actor_id: 'pat', enabled: false }, pat]), ['Pat']);
+  assert.deepEqual(tokens([pat, { actor_id: 'pat', outside: true, receiving: false }], []), []);
+  assert.deepEqual(tokens([{ ...pat, actor_id: 'pa' }], [{ actor_id: 'pat' }]), ['pa']);
+  for (const name of ['All', 'HERE', 'everyone']) {
+    assert.deepEqual(tokens([{ ...pat, name }], []), []);
+    assert.deepEqual(tokens([{ actor_id: name, kind: 'agent' }], []), []);
+  }
+});
+
+test('For you rereads the topic on reopening and discards an earlier answer', async () => {
+  const doc = miniDocument(), field = doc.createElement('textarea');
+  field.ownerDocument = doc;
+  const replies = [];
+  const picker = mountMentions(field, {
+    signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
+    api: { view: () => new Promise(resolve => replies.push(name => resolve({
+      instance_id: 'test', topic: { id: 'garden' }, participants: [{ actor_id: 'same', name, kind: 'agent' }],
+    }))) },
+  });
+  assert.deepEqual(picker.members(), []);
+  picker.close();
+  assert.deepEqual(picker.members(), []);
+  replies[1]('New');
+  replies[0]('Old');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(picker.members()[0].name, 'New');
+});
+
+test('a handle added on a later team page while the list is open invalidates the pick', async () => {
+  const doc = miniDocument(), field = doc.createElement('textarea');
+  const pat = { actor_id: 'p-' + 'a'.repeat(32), name: 'Pat', kind: 'human' };
+  const header = { topic: { id: 'garden', workspace_id: 'outcome' }, participants: [pat] };
+  Object.assign(field, { ownerDocument: doc, value: '@pa', selectionStart: 3, selectionEnd: 3 });
+  field.focus();
+  let collide = false, repainted;
+  const calls = [];
+  const picker = mountMentions(field, {
+    signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
+    mentionTopic: () => header,
+    api: { async view(name, { workspace_id, cursor }) {
+      calls.push([name, workspace_id, cursor]);
+      return { instance_id: 'test', items: cursor ? [{ actor_id: 'pat' }] : [pat],
+        next_cursor: collide && !cursor ? 'second' : null };
+    } },
+  });
+  assert.equal(picker.members()[0].preferName, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(picker.members()[0].preferName, true);
+  collide = true;
+  picker.query = picker.current();
+  picker.paint = id => { repainted = id; };
+  picker.insert = () => assert.fail('inserted a stale mention');
+  await picker.pick({ isConnected: true, dataset: { actorId: pat.actor_id, label: 'Pat', token: 'Pat' } });
+  assert.equal(repainted, pat.actor_id);
+  assert.equal(field.value, '@pa');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.at(-1), ['workspace_members', 'outcome', 'second']);
 });

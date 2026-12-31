@@ -1,17 +1,27 @@
 import { actorChoice, actorId } from '../../web/actor-names.mjs';
+import { broadcastName, leadingNames } from '../../web/at-names.mjs';
+import { readMembers } from '../../web/people.mjs';
 import { messageWriter } from '../../web/message-attribution.mjs';
 import { MentionPick } from '../../web/mention-pick.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { initials, faceTone } from './cards.mjs';
 
-// The topic opening is the authority for names. Thread history affects the
-// ordering only. Never manufacture a mention from an old message or byline.
-export function mentionMembers(people, reader) {
-  const eligible = people.filter(person => actorId(person) !== reader && person.enabled !== false &&
-    (!person.outside || person.receiving !== false));
+// Only offer topic participants. Core also considers outcome members when
+// resolving a name, with handles ahead of display names. Until that read
+// succeeds only public handles are safe. The writer is absent from both sets.
+export function mentionMembers(people, reader, team) {
+  const enabled = person => actorId(person) !== reader && person.enabled !== false;
+  const eligible = people.filter(person => enabled(person) && (!person.outside || person.receiving !== false));
+  // A newer team page can carry a rename that the open topic hasn't seen.
+  const known = new Map();
+  for (const person of [...people, ...(team ?? [])]) known.set(actorId(person), person);
+  const resolution = team && [...known.values()].filter(enabled).map(person => ({
+    id: actorId(person), name: person.name_truncated ? null : person.name,
+  }));
   return eligible.map(person => ({
     ...person, id: actorId(person),
-    preferName: person.kind === 'human' && !person.name_truncated,
+    preferName: Boolean(resolution && person.kind === 'human' && person.name && !person.name_truncated &&
+      !broadcastName(person.name) && leadingNames('@' + person.name, resolution)[0] === actorId(person)),
     choiceLabel: () => actorChoice(person, eligible),
   }));
 }
@@ -51,7 +61,7 @@ function roomAbove(box, top) {
 }
 
 // MentionPick owns query detection, matching, unambiguous public tokens,
-// stale-row checks, composition and insertion. Only presentation differs.
+// stale-row checks, composition and insertion. Clew supplies the audience and layout.
 class InlineMentions extends MentionPick {
   // A short page may have no scroll range. Supply just enough after
   // the editor while the choices are open, even when the list shrinks.
@@ -60,8 +70,17 @@ class InlineMentions extends MentionPick {
     const box = scroller(field);
     this.space?.remove();
     if (!list.hidden) {
-      list.style.setProperty('--choice-rows', roomAbove(box, top));
-      field.before(list);
+      if (this.below === undefined) {
+        const win = this.doc.defaultView, view = win.visualViewport;
+        const edge = Math.min(view ? view.offsetTop + view.height : win.innerHeight,
+          box === this.doc.scrollingElement ? Infinity : box.getBoundingClientRect().bottom);
+        this.below = !win.matchMedia('(max-width: 760px)').matches &&
+          edge - top - field.offsetHeight >= 8 + Math.min(6, list.children.length) * 36;
+      }
+      list.toggleAttribute('data-below', this.below);
+      list.style.setProperty('--choice-rows', this.below ? 6 : roomAbove(box, top));
+      if (this.below) field.after(list);
+      else field.before(list);
     }
     const needed = box.scrollTop + field.getBoundingClientRect().top - top;
     if (!list.hidden && needed > box.scrollHeight - box.clientHeight) {
@@ -75,8 +94,16 @@ class InlineMentions extends MentionPick {
     }
     box.scrollTop = needed;
   }
+  edges() {
+    const { list } = this;
+    list.toggleAttribute('data-left', list.scrollLeft > 0);
+    list.toggleAttribute('data-right', list.scrollWidth - list.clientWidth - list.scrollLeft > 1);
+  }
   ensureList() {
-    super.ensureList();
+    if (!this.list) {
+      super.ensureList();
+      this.list.addEventListener('scroll', () => this.edges());
+    }
     // Let shared paint create its verified options off document. Scrolling
     // an option into view before sorting would also move the editing line.
     this.list.remove();
@@ -107,47 +134,75 @@ class InlineMentions extends MentionPick {
     else field.removeAttribute('aria-activedescendant');
     list.replaceChildren(...rows);
     this.holdLine(before);
-    if (!chosen) return;
+    if (!chosen) return this.edges();
     const item = chosen.getBoundingClientRect(), area = list.getBoundingClientRect();
     if (item.top < area.top) list.scrollTop -= area.top - item.top;
     if (item.bottom > area.bottom) list.scrollTop += item.bottom - area.bottom;
     if (item.left < area.left + 10) list.scrollLeft -= area.left + 10 - item.left;
     if (item.right > area.right - 10) list.scrollLeft += item.right - area.right + 10;
+    this.edges();
   }
   hide() {
+    this.below = undefined;
     const top = this.list?.isConnected && !this.list.hidden ? this.field.getBoundingClientRect().top : null;
     super.hide();
     if (top !== null && this.field.isConnected) this.holdLine(top);
     else this.space?.remove();
   }
-  key(event) {
-    if (this.open && event.key === 'Enter' && !this.composing && !event.isComposing && event.keyCode !== 229 &&
-        (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || this.active < 0)) {
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
+  close() {
+    super.close();
+    this.snapshot = null;
+  }
+  async pick(row) {
+    // For you has no live topic subscription. Verify its displayed row
+    // again, and check every name token against current team membership.
+    if (!this.mentionTopic || row.dataset.token !== row.dataset.actorId) {
+      const query = this.query;
+      const latest = await this.readRoster().catch(() => null);
+      if (query !== this.query || !row.isConnected) return;
+      if (!latest) return this.close();
+      this.snapshot = latest;
     }
-    return super.key(event);
+    super.pick(row);
+  }
+  needsTeam(roster) {
+    return roster.some(person => actorId(person) !== this.options.bootstrap.actor && person.kind === 'human' &&
+      person.name && !person.name_truncated && person.name !== actorId(person));
+  }
+  async readRoster() {
+    const { api, bootstrap, signal, topicId } = this.options;
+    const instance = bootstrap.instance_id;
+    const header = this.mentionTopic?.() ??
+      checkedView(await api.view('topic', { topic_id: topicId }, { signal }), instance);
+    if (signal.aborted || header.topic.id !== topicId) return null;
+    const roster = header.participants;
+    const team = this.needsTeam(roster)
+      ? await readMembers({ view: (name, args, opts) => api.view(name, args, { ...opts, signal }) },
+        instance, header.topic.workspace_id).catch(() => undefined) : undefined;
+    return { roster, team };
+  }
+  choices() {
+    const people = this.mentionTopic?.()?.participants;
+    if (people && !this.needsTeam(people)) return mentionMembers(people, this.options.bootstrap.actor);
+    if (!this.snapshot) {
+      const pending = this.snapshot = {};
+      this.readRoster().then(result => {
+        if (!result || pending !== this.snapshot || this.options.signal.aborted) return;
+        this.snapshot = result;
+        this.refresh();
+      }).catch(() => {}); // Keep only independently safe public handles.
+    }
+    return mentionMembers(people ?? this.snapshot.roster ?? [], this.options.bootstrap.actor, this.snapshot.team);
   }
 }
 
 export function mountMentions(field, options, target) {
-  const { signal, api, bootstrap, participants, topicId } = options;
-  let roster, loading;
+  const { signal, api } = options;
   const picker = new InlineMentions({
-    field, admits: () => field === field.ownerDocument.activeElement && !field.readOnly && !signal.aborted && !api.peopleChecking,
-    members() {
-      // For you can open a reply in another topic without visiting it.
-      if (!participants && !roster && !loading) {
-        loading = api.view('topic', { topic_id: topicId }, { signal }).then(answer => {
-          const header = checkedView(answer, bootstrap.instance_id);
-          if (signal.aborted || header.topic.id !== topicId) return;
-          roster = header.participants;
-          picker.refresh();
-        }).catch(() => {}).finally(() => { loading = null; });
-      }
-      return mentionMembers(participants?.() ?? roster ?? [], bootstrap.actor);
-    },
+    field, admits: () => field === field.ownerDocument.activeElement && !field.readOnly && !signal.aborted &&
+      !api.peopleChecking && !api.signedOut,
+    members: () => picker.choices(),
+    broadcast: () => null, // Reserve broadcast words without offering a broadcast.
     insert(text) {
       if (!field.ownerDocument.execCommand('insertText', false, text)) {
         field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
@@ -157,6 +212,8 @@ export function mountMentions(field, options, target) {
     // Ask the shared picker to watch for selection changes without a keyup.
     onQueryChange() {},
   });
+  picker.options = options;
+  picker.mentionTopic = options.mentionTopic;
   picker.authors = () => threadAuthors(options.messages?.(), target);
   field.addEventListener('input', () => picker.update(), { signal });
   signal.addEventListener('abort', () => picker.dispose(), { once: true });

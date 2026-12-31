@@ -131,6 +131,7 @@
   overflow-anchor: none;
   scrollbar-width: thin;
 }
+.mention-pick[data-below] { margin: 8px 0 0; }
 .mention-pick[hidden] { display: none; }
 :is(#reply, #knowledge, .for-you-write, .room) .mention-pick button {
   display: flex;
@@ -157,11 +158,12 @@
     gap: 4px;
     height: 44px;
     max-height: none;
-    padding-inline: 10px;
     overflow-y: hidden;
     scrollbar-width: none;
-    mask-image: linear-gradient(to right, transparent, black 10px, black calc(100% - 10px), transparent);
+    mask-image: linear-gradient(to right, var(--left, black), black 10px, black calc(100% - 10px), var(--right, black));
   }
+  .mention-pick[data-left] { --left: transparent; }
+  .mention-pick[data-right] { --right: transparent; }
   :is(#reply, #knowledge, .for-you-write, .room) .mention-pick button {
     min-height: 44px;
     font-size: 16px;

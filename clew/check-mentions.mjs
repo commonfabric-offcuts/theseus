@@ -85,7 +85,7 @@ async function exercise(browser, width, surface, board) {
     const identifiers = await rows.evaluateAll(all => all.map(row => row.dataset.actorId));
     const first = ['ask', 'new'].includes(surface) ? 'amber' : 'worker';
     const visible = await top();
-    console.log(JSON.stringify({ engine, surface, width, before, visible, identifiers, area: await list.boundingBox() }));
+    console.log(JSON.stringify({ engine, surface, width, before, visible, identifiers, area: identifiers.length ? await list.boundingBox() : null }));
     if (CLEW_CONTROL) {
       assert.equal(identifiers.length, 0);
       assert.equal(await field.inputValue(), 'Please ask @');
@@ -97,15 +97,33 @@ async function exercise(browser, width, surface, board) {
     assert.deepEqual(identifiers.slice(1), identifiers.slice(1).sort());
     assert.equal(await list.locator('.message-face').count(), 12);
     const area = await list.boundingBox();
-    assert(area.y >= -1 && area.y + area.height <= visible + 1);
-    assert(phone ? area.height === 44 : area.height <= 216);
+    const below = () => list.evaluate(el => el.hasAttribute('data-below'));
+    const opensBelow = await below();
+    const rect = await field.boundingBox();
+    assert(area.y >= -1 && area.y + area.height <= (phone ? 520 : 900) + 1);
+    assert(opensBelow ? area.y >= rect.y + rect.height - 1 : area.y + area.height <= visible + 1);
+    if (!phone && ['ask', 'new', 'reader', 'edit'].includes(surface)) assert(opensBelow);
+    assert.equal(area.height, phone ? 44 : 216);
+    const edges = () => list.evaluate(el => [el.hasAttribute('data-left'), el.hasAttribute('data-right')]);
+    if (phone) {
+      assert.deepEqual(await edges(), [false, true]);
+      assert(Math.abs((await rows.first().boundingBox()).x - rect.x) <= 1);
+    }
     assert(await rows.first().evaluate(el => {
       const r = el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
     }), 'first choice must be reachable');
     assert(Math.abs(visible - before) <= 1, 'opening moved the line');
     if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, surface].join('-') + '.png') });
+    await page.keyboard.type('am');
+    assert.equal(await below(), opensBelow, 'filtering flipped the list');
+    assert.equal(await rows.count(), 1);
+    if (phone) assert.deepEqual(await edges(), [false, false]);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    assert.equal(await below(), opensBelow);
     await page.keyboard.press('ArrowUp');
+    if (phone) assert.deepEqual(await edges(), [true, false]);
     const active = list.locator('[aria-selected=true]');
     assert.equal(await active.getAttribute('data-actor-id'), identifiers.at(-1));
     assert(await active.evaluate(row => {
@@ -129,7 +147,6 @@ async function exercise(browser, width, surface, board) {
     await page.keyboard.press('Tab');
     assert.equal(await field.inputValue(), 'Please ask @worker @amber ');
     await page.keyboard.type('@');
-    await page.keyboard.press('Meta+Enter');
     assert.equal(await rows.count(), 12);
     if (phone) await rows.first().tap();
     else await rows.first().click();
@@ -155,7 +172,16 @@ async function exercise(browser, width, surface, board) {
       assert.equal(await field.inputValue(), '@abc');
       assert.equal(await list.count(), 0);
     }
-    assert.deepEqual(posts, []);
+    assert.deepEqual(posts, [], 'picking a name submitted the draft');
+    if (surface === 'reply') {
+      await field.fill('Thanks @amber');
+      await rows.first().waitFor();
+      await field.press('Meta+Enter');
+      await page.locator('.message-card').filter({ hasText: 'Thanks @amber' }).first().waitFor({ state: 'attached' });
+      await page.getByText('Sent.', { exact: true }).waitFor();
+      assert.deepEqual(posts, ['submission.prepare', 'message.send']);
+      assert.equal(await field.inputValue(), '');
+    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ pass: true, engine, width, surface }));
   } catch (error) {
