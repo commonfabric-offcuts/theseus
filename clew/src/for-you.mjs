@@ -1,3 +1,4 @@
+import { passiveRead } from './passive-read.mjs';
 import { laterMenu, mountAsk } from './ask.mjs';
 import { inlineWords, listLineParts, quoteLinePrefix } from '../../web/message-format.mjs';
 
@@ -93,7 +94,8 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   const life = new AbortController();
   const signal = AbortSignal.any([visit, life.signal]);
   const read = async (name, args, requestSignal = signal, readClass = 'foreground') => {
-    const page = await api.view(name, args, { signal: requestSignal, readClass });
+    const options = readClass === 'background' ? passiveRead(requestSignal) : { signal: requestSignal, readClass };
+    const page = await api.view(name, args, options);
     requestSignal.throwIfAborted();
     if (page?.error) throw Object.assign(Error('Couldn’t confirm this view.'), { details: page });
     if (page?.instance_id !== bootstrap.instance_id) throw Error('Couldn’t confirm this view.');
@@ -418,17 +420,17 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     updateGroups();
   }
 
-  async function load(replace, readClass = 'foreground') {
+  async function load(replace, quiet = false) {
     const updateWaitCount = panelRead();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
-    const page = (name, args) => read(name, args, requestSignal, readClass);
+    const page = (name, args) => read(name, args, requestSignal, quiet ? 'background' : 'foreground');
     const wait = replace ? null : cursors.wait;
     const delivery = replace ? null : cursors.delivery;
     panel.setAttribute('aria-busy', 'true');
     retry.hidden = true;
-    notice.textContent = 'Loading…';
+    if (!quiet) notice.textContent = 'Loading…';
     try {
       async function walk(name, args, cursor) {
         const items = [];
@@ -533,7 +535,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     keep: () => !signal.aborted && reply ? reply.keep() : Promise.resolve(true),
     refresh: () => {
       if (!overlay.open || signal.aborted) return false;
-      void load(true, 'background');
+      void load(true, true);
       return !scope;
     },
     conceal: () => {

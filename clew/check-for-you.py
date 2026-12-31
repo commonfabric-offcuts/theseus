@@ -56,7 +56,7 @@ def main():
     spec.loader.exec_module(fixture)
     while True:
         with fixture.running(checkout, args.scratch, fixture.placeholders()) as (server, board):
-            print(json.dumps(dict(origin=server.origin, instance=board.instance, **seed(board))), flush=True)
+            print(json.dumps(dict(origin=server.origin, instance=board.instance, harbor=board.roots["harbor"], **seed(board))), flush=True)
             root = board.roots["harbor"]
             for line in sys.stdin:
                 if line.strip() == "fresh":

@@ -37,6 +37,7 @@ function instrument({ ask }) {
     data.commands = [];
     data.counts = [];
     data.warnings = 0;
+    data.rechecked = false;
     data.removed = null;
     data.count = null;
     previous = document.querySelector('#for-you-waiting').textContent.trim();
@@ -65,7 +66,7 @@ function instrument({ ask }) {
       }
       data.commands.push({ kind, at: elapsed(), status: receipt.status });
     }
-    if (delay === name && name && lane === 'background') {
+    if (delay === name && name) {
       delay = null;
       const value = await response.json();
       data.older = value.count;
@@ -75,9 +76,9 @@ function instrument({ ask }) {
     }
     if (start && named && lane === 'foreground' && window.recheck) {
       const value = await response.json();
-      const card = value.items.find(item => item.id === window.recheck);
+      const card = value.items.find(item => item.id === window.recheck.id);
       if (card) {
-        card.body = 'Confirmed replacement text';
+        card.body = window.recheck.body;
         data.rechecked = true;
       }
       return Response.json(value);
@@ -86,7 +87,13 @@ function instrument({ ask }) {
   };
   new MutationObserver(() => {
     if (!start) return;
-    if (document.querySelector('#retry:not([hidden])')) data.warnings++;
+    const warning = document.querySelector('#retry:not([hidden]), #topics-failure:not([hidden])') ||
+      [...document.querySelectorAll('#for-you-dialog[open] .for-you-content > button:not([hidden])')]
+        .find(el => el.textContent === 'Retry');
+    if (warning) {
+      data.warnings++;
+      data.warning = warning.id || 'For you';
+    }
     const count = document.querySelector('#for-you-waiting')?.textContent.trim();
     if (count !== previous) {
       data.counts.push(count);
@@ -105,7 +112,10 @@ const snapshot = page => page.evaluate(() => trial);
 function checkOpening(log, command) {
   const openings = log.reads.filter(row => row.name === 'topic_opening');
   assert.deepEqual(openings.filter(row => row.lane === 'foreground').map(row => row.lane), ['foreground']);
-  if (command) assert.deepEqual(log.commands.map(row => [row.kind, row.status]), [[command, 'committed']]);
+  if (command) {
+    assert.deepEqual(log.commands.map(row => [row.kind, row.status]), [[command, 'committed']]);
+    assert.equal(openings.filter(r => r.at >= log.commands[0].at).length, 1);
+  }
 }
 
 async function answer(page, { origin, ask, elsewhere }, scenario) {
@@ -164,10 +174,10 @@ async function answer(page, { origin, ask, elsewhere }, scenario) {
   return log;
 }
 
-async function topic(page, { origin }, scenario) {
+async function topic(page, { origin, harbor }, scenario) {
   const history = scenario === 'history', stale = scenario === 'stale', edit = scenario === 'edit';
-  const root = history ? (await board('history')).root : null;
-  await page.goto(origin + '/clew/?topic=harbor' + (root ? '&message=' + root : ''));
+  const root = history ? (await board('history')).root : harbor;
+  await page.goto(origin + '/clew/?topic=harbor&message=' + root);
   const field = page.locator('#reply[data-journal=ready] textarea');
   await field.waitFor();
   const cards = page.locator('#messages .message-card');
@@ -208,18 +218,19 @@ async function topic(page, { origin }, scenario) {
     await page.waitForFunction(count => document.querySelectorAll('#messages .message-card').length > count, original.length);
     older = (await ids()).find(id => !original.includes(id));
     assert(older);
-    await page.evaluate(id => { window.recheck = id; }, older);
   }
   const all = [];
   for (let n = 1; n <= (edit || stale ? 1 : 2); ++n) {
     const words = 'New timetable ' + n;
+    const replacement = 'Confirmed replacement ' + n;
+    if (history) await page.evaluate(value => { window.recheck = value; }, { id: older, body: replacement });
     await field.fill(words);
     await begin(page, !stale && !edit && n === 1);
     await field.press('Meta+Enter');
     const sent = cards.filter({ hasText: words }).last();
     await sent.waitFor({ state: 'attached' });
     const shown = await page.evaluate(() => elapsed());
-    if (history) await card(older).filter({ hasText: 'Confirmed replacement text' }).waitFor({ state: 'attached' });
+    if (history) await card(older).filter({ hasText: replacement }).waitFor({ state: 'attached' });
     if (stale) {
       await page.evaluate(() => resume());
       await page.waitForFunction(() => trial.released);
@@ -260,6 +271,7 @@ async function topic(page, { origin }, scenario) {
   if (!stale) {
     await pauseOver(page);
     const log = await snapshot(page);
+    checkOpening(log, edit ? 'message.edit' : 'message.send');
     assert(!log.warnings && [...all, log].some(item => item.reads.some(r => r.blocked)));
     all.push(log);
   }

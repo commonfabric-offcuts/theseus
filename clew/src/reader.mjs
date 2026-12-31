@@ -1,3 +1,4 @@
+import { passiveRead } from './passive-read.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { changeWindows, checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { readTopicOpening } from '../../web/topic-opening.mjs';
@@ -83,11 +84,13 @@ function followOpening(api, bootstrap, live, topicId, options) {
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
   changed, prepare, preview, confirmed, read = readTopicOpening }) {
   let state;
-  async function update({ signal, follow, background }, direct) {
+  async function update({ signal }, direct) {
     if (signal.aborted) return;
     const initial = !state;
     const account = api?.peopleCheckVersion;
+    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveRead(signal);
     if (state && !direct) {
+      const follow = followOpening(api, bootstrap, live, topicId, options);
       const cursors = await follow(state);
       if (signal.aborted) return;
       if (cursors) {
@@ -95,10 +98,9 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
         return;
       }
     }
-    const options = initial || direct ? { signal, readClass: 'foreground' } : background;
-    const opening = await read(api, bootstrap, topicId, {
+    const opening = await read(api, bootstrap, topicId, initial || direct ? {
       ...options, retryBusy: 'opening', whileBusy: () => !signal.aborted,
-    }, undefined, messageId);
+    } : options, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
     if (state && opening.commit <= state.commit) return;
@@ -122,7 +124,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
           !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
     if (prepare) await prepare(views, initial, options);
-    if (signal.aborted) return;
+    if (signal.aborted || state && opening.commit <= state.commit) return;
     changed({ views, opening, initial });
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
@@ -146,9 +148,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
   function start() {
     const controller = new AbortController();
     const signal = AbortSignal.any([visit, controller.signal]);
-    const background = { signal, readClass: 'background' };
-    const follow = followOpening(api, bootstrap, live, topicId, background);
-    const owner = { controller, signal, background, follow };
+    const owner = { controller, signal };
     owner.passive = reloader(async () => {
       // A later arrival follows the new opening's checkpoints. The person
       // waiting for their receipt never waits for that background pass.

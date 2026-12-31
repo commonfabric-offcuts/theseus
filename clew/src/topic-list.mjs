@@ -1,6 +1,7 @@
 // One projection for the authenticated reader's current outcome. Visits can
 // come and go while this read is in flight. Only changing outcomes, losing
 // access or ending the session can retire it.
+import { passiveRead } from './passive-read.mjs';
 import { checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { reloader } from '../../web/live.mjs';
 import { folderState, folderTree, outlineRows } from './folders.mjs';
@@ -69,7 +70,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
     const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background' });
+      const answer = await api.view(name, args, painted ? passiveRead(signal) : { signal, readClass: 'background' });
       signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };

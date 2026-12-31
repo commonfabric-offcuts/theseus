@@ -117,11 +117,12 @@ test('the formatter gets native events and clears held text on navigation', () =
 });
 
 test('ten unrelated commits advance both windows together, then one local reply refreshes', async () => {
-  let reads = 0, seq = 4;
+  let reads = 0, seq = 4, active;
   const api = { view(name, { windows, limit }, { readClass, signal }) {
     assert.equal(name, 'changes');
     assert.equal(readClass, 'background');
     assert.equal(signal.aborted, false);
+    active = signal;
     assert.equal(limit, 50);
     assert.deepEqual(windows.map(w => w.cursor.after_seq), [seq, seq]);
     assert.equal(windows[1].delivery_topics, true);
@@ -138,6 +139,8 @@ test('ten unrelated commits advance both windows together, then one local reply 
   assert.equal(reads, 1);
   await refresh();
   assert.deepEqual(painted.map(p => p.opening.commit), [4, 15]);
+  controller.abort();
+  assert.ok(active.aborted);
 });
 
 test('editor receipts alone leave the opening intact, even for a draft keyed to the current topic', async () => {
@@ -401,12 +404,12 @@ test('pinned replies, held cards and missing roots are rechecked in the class of
     assert.equal(name, 'topic_messages');
     named.push([readClass, ...args.message_ids]);
     const items = args.message_ids.map(id => ({ ...message(Number(id.slice(3))),
-      body: readClass, stack_position: { root_id: 'id-2' } }));
+      body: readClass, stack_position: { root_id: 'id-2', at: { acts: 1, messages: 4 } } }));
     return { ...opening().feed, next_cursor: null, items };
   } };
   const { prepare } = threadHistory({ api, bootstrap, topicId: 'a',
     place: { visible: () => ({ id: 'id-3' }) },
-    host: { ownerDocument: { getElementById: () => reply } } });
+    host: { ownerDocument: { getElementById: () => reply, getSelection: () => null } } });
   let commit = 4;
   const { refresh, painted } = setup(() => opening(commit++), { api, selection: selected, prepare });
   await refresh();
