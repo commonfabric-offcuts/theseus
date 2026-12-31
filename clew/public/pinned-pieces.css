@@ -127,6 +127,7 @@
   --chart-grid: #2c3936;
   --chart-ink: #b3c2bf;
   --chart-forecast: #e8c67f;
+  --warn: var(--chart-forecast);
 }
 
 #clew[data-pins-gallery] :is(#thread-panel, #thread-line) { display: none; }

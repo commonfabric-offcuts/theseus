@@ -51,7 +51,7 @@ from .wake_health import WakeHealth, WAKE_HEALTH_SCHEMA
 from .health import Health, HEALTH_SCHEMA, LIGHT_KEY
 from .health_watchers import POST_ANSWER_UP, WATCHER_UP
 from . import delivery as _delivery
-from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, write_disk_freed, write_judgment, write_release
+from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, check_rollback_slot, write_disk_freed, write_judgment, write_release
 from .release_cards import ReleaseCards
 from .outcome_light import OutcomeLight
 from .whispers import WHISPER_SCHEMA, redact_topic
@@ -502,6 +502,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             return written
         written = self._operator_write(write, "recorded", "release record")
         return {"instance_id": self.instance_id, "release": found["release"], "recorded": written}
+
+    def check_rollback_slot(self, mark):
+        """Read the rollback's ledger and pipeline fence before a service stop."""
+        if self._person_access is not None:
+            raise Refusal("FORBIDDEN", "This action requires the local operator")
+        self._passkey_read(lambda db: check_rollback_slot(db, mark), noun="rollback state")
 
     def attach_judgment(self, number, judgment):
         """Operator attachment of a release's hosted judgment (docs/releases.md); never a command or an HTTP route."""

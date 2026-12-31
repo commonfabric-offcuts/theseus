@@ -148,7 +148,7 @@ class ChartBoard(Seed):
     def populate(self):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
-        intro = '' if DATA['version'] == 3 or mode in ('calendar-day', 'lead-split') else 'Dev delivery across the last 40 releases.'
+        intro = '' if DATA['version'] == 3 or mode in ('calendar-day', 'lead-split', 'rollback') else 'Dev delivery across the last 40 releases.'
         if mode == 'day-promises':
             cover, data = self.day_promises()
         elif mode == 'day-waiting':
@@ -158,6 +158,9 @@ class ChartBoard(Seed):
         self.release_count = len(data['releases'])
         self.command('stack.cover', cover,
                      {'message_id': self.first}, {'cover_revision': int(mode == 'day-promises')})
+        if mode == 'rollback':
+            self.command('topic_pin.set', {'kind': 'cover', 'pinned': True},
+                         {'topic_id': 'target', 'message_id': self.first}, actor='reader')
         self.topic('surrounding')
         for index in range(self.dossiers):
             self.post('surrounding', f'Unrelated field dossier {index}')
@@ -237,8 +240,14 @@ if mode in ('forecast-sparse', 'forecast-sparse-short'):
     DATA['releases'] = DATA['releases'][-1:]
 if mode == 'calendar-day':
     DATA = calendar_day_snapshot()
-if mode == 'lead-split':
+if mode in ('lead-split', 'rollback'):
     DATA = split_lead_snapshot()
+if mode == 'rollback':
+    for row in DATA['releases']:
+        row['release'] += 1000
+    last = DATA['releases'][-1]
+    number = last['release']
+    last.update(rollback=f'Rollback of Release {number - 1} to Release {number - 2}', lead_minutes=None, items=[])
 count = 3000 if scale == 'large' else 2
 fixture = ChartBoard(output, dossiers=count)
 with served(fixture.root) as facts:

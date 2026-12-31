@@ -24,6 +24,7 @@ from .effects_watch import NativeWatch, WatchError, WatchStopped
 from .health import HEALTH_ACTOR
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
+from .releases import rollback_words
 from .store import StoreOpenError, cli_direct_read, cli_read_wait
 from .health import report_lines
 from . import agent_tldr, topic_open_timing
@@ -1610,10 +1611,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             shown = ["%s %s" % pair for pair in counts if isinstance(pair[1], int)]
             if isinstance(native.get("pass"), int) and isinstance(native.get("total"), int):
                 shown.append("native %d/%d" % (native["pass"], native["total"]))
+            rollback = rollback_words(item)
             self.out.plain("release %d  %s  %s  shipped %s%s%s" % (
                 item["release"], item["commit"][:7], item["deployed_at"],
                 ", ".join(str(n) for n in item["items"]) or "no pipeline item",
                 "  (%s)" % ", ".join(shown) if shown else "", "  [recorded retroactively]" if item["source"] == "backfill" else ""))
+            if rollback:
+                self.out.plain("  " + rollback)
         if not items:
             self.out.plain("no releases recorded")
 

@@ -8,7 +8,8 @@ import { once } from 'node:events';
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
   ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting', 'day-promises', 'lead-split'].includes(chartMode));
+    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting', 'day-promises', 'lead-split',
+    'rollback'].includes(chartMode));
 const terminal = chartMode === 'forecast-terminal' || process.env.AIM_RELEASE_CHART_TYPE === 'terminal';
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
@@ -83,6 +84,44 @@ async function checkSchema(page, gap, lead, { width, colorScheme, forcedColors }
   return paints;
 }
 
+async function checkRollback(charts, width, colorScheme, surface) {
+  const figures = charts.locator('figure');
+  await figures.nth(1).waitFor();
+  assert.equal(await figures.count(), 2);
+  const readings = [];
+  for (const [index, plot] of ['gap', 'lead'].entries()) {
+    const card = figures.nth(index);
+    const label = 'Rollback of Release 1585 to Release 1584';
+    const mark = card.getByRole('button', { name: new RegExp(label) });
+    const tick = mark.locator('.release-chart-rollback');
+    assert.equal(await tick.count(), 1, surface + ' ' + plot + ' rollback marker');
+    assert.equal(await tick.textContent(), '↶ 1586');
+    const fill = await tick.evaluate(element => getComputedStyle(element).fill);
+    const usual = await card.locator('[data-release] .chart-label').first().evaluate(element => getComputedStyle(element).fill);
+    if (surface === 'pin') {
+      // A shadow tree does not inherit the original page's :root palette.
+      const expected = await card.evaluate(node => {
+        const sample = document.createElement('span');
+        sample.style.color = 'var(--chart-forecast)';
+        node.append(sample);
+        const color = getComputedStyle(sample).color;
+        sample.remove();
+        return color;
+      });
+      assert.equal(fill, expected, 'pinned marker uses the chart highlight');
+    }
+    assert.notEqual(fill, usual, surface + ' ' + plot + ' marker distinguishes a rollback');
+    await card.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    if (width === 390) await mark.tap();
+    else await mark.hover();
+    const readout = card.locator('.chart-readout').filter({ hasText: label });
+    await readout.waitFor();
+    readings.push({ plot, fill, text: await readout.textContent() });
+    await card.screenshot({ path: join(output, `${width}-${colorScheme}-${surface}-${plot}.png`) });
+  }
+  return readings;
+}
+
 try {
   const line = await lines.next();
   assert.equal(line.done, false, errors);
@@ -104,13 +143,16 @@ try {
       if (chartMode === 'lead-split' && colorScheme === 'light') {
         await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
       }
-      page.setDefaultTimeout(10000);
-      page.on('pageerror', error => pageErrors.push(error.message));
-      page.on('request', request => {
-        const path = new URL(request.url()).pathname;
-        if (path === '/api/view') requests.push(request.postDataJSON().name);
-        if (path === '/interactive-html') requests.push(path);
-      });
+      function observe(view) {
+        view.setDefaultTimeout(10000);
+        view.on('pageerror', error => pageErrors.push(error.message));
+        view.on('request', request => {
+          const path = new URL(request.url()).pathname;
+          if (path === '/api/view') requests.push(request.postDataJSON().name);
+          if (path === '/interactive-html') requests.push(path);
+        });
+      }
+      observe(page);
       if (terminal && chartMode === 'day-waiting') {
         await page.addInitScript(() => localStorage.setItem('theseus-type', 'terminal'));
       }
@@ -135,6 +177,26 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
+      if (chartMode === 'rollback') {
+        const today = await checkRollback(cover, width, colorScheme, 'today');
+        await cover.screenshot({ path: join(output, `${width}-${colorScheme}-rollback.png`) });
+        // Leave Today open so navigation cannot interrupt its pending commands.
+        const clew = await context.newPage();
+        observe(clew);
+        await clew.goto(facts.origin + '/clew/?topic=target');
+        const pinned = clew.locator('#open-pins');
+        if (phone) await pinned.tap();
+        else await pinned.click();
+        const charts = clew.locator('#pins-gallery .pin-chart .dev-release-charts');
+        await charts.waitFor();
+        await clew.waitForFunction(() => Boolean(
+          document.querySelector('#pins-gallery .pin-chart')?.shadowRoot?.querySelector('link')?.sheet));
+        const pin = await checkRollback(charts, width, colorScheme, 'pin');
+        assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, firstCardMs, requests, today, pin });
+        continue;
+      }
       if (terminal && chartMode !== 'day-waiting') {
         if (phone) await page.locator('#rail-open').tap();
         await page.getByRole('group', { name: 'Type', exact: true }).getByRole('button', { name: 'Terminal' }).click();
