@@ -1,0 +1,117 @@
+/* The reader supplies the column insets and dark palette. Keep the box in
+   normal flow so even a very long reply target remains scrollable. */
+#reply {
+  margin-block: 30px 84px;
+  min-width: 0;
+  color: var(--ink);
+  font: 400 15px/1.5 var(--type, sans-serif);
+  word-spacing: .06em;
+  overflow-anchor: none;
+  scroll-margin-bottom: 12px;
+}
+.reply-box {
+  container-type: inline-size;
+  padding: 12px 15px 8px;
+  border-radius: var(--bubble-radius, 14px);
+  box-shadow: inset 0 0 0 1px var(--ownEdge);
+}
+#reply[data-writing] .reply-box { background: var(--ground); }
+.reply-box:focus-within { box-shadow: inset 0 0 0 1.5px var(--ink); }
+:is(#reply, .for-you-write) textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  field-sizing: content;
+  overflow: hidden;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  font: 400 16px/24px var(--type, sans-serif);
+  word-spacing: .06em;
+  color: inherit;
+  background: transparent;
+  resize: none;
+}
+:is(#reply, .for-you-write) textarea:focus { outline: none; }
+:is(#reply, .for-you-write) textarea::placeholder, :is(#reply, .for-you-write) button, .reply-to, .reply-feedback { color: var(--read); opacity: 1; }
+.reply-to, .reply-actions, .reply-feedback, .reply-files { font-size: 14px; line-height: 21px; }
+.reply-to { font-size: 13.5px; margin-bottom: 9px; overflow-wrap: anywhere; }
+.reply-to strong, :is(#reply, .for-you-write) button:enabled:hover { color: var(--ink); }
+.reply-to strong, :is(#reply, .for-you-write) [data-send] { font-weight: 650; }
+:is(#reply, .for-you-write) button {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  padding: 0;
+  min-height: 32px;
+}
+.reply-actions { display: flex; gap: 18px; margin-top: 8px; }
+:is(#reply, .for-you-write) [data-send] { margin-left: auto; padding-inline: 12px; }
+:is(#reply, .for-you-write) button[data-send]:enabled { color: var(--ground); background: var(--ink); border-radius: 5px; }
+:is(#reply, .for-you-write) [data-send] span { margin-left: 6px; font-weight: 400; }
+#reply:not([data-writing]) .reply-actions,
+#reply:not([data-writing]) .reply-to,
+#reply:not([data-writing]) .reply-files { display: none; }
+#reply:not([data-writing]) .reply-box { padding-bottom: 12px; }
+#reply:not([data-writing]) textarea { min-height: 24px; max-height: 24px; }
+/* Wrap for the widest possible previews before their bytes arrive, but
+   keep narrow pictures and their captions only 8px apart. */
+.reply-files { display: grid; grid-template-columns: repeat(var(--pictures, 1), minmax(0, max-content)); column-gap: 8px; }
+@container (min-width: 328px) { .reply-files { --pictures: 2; } }
+@container (min-width: 496px) { .reply-files { --pictures: 3; } }
+@container (min-width: 664px) { .reply-files { --pictures: 4; } }
+.reply-files > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; overflow-wrap: anywhere; }
+.reply-files > div:not(.reply-picture) { grid-column: 1 / -1; }
+.reply-file-status { color: var(--read); }
+.reply-files .reply-picture { max-width: 160px; flex-direction: column; align-items: start; }
+.reply-picture img {
+  display: block;
+  height: 72px;
+  max-width: 160px;
+  margin-block: 8px;
+  object-fit: cover;
+  border-radius: 8px;
+  outline: 1px solid var(--ownEdge);
+  outline-offset: -1px;
+}
+.reply-feedback button { margin-left: 8px; text-decoration: underline; }
+.reply-feedback { overflow-wrap: anywhere; padding-top: 8px; }
+@media (max-width: 760px) {
+  #reply { margin-block: 38px max(86px, env(safe-area-inset-bottom)); }
+  .reply-to { margin-bottom: 17px; }
+  :is(#reply, .for-you-write) button { min-height: 44px; }
+  :is(#reply, .for-you-write) [data-send] span { display: none; }
+}
+
+#new-thread, #all-threads #new-thread {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  padding: 0 8px;
+  color: var(--read);
+  font: 400 14px/1.5 var(--type);
+  background: transparent;
+}
+#all-threads #new-thread { float: right; margin-inline-end: 10px; }
+#clew[data-new-thread] #close-thread { display: none; }
+#new-thread:enabled:hover { color: white; }
+#writing-thread {
+  flex: none;
+  padding: 6px 10px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 600;
+}
+#writing-thread small { margin-left: 5px; font: 400 13.5px/1.5 var(--type); color: var(--read); }
+#clew:not([data-new-thread]) :is(#writing-thread, #new-thread-title),
+#current-thread:empty,
+#clew[data-new-thread] :is(#thread-title, #thread-people, #thread-cover, #held, #thread-asks, #thread-end, #messages,
+    #reading-space, #reading-adjust, #reader-status:empty) {
+  display: none;
+}
+#new-thread-title { margin: 0; font-size: 20px; line-height: 25px; letter-spacing: -.018em; font-weight: 600; }
+#clew[data-new-thread] #reply { margin-top: 32px; }
+#clew[data-new-thread] textarea { min-height: 72px; }
