@@ -14,9 +14,10 @@ import re
 from threading import RLock
 import uuid
 
+from .contract import Refusal
 from .delivery import _now_ms
 from .imessage_intake import GUID, valid_alias
-from .media import _png_structure
+from .media import _verified_inline
 
 MIB = 1 << 20
 DAY = 86_400_000
@@ -66,8 +67,12 @@ def _pixels(values, digests):
             data = base64.b64decode(value, validate=True)
         except ValueError:
             return None
-        if (len(data) > min(remaining, 4 * MIB) or hashlib.sha256(data).hexdigest() != digest
-                or not _png_structure(data)):
+        if len(data) > min(remaining, 4 * MIB) or hashlib.sha256(data).hexdigest() != digest:
+            return None
+        try:
+            if not _verified_inline("image/png", data):
+                return None
+        except Refusal:
             return None
         width, height = (int.from_bytes(data[i:i + 4], "big") for i in (16, 20))
         if max(width, height) > 8192 or width * height > 32_000_000:

@@ -98,6 +98,18 @@ class ImageCase(IntakeFixture):
         self.assertNotIn("images", self.reader.read(GUID))
         self.assertNotIn("images", self.reader._read("assistant", lambda db, b: _wake(db, b, GUID)))
 
+    def test_refuse_corrupt_png_even_with_matching_digest_on_both_routes(self):
+        broken = PNG[:-1]
+        for event in [self.data, self.group_event(OTHER)]:
+            packet = self.bundle(event, images=[base64.b64encode(broken).decode()],
+                                 sha256=[hashlib.sha256(broken).hexdigest()])
+            self.assertFalse(self.box.stage(packet))
+            self.assertEqual(self.box.queued_bytes, 0)
+            self.relay.receive(event["guid"])
+            result = self.reader.read(event["guid"])
+            self.assertEqual(result["event"], event)
+            self.assertNotIn("images", result)
+
     def test_membership_lease_or_consent_loss_during_read(self):
         packet = self.bundle(self.group_event())
         self.assertTrue(self.box.stage(packet))
