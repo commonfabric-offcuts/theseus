@@ -5,6 +5,7 @@ import { checkedView, readFailure, scopedChangesPage } from '../../web/freshness
 import { reloader } from '../../web/live.mjs';
 import { folderState, folderTree, outlineRows } from './folders.mjs';
 import { orderOf } from '../../web/outline-order.mjs';
+import { openingReadOptions } from './opening-retry.mjs';
 
 const valid = (row, workspace) => row?.workspace_id === workspace &&
   typeof row.id === 'string' && row.id && typeof row.title === 'string';
@@ -59,7 +60,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
+export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup, openingRetries,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -69,12 +70,14 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
     const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background' });
+      const answer = await api.view(name, args, { signal, readClass: 'background',
+        ...(!painted && openingRetries && openingReadOptions) });
       signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let more, disclosure = 0, painted = false, stopped = false;
+    const opening = openingRetries?.(signal);
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -121,7 +124,8 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         levels: new Map([[null, page]]) };
     }
     async function initial() {
-      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+      const [{ title, conversation }, loaded] = !painted && opening
+        ? [await info(), await roots()] : await Promise.all([info(), roots()]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       return { ...loaded, title };
     }
@@ -209,23 +213,35 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       }
     }
     const refresh = reloader(async () => {
-      if (signal.aborted) return;
+      if (signal.aborted || stopped) return;
       busy(true);
       try {
-        try { await update(); }
-        catch (error) {
-          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
-          checkpoints = null;
-          await update();
+        async function load() {
+          try { await update(); }
+          catch (error) {
+            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            checkpoints = null;
+            await update();
+          }
         }
+        if (!painted && opening) await opening.read(load);
+        else await load();
         if (!signal.aborted) failed(null);
       } catch (error) {
-        if (!signal.aborted) failed(error);
+        if (!signal.aborted) {
+          if (!painted && opening) stopped = true;
+          failed(error);
+        }
       } finally {
         if (!signal.aborted) busy(false);
       }
     });
-    return { controller, refresh, get id() { return workspace; },
+    return { controller, refresh, retryOpening: () => opening?.retry(), retry() {
+      if (opening?.retry()) return;
+      if (stopped) failed(null);
+      stopped = false;
+      return refresh();
+    }, get id() { return workspace; },
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -264,6 +280,8 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
+    retry: () => current?.retry(),
+    retryOpening: () => current?.retryOpening(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },

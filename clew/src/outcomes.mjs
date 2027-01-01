@@ -10,12 +10,12 @@ export const waiting = row => row.wait_counts ? row.wait_counts.questions + row.
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
-export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired) {
+export function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, choose, moved, expired) {
   const nav = get('outcomes'), people = get('people'), toggle = get('show-people');
   const retry = get('retry-outcomes'), name = get('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, controller, version = 0;
+  let rows, selected, stamp, controller, firstFailure, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
     if (!controller) controller = new AbortController();
@@ -23,7 +23,8 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   };
   async function read(view, args) {
     const pending = begin();
-    const result = await api.view(view, args, { signal: pending, readClass: 'background' });
+    const result = await api.view(view, args, { signal: pending, readClass: 'background',
+      ...(view === 'workspaces' && !rows && openingReadOptions) });
     pending.throwIfAborted();
     return checkedView(result, bootstrap.instance_id);
   }
@@ -110,6 +111,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
           cursor = next;
         } while (cursor);
         if (current !== version) return;
+        firstFailure = null;
         rows = arrangeItems(items, order);
         stamp = observed;
         paint();
@@ -135,7 +137,9 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
       }
       retry.hidden = true;
     } catch (error) {
-      if (current !== version || signal.aborted || expired(error)) return;
+      if (current !== version || signal.aborted) return;
+      if (!rows) firstFailure = error;
+      if (expired(error)) return;
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
@@ -164,7 +168,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   function clear() {
     version++;
     controller?.abort();
-    controller = rows = members = selected = stamp = null;
+    controller = rows = members = selected = stamp = firstFailure = null;
     needList = needCounts = needPeople = false;
     retry.hidden = people.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
@@ -174,7 +178,11 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   signal.addEventListener('abort', clear, { once: true });
   return {
     clear, select,
-    async first() { await load(); return rows?.[0]; },
+    async first() {
+      await load();
+      if (!rows && firstFailure) throw firstFailure;
+      return rows?.[0];
+    },
     async lookup(id) {
       if (!rows || needList) await load();
       return rows?.find(row => row.id === id);
