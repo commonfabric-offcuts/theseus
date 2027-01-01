@@ -108,7 +108,7 @@ export function replyDraft(session, signal, report, confirmLoss, locks = navigat
     } finally { clearTimeout(hint); }
   }
 
-  async function ready(send, pending) {
+  async function ready(send, pending, timing) {
     const stop = (reason, body) => {
       report({ reason, body, notSent: send && !pending && reason !== 'sent' });
       return false;
@@ -121,7 +121,7 @@ export function replyDraft(session, signal, report, confirmLoss, locks = navigat
     const read = (name, params) => {
       current.throwIfAborted();
       return limit.bound(session.api.view(name, params, {
-        signal: current, whileBusy: send ? () => !current.aborted : undefined,
+        signal: current, timing, whileBusy: send ? () => !current.aborted : undefined,
       }));
     };
     let state, prior;
@@ -203,10 +203,10 @@ export function replyDraft(session, signal, report, confirmLoss, locks = navigat
         if (e.conflict && !e.sendConflict) report({ reason: 'read' });
       }
     }),
-    send: (prior, waiting) => lock(async () => {
+    send: (prior, waiting, timing) => lock(async () => {
       if (prior) return checkReply(session, prior, () => prior.status === 'prepared' && e.sourceRef.kind === 'message' ||
         ready(true, prior));
-      if (await ready(true)) return session.send();
+      if (await ready(true, undefined, timing)) return session.send({ timing });
     }, waiting),
     recover: () => lock(async () => {
       const review = session.recovery;
