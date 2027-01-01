@@ -1,3 +1,4 @@
+import { pinAttempt } from './pins-load.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { reactionsOf, thumbed } from '../../web/reactions.mjs';
 import { emojiKey } from '../../web/emoji-catalog.mjs';
@@ -20,7 +21,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
     return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };
   };
-  async function apply(key, id, prepare, topics = false, intent, topicId, restoreKey) {
+  async function apply(key, id, prepare, topics = false, intent, topicId, restoreKey, piece) {
     const scope = JSON.stringify([instance_id, actor, authority, key, id]);
     if (!current() || flights.has(scope)) return;
     flights.add(scope);
@@ -34,6 +35,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       if (retry) restoreKey = retry.restoreKey;
       if (!request || !current()) return;
       attempts.set(scope, { request, intent, restoreKey });
+      const order = piece && pinAttempt(request);
       const answer = await api.command(request, { signal, whileBusy: current });
       if (answer?.operation_id !== request.operation_id || answer.instance_id !== instance_id ||
           answer.kind !== request.kind || answer.recorded !== true ||
@@ -65,7 +67,14 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       } else tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
       if (topics) void list();
       void refresh();
-      if (answer.status === 'committed') return answer.result;
+      if (answer.status === 'committed') {
+        if (piece) {
+          const event = new CustomEvent('clew:pins', { detail: topicId });
+          event.pinChange = { pin: piece, pinned: answer.result.pinned, changed: answer.result.changed, order };
+          window.dispatchEvent(event);
+        }
+        return answer.result;
+      }
     } catch {
       if (current()) tell(attempts.has(scope) ? 'Unconfirmed. Choose the same action to check it again.' : 'Couldn’t verify that action.');
     } finally { flights.delete(scope); }
@@ -166,19 +175,13 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       return command('message.react', target, { emoji: known, reacted: value }, { emoji_revision: revisions[known] ?? 0 });
     }, false, value, item.topic_id);
   }
-  async function pin(item, pinned, kind = 'message') {
+  function pin(item, pinned, kind = 'message') {
     const { id, topic_id, stack_position: position } = item;
-    const result = await apply(kind === 'message' ? 'pin-message' : 'pin', id, () => command('topic_pin.set',
-      { topic_id, message_id: id }, { kind, pinned }), false, pinned, topic_id);
-    if (result && current()) {
-      const title = kind === 'dossier' && position?.name?.text || inlineWords(item.body || '').trim().split('\n')[0].slice(0, 90);
-      const piece = { id, kind, title, root_id: position?.root_id ?? id };
-      if (kind === 'message') Object.assign(piece, { sent_ms: item.sent_ms, edited_ms: item.edited_ms });
-      const event = new CustomEvent('clew:pins', { detail: topic_id });
-      event.pinChange = { pin: piece, pinned, changed: result.changed };
-      window.dispatchEvent(event);
-    }
-    return result;
+    const title = kind === 'dossier' && position?.name?.text || inlineWords(item.body || '').trim().split('\n')[0].slice(0, 90);
+    const piece = { id, kind, title, root_id: position?.root_id ?? id };
+    if (kind === 'message') Object.assign(piece, { sent_ms: item.sent_ms, edited_ms: item.edited_ms });
+    return apply(kind === 'message' ? 'pin-message' : 'pin', id, () => command('topic_pin.set',
+      { topic_id, message_id: id }, { kind, pinned }), false, pinned, topic_id, undefined, piece);
   }
   function undoThread({ message_id, topic_id, aside_revision, done, restoreKey }) {
     // Core restores Done by its operation. Archive needs the original rank explicitly.

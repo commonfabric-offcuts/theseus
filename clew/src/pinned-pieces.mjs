@@ -2,7 +2,7 @@ import { checkedView } from '../../web/freshness.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
 import { pinContent, pinTarget } from './pin-content.mjs';
-import { pinKey, pinHeading, syncPins } from './pins-load.mjs';
+import { pinAttempt, pinKey, pinHeading, syncPins } from './pins-load.mjs';
 
 // Counts, waits and unread badges aren't part of a Clew pin's body.
 // Core supplies an edit time for messages and a revision for Notebook
@@ -393,6 +393,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     button.disabled = true;
     attempts.set(key, request);
     try {
+      const order = pinAttempt(request);
       const receipt = await api.command(request, { signal, whileBusy: live });
       if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
           receipt.kind !== request.kind || !receipt.recorded) throw Error('The pin change is unconfirmed. Press again to check it.');
@@ -402,7 +403,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
         .some(([field, value]) => receipt.result?.[field] !== value)) throw Error('The pin change was refused.');
       if (!pinned && besidePin === pinKey(pin)) clearSide(host.hidden);
       if (pinned && addList.contains(button)) closeAdd();
-      confirmed(pin, pinned);
+      confirmed(pin, pinned, order);
       if (!host.hidden) add.focus({ preventScroll: true });
     } catch (error) {
       if (live()) explain(error, feedback);

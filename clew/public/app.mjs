@@ -2238,6 +2238,15 @@ function spokenNode(ms, form, doc, options) {
 
 const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
 
+// Core receipts identify the operation but carry no ordering field.
+// Stamp the first send, keeping retries of that operation in their place.
+const attempts = new WeakMap();
+let lastAttempt = 0;
+function pinAttempt(request) {
+  if (!attempts.has(request)) attempts.set(request, ++lastAttempt);
+  return attempts.get(request);
+}
+
 function pinTime(pin, doc) {
   const stamp = pin.edited_ms ?? (pin.kind === 'message' ? pin.sent_ms : null);
   if (!Number.isSafeInteger(stamp)) return null;
@@ -2285,6 +2294,8 @@ function offerPins(page, signal, session, actions) {
   small.setAttribute('aria-expanded', 'true');
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   let summary, reading, owner, selected, view, afterClose;
+  let refusedThrough = 0;
+  const confirmedAt = new Map();
 
   // Both the pin rail above the threads and the marks inside them can
   // move a pressed row. Let the click land before applying a late read.
@@ -2367,6 +2378,8 @@ function offerPins(page, signal, session, actions) {
         // A refused read retires every saved row and body. A transient
         // failure cannot undo a confirmed change or move existing rows.
         if (current() && (error.status === 403 || error.details?.error?.code === 'FORBIDDEN')) {
+          refusedThrough = lastAttempt;
+          confirmedAt.clear();
           notebookIds.clear();
           paint([]);
         }
@@ -2379,12 +2392,19 @@ function offerPins(page, signal, session, actions) {
 
   // Both command paths call this only after verifying the receipt.
   // Use the visible piece until the next summary supplies full metadata.
-  function confirmed(pin, pinned) {
-    if (!current()) return;
-    const key = pinKey(pin), pieces = summary ?? [];
-    const index = pieces.findIndex(piece => pinKey(piece) === key);
-    if (pinned && index < 0) paint([...pieces, pin]);
-    if (!pinned && index >= 0) paint(pieces.filter((_, i) => i !== index));
+  function confirmed(pin, pinned, order) {
+    const key = pinKey(pin);
+    if (!current() || !(order > (confirmedAt.get(key) ?? refusedThrough))) return;
+    confirmedAt.set(key, order);
+    function apply() {
+      if (!current() || confirmedAt.get(key) !== order) return;
+      const pieces = summary ?? [];
+      const index = pieces.findIndex(piece => pinKey(piece) === key);
+      if (pinned && index < 0) paint([...pieces, pin]);
+      if (!pinned && index >= 0) paint(pieces.filter((_, i) => i !== index));
+    }
+    if (press) void press.then(apply);
+    else apply();
     void readSummary(true).catch(() => {});
   }
 
@@ -2484,7 +2504,8 @@ function offerPins(page, signal, session, actions) {
   }, { signal });
   window.addEventListener('clew:pins', event => {
     if (event.detail !== topicId) return;
-    if (event.pinChange) confirmed(event.pinChange.pin, event.pinChange.pinned);
+    const change = event.pinChange;
+    if (change) confirmed(change.pin, change.pinned, change.order);
     else void readSummary(true).catch(() => {});
   }, { signal });
   const cancel = afterPaint(window, () => {
@@ -20828,4 +20849,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { watchDays as $, reactionChips as A, label as B, reactionsOf as C, thumbed as D, orderOf as E, arrangeItems as F, moved as G, toSave as H, same$1 as I, rememberReturn as J, openWindow as K, pendingReturn as L, threadId as M, rails as N, menuRouteHash as O, dossierMenuRoute as P, dayStart as Q, nextDayStart as R, spokenTime as S, imageTypes as T, fileAttachmentType as U, fileDigest as V, shownTime as W, writtenLink as X, actorName as Y, mountMentions as Z, messagePreview as _, mountAsk as a, initials as a0, faceTone as a1, actorChoice as a2, sourcePosition as a3, rangeOf as a4, drawWords as a5, mountReply as a6, fenceOpen as a7, fenceEnd as a8, opaquePersonId as a9, isBusy as aA, SharedReadTiming as aB, unconfirmed as aC, timingCall as aD, pngPicture as aE, shownSize as aF, fileSize as aG, fileGlyph as aH, afterPaint as aI, RuntimeAuthority as aJ, actorId as aK, nameForId as aL, paintActorChoice as aa, appendOutside as ab, markSeatEnded as ac, sourceSpan as ad, atomicLinkSpan as ae, inlineSpanAt as af, listIndentColumns as ag, hasBlockMarker as ah, parseBlocks as ai, caretRangeOf as aj, cells as ak, paintEdges as al, inheritSourceSpan as am, markSourceDecoration as an, drawnText as ao, caretPosition as ap, rejectedPaste as aq, WRITING_FIELDS as ar, RecoveryJournal as as, imageBarrier as at, editorKey as au, restoreEditor as av, Editor as aw, EditorSession as ax, Uploads as ay, WaitingWrites as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, formatNodes as n, literalHTMLNodes as o, passiveRead as p, quoteLinePrefix as q, reloader as r, pinKey as s, timeNode as t, syncPins as u, pinHeading as v, pinUpdateButton as w, glyph as x, attemptOf as y, mayReact as z };
+export { messagePreview as $, mayReact as A, reactionChips as B, label as C, reactionsOf as D, thumbed as E, orderOf as F, arrangeItems as G, moved as H, toSave as I, same$1 as J, rememberReturn as K, openWindow as L, pendingReturn as M, threadId as N, rails as O, menuRouteHash as P, dossierMenuRoute as Q, dayStart as R, nextDayStart as S, spokenTime as T, imageTypes as U, fileAttachmentType as V, fileDigest as W, shownTime as X, writtenLink as Y, actorName as Z, mountMentions as _, mountAsk as a, watchDays as a0, initials as a1, faceTone as a2, actorChoice as a3, sourcePosition as a4, rangeOf as a5, drawWords as a6, mountReply as a7, fenceOpen as a8, fenceEnd as a9, WaitingWrites as aA, isBusy as aB, SharedReadTiming as aC, unconfirmed as aD, timingCall as aE, pngPicture as aF, shownSize as aG, fileSize as aH, fileGlyph as aI, afterPaint as aJ, RuntimeAuthority as aK, actorId as aL, nameForId as aM, opaquePersonId as aa, paintActorChoice as ab, appendOutside as ac, markSeatEnded as ad, sourceSpan as ae, atomicLinkSpan as af, inlineSpanAt as ag, listIndentColumns as ah, hasBlockMarker as ai, parseBlocks as aj, caretRangeOf as ak, cells as al, paintEdges as am, inheritSourceSpan as an, markSourceDecoration as ao, drawnText as ap, caretPosition as aq, rejectedPaste as ar, WRITING_FIELDS as as, RecoveryJournal as at, imageBarrier as au, editorKey as av, restoreEditor as aw, Editor as ax, EditorSession as ay, Uploads as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, formatNodes as n, literalHTMLNodes as o, passiveRead as p, quoteLinePrefix as q, reloader as r, pinKey as s, timeNode as t, syncPins as u, pinAttempt as v, pinHeading as w, pinUpdateButton as x, glyph as y, attemptOf as z };

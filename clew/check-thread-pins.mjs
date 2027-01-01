@@ -50,7 +50,16 @@ async function exercise(engine, browser, width) {
       history.replaceState({ ...history.state, clewTopic: 'orchard' }, '');
       const send = window.fetch;
       const probe = window.pins = { reads: 0, returned: 0, failed: 0, fail: sessionStorage.failOpening === 'yes' ? 500 : 0 };
+      window.addEventListener('clew:pins', event => {
+        if (event.pinChange) probe.notified = true;
+      });
       window.fetch = async function(url, init) {
+        if (probe.holdPin && String(url).endsWith('/api/command') && JSON.parse(init.body).kind === 'topic_pin.set') {
+          probe.holdPin = false;
+          const receipt = await send.call(this, url, init);
+          await new Promise(resolve => { probe.releasePin = resolve; });
+          return receipt;
+        }
         if (!String(url).endsWith('/api/view') || JSON.parse(init.body).name !== 'topic_pins')
           return send.call(this, url, init);
         probe.reads++;
@@ -231,9 +240,28 @@ async function exercise(engine, browser, width) {
     await message.evaluate(node => { node.tabIndex = -1; node.focus(); });
     const pinButton = message.locator('button[data-action=pin][aria-disabled=false][aria-pressed=false]');
     await pinButton.waitFor();
-    await page.evaluate(() => { window.pins.fail = 500; });
+    await page.evaluate(hold => { window.pins.fail = 500; window.pins.holdPin = hold; }, !phone);
     const beforePin = await failed();
     await pick(pinButton);
+    if (!phone) {
+      // A local write can also finish while another row is being pressed.
+      await page.waitForFunction(() => !!window.pins.releasePin);
+      const lower = row(rail, 'plain');
+      await lower.scrollIntoViewIfNeeded();
+      const box = await lower.boundingBox();
+      await page.evaluate(() => document.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, { capture: true, once: true }));
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.evaluate(() => window.pins.releasePin());
+      await failureAfter(beforePin);
+      assert.deepEqual(await lower.boundingBox(), box);
+      assert.equal(await railPins.count(), pinned);
+      assert.equal(await current.textContent(), 'Pinned');
+      await page.mouse.up();
+    }
     await selected('2 pinned');
     await failureAfter(beforePin);
     assert.equal(await railPins.count(), pinned + 1);
@@ -266,6 +294,41 @@ async function exercise(engine, browser, width) {
     assert.equal(await railPins.count(), pinned);
     await reply.waitFor();
 
+    // A write can commit before its reply reaches the menu. Neither a
+    // subsequent Unpin nor a refusal may be reversed by the late receipt.
+    for (const refused of [false, true]) {
+      await page.goto(data.origin + '/clew/?topic=orchard');
+      await label(home, 'one', 'Pinned');
+      await pick(row(home, 'one'));
+      await selected('Pinned');
+      await message.evaluate(node => { node.tabIndex = -1; node.focus(); });
+      await pinButton.waitFor();
+      await page.evaluate(() => { window.pins.holdPin = true; });
+      await pick(pinButton);
+      await page.waitForFunction(() => !!window.pins.releasePin);
+      if (refused) {
+        await refresh(403);
+        await page.waitForFunction(() => !document.querySelector('.thread-pin'));
+        await page.evaluate(() => { window.pins.fail = 500; });
+      } else {
+        await refresh(false);
+        await selected('2 pinned');
+        await pick(find('#open-pins'));
+        await card.waitFor();
+        await page.evaluate(() => { window.pins.fail = 500; });
+        const before = await failed();
+        await pick(card.getByRole('button', { name: 'Unpin', exact: true }));
+        await failureAfter(before);
+        await selected('Pinned');
+      }
+      await page.evaluate(() => window.pins.releasePin());
+      await page.waitForFunction(() => window.pins.notified);
+      await frames();
+      assert.equal(await railPins.count(), refused ? 0 : pinned, 'stale Pin after ' + (refused ? '403' : 'Unpin'));
+      if (refused) assert.equal(await find('.thread-pin').count(), 0);
+      else assert.equal(await current.textContent(), 'Pinned');
+    }
+
     await page.evaluate(() => { sessionStorage.failOpening = 'yes'; });
     await page.goto(data.origin + '/clew/?topic=orchard');
     await row(home, 'one').waitFor();
@@ -275,7 +338,7 @@ async function exercise(engine, browser, width) {
     await refresh(false);
     await label(home, 'two', '2 pinned');
     assert.deepEqual(errors, []);
-    console.log(engine.name(), width, 'pin count, shelves, order, press, transient failure, refusal, confirmed changes and recovery passed');
+    console.log(engine.name(), width, 'pin count, shelves, order, press, transient failure, refusal, confirmed changes, late receipts and recovery passed');
   } catch (error) {
     console.error(engine.name(), width, errors, await page.evaluate(() => ({
       reads: window.pins?.reads, returned: window.pins?.returned, pressed: window.pressed,

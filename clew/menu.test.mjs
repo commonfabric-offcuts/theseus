@@ -204,8 +204,9 @@ test('a mismatched pin receipt cannot confirm another card or a whole dossier', 
     if (prior === undefined) delete globalThis.window;
     else globalThis.window = prior;
   });
-  const notices = [];
-  window.addEventListener('clew:pins', ({ detail, pinChange: { pin, pinned } }) => {
+  const notices = [], orders = [];
+  window.addEventListener('clew:pins', ({ detail, pinChange: { pin, pinned, order } }) => {
+    orders.push(order);
     notices.push([detail, pin.kind, pin.id, pin.root_id, pinned]);
   });
   for (const change of [{ message_id: 'child' }, { topic_id: 'trail' }, { kind: 'dossier' }, { pinned: false }]) {
@@ -221,6 +222,7 @@ test('a mismatched pin receipt cannot confirm another card or a whole dossier', 
   assert.deepEqual(sent[0].args, { kind: 'message', pinned: true });
   await pin(child, false);
   await message(root, 'pin', new Map(), false);
+  assert(orders[0] < orders[1] && orders[1] < orders[2]);
   assert.deepEqual(notices, [
     ['garden', 'message', 'root', 'root', true],
     ['garden', 'message', 'child', 'root', false],
