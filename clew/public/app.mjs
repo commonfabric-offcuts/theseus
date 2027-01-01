@@ -2486,984 +2486,8 @@ function reloader(load) {
   };
 }
 
-const text$4 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
-const get$2 = id => document.getElementById(id);
-const initials$1 = name => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
-const waiting = row => row.wait_counts ? row.wait_counts.questions + row.wait_counts.to_accept :
-  row.rail_badges?.asks ?? 0;
-
-// The directory belongs to the signed-in session. Only the topic column
-// changes when browsing other outcomes. Never send a draft along with it.
-function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired) {
-  const nav = get$2('outcomes'), people = get$2('people'), toggle = get$2('show-people');
-  const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
-  const buttons = new Map();
-  const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, controller, version = 0;
-  let needList = false, needCounts = false, needPeople = false, members;
-  const begin = () => {
-    if (!controller) controller = new AbortController();
-    return controller.signal;
-  };
-  async function read(view, args) {
-    const pending = begin();
-    const result = await api.view(view, args, { signal: pending, readClass: 'background' });
-    pending.throwIfAborted();
-    return checkedView(result, bootstrap.instance_id);
-  }
-  function paint() {
-    const keep = new Set(), focused = document.activeElement;
-    let before = nav.firstChild;
-    for (const row of rows ?? []) {
-      keep.add(row.id);
-      let button = buttons.get(row.id);
-      if (!button) {
-        button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.outcome = row.id;
-        button.append(document.createElement('span'), document.createElement('small'));
-        buttons.set(row.id, button);
-      }
-      const number = waiting(row);
-      text$4(button.firstChild, initials$1(row.title));
-      text$4(button.lastChild, number > 0 ? String(number) : '');
-      button.title = row.title;
-      button.setAttribute('aria-label', [row.title, row.unread && row.unread + ' new',
-        number && number + ' waiting for you'].filter(Boolean).join(', '));
-      button.classList.toggle('fresh', row.unread > 0 || number > 0);
-      button.setAttribute('aria-pressed', String(selected === row.id));
-      if (button !== before) nav.insertBefore(button, before);
-      before = button.nextSibling;
-    }
-    for (const [id, node] of buttons) if (!keep.has(id)) {
-      node.remove();
-      buttons.delete(id);
-    }
-    if (focused?.isConnected && nav.contains(focused) && document.activeElement !== focused)
-      focused.focus({ preventScroll: true });
-    const choice = rows?.find(row => row.id === selected);
-    text$4(name.firstChild, choice?.title ?? '');
-    if (choice) {
-      name.href = '/clew/?' + new URLSearchParams({ outcome: choice.id });
-      name.dataset.workspaceId = choice.id;
-    } else {
-      name.removeAttribute('href');
-      delete name.dataset.workspaceId;
-    }
-    moved();
-  }
-  function showPeople() {
-    const focused = document.activeElement;
-    const entries = members.map(person => {
-      const link = document.createElement('a');
-      link.dataset.person = person.id;
-      // A person without a direct conversation opens today's Person page.
-      link.href = person.dm_topic_id ? '/clew/?' + new URLSearchParams({ topic: person.dm_topic_id }) :
-        '/?' + new URLSearchParams({ person: person.id });
-      link.append(document.createElement('span'), document.createElement('small'));
-      text$4(link.firstChild, person.name);
-      text$4(link.lastChild, person.asks_waiting ? String(person.asks_waiting) : '');
-      link.classList.toggle('fresh', !!(person.new || person.asks_waiting));
-      return link;
-    });
-    people.replaceChildren(...entries);
-    if (!entries.length) people.textContent = 'No people to show.';
-    if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
-  }
-  const load = reloader(async () => {
-    const current = version;
-    const full = !rows || needList;
-    const badges = needCounts;
-    needList = needCounts = false;
-    try {
-      if (full) {
-        const items = [], seen = new Set();
-        const observed = live?.outcomes;
-        let cursor, order;
-        do {
-          const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
-          order = orderOf(page)?.ids;
-          for (const item of page.items) {
-            if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
-            seen.add(item.id);
-            items.push(item);
-          }
-          const next = page.next_cursor;
-          if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
-            throw Error('Invalid outcome continuation.');
-          cursor = next;
-        } while (cursor);
-        if (current !== version) return;
-        rows = arrangeItems(items, order);
-        stamp = observed;
-        paint();
-      } else if (badges) {
-        const updates = new Map();
-        for (let i = 0; i < rows.length; i += limit) {
-          const ids = rows.slice(i, i + limit).map(row => row.id);
-          const page = await read('workspace_counts', { workspace_ids: ids });
-          if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
-            throw Error('Invalid outcome counts.');
-          for (const row of page.items) updates.set(row.id, row);
-        }
-        if (current !== version) return;
-        rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
-        paint();
-      }
-      if (!people.hidden && (!members || needPeople)) {
-        needPeople = false;
-        const page = await read('people', {});
-        if (current !== version) return;
-        members = page.items;
-        showPeople();
-      }
-      retry.hidden = true;
-    } catch (error) {
-      if (current !== version || signal.aborted || expired(error)) return;
-      needList ||= full;
-      needCounts ||= badges;
-      needPeople ||= !people.hidden;
-      retry.hidden = false;
-    }
-  });
-  function select(id) {
-    if (id === selected) return;
-    selected = id;
-    paint();
-    buttons.get(id)?.scrollIntoView({ block: 'nearest' });
-  }
-  nav.addEventListener('click', event => {
-    const button = event.target.closest('[data-outcome]');
-    if (!button) return;
-    select(button.dataset.outcome);
-    choose(selected);
-  }, { signal });
-  toggle.hidden = bootstrap.actor_kind !== 'human';
-  toggle.addEventListener('click', () => {
-    people.hidden = !people.hidden;
-    toggle.setAttribute('aria-expanded', String(!people.hidden));
-    if (!people.hidden) void load();
-  }, { signal });
-  retry.addEventListener('click', load, { signal });
-  function clear() {
-    version++;
-    controller?.abort();
-    controller = rows = members = selected = stamp = null;
-    needList = needCounts = needPeople = false;
-    retry.hidden = people.hidden = true;
-    toggle.setAttribute('aria-expanded', 'false');
-    people.replaceChildren();
-    paint();
-  }
-  signal.addEventListener('abort', clear, { once: true });
-  return {
-    clear, select,
-    async first() { await load(); return rows?.[0]; },
-    async lookup(id) {
-      if (!rows || needList) await load();
-      return rows?.find(row => row.id === id);
-    },
-    changed(keys) {
-      const kinds = new Set(keys.map(key => key.resource_kind));
-      needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||
-        stamp != null && stamp !== live?.outcomes;
-      needCounts ||= ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
-        'dossier_move', 'checks', 'outcome_color'].some(k => kinds.has(k));
-      needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
-      if (!rows || needList || needCounts || needPeople && !people.hidden) void load();
-    },
-  };
-}
-
-// Same tab, reader, key and schema as Opened in web/outline-rail.mjs.
-// A failed storage write still changes the open folders in this tab.
-function folderState(bootstrap, tab) {
-  const key = 'aim-next.folder-open.' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]);
-  let every = null;
-  const marks = new Map();
-  try {
-    const saved = JSON.parse(tab().getItem(key) ?? '{}');
-    const wrapped = saved?.marks && typeof saved.marks === 'object' && !Array.isArray(saved.marks);
-    if (wrapped && typeof saved.every === 'boolean') every = saved.every;
-    for (const [id, open] of Object.entries(wrapped ? saved.marks : saved)) {
-      if (typeof open === 'boolean') marks.set(id, open);
-    }
-  } catch { /* No saved disclosure. */ }
-  return {
-    open: id => marks.get(id) ?? every ?? false,
-    set(id, open) {
-      marks.set(id, open);
-      try { tab().setItem(key, JSON.stringify({ every, marks: Object.fromEntries(marks) })); }
-      catch { /* Storage can be full or disabled. */ }
-    },
-  };
-}
-
-function folderTree(rows) {
-  const tree = new Map([[null, []]]);
-  const depth = new Map([[null, 0]]);
-  for (const row of rows) {
-    if (!row?.id || typeof row.id !== 'string' || typeof row.name !== 'string' ||
-        tree.has(row.id) || !tree.has(row.parent_id) || depth.get(row.parent_id) >= 8) {
-      throw Error('Invalid folder tree.');
-    }
-    tree.get(row.parent_id).push(row);
-    tree.set(row.id, []);
-    depth.set(row.id, depth.get(row.parent_id) + 1);
-  }
-  return tree;
-}
-
-// A topic may have a home and aliases. Keep the containing level in each
-// row's identity. The Core rank distinguishes even identical folder/topic IDs.
-function outlineRows(tree, levels, state) {
-  const items = [];
-  function append(id, depth) {
-    const page = levels.get(id);
-    if (!page) return;
-    const folders = new Map(tree.get(id).map(row => [rowKey('folder', row.id), row]));
-    const topics = new Map([...page.rows].map(([key, item]) => [rowKey('topic', key), item]));
-    const saved = page.order?.ids ?? [];
-    const order = page.order?.level ? saved : saved.map(key => rowKey('topic', key));
-    for (const key of placeLevel([...folders.keys()], [...topics.keys()], order)) {
-      const folder = folders.get(key);
-      if (folder) {
-        const expanded = state.open(folder.id);
-        items.push({ folder, expanded, depth });
-        if (expanded) append(folder.id, depth + 1);
-      } else {
-        const row = topics.get(key);
-        items.push(id === null ? row : { ...row, parentFolder: id, depth });
-      }
-    }
-    if (id && page.next) items.push({ more: id, depth });
-  }
-  append(null, 0);
-  return items;
-}
-
-// One projection for the authenticated reader's current outcome. Visits can
-// come and go while this read is in flight. Only changing outcomes, losing
-// access or ending the session can retire it.
-
-const valid = (row, workspace) => row?.workspace_id === workspace &&
-  typeof row.id === 'string' && row.id && typeof row.title === 'string';
-
-async function topicPage(read, workspace, limit, cursor, folder, selected, flat) {
-  const args = { workspace_id: workspace, limit, ...(cursor && { cursor }) };
-  const page = await read('workspace_topics', flat ? args : { ...args, order_scope: 'level',
-    ...(folder ? { folder_id: folder } : { scope: 'root' }),
-    ...(!folder && !cursor && selected && { selected_topic_id: selected }) });
-  // Match the existing outline. A partial folder tree would hide every
-  // topic in an omitted folder. Fall back to the complete, flat projection.
-  if (!flat && !folder && !cursor && page.folders_truncated)
-    return topicPage(read, workspace, limit, cursor, folder, selected, true);
-  const rows = [page.conversation_topic, ...page.items].filter(item => valid(item, workspace));
-  if (page.next_cursor != null && (!page.next_cursor || typeof page.next_cursor !== 'string' ||
-      page.next_cursor === cursor || !page.items.length)) throw Error('Invalid topic continuation.');
-  return { rows, next: page.next_cursor, order: orderOf(page, true),
-    folders: flat ? [] : page.folders, flat, selected: page.selected_home };
-}
-
-// Core projects changed rows in the same snapshot as the workspace and
-// private checkpoints. A post changes the badges, not the list order.
-// Re-read a page for membership/order changes or a private wait without
-// a projection. Unrelated work and notebook changes only advance cursors.
-function patch(snapshot, answer, keys) {
-  const levels = new Map(snapshot.levels), changed = new Set();
-  for (const row of answer.topics) {
-    if (!valid(row, snapshot.id)) throw Error('Invalid topic update.');
-    let found = false;
-    for (const [id, page] of levels) {
-      const old = page.rows.get(row.id);
-      if (!old) continue;
-      if (row.list_position !== old.list_position || 'home' in row && row.home !== old.home ||
-          row.archived || row.state === 'done') return null;
-      found = true;
-      if (page === snapshot.levels.get(id)) levels.set(id, { ...page, rows: new Map(page.rows) });
-      // Changes omit the personal folder placement. Only a folder event
-      // or a fresh level page can invalidate the saved home and aliases.
-      levels.get(id).rows.set(row.id, { ...old, ...row });
-    }
-    if (!found && row.kind !== 'conversation' && !row.archived && row.state !== 'done') {
-      const home = levels.get(row.home ?? null);
-      if (home && (!home.next || row.list_position >= home.last)) return null;
-    }
-    changed.add(row.id);
-  }
-  for (const { resource_kind: kind, resource_id: id } of keys) {
-    if (kind === 'folder' || kind === 'topic_order' && id === snapshot.id) return null;
-    if (['waiting', 'whisper', 'topic'].includes(kind) && !changed.has(id) &&
-        [...levels.values()].some(page => page.rows.has(id))) return null;
-  }
-  return changed.size ? { ...snapshot, levels } : snapshot;
-}
-
-function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
-  folders = folderState(bootstrap, () => window.sessionStorage) }) {
-  const limit = Math.min(30, bootstrap.limits.page_max);
-  // Keep only recently visited outcomes in this session. Revalidate both
-  // scopes before showing any saved rows, even when Back was immediate.
-  const recent = new Map();
-  let current;
-  function start(workspace) {
-    const controller = new AbortController(), { signal } = controller;
-    const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background' });
-      signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
-    };
-    let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
-    const requested = new Map();
-    if (snapshot) {
-      disclosure = snapshot.disclosure + 1;
-      for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
-    }
-    const info = async () => {
-      // The directory already loads outcome names and conversation IDs.
-      // Reuse it on opening so the pinned row costs no extra request.
-      const listed = !checkpoints && await lookup?.(workspace);
-      signal.throwIfAborted();
-      const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
-      if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
-      // Conversation is separate from the ordinary open list. Keep Build
-      // topics and folder ordering in the unfiltered level pages.
-      let conversation;
-      if (found.conversation_id) {
-        const page = await read('workspace_topics', { workspace_id: workspace, build: false, limit: 1 });
-        conversation = page.conversation_topic;
-        if (!valid(conversation, workspace) || conversation.kind !== 'conversation' ||
-            conversation.id !== found.conversation_id) throw Error('Invalid conversation.');
-      }
-      return { title: found.title, conversation };
-    };
-    const pages = async (id, previous) => {
-      const rows = new Map(previous?.rows);
-      let next = previous?.next, order, last, root = previous?.root, loaded = previous?.loaded ?? 0;
-      const count = requested.get(id) ?? 1;
-      do {
-        const part = await topicPage(read, workspace, limit, next, id, selected?.(), root?.flat ?? false);
-        if (!loaded) root = part;
-        for (const row of part.rows) rows.set(row.id, row);
-        order = part.order;
-        next = part.next;
-        last = part.rows.at(-1)?.list_position;
-        loaded++;
-      } while (next && loaded < count);
-      requested.set(id, loaded);
-      return { rows, next, order, last, loaded, root };
-    };
-    async function roots() {
-      const page = await pages(null);
-      const { folders: rows = [], selected: home } = page.root;
-      return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
-        levels: new Map([[null, page]]) };
-    }
-    async function initial() {
-      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
-      if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
-      return { ...loaded, title };
-    }
-    async function expand(next, id = null) {
-      for (const row of next.tree.get(id)) {
-        if (!folders.open(row.id)) continue;
-        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(row.id));
-        await expand(next, row.id);
-      }
-    }
-    async function update() {
-      if (!workspace) {
-        const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
-        signal.throwIfAborted();
-        if (!choice) return paint([], '', false);
-        workspace = choice.id;
-      }
-      let next = snapshot, saved;
-      const observed = [];
-      if (!checkpoints) {
-        // Obtain a baseline before loading, so a commit during either read
-        // is covered by the queued refresh, even across a topic switch.
-        const windows = [{ scope: { kind: 'workspace', id: workspace } },
-          { scope: { kind: 'actor', id: bootstrap.actor } }];
-        const answer = await read('changes', { windows, limit });
-        const baseline = windows.map(({ scope }, i) =>
-          scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        next = await initial();
-        saved = baseline;
-      } else {
-        let cursors = checkpoints;
-        const finished = [];
-        let renamed = false;
-        while (cursors.length) {
-          const windows = cursors.map(cursor => ({ scope: cursor.scope, cursor }));
-          // Core needs a workspace to project private delivery/mark rows.
-          // Supply a baseline only as context on actor-only continuations.
-          // Never advance the completed workspace checkpoint past its window.
-          if (!windows.some(window => window.scope.kind === 'workspace')) {
-            windows.push({ scope: { kind: 'workspace', id: workspace } });
-          }
-          const answer = await read('changes', { windows, limit, project: true });
-          const keys = [];
-          cursors = [];
-          for (const [i, { scope, cursor }] of windows.entries()) {
-            const page = scopedChangesPage(answer.windows[i], bootstrap, scope, cursor);
-            if (!cursor) continue;
-            keys.push(...page.items);
-            if (page.has_more) cursors.push(page.continuation);
-            else finished.push(page.checkpoint);
-          }
-          observed.push(...keys);
-          renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
-          if (next) next = patch(next, answer, keys);
-        }
-        if (!next || renamed) next = await initial();
-        saved = finished;
-      }
-      const requestedMore = more;
-      const revision = disclosure;
-      const page = next.levels.get(requestedMore);
-      if (page?.next || next.disclosure !== revision) {
-        next = { ...next, disclosure: revision, levels: new Map(next.levels) };
-        if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
-        await expand(next);
-      }
-      signal.throwIfAborted();
-      if (revision !== disclosure) return;
-      changes?.(observed);
-      checkpoints = saved;
-      if (more === requestedMore) more = undefined;
-      recent.delete(workspace);
-      recent.set(workspace, { snapshot: next, checkpoints });
-      if (recent.size > 4) recent.delete(recent.keys().next().value);
-      if (!painted || next !== snapshot) {
-        painted = true;
-        snapshot = next;
-        const items = outlineRows(next.tree, next.levels, folders);
-        const conversation = items.find(row => row.kind === 'conversation');
-        if (conversation) {
-          items.splice(items.indexOf(conversation), 1);
-          items.unshift({ ...conversation, title: 'Conversation' });
-        }
-        paint(items, next.title, !!next.levels.get(null).next);
-      }
-    }
-    const refresh = reloader(async () => {
-      if (signal.aborted) return;
-      busy(true);
-      try {
-        try { await update(); }
-        catch (error) {
-          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
-          checkpoints = null;
-          await update();
-        }
-        if (!signal.aborted) failed(null);
-      } catch (error) {
-        if (!signal.aborted) failed(error);
-      } finally {
-        if (!signal.aborted) busy(false);
-      }
-    });
-    return { controller, refresh, get id() { return workspace; },
-      get names() { return painted ? snapshot.names : null; },
-      path(id) {
-        if (!snapshot) return '';
-        let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
-        for (const level of snapshot.levels.values()) {
-          if (level.rows.has(id)) {
-            home = level.rows.get(id).home;
-            break;
-          }
-        }
-        const path = [];
-        // Parent links were validated by folderTree, including the depth cap.
-        for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
-        return [snapshot.title, ...path].join(' / ');
-      },
-      more(id) { more = id; return refresh(); },
-      toggle(id) {
-        if (!snapshot?.tree.has(id)) return;
-        folders.set(id, !folders.open(id));
-        disclosure++;
-        return refresh();
-      } };
-  }
-  function retire() {
-    current?.controller.abort();
-    current = null;
-    paint([], '', false);
-  }
-  return {
-    clear() { recent.clear(); retire(); },
-    show(workspace) {
-      if (current && (!workspace || current.id === workspace)) return;
-      if (current) retire();
-      current = start(workspace);
-      return current.refresh();
-    },
-    path: id => current?.path(id) ?? '',
-    refresh: () => current?.refresh(),
-    more: (id = null) => current?.more(id),
-    toggle: id => current?.toggle(id),
-    get id() { return current?.id; },
-    get names() { return current?.names; },
-  };
-}
-
-const get$1 = id => document.getElementById(id);
-const text$3 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
-
-function makeLink(id) {
-  const link = document.createElement('a');
-  link.href = '/clew/?' + new URLSearchParams({ topic: id });
-  link.dataset.topicId = id;
-  link.append(document.createElement('span'), document.createElement('small'));
-  return link;
-}
-
-function describe(link, item) {
-  const counts = item.wait_counts;
-  const asks = counts ? counts.questions + counts.to_accept : item.rail_badges?.asks;
-  const badge = asks > 0 ? 'Ask' : item.unread > 0 ? String(item.unread) : '';
-  text$3(link.firstChild, item.title);
-  text$3(link.lastChild, badge);
-  link.lastChild.classList.toggle('ask', asks > 0);
-  link.classList.toggle('fresh', !!badge);
-  link.dataset.unread = String(item.unread ?? 0);
-  link.toggleAttribute('data-conversation', item.kind === 'conversation');
-  if (item.kind === 'conversation') link.removeAttribute('aria-keyshortcuts');
-  else link.setAttribute('aria-keyshortcuts', 'Shift+F10');
-}
-
-// Only measure the name under the pointer. Rows are reused, and a live edit or
-// resize can change whether the text fits without moving the pointer.
-function railTips(signal) {
-  const page = get$1('clew');
-  let row;
-  function update() {
-    if (!row) return;
-    const label = row.firstElementChild;
-    if (!label?.isConnected || !label.clientWidth) return point(null);
-    if (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight) {
-      row.title = label.textContent;
-    } else row.removeAttribute('title');
-  }
-  const size = new ResizeObserver(update), words = new MutationObserver(update);
-  function point(next) {
-    if (row === next) return;
-    size.disconnect();
-    words.disconnect();
-    row?.removeAttribute('title');
-    row = next;
-    page.toggleAttribute('data-rail-hover', !!row);
-    if (!row) return;
-    if (row.firstElementChild) size.observe(row.firstElementChild);
-    words.observe(row, { childList: true, characterData: true, subtree: true });
-    update();
-  }
-  for (const rail of [get$1('outline'), get$1('thread-panel'), get$1('all-threads')]) {
-    rail.addEventListener('pointerover', event => {
-      if (event.pointerType !== 'touch') point(event.target.closest('a[data-topic-id], a[data-thread-id], #current-thread'));
-    }, { signal });
-    rail.addEventListener('pointerleave', () => point(null), { signal });
-  }
-  signal.addEventListener('abort', () => point(null), { once: true });
-}
-
-// Measure the first painted line, even when the title wraps.
-function firstLine$1(node) {
-  if (!node?.firstChild) return;
-  const range = document.createRange();
-  range.selectNodeContents(node);
-  // WebKit can give each word its own fragment on the same line.
-  let line;
-  for (const rect of range.getClientRects()) {
-    if (!rect.width) continue;
-    if (!line) line = { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
-    if (rect.top > line.y) break;
-    line.left = Math.min(line.left, rect.left);
-    line.right = Math.max(line.right, rect.right);
-  }
-  return line;
-}
-
-function route(from, y, turn, top, to) {
-  const start = 'M' + from + ' ' + y;
-  const radius = Math.max(0, Math.min(9, Math.abs(top - y) / 2, turn - from, to - turn));
-  const bend = Math.sign(top - y) * radius;
-  return start + ' H' + (turn - radius) +
-    ' Q' + turn + ' ' + y + ' ' + turn + ' ' + (y + bend) + ' V' + (top - bend) +
-    ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
-}
-
-// A single animation frame measures both paths without touching message rows.
-function connector(rail, signal) {
-  const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcomes');
-  const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
-  const panel = get$1('thread-panel'), pinRail = get$1('pins-rail');
-  const held = get$1('held'), heldTitle = held.querySelector('.held-title span');
-  const normalLine = get$1('topic-connector'), heldLine = get$1('held-connector');
-  const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
-  let current, frame;
-  function topicPath() {
-    const summary = current === get$1('outcome-name');
-    const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
-    const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
-    const y = row && row.top + row.height / 2;
-    if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
-        start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
-    const label = current.firstChild.getBoundingClientRect();
-    const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
-    // Turn beyond the row edge so the vertical line clears other rows’ menus.
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) +
-      ' ' + route(label.right + 9, y, box.right + 4, top, head.left - 10);
-  }
-  function threadPath() {
-    const box = panel.getBoundingClientRect();
-    if (!box.width || !get$1('all-threads').hidden || get$1('clew').dataset.summary) return;
-    const composing = panel.closest('[data-new-thread]');
-    if (!composing && name.hidden) return;
-    const clip = composing ? box : get$1('threads').getBoundingClientRect();
-    const from = firstLine$1(composing ? draft : held.hidden ? name : heldTitle);
-    const to = firstLine$1(composing ? writing : active.firstElementChild);
-    if (!from || !to || from.y < 0 || from.y > innerHeight ||
-        to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
-    return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
-  }
-  function draw() {
-    frame = null;
-    const desktop = normalLine.getBoundingClientRect().width > 0;
-    const paths = [desktop && topicPath(), desktop && threadPath()];
-    // Draw in the visible title's layer, above its opaque background
-    // and behind its actions. The two rails share the same path.
-    const layer = desktop && !held.hidden && heldLine.getBoundingClientRect().width ? heldLine : normalLine;
-    // The held title also covers the vertical turn from the topic rail.
-    // Overlays hide that title and keep their own topic heading visible.
-    const topicLayer = layer === heldLine && getComputedStyle(heldLine).visibility === 'visible' ? heldLine : normalLine;
-    if (line.parentNode !== topicLayer) topicLayer.append(line);
-    if (thread.parentNode !== layer) layer.append(thread);
-    for (const [i, node] of [line, thread].entries()) {
-      if (!paths[i]) node.removeAttribute('d');
-      else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
-    }
-  }
-  const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
-  pinRail.addEventListener('pins-layout', schedule, { signal });
-  const size = new ResizeObserver(schedule);
-  for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
-  // A short list can move without resizing when the name field opens.
-  size.observe(get$1('topic-form'));
-  // A rename can change the first line end without resizing the heading.
-  const words = new MutationObserver(schedule);
-  for (const surface of [get$1('team-list'), get$1('knowledge')]) {
-    size.observe(surface);
-    surface.addEventListener('scroll', schedule, { signal, passive: true });
-    words.observe(surface, { childList: true, characterData: true, subtree: true });
-  }
-  words.observe(held, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true, subtree: true });
-  for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
-  for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
-  window.addEventListener('resize', schedule, { signal });
-  get$1('all-threads').addEventListener('toggle', schedule, { signal });
-  document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });
-  signal.addEventListener('abort', () => {
-    words.disconnect();
-    size.disconnect();
-    cancelAnimationFrame(frame);
-  }, { once: true });
-  return link => {
-    if (current !== link) {
-      if (current) size.unobserve(current.firstChild);
-      current = link;
-      if (current) size.observe(current.firstChild);
-    }
-    schedule();
-  };
-}
-
-function panels(signal, dismiss) {
-  const page = get$1('clew'), narrow = matchMedia('(max-width: 1199px)');
-  const phone = get$1('phone-nav');
-  const targets = [get$1('topic-panel')];
-  const content = [...page.children].filter(node => node.tagName !== 'HEADER');
-  const body = [...content, ...[...page.querySelector('header').children].filter(node => !targets.includes(node))];
-  let open, covered;
-  function close(restore = false) {
-    if (!open) return;
-    dismiss();
-    const trigger = open;
-    open = null;
-    delete page.dataset.panel;
-    document.documentElement.classList.remove('panel-open');
-    trigger.setAttribute('aria-expanded', 'false');
-    for (const node of covered) node.inert = false;
-    if (restore) trigger.focus({ preventScroll: true });
-  }
-  function show(button) {
-    if (button?.getAttribute('aria-controls') !== 'topic-panel' || !narrow.matches || button === open) return;
-    close();
-    open = button;
-    const panel = get$1(button.getAttribute('aria-controls'));
-    page.dataset.panel = panel.id;
-    document.documentElement.classList.add('panel-open');
-    button.setAttribute('aria-expanded', 'true');
-    covered = body.filter(node => !node.inert);
-    for (const node of covered) node.inert = true;
-    panel.querySelector('button').focus({ preventScroll: true });
-    panel.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest' });
-  }
-  phone.addEventListener('click', event => show(event.target.closest('[aria-controls]')), { signal });
-  for (const node of targets) node.querySelector('button').addEventListener('click', () => close(true), { signal });
-  document.addEventListener('keydown', event => {
-    if (open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape' && !event.target.closest('dialog[open]')) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      close(true);
-    }
-  }, { signal });
-  narrow.addEventListener('change', () => close(), { signal });
-  signal.addEventListener('abort', () => close(), { once: true });
-  // The same keyboard move must reveal the pane before assigning focus.
-  // On a phone the other two columns are hidden or inert.
-  function reveal(row) {
-    if (!row) return;
-    if (row.closest('#thread-panel') && (narrow.matches || page.hasAttribute('data-cover-side'))) {
-      if (row.closest('[inert]')) return;
-      close();
-      if (get$1('all-threads').hidden) phone.querySelector('[aria-controls=all-threads], [aria-controls=summary-latest]').click();
-      return;
-    }
-    if (!narrow.matches) return;
-    const panel = row.closest('#topic-panel');
-    if (!panel) return close();
-    if (!row.closest('[hidden], [inert], [aria-hidden="true"]')) {
-      show(phone.querySelector('[aria-controls="' + panel.id + '"]'));
-    }
-  }
-  return { close, reveal };
-}
-
-function mountOutline(session, signal, openTopic, expired, listFailed) {
-  const rail = get$1('outline'), retry = get$1('retry-topics'), more = get$1('more-topics');
-  railTips(signal);
-  const links = new Map(), join = connector(get$1('topic-scroll'), signal);
-  const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
-  const { close, reveal } = panels(signal, creation.dismiss);
-  let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary;
-  function paintCounts() {
-    const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
-    for (const button of rail.querySelectorAll('button[data-folder]')) {
-      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
-      text$3(button.lastChild, count ? String(count) : '');
-      button.classList.toggle('fresh', !!count);
-    }
-  }
-  const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
-    JSON.stringify([row.parentFolder, row.id]);
-  const directory = mountOutcomes(session, signal, id => {
-    pending = null;
-    pointing = false;
-    void list.show(id);
-  }, () => mark(current), expired);
-  function breadcrumb() {
-    const path = list.path(current);
-    text$3(get$1('topic-path'), path);
-    if (!get$1('all-threads').hidden) text$3(get$1('overview-path'), path);
-  }
-  function mark(id) {
-    const name = get$1('outcome-name'), summary = get$1('clew').dataset.summary;
-    const link = id ? [...links.values()].find(node => node.dataset.topicId === id) :
-      summary && name.dataset.workspaceId === summary ? name : null;
-    if (selected !== link) {
-      selected?.removeAttribute('aria-current');
-      selected = link;
-      link?.setAttribute('aria-current', 'page');
-      if (link && !pointing) link.scrollIntoView({ block: 'nearest' });
-    }
-    join(link);
-  }
-  function order(items) {
-    const focused = document.activeElement;
-    let before = rail.firstElementChild;
-    for (const item of items) {
-      const link = links.get(key(item));
-      if (link !== before) rail.insertBefore(link, before);
-      before = link.nextElementSibling;
-    }
-    if (focused?.isConnected && focused !== document.activeElement && rail.contains(focused)) {
-      focused.focus({ preventScroll: true });
-    }
-    join(selected);
-  }
-  // A tap can synthesize mouse entry without a matching leave when the
-  // action sheet closes. Only a real hovering pointer may hold a reorder.
-  rail.addEventListener('pointerenter', event => {
-    pointing = event.pointerType !== 'touch' && matchMedia('(any-hover: hover)').matches;
-  }, { signal });
-  rail.addEventListener('pointerleave', () => {
-    pointing = false;
-    if (pending) order(pending);
-    pending = null;
-  }, { signal });
-  rail.addEventListener('click', event => {
-    const button = event.target.closest('button');
-    if (!button) return;
-    pointing = false;
-    pending = null;
-    if (button.dataset.folder) void list.toggle(button.dataset.folder);
-    if (button.dataset.more) void list.more(button.dataset.more);
-  }, { signal });
-  const list = topicList({ ...session, selected: () => current,
-    first: directory.first, lookup: directory.lookup, changes: directory.changed,
-    paint(items, name, hasMore) {
-      creation.workspace(name ? list.id : null);
-      const previous = new Map(choices.map(item => [key(item), item]));
-      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
-        const prior = previous.get(key(item));
-        return prior && JSON.stringify(prior) === JSON.stringify(item) ? prior : item;
-      });
-      menus?.topics(choices);
-      const ids = new Set(items.map(key));
-      for (const [id, link] of links) if (!ids.has(id)) {
-        link.remove();
-        links.delete(id);
-      }
-      for (const item of items) {
-        const id = key(item);
-        let link = links.get(id);
-        if (!link) {
-          if (item.folder || item.more) {
-            link = document.createElement('button');
-            link.type = 'button';
-            if (item.more) link.className = 'rail-heading';
-          } else link = makeLink(item.id);
-          links.set(id, link);
-          rail.append(link);
-        }
-        link.style.setProperty('--depth', String(item.depth ?? 0));
-        if (item.folder) {
-          link.dataset.folder = item.folder.id;
-          link.setAttribute('aria-expanded', String(item.expanded));
-          if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
-          text$3(link.firstChild, item.folder.name);
-        } else if (item.more) {
-          link.dataset.more = item.more;
-          text$3(link, 'More topics');
-        } else describe(link, item);
-      }
-      if (name) {
-        directory.select(list.id);
-        text$3(get$1('outcome-name').firstChild, name);
-        if (!current || reading === list.id) breadcrumb();
-      }
-      paintCounts();
-      more.hidden = !hasMore;
-      if (pointing && !rail.matches(':hover')) pointing = false;
-      pending = pointing ? items : null;
-      if (!pointing) order(items);
-      mark(current);
-      if (!current && !get$1('clew').dataset.summary) {
-        text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
-        get$1('messages').removeAttribute('aria-busy');
-      }
-    },
-    busy(active) {
-      // Native disabled blurs Retry in Chromium, so the next Enter misses it.
-      more.disabled = active;
-      retry.setAttribute('aria-disabled', String(active));
-    },
-    failed(error) {
-      if (error && expired(error)) return;
-      listFailed(Boolean(error));
-      if (!current) get$1('messages').removeAttribute('aria-busy');
-    },
-  });
-  retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
-  }, { signal });
-  more.addEventListener('click', () => list.more(), { signal });
-  return {
-    get workspace() { return list.id; },
-    summaryCounts(id, collect) {
-      summary = collect ? { id, collect } : null;
-      paintCounts();
-    },
-    bindMenus(next, visit) {
-      menus = next;
-      menus.topics(choices);
-      visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
-    },
-    select(id, summary) {
-      creation.dismiss();
-      close();
-      current = id;
-      if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text$3(get$1('topic-path'), '');
-      mark(id);
-      if (summary) {
-        reading = summary;
-        directory.select(summary);
-        return list.show(summary);
-      }
-      if (selected) {
-        const name = selected.firstChild.textContent;
-        text$3(get$1('topic-title'), name);
-        document.title = name + ' · Clew';
-      }
-      if (!id) {
-        get$1('messages').removeAttribute('aria-busy');
-        text$3(get$1('reader-status'), links.size ? 'Choose a topic.' : '');
-        return list.show();
-      }
-    },
-    clear() {
-      close();
-      choices = [];
-      menus?.topics(choices);
-      list.clear();
-      directory.clear();
-      text$3(get$1('topic-path'), '');
-      listFailed(false);
-    },
-    close, reveal,
-    show(id) {
-      reading = id;
-      directory.select(id);
-      if (list.id === id) breadcrumb();
-      return list.show(id);
-    },
-    refresh: list.refresh,
-  };
-}
-
-// The keys that move through the three panes, as Finder's column view does
-// (docs/interaction.md, "Keys across the panes"): ↑ and ↓ within a pane,
-// → and ← between them, and with ⌘ the same arrows open, fold and reorder.
-// One map for every pane, so each pane names what a key means and decides for
-// itself whether it acts: the outline (outline-rail.mjs), the right rail
-// (things-rail.mjs) and the feed between them (rails.mjs). The feed leaves its
-// ⌘ arrows to its own pieces (reply stacks), which read the same map.
-//
-// Keys never act in writing: in a text field, the Reader or a composer ⌘← and
-// ⌘→ are the line's start and end, and ⌘↑ ⌘↓ the writing's.
-
-// Where the keys belong to what is being written, or to an open pop-up.
-const WRITING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], dialog, .composer, .message-edit-in-card, .notebook-window, .notebook-sheet, [role="dialog"], [role="menu"]';
-function writing(target) {
-  return Boolean(target?.closest?.(WRITING));
-}
-
-const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
-  !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
-
-function keyAction$1(event) {
-  if (!event || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || writing(event.target)) return null;
-  const command = Boolean(event.metaKey);
-  if (event.shiftKey) return command ? { ArrowRight: 'open-all', ArrowLeft: 'fold-all', ArrowUp: 'join-up', ArrowDown: 'join-down' }[event.key] ?? null : null;
-  if (command) return { ArrowUp: 'move-up', ArrowDown: 'move-down', ArrowRight: 'open', ArrowLeft: 'fold', z: 'undo', Z: 'undo', Enter: 'write' }[event.key] ?? null;
-  return { ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'right', ArrowLeft: 'left', Home: 'first', End: 'last', x: 'fold-message' }[event.key] ?? null;
+function validWaitCounts(counts) {
+  return Boolean(counts && [counts.questions, counts.to_accept].every(n => Number.isSafeInteger(n) && n >= 0));
 }
 
 // The small glyphs a menu's items show beside their words (items 602 and 601,
@@ -3623,6 +2647,34 @@ function glyph(name, doc = globalThis.document, size = 18) {
   if (!Object.hasOwn(TYPED, name)) for (const [key, value] of Object.entries({ width: String(size), height: String(size), focusable: 'false' })) node.setAttribute(key, value);
   for (const [key, value] of Object.entries({ 'aria-hidden': 'true', class: 'glyph', 'data-glyph': name })) node.setAttribute(key, value);
   return node;
+}
+
+// The keys that move through the three panes, as Finder's column view does
+// (docs/interaction.md, "Keys across the panes"): ↑ and ↓ within a pane,
+// → and ← between them, and with ⌘ the same arrows open, fold and reorder.
+// One map for every pane, so each pane names what a key means and decides for
+// itself whether it acts: the outline (outline-rail.mjs), the right rail
+// (things-rail.mjs) and the feed between them (rails.mjs). The feed leaves its
+// ⌘ arrows to its own pieces (reply stacks), which read the same map.
+//
+// Keys never act in writing: in a text field, the Reader or a composer ⌘← and
+// ⌘→ are the line's start and end, and ⌘↑ ⌘↓ the writing's.
+
+// Where the keys belong to what is being written, or to an open pop-up.
+const WRITING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], dialog, .composer, .message-edit-in-card, .notebook-window, .notebook-sheet, [role="dialog"], [role="menu"]';
+function writing(target) {
+  return Boolean(target?.closest?.(WRITING));
+}
+
+const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
+  !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
+
+function keyAction$1(event) {
+  if (!event || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || writing(event.target)) return null;
+  const command = Boolean(event.metaKey);
+  if (event.shiftKey) return command ? { ArrowRight: 'open-all', ArrowLeft: 'fold-all', ArrowUp: 'join-up', ArrowDown: 'join-down' }[event.key] ?? null : null;
+  if (command) return { ArrowUp: 'move-up', ArrowDown: 'move-down', ArrowRight: 'open', ArrowLeft: 'fold', z: 'undo', Z: 'undo', Enter: 'write' }[event.key] ?? null;
+  return { ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'right', ArrowLeft: 'left', Home: 'first', End: 'last', x: 'fold-message' }[event.key] ?? null;
 }
 
 // Every time the page shows, in one form (docs/times.md), by the viewer's own
@@ -4818,6 +3870,1035 @@ function parseRoute(url) {
   else badRoute();
   Object.assign(route, menuRouteRead(url));
   routeKey(route);return route;
+}
+function validRailBadges(badges) {
+  if (badges === undefined) return true; // Retained pages can predate the split.
+  if (!badges || ![badges.asks, badges.replies].every(n => Number.isSafeInteger(n) && n >= 0)) return false;
+  const destination = [badges.oldest_reply_id, badges.oldest_reply_topic_id];
+  return badges.replies ? destination.every(id => typeof id === 'string' && id.length > 0)
+    : destination.every(id => id === null);
+}
+
+const count = value => Number.isSafeInteger(value) && value >= 0;
+
+function folderCounts(answer, workspaceId, instanceId) {
+  if (answer?.instance_id !== instanceId) throw Error('Could not confirm folder counts.');
+  const counts = answer.folder_counts?.[workspaceId];
+  if (!counts) return null; // This outcome did not fit the response.
+  const entries = Object.entries(counts);
+  if (!entries.every(([, row]) => count(row?.unread) && count(row.addressed) &&
+      validWaitCounts(row.wait_counts) && validRailBadges(row.rail_badges)))
+    throw Error('Could not confirm folder counts.');
+  return new Map(entries);
+}
+
+const text$4 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+const get$2 = id => document.getElementById(id);
+const initials$1 = name => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
+const waiting = row => row.wait_counts ? row.wait_counts.questions + row.wait_counts.to_accept :
+  row.rail_badges?.asks ?? 0;
+
+// The directory belongs to the signed-in session. Only the topic column
+// changes when browsing other outcomes. Never send a draft along with it.
+function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired, paintFolders) {
+  const nav = get$2('outcomes'), people = get$2('people'), toggle = get$2('show-people');
+  const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
+  const buttons = new Map();
+  const totals = new Map();
+  const limit = Math.min(50, bootstrap.limits.page_max);
+  let rows, selected, stamp, controller, version = 0;
+  let needList = false, needCounts = false, needPeople = false, members;
+  let visible, needFolders = false;
+  // Selection can precede the first level by several reads. Wait for that
+  // level to paint, and don't schedule another read on every disclosure.
+  function painted(id) {
+    if (id === visible?.id) return;
+    visible = null;
+    if (!id) return;
+    const visit = visible = { id, ready: false };
+    afterPaint(window, () => {
+      if (visit !== visible || signal.aborted) return;
+      visit.ready = needFolders = true;
+      void load();
+    });
+  }
+  const begin = () => {
+    if (!controller) controller = new AbortController();
+    return controller.signal;
+  };
+  async function read(view, args) {
+    const pending = begin();
+    const result = await api.view(view, args, { signal: pending, readClass: 'background' });
+    pending.throwIfAborted();
+    return checkedView(result, bootstrap.instance_id);
+  }
+  function paint() {
+    const keep = new Set(), focused = document.activeElement;
+    let before = nav.firstChild;
+    for (const row of rows ?? []) {
+      keep.add(row.id);
+      let button = buttons.get(row.id);
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.outcome = row.id;
+        button.append(document.createElement('span'), document.createElement('small'));
+        buttons.set(row.id, button);
+      }
+      const number = waiting(row);
+      text$4(button.firstChild, initials$1(row.title));
+      text$4(button.lastChild, number > 0 ? String(number) : '');
+      button.title = row.title;
+      button.setAttribute('aria-label', [row.title, row.unread && row.unread + ' new',
+        number && number + ' waiting for you'].filter(Boolean).join(', '));
+      button.classList.toggle('fresh', row.unread > 0 || number > 0);
+      button.setAttribute('aria-pressed', String(selected === row.id));
+      if (button !== before) nav.insertBefore(button, before);
+      before = button.nextSibling;
+    }
+    for (const [id, node] of buttons) if (!keep.has(id)) {
+      node.remove();
+      buttons.delete(id);
+    }
+    if (focused?.isConnected && nav.contains(focused) && document.activeElement !== focused)
+      focused.focus({ preventScroll: true });
+    const choice = rows?.find(row => row.id === selected);
+    text$4(name.firstChild, choice?.title ?? '');
+    if (choice) {
+      name.href = '/clew/?' + new URLSearchParams({ outcome: choice.id });
+      name.dataset.workspaceId = choice.id;
+    } else {
+      name.removeAttribute('href');
+      delete name.dataset.workspaceId;
+    }
+    moved();
+  }
+  function showPeople() {
+    const focused = document.activeElement;
+    const entries = members.map(person => {
+      const link = document.createElement('a');
+      link.dataset.person = person.id;
+      // A person without a direct conversation opens today's Person page.
+      link.href = person.dm_topic_id ? '/clew/?' + new URLSearchParams({ topic: person.dm_topic_id }) :
+        '/?' + new URLSearchParams({ person: person.id });
+      link.append(document.createElement('span'), document.createElement('small'));
+      text$4(link.firstChild, person.name);
+      text$4(link.lastChild, person.asks_waiting ? String(person.asks_waiting) : '');
+      link.classList.toggle('fresh', !!(person.new || person.asks_waiting));
+      return link;
+    });
+    people.replaceChildren(...entries);
+    if (!entries.length) people.textContent = 'No people to show.';
+    if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
+  }
+  async function refreshCounts(target, all) {
+    const updates = new Map();
+    // Core rolls up every ID in a flagged request. Give the visible
+    // outcome its own first batch, then count the others as before.
+    const include = target && visible === target && rows.some(row => row.id === target.id);
+    if (include) {
+      const page = await read('workspace_counts', { workspace_ids: [target.id], folder_counts: true });
+      if (page.items.length !== 1 || page.items[0].id !== target.id) throw Error('Invalid outcome counts.');
+      updates.set(target.id, page.items[0]);
+      const counts = folderCounts(page, target.id, bootstrap.instance_id);
+      // An omitted outcome didn't fit. Only an explicit empty map clears it.
+      if (visible === target && counts) {
+        totals.delete(target.id);
+        totals.set(target.id, counts);
+        if (totals.size > 4) totals.delete(totals.keys().next().value);
+        paintFolders();
+      }
+    }
+    if (!all) return;
+    const rest = rows.map(row => row.id).filter(id => !updates.has(id));
+    for (let i = 0; i < rest.length; i += limit) {
+      const ids = rest.slice(i, i + limit);
+      const page = await read('workspace_counts', { workspace_ids: ids });
+      if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
+        throw Error('Invalid outcome counts.');
+      for (const row of page.items) updates.set(row.id, row);
+    }
+    rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
+    paint();
+  }
+  const load = reloader(async () => {
+    const current = version;
+    const full = !rows || needList;
+    const badges = needCounts;
+    const target = visible?.ready ? visible : null;
+    const folders = badges || needFolders || full ? target : null;
+    needList = needCounts = needFolders = false;
+    try {
+      if (full) {
+        const items = [], seen = new Set();
+        const observed = live?.outcomes;
+        let cursor, order;
+        do {
+          const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
+          order = orderOf(page)?.ids;
+          for (const item of page.items) {
+            if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
+            seen.add(item.id);
+            items.push(item);
+          }
+          const next = page.next_cursor;
+          if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
+            throw Error('Invalid outcome continuation.');
+          cursor = next;
+        } while (cursor);
+        if (current !== version) return;
+        rows = arrangeItems(items, order);
+        for (const id of totals.keys()) if (!seen.has(id)) totals.delete(id);
+        stamp = observed;
+        paint();
+      }
+      if (folders || badges && !full) await refreshCounts(folders, badges && !full);
+      if (current !== version) return;
+      if (!people.hidden && (!members || needPeople)) {
+        needPeople = false;
+        const page = await read('people', {});
+        if (current !== version) return;
+        members = page.items;
+        showPeople();
+      }
+      retry.hidden = true;
+    } catch (error) {
+      if (current !== version || signal.aborted || expired(error)) return;
+      needFolders ||= !!folders && visible === target;
+      needList ||= full;
+      needCounts ||= badges;
+      needPeople ||= !people.hidden;
+      retry.hidden = false;
+    }
+  });
+  function select(id) {
+    if (id === selected) return;
+    selected = id;
+    paint();
+    buttons.get(id)?.scrollIntoView({ block: 'nearest' });
+  }
+  nav.addEventListener('click', event => {
+    const button = event.target.closest('[data-outcome]');
+    if (!button) return;
+    select(button.dataset.outcome);
+    choose(selected);
+  }, { signal });
+  toggle.hidden = bootstrap.actor_kind !== 'human';
+  toggle.addEventListener('click', () => {
+    people.hidden = !people.hidden;
+    toggle.setAttribute('aria-expanded', String(!people.hidden));
+    if (!people.hidden) void load();
+  }, { signal });
+  retry.addEventListener('click', load, { signal });
+  function clear() {
+    version++;
+    visible = null;
+    needFolders = false;
+    totals.clear();
+    controller?.abort();
+    controller = rows = members = selected = stamp = null;
+    needList = needCounts = needPeople = false;
+    retry.hidden = people.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    people.replaceChildren();
+    paint();
+  }
+  signal.addEventListener('abort', clear, { once: true });
+  return {
+    clear, select, painted,
+    counts: id => totals.get(id),
+    async first() { await load(); return rows?.[0]; },
+    async lookup(id) {
+      if (!rows || needList) await load();
+      return rows?.find(row => row.id === id);
+    },
+    changed(keys) {
+      const kinds = new Set(keys.map(key => key.resource_kind));
+      needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||
+        stamp != null && stamp !== live?.outcomes;
+      needCounts ||= ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
+        'dossier_move', 'checks', 'outcome_color'].some(k => kinds.has(k));
+      needFolders ||= visible?.ready && kinds.has('folder');
+      needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
+      if (!rows || needList || needCounts || needFolders || needPeople && !people.hidden) void load();
+    },
+  };
+}
+
+// Same tab, reader, key and schema as Opened in web/outline-rail.mjs.
+// A failed storage write still changes the open folders in this tab.
+function folderState(bootstrap, tab) {
+  const key = 'aim-next.folder-open.' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]);
+  let every = null;
+  const marks = new Map();
+  try {
+    const saved = JSON.parse(tab().getItem(key) ?? '{}');
+    const wrapped = saved?.marks && typeof saved.marks === 'object' && !Array.isArray(saved.marks);
+    if (wrapped && typeof saved.every === 'boolean') every = saved.every;
+    for (const [id, open] of Object.entries(wrapped ? saved.marks : saved)) {
+      if (typeof open === 'boolean') marks.set(id, open);
+    }
+  } catch { /* No saved disclosure. */ }
+  return {
+    open: id => marks.get(id) ?? every ?? false,
+    set(id, open) {
+      marks.set(id, open);
+      try { tab().setItem(key, JSON.stringify({ every, marks: Object.fromEntries(marks) })); }
+      catch { /* Storage can be full or disabled. */ }
+    },
+  };
+}
+
+function folderTree(rows) {
+  const tree = new Map([[null, []]]);
+  const depth = new Map([[null, 0]]);
+  for (const row of rows) {
+    if (!row?.id || typeof row.id !== 'string' || typeof row.name !== 'string' ||
+        tree.has(row.id) || !tree.has(row.parent_id) || depth.get(row.parent_id) >= 8) {
+      throw Error('Invalid folder tree.');
+    }
+    tree.get(row.parent_id).push(row);
+    tree.set(row.id, []);
+    depth.set(row.id, depth.get(row.parent_id) + 1);
+  }
+  return tree;
+}
+
+// A topic may have a home and aliases. Keep the containing level in each
+// row's identity. The Core rank distinguishes even identical folder/topic IDs.
+function outlineRows(tree, levels, state) {
+  const items = [];
+  function append(id, depth) {
+    const page = levels.get(id);
+    if (!page) return;
+    const folders = new Map(tree.get(id).map(row => [rowKey('folder', row.id), row]));
+    const topics = new Map([...page.rows].map(([key, item]) => [rowKey('topic', key), item]));
+    const saved = page.order?.ids ?? [];
+    const order = page.order?.level ? saved : saved.map(key => rowKey('topic', key));
+    for (const key of placeLevel([...folders.keys()], [...topics.keys()], order)) {
+      const folder = folders.get(key);
+      if (folder) {
+        const expanded = state.open(folder.id);
+        items.push({ folder, expanded, depth });
+        if (expanded) append(folder.id, depth + 1);
+      } else {
+        const row = topics.get(key);
+        items.push(id === null ? row : { ...row, parentFolder: id, depth });
+      }
+    }
+    if (id && page.next) items.push({ more: id, depth });
+  }
+  append(null, 0);
+  return items;
+}
+
+// One projection for the authenticated reader's current outcome. Visits can
+// come and go while this read is in flight. Only changing outcomes, losing
+// access or ending the session can retire it.
+
+const valid = (row, workspace) => row?.workspace_id === workspace &&
+  typeof row.id === 'string' && row.id && typeof row.title === 'string';
+
+async function topicPage(read, workspace, limit, cursor, folder, selected, flat) {
+  const args = { workspace_id: workspace, limit, ...(cursor && { cursor }) };
+  const page = await read('workspace_topics', flat ? args : { ...args, order_scope: 'level',
+    ...(folder ? { folder_id: folder } : { scope: 'root' }),
+    ...(!folder && !cursor && selected && { selected_topic_id: selected }) });
+  // Match the existing outline. A partial folder tree would hide every
+  // topic in an omitted folder. Fall back to the complete, flat projection.
+  if (!flat && !folder && !cursor && page.folders_truncated)
+    return topicPage(read, workspace, limit, cursor, folder, selected, true);
+  const rows = [page.conversation_topic, ...page.items].filter(item => valid(item, workspace));
+  if (page.next_cursor != null && (!page.next_cursor || typeof page.next_cursor !== 'string' ||
+      page.next_cursor === cursor || !page.items.length)) throw Error('Invalid topic continuation.');
+  return { rows, next: page.next_cursor, order: orderOf(page, true),
+    folders: flat ? [] : page.folders, flat, selected: page.selected_home };
+}
+
+// Core projects changed rows in the same snapshot as the workspace and
+// private checkpoints. A post changes the badges, not the list order.
+// Re-read a page for membership/order changes or a private wait without
+// a projection. Unrelated work and notebook changes only advance cursors.
+function patch(snapshot, answer, keys) {
+  const levels = new Map(snapshot.levels), changed = new Set();
+  for (const row of answer.topics) {
+    if (!valid(row, snapshot.id)) throw Error('Invalid topic update.');
+    let found = false;
+    for (const [id, page] of levels) {
+      const old = page.rows.get(row.id);
+      if (!old) continue;
+      if (row.list_position !== old.list_position || 'home' in row && row.home !== old.home ||
+          row.archived || row.state === 'done') return null;
+      found = true;
+      if (page === snapshot.levels.get(id)) levels.set(id, { ...page, rows: new Map(page.rows) });
+      // Changes omit the personal folder placement. Only a folder event
+      // or a fresh level page can invalidate the saved home and aliases.
+      levels.get(id).rows.set(row.id, { ...old, ...row });
+    }
+    if (!found && row.kind !== 'conversation' && !row.archived && row.state !== 'done') {
+      const home = levels.get(row.home ?? null);
+      if (home && (!home.next || row.list_position >= home.last)) return null;
+    }
+    changed.add(row.id);
+  }
+  for (const { resource_kind: kind, resource_id: id } of keys) {
+    if (kind === 'folder' || kind === 'topic_order' && id === snapshot.id) return null;
+    if (['waiting', 'whisper', 'topic'].includes(kind) && !changed.has(id) &&
+        [...levels.values()].some(page => page.rows.has(id))) return null;
+  }
+  return changed.size ? { ...snapshot, levels } : snapshot;
+}
+
+function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
+  folders = folderState(bootstrap, () => window.sessionStorage) }) {
+  const limit = Math.min(30, bootstrap.limits.page_max);
+  // Keep only recently visited outcomes in this session. Revalidate both
+  // scopes before showing any saved rows, even when Back was immediate.
+  const recent = new Map();
+  let current;
+  function start(workspace) {
+    const controller = new AbortController(), { signal } = controller;
+    const read = async (name, args) => {
+      const answer = await api.view(name, args, { signal, readClass: 'background' });
+      signal.throwIfAborted();
+      return checkedView(answer, bootstrap.instance_id);
+    };
+    let { snapshot, checkpoints } = recent.get(workspace) ?? {};
+    let more, disclosure = 0, painted = false;
+    const requested = new Map();
+    if (snapshot) {
+      disclosure = snapshot.disclosure + 1;
+      for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
+    }
+    const info = async () => {
+      // The directory already loads outcome names and conversation IDs.
+      // Reuse it on opening so the pinned row costs no extra request.
+      const listed = !checkpoints && await lookup?.(workspace);
+      signal.throwIfAborted();
+      const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
+      if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
+      // Conversation is separate from the ordinary open list. Keep Build
+      // topics and folder ordering in the unfiltered level pages.
+      let conversation;
+      if (found.conversation_id) {
+        const page = await read('workspace_topics', { workspace_id: workspace, build: false, limit: 1 });
+        conversation = page.conversation_topic;
+        if (!valid(conversation, workspace) || conversation.kind !== 'conversation' ||
+            conversation.id !== found.conversation_id) throw Error('Invalid conversation.');
+      }
+      return { title: found.title, conversation };
+    };
+    const pages = async (id, previous) => {
+      const rows = new Map(previous?.rows);
+      let next = previous?.next, order, last, root = previous?.root, loaded = previous?.loaded ?? 0;
+      const count = requested.get(id) ?? 1;
+      do {
+        const part = await topicPage(read, workspace, limit, next, id, selected?.(), root?.flat ?? false);
+        if (!loaded) root = part;
+        for (const row of part.rows) rows.set(row.id, row);
+        order = part.order;
+        next = part.next;
+        last = part.rows.at(-1)?.list_position;
+        loaded++;
+      } while (next && loaded < count);
+      requested.set(id, loaded);
+      return { rows, next, order, last, loaded, root };
+    };
+    async function roots() {
+      const page = await pages(null);
+      const { folders: rows = [], selected: home } = page.root;
+      return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
+        levels: new Map([[null, page]]) };
+    }
+    async function initial() {
+      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+      if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
+      return { ...loaded, title };
+    }
+    async function expand(next, id = null) {
+      for (const row of next.tree.get(id)) {
+        if (!folders.open(row.id)) continue;
+        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(row.id));
+        await expand(next, row.id);
+      }
+    }
+    async function update() {
+      if (!workspace) {
+        const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
+        signal.throwIfAborted();
+        if (!choice) return paint([], '', false);
+        workspace = choice.id;
+      }
+      let next = snapshot, saved;
+      const observed = [];
+      if (!checkpoints) {
+        // Obtain a baseline before loading, so a commit during either read
+        // is covered by the queued refresh, even across a topic switch.
+        const windows = [{ scope: { kind: 'workspace', id: workspace } },
+          { scope: { kind: 'actor', id: bootstrap.actor } }];
+        const answer = await read('changes', { windows, limit });
+        const baseline = windows.map(({ scope }, i) =>
+          scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
+        next = await initial();
+        saved = baseline;
+      } else {
+        let cursors = checkpoints;
+        const finished = [];
+        let renamed = false;
+        while (cursors.length) {
+          const windows = cursors.map(cursor => ({ scope: cursor.scope, cursor }));
+          // Core needs a workspace to project private delivery/mark rows.
+          // Supply a baseline only as context on actor-only continuations.
+          // Never advance the completed workspace checkpoint past its window.
+          if (!windows.some(window => window.scope.kind === 'workspace')) {
+            windows.push({ scope: { kind: 'workspace', id: workspace } });
+          }
+          const answer = await read('changes', { windows, limit, project: true });
+          const keys = [];
+          cursors = [];
+          for (const [i, { scope, cursor }] of windows.entries()) {
+            const page = scopedChangesPage(answer.windows[i], bootstrap, scope, cursor);
+            if (!cursor) continue;
+            keys.push(...page.items);
+            if (page.has_more) cursors.push(page.continuation);
+            else finished.push(page.checkpoint);
+          }
+          observed.push(...keys);
+          renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
+          if (next) next = patch(next, answer, keys);
+        }
+        if (!next || renamed) next = await initial();
+        saved = finished;
+      }
+      const requestedMore = more;
+      const revision = disclosure;
+      const page = next.levels.get(requestedMore);
+      if (page?.next || next.disclosure !== revision) {
+        next = { ...next, disclosure: revision, levels: new Map(next.levels) };
+        if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
+        await expand(next);
+      }
+      signal.throwIfAborted();
+      if (revision !== disclosure) return;
+      changes?.(observed);
+      checkpoints = saved;
+      if (more === requestedMore) more = undefined;
+      recent.delete(workspace);
+      recent.set(workspace, { snapshot: next, checkpoints });
+      if (recent.size > 4) recent.delete(recent.keys().next().value);
+      if (!painted || next !== snapshot) {
+        painted = true;
+        snapshot = next;
+        present();
+      }
+    }
+    function present(loading = false) {
+      const items = outlineRows(snapshot.tree, snapshot.levels, folders);
+      if (loading) for (const item of items) {
+        if (item.folder && item.expanded && !snapshot.levels.has(item.folder.id)) item.loading = true;
+      }
+      const conversation = items.find(row => row.kind === 'conversation');
+      if (conversation) {
+        items.splice(items.indexOf(conversation), 1);
+        items.unshift({ ...conversation, title: 'Conversation' });
+      }
+      paint(items, snapshot.title, !!snapshot.levels.get(null).next);
+    }
+    const refresh = reloader(async () => {
+      if (signal.aborted) return;
+      busy(true);
+      try {
+        try { await update(); }
+        catch (error) {
+          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+          checkpoints = null;
+          await update();
+        }
+        if (!signal.aborted) failed(null);
+      } catch (error) {
+        if (!signal.aborted) {
+          if (painted && snapshot.disclosure !== disclosure) present();
+          failed(error);
+        }
+      } finally {
+        if (!signal.aborted) busy(false);
+      }
+    });
+    return { controller, refresh, get id() { return workspace; },
+      get names() { return painted ? snapshot.names : null; },
+      path(id) {
+        if (!snapshot) return '';
+        let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
+        for (const level of snapshot.levels.values()) {
+          if (level.rows.has(id)) {
+            home = level.rows.get(id).home;
+            break;
+          }
+        }
+        const path = [];
+        // Parent links were validated by folderTree, including the depth cap.
+        for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
+        return [snapshot.title, ...path].join(' / ');
+      },
+      more(id) { more = id; return refresh(); },
+      toggle(id) {
+        if (!snapshot?.tree.has(id)) return;
+        folders.set(id, !folders.open(id));
+        disclosure++;
+        // Show the turn immediately. The revision check above prevents a
+        // held level from replacing a closed folder's badge on arrival.
+        if (painted) present(true);
+        return refresh();
+      } };
+  }
+  function retire() {
+    current?.controller.abort();
+    current = null;
+    paint([], '', false);
+  }
+  return {
+    clear() { recent.clear(); retire(); },
+    show(workspace) {
+      if (current && (!workspace || current.id === workspace)) return;
+      if (current) retire();
+      current = start(workspace);
+      return current.refresh();
+    },
+    path: id => current?.path(id) ?? '',
+    refresh: () => current?.refresh(),
+    more: (id = null) => current?.more(id),
+    toggle: id => current?.toggle(id),
+    get id() { return current?.id; },
+    get names() { return current?.names; },
+  };
+}
+
+const get$1 = id => document.getElementById(id);
+const text$3 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+
+function makeLink(id) {
+  const link = document.createElement('a');
+  link.href = '/clew/?' + new URLSearchParams({ topic: id });
+  link.dataset.topicId = id;
+  link.append(document.createElement('span'), document.createElement('small'));
+  return link;
+}
+
+function paintBadge(link, item, loading = false) {
+  const ask = !loading && item && waiting(item) > 0;
+  const badge = ask ? 'Ask' : !loading && item?.unread > 0 ? String(item.unread) : '';
+  text$3(link.lastChild, loading ? 'Loading…' : badge);
+  link.lastChild.classList.toggle('ask', !!ask);
+  link.classList.toggle('fresh', !!badge);
+}
+
+function describe(link, item) {
+  text$3(link.firstChild, item.title);
+  paintBadge(link, item);
+  link.dataset.unread = String(item.unread ?? 0);
+  link.toggleAttribute('data-conversation', item.kind === 'conversation');
+  if (item.kind === 'conversation') link.removeAttribute('aria-keyshortcuts');
+  else link.setAttribute('aria-keyshortcuts', 'Shift+F10');
+}
+
+// Only measure the name under the pointer. Rows are reused, and a live edit or
+// resize can change whether the text fits without moving the pointer.
+function railTips(signal) {
+  const page = get$1('clew');
+  let row;
+  function update() {
+    if (!row) return;
+    const label = row.firstElementChild;
+    if (!label?.isConnected || !label.clientWidth) return point(null);
+    if (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight) {
+      row.title = label.textContent;
+    } else row.removeAttribute('title');
+  }
+  const size = new ResizeObserver(update), words = new MutationObserver(update);
+  function point(next) {
+    if (row === next) return;
+    size.disconnect();
+    words.disconnect();
+    row?.removeAttribute('title');
+    row = next;
+    page.toggleAttribute('data-rail-hover', !!row);
+    if (!row) return;
+    if (row.firstElementChild) size.observe(row.firstElementChild);
+    words.observe(row, { childList: true, characterData: true, subtree: true });
+    update();
+  }
+  for (const rail of [get$1('outline'), get$1('thread-panel'), get$1('all-threads')]) {
+    rail.addEventListener('pointerover', event => {
+      if (event.pointerType !== 'touch') point(event.target.closest('a[data-topic-id], a[data-thread-id], #current-thread'));
+    }, { signal });
+    rail.addEventListener('pointerleave', () => point(null), { signal });
+  }
+  signal.addEventListener('abort', () => point(null), { once: true });
+}
+
+// Measure the first painted line, even when the title wraps.
+function firstLine$1(node) {
+  if (!node?.firstChild) return;
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  // WebKit can give each word its own fragment on the same line.
+  let line;
+  for (const rect of range.getClientRects()) {
+    if (!rect.width) continue;
+    if (!line) line = { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+    if (rect.top > line.y) break;
+    line.left = Math.min(line.left, rect.left);
+    line.right = Math.max(line.right, rect.right);
+  }
+  return line;
+}
+
+function route(from, y, turn, top, to) {
+  const start = 'M' + from + ' ' + y;
+  const radius = Math.max(0, Math.min(9, Math.abs(top - y) / 2, turn - from, to - turn));
+  const bend = Math.sign(top - y) * radius;
+  return start + ' H' + (turn - radius) +
+    ' Q' + turn + ' ' + y + ' ' + turn + ' ' + (y + bend) + ' V' + (top - bend) +
+    ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
+}
+
+// A single animation frame measures both paths without touching message rows.
+function connector(rail, signal) {
+  const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcomes');
+  const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
+  const panel = get$1('thread-panel'), pinRail = get$1('pins-rail');
+  const held = get$1('held'), heldTitle = held.querySelector('.held-title span');
+  const normalLine = get$1('topic-connector'), heldLine = get$1('held-connector');
+  const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
+  let current, frame;
+  function topicPath() {
+    const summary = current === get$1('outcome-name');
+    const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
+    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
+    const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
+    const y = row && row.top + row.height / 2;
+    if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
+        start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
+    const label = current.firstChild.getBoundingClientRect();
+    const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
+    // Turn beyond the row edge so the vertical line clears other rows’ menus.
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) +
+      ' ' + route(label.right + 9, y, box.right + 4, top, head.left - 10);
+  }
+  function threadPath() {
+    const box = panel.getBoundingClientRect();
+    if (!box.width || !get$1('all-threads').hidden || get$1('clew').dataset.summary) return;
+    const composing = panel.closest('[data-new-thread]');
+    if (!composing && name.hidden) return;
+    const clip = composing ? box : get$1('threads').getBoundingClientRect();
+    const from = firstLine$1(composing ? draft : held.hidden ? name : heldTitle);
+    const to = firstLine$1(composing ? writing : active.firstElementChild);
+    if (!from || !to || from.y < 0 || from.y > innerHeight ||
+        to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
+    return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
+  }
+  function draw() {
+    frame = null;
+    const desktop = normalLine.getBoundingClientRect().width > 0;
+    const paths = [desktop && topicPath(), desktop && threadPath()];
+    // Draw in the visible title's layer, above its opaque background
+    // and behind its actions. The two rails share the same path.
+    const layer = desktop && !held.hidden && heldLine.getBoundingClientRect().width ? heldLine : normalLine;
+    // The held title also covers the vertical turn from the topic rail.
+    // Overlays hide that title and keep their own topic heading visible.
+    const topicLayer = layer === heldLine && getComputedStyle(heldLine).visibility === 'visible' ? heldLine : normalLine;
+    if (line.parentNode !== topicLayer) topicLayer.append(line);
+    if (thread.parentNode !== layer) layer.append(thread);
+    for (const [i, node] of [line, thread].entries()) {
+      if (!paths[i]) node.removeAttribute('d');
+      else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
+    }
+  }
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  pinRail.addEventListener('pins-layout', schedule, { signal });
+  const size = new ResizeObserver(schedule);
+  for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
+  // A short list can move without resizing when the name field opens.
+  size.observe(get$1('topic-form'));
+  // A rename can change the first line end without resizing the heading.
+  const words = new MutationObserver(schedule);
+  for (const surface of [get$1('team-list'), get$1('knowledge')]) {
+    size.observe(surface);
+    surface.addEventListener('scroll', schedule, { signal, passive: true });
+    words.observe(surface, { childList: true, characterData: true, subtree: true });
+  }
+  words.observe(held, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true, subtree: true });
+  for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
+  for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
+  window.addEventListener('resize', schedule, { signal });
+  get$1('all-threads').addEventListener('toggle', schedule, { signal });
+  document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });
+  signal.addEventListener('abort', () => {
+    words.disconnect();
+    size.disconnect();
+    cancelAnimationFrame(frame);
+  }, { once: true });
+  return link => {
+    if (current !== link) {
+      if (current) size.unobserve(current.firstChild);
+      current = link;
+      if (current) size.observe(current.firstChild);
+    }
+    schedule();
+  };
+}
+
+function panels(signal, dismiss) {
+  const page = get$1('clew'), narrow = matchMedia('(max-width: 1199px)');
+  const phone = get$1('phone-nav');
+  const targets = [get$1('topic-panel')];
+  const content = [...page.children].filter(node => node.tagName !== 'HEADER');
+  const body = [...content, ...[...page.querySelector('header').children].filter(node => !targets.includes(node))];
+  let open, covered;
+  function close(restore = false) {
+    if (!open) return;
+    dismiss();
+    const trigger = open;
+    open = null;
+    delete page.dataset.panel;
+    document.documentElement.classList.remove('panel-open');
+    trigger.setAttribute('aria-expanded', 'false');
+    for (const node of covered) node.inert = false;
+    if (restore) trigger.focus({ preventScroll: true });
+  }
+  function show(button) {
+    if (button?.getAttribute('aria-controls') !== 'topic-panel' || !narrow.matches || button === open) return;
+    close();
+    open = button;
+    const panel = get$1(button.getAttribute('aria-controls'));
+    page.dataset.panel = panel.id;
+    document.documentElement.classList.add('panel-open');
+    button.setAttribute('aria-expanded', 'true');
+    covered = body.filter(node => !node.inert);
+    for (const node of covered) node.inert = true;
+    panel.querySelector('button').focus({ preventScroll: true });
+    panel.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }
+  phone.addEventListener('click', event => show(event.target.closest('[aria-controls]')), { signal });
+  for (const node of targets) node.querySelector('button').addEventListener('click', () => close(true), { signal });
+  document.addEventListener('keydown', event => {
+    if (open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape' && !event.target.closest('dialog[open]')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close(true);
+    }
+  }, { signal });
+  narrow.addEventListener('change', () => close(), { signal });
+  signal.addEventListener('abort', () => close(), { once: true });
+  // The same keyboard move must reveal the pane before assigning focus.
+  // On a phone the other two columns are hidden or inert.
+  function reveal(row) {
+    if (!row) return;
+    if (row.closest('#thread-panel') && (narrow.matches || page.hasAttribute('data-cover-side'))) {
+      if (row.closest('[inert]')) return;
+      close();
+      if (get$1('all-threads').hidden) phone.querySelector('[aria-controls=all-threads], [aria-controls=summary-latest]').click();
+      return;
+    }
+    if (!narrow.matches) return;
+    const panel = row.closest('#topic-panel');
+    if (!panel) return close();
+    if (!row.closest('[hidden], [inert], [aria-hidden="true"]')) {
+      show(phone.querySelector('[aria-controls="' + panel.id + '"]'));
+    }
+  }
+  return { close, reveal };
+}
+
+function mountOutline(session, signal, openTopic, expired, listFailed) {
+  const rail = get$1('outline'), retry = get$1('retry-topics'), more = get$1('more-topics');
+  railTips(signal);
+  const links = new Map(), join = connector(get$1('topic-scroll'), signal);
+  const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
+  const { close, reveal } = panels(signal, creation.dismiss);
+  let selected, current, pending, pointing = false, reading;
+  let menus, choices = [];
+  function paintCounts() {
+    const counts = directory.counts(list.id);
+    for (const button of rail.querySelectorAll('button[data-folder]')) {
+      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
+      paintBadge(button, count, button.hasAttribute('aria-busy'));
+    }
+  }
+  const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
+    JSON.stringify([row.parentFolder, row.id]);
+  const directory = mountOutcomes(session, signal, id => {
+    pending = null;
+    pointing = false;
+    void list.show(id);
+  }, () => mark(current), expired, paintCounts);
+  function breadcrumb() {
+    const path = list.path(current);
+    text$3(get$1('topic-path'), path);
+    if (!get$1('all-threads').hidden) text$3(get$1('overview-path'), path);
+  }
+  function mark(id) {
+    const name = get$1('outcome-name'), summary = get$1('clew').dataset.summary;
+    const link = id ? [...links.values()].find(node => node.dataset.topicId === id) :
+      summary && name.dataset.workspaceId === summary ? name : null;
+    if (selected !== link) {
+      selected?.removeAttribute('aria-current');
+      selected = link;
+      link?.setAttribute('aria-current', 'page');
+      if (link && !pointing) link.scrollIntoView({ block: 'nearest' });
+    }
+    join(link);
+  }
+  function order(items) {
+    const focused = document.activeElement;
+    let before = rail.firstElementChild;
+    for (const item of items) {
+      const link = links.get(key(item));
+      if (link !== before) rail.insertBefore(link, before);
+      before = link.nextElementSibling;
+    }
+    if (focused?.isConnected && focused !== document.activeElement && rail.contains(focused)) {
+      focused.focus({ preventScroll: true });
+    }
+    join(selected);
+  }
+  // A tap can synthesize mouse entry without a matching leave when the
+  // action sheet closes. Only a real hovering pointer may hold a reorder.
+  rail.addEventListener('pointerenter', event => {
+    pointing = event.pointerType !== 'touch' && matchMedia('(any-hover: hover)').matches;
+  }, { signal });
+  rail.addEventListener('pointerleave', () => {
+    pointing = false;
+    if (pending) order(pending);
+    pending = null;
+  }, { signal });
+  rail.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    pointing = false;
+    pending = null;
+    if (button.dataset.folder) void list.toggle(button.dataset.folder);
+    if (button.dataset.more) void list.more(button.dataset.more);
+  }, { signal });
+  const list = topicList({ ...session, selected: () => current,
+    first: directory.first, lookup: directory.lookup, changes: directory.changed,
+    paint(items, name, hasMore) {
+      creation.workspace(name ? list.id : null);
+      const previous = new Map(choices.map(item => [key(item), item]));
+      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
+        const prior = previous.get(key(item));
+        return prior && JSON.stringify(prior) === JSON.stringify(item) ? prior : item;
+      });
+      menus?.topics(choices);
+      const ids = new Set(items.map(key));
+      for (const [id, link] of links) if (!ids.has(id)) {
+        link.remove();
+        links.delete(id);
+      }
+      for (const item of items) {
+        const id = key(item);
+        let link = links.get(id);
+        if (!link) {
+          if (item.folder || item.more) {
+            link = document.createElement('button');
+            link.type = 'button';
+            if (item.more) link.className = 'rail-heading';
+          } else link = makeLink(item.id);
+          links.set(id, link);
+          rail.append(link);
+        }
+        link.style.setProperty('--depth', String(item.depth ?? 0));
+        if (item.folder) {
+          link.dataset.folder = item.folder.id;
+          link.setAttribute('aria-expanded', String(item.expanded));
+          if (item.loading) link.setAttribute('aria-busy', 'true');
+          else link.removeAttribute('aria-busy');
+          if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
+          text$3(link.firstChild, item.folder.name);
+        } else if (item.more) {
+          link.dataset.more = item.more;
+          text$3(link, 'More topics');
+        } else describe(link, item);
+      }
+      if (name) {
+        directory.select(list.id);
+        text$3(get$1('outcome-name').firstChild, name);
+        if (!current || reading === list.id) breadcrumb();
+      }
+      directory.painted(name && list.names?.size ? list.id : null);
+      paintCounts();
+      more.hidden = !hasMore;
+      if (pointing && !rail.matches(':hover')) pointing = false;
+      pending = pointing ? items : null;
+      if (!pointing) order(items);
+      mark(current);
+      if (!current && !get$1('clew').dataset.summary) {
+        text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
+        get$1('messages').removeAttribute('aria-busy');
+      }
+    },
+    busy(active) {
+      // Native disabled blurs Retry in Chromium, so the next Enter misses it.
+      more.disabled = active;
+      retry.setAttribute('aria-disabled', String(active));
+    },
+    failed(error) {
+      if (error && expired(error)) return;
+      listFailed(Boolean(error));
+      if (!current) get$1('messages').removeAttribute('aria-busy');
+    },
+  });
+  retry.addEventListener('click', () => {
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+  }, { signal });
+  more.addEventListener('click', () => list.more(), { signal });
+  return {
+    get workspace() { return list.id; },
+    bindMenus(next, visit) {
+      menus = next;
+      menus.topics(choices);
+      visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
+    },
+    select(id, summary) {
+      creation.dismiss();
+      close();
+      current = id;
+      if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text$3(get$1('topic-path'), '');
+      mark(id);
+      if (summary) {
+        reading = summary;
+        directory.select(summary);
+        return list.show(summary);
+      }
+      if (selected) {
+        const name = selected.firstChild.textContent;
+        text$3(get$1('topic-title'), name);
+        document.title = name + ' · Clew';
+      }
+      if (!id) {
+        get$1('messages').removeAttribute('aria-busy');
+        text$3(get$1('reader-status'), links.size ? 'Choose a topic.' : '');
+        return list.show();
+      }
+    },
+    clear() {
+      close();
+      choices = [];
+      menus?.topics(choices);
+      list.clear();
+      directory.clear();
+      text$3(get$1('topic-path'), '');
+      listFailed(false);
+    },
+    close, reveal,
+    show(id) {
+      reading = id;
+      directory.select(id);
+      if (list.id === id) breadcrumb();
+      return list.show(id);
+    },
+    refresh: list.refresh,
+  };
 }
 
 const OPENING_DOSSIERS = 8;
@@ -18888,7 +18969,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     const start = async () => {
       const { mountSummary } = await import('./summary.mjs');
       if (signal.aborted) return;
-      reload = mountSummary(session, summary, signal, failed, outline.summaryCounts, notice.clear);
+      reload = mountSummary(session, summary, signal, failed, notice.clear);
       return reload();
     };
     let loading;

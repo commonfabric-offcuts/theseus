@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summaryData, folderUnread } from './src/summary.mjs';
+import { summaryData } from './src/summary.mjs';
 
 const bootstrap = { actor: 'reader', limits: { page_max: 8 } };
 const row = (id, latest_seq, unread = 0) => ({ workspace_id: 'garden', id, title: id, latest_seq,
@@ -51,15 +51,6 @@ test('Single unread Ask appears only once without dropping its count or hiding o
   assert.equal(data.unread, 4);
   assert.equal(data.news.length, 3);
   assert.deepEqual(data.other.map(r => r.id), ['pier5', 'pier4']);
-});
-
-test('Closed folders count unread descendants once across aliases and skip Done', () => {
-  const folders = new Map([['outer', { parent_id: null }], ['inner', { parent_id: 'outer' }]]);
-  const counts = folderUnread([
-    { home: 'inner', aliases: ['outer'], unread: 2 }, { home: 'outer', unread: 1 },
-    { home: 'inner', unread: 5, state: 'done' }, { unread: 3 },
-  ], folders);
-  assert.deepEqual([...counts], [['inner', 2], ['outer', 3]]);
 });
 
 test('Summary refuses stale or malformed rows, invalid conversations and repeated cursors', async () => {

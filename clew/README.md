@@ -120,6 +120,13 @@ changes can reload affected pages. Counts update from projections. A reorder
 waits for the pointer to leave. The list never reads message history to count
 arrivals.
 
+After the topic list paints, Clew asks for folder totals for the selected
+outcome. Badge refreshes count that outcome first and omit the folder flag
+for every other outcome. Closed folders show Ask before unread numbers.
+An omitted or refused result leaves the previous totals in place. Opening
+a folder hides its total while its children load. Closing restores the badge
+immediately, even when a level read is still pending.
+
 Selecting a topic keeps its name in line with its neighbors. On desktop
 the connector stops 9 px before the name. Each folder level steps in 14 px
 up to four steps, leaving room for names at deeper levels. Long names yield

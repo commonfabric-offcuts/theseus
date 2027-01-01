@@ -199,14 +199,20 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       if (!painted || next !== snapshot) {
         painted = true;
         snapshot = next;
-        const items = outlineRows(next.tree, next.levels, folders);
-        const conversation = items.find(row => row.kind === 'conversation');
-        if (conversation) {
-          items.splice(items.indexOf(conversation), 1);
-          items.unshift({ ...conversation, title: 'Conversation' });
-        }
-        paint(items, next.title, !!next.levels.get(null).next);
+        present();
       }
+    }
+    function present(loading = false) {
+      const items = outlineRows(snapshot.tree, snapshot.levels, folders);
+      if (loading) for (const item of items) {
+        if (item.folder && item.expanded && !snapshot.levels.has(item.folder.id)) item.loading = true;
+      }
+      const conversation = items.find(row => row.kind === 'conversation');
+      if (conversation) {
+        items.splice(items.indexOf(conversation), 1);
+        items.unshift({ ...conversation, title: 'Conversation' });
+      }
+      paint(items, snapshot.title, !!snapshot.levels.get(null).next);
     }
     const refresh = reloader(async () => {
       if (signal.aborted) return;
@@ -220,7 +226,10 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         }
         if (!signal.aborted) failed(null);
       } catch (error) {
-        if (!signal.aborted) failed(error);
+        if (!signal.aborted) {
+          if (painted && snapshot.disclosure !== disclosure) present();
+          failed(error);
+        }
       } finally {
         if (!signal.aborted) busy(false);
       }
@@ -246,6 +255,9 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         if (!snapshot?.tree.has(id)) return;
         folders.set(id, !folders.open(id));
         disclosure++;
+        // Show the turn immediately. The revision check above prevents a
+        // held level from replacing a closed folder's badge on arrival.
+        if (painted) present(true);
         return refresh();
       } };
   }

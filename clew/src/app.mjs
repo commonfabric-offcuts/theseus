@@ -459,7 +459,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     const start = async () => {
       const { mountSummary } = await import('./summary.mjs');
       if (signal.aborted) return;
-      reload = mountSummary(session, summary, signal, failed, outline.summaryCounts, notice.clear);
+      reload = mountSummary(session, summary, signal, failed, notice.clear);
       return reload();
     };
     let loading;

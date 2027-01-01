@@ -190,3 +190,28 @@ test('a truncated tree uses a flat list from the first page through the last cur
   ]);
   assert.deepEqual(paints.at(-1)[0].map(row => row.id), ['a','b','c']);
 });
+
+test('closing during a held folder read restores the closed row before the late response', async () => {
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  const { list, paints, errors } = setup({ async page(args) {
+    if (args.folder_id) {
+      started.resolve();
+      await gate.promise;
+      return { items: [row('inside')] };
+    }
+    return { items: [], folders: [{ id: 'garden', name: 'Garden', parent_id: null }] };
+  } });
+  const folder = () => paints.at(-1)[0][0];
+  await list.show('w');
+  assert.equal(folder().expanded, false);
+  const opening = list.toggle('garden');
+  await started.promise;
+  assert.equal(folder().loading, true);
+  const closing = list.toggle('garden');
+  assert.equal(folder().expanded, false);
+  gate.resolve();
+  await Promise.all([opening, closing]);
+  assert.equal(folder().expanded, false);
+  assert.equal(paints.at(-1)[0].length, 1);
+  assert.deepEqual(errors, []);
+});

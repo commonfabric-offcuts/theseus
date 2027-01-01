@@ -1,6 +1,8 @@
+import { afterPaint } from '../../web/after-paint.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { reloader } from '../../web/live.mjs';
+import { folderCounts } from '../../web/outline-folders.mjs';
 
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 const get = id => document.getElementById(id);
@@ -10,13 +12,28 @@ export const waiting = row => row.wait_counts ? row.wait_counts.questions + row.
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
-export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired) {
+export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired, paintFolders) {
   const nav = get('outcomes'), people = get('people'), toggle = get('show-people');
   const retry = get('retry-outcomes'), name = get('outcome-name');
   const buttons = new Map();
+  const totals = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
   let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
+  let visible, needFolders = false;
+  // Selection can precede the first level by several reads. Wait for that
+  // level to paint, and don't schedule another read on every disclosure.
+  function painted(id) {
+    if (id === visible?.id) return;
+    visible = null;
+    if (!id) return;
+    const visit = visible = { id, ready: false };
+    afterPaint(window, () => {
+      if (visit !== visible || signal.aborted) return;
+      visit.ready = needFolders = true;
+      void load();
+    });
+  }
   const begin = () => {
     if (!controller) controller = new AbortController();
     return controller.signal;
@@ -86,11 +103,43 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
     if (!entries.length) people.textContent = 'No people to show.';
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
+  async function refreshCounts(target, all) {
+    const updates = new Map();
+    // Core rolls up every ID in a flagged request. Give the visible
+    // outcome its own first batch, then count the others as before.
+    const include = target && visible === target && rows.some(row => row.id === target.id);
+    if (include) {
+      const page = await read('workspace_counts', { workspace_ids: [target.id], folder_counts: true });
+      if (page.items.length !== 1 || page.items[0].id !== target.id) throw Error('Invalid outcome counts.');
+      updates.set(target.id, page.items[0]);
+      const counts = folderCounts(page, target.id, bootstrap.instance_id);
+      // An omitted outcome didn't fit. Only an explicit empty map clears it.
+      if (visible === target && counts) {
+        totals.delete(target.id);
+        totals.set(target.id, counts);
+        if (totals.size > 4) totals.delete(totals.keys().next().value);
+        paintFolders();
+      }
+    }
+    if (!all) return;
+    const rest = rows.map(row => row.id).filter(id => !updates.has(id));
+    for (let i = 0; i < rest.length; i += limit) {
+      const ids = rest.slice(i, i + limit);
+      const page = await read('workspace_counts', { workspace_ids: ids });
+      if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
+        throw Error('Invalid outcome counts.');
+      for (const row of page.items) updates.set(row.id, row);
+    }
+    rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
+    paint();
+  }
   const load = reloader(async () => {
     const current = version;
     const full = !rows || needList;
     const badges = needCounts;
-    needList = needCounts = false;
+    const target = visible?.ready ? visible : null;
+    const folders = badges || needFolders || full ? target : null;
+    needList = needCounts = needFolders = false;
     try {
       if (full) {
         const items = [], seen = new Set();
@@ -111,21 +160,12 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
         } while (cursor);
         if (current !== version) return;
         rows = arrangeItems(items, order);
+        for (const id of totals.keys()) if (!seen.has(id)) totals.delete(id);
         stamp = observed;
         paint();
-      } else if (badges) {
-        const updates = new Map();
-        for (let i = 0; i < rows.length; i += limit) {
-          const ids = rows.slice(i, i + limit).map(row => row.id);
-          const page = await read('workspace_counts', { workspace_ids: ids });
-          if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
-            throw Error('Invalid outcome counts.');
-          for (const row of page.items) updates.set(row.id, row);
-        }
-        if (current !== version) return;
-        rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
-        paint();
       }
+      if (folders || badges && !full) await refreshCounts(folders, badges && !full);
+      if (current !== version) return;
       if (!people.hidden && (!members || needPeople)) {
         needPeople = false;
         const page = await read('people', {});
@@ -136,6 +176,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
       retry.hidden = true;
     } catch (error) {
       if (current !== version || signal.aborted || expired(error)) return;
+      needFolders ||= !!folders && visible === target;
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
@@ -163,6 +204,9 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   retry.addEventListener('click', load, { signal });
   function clear() {
     version++;
+    visible = null;
+    needFolders = false;
+    totals.clear();
     controller?.abort();
     controller = rows = members = selected = stamp = null;
     needList = needCounts = needPeople = false;
@@ -173,7 +217,8 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   }
   signal.addEventListener('abort', clear, { once: true });
   return {
-    clear, select,
+    clear, select, painted,
+    counts: id => totals.get(id),
     async first() { await load(); return rows?.[0]; },
     async lookup(id) {
       if (!rows || needList) await load();
@@ -185,8 +230,9 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
         stamp != null && stamp !== live?.outcomes;
       needCounts ||= ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
         'dossier_move', 'checks', 'outcome_color'].some(k => kinds.has(k));
+      needFolders ||= visible?.ready && kinds.has('folder');
       needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
-      if (!rows || needList || needCounts || needPeople && !people.hidden) void load();
+      if (!rows || needList || needCounts || needFolders || needPeople && !people.hidden) void load();
     },
   };
 }

@@ -45,24 +45,6 @@ async function summaryData(read, id, { actor, limits }) {
     unread: news.reduce((total, row) => total + row.unread, 0) };
 }
 
-// Use the same unread snapshot as the total. Count each topic once in
-// each enclosing folder even when several aliases share an ancestor.
-function folderUnread(news, folders) {
-  const counts = new Map();
-  for (const row of news) {
-    if (row.state === 'done') continue;
-    const seen = new Set();
-    for (let id of [row.home, ...row.aliases ?? []]) {
-      while (folders.has(id) && !seen.has(id)) {
-        seen.add(id);
-        counts.set(id, (counts.get(id) ?? 0) + row.unread);
-        id = folders.get(id).parent_id;
-      }
-    }
-  }
-  return counts;
-}
-
 const get = id => document.getElementById(id);
 function node(tag, text) {
   const element = document.createElement(tag);
@@ -130,7 +112,7 @@ function paint({ workspace, news, asks, other, latest, unread }, summary, side) 
   }
 }
 
-function mountSummary({ api, bootstrap }, id, signal, failed, setCounts, clearFailure) {
+function mountSummary({ api, bootstrap }, id, signal, failed, clearFailure) {
   const summary = get('summary'), side = get('latest');
   const read = async (name, args) => {
     const result = await api.view(name, args, { signal, readClass: 'background' });
@@ -143,7 +125,6 @@ function mountSummary({ api, bootstrap }, id, signal, failed, setCounts, clearFa
       const data = await summaryData(read, id, bootstrap);
       signal.throwIfAborted();
       paint(data, summary, side);
-      setCounts(id, folders => folderUnread(data.news, folders));
       get('messages').removeAttribute('aria-busy');
       get('reader-status').textContent = '';
       clearFailure();
@@ -169,7 +150,6 @@ function mountSummary({ api, bootstrap }, id, signal, failed, setCounts, clearFa
   }
   dialog.addEventListener('close', restore, { signal });
   signal.addEventListener('abort', () => {
-    setCounts(id, null);
     dialog.close();
     restore();
     dialog.remove();
@@ -181,4 +161,4 @@ function mountSummary({ api, bootstrap }, id, signal, failed, setCounts, clearFa
   return refresh;
 }
 
-export { folderUnread, mountSummary, summaryData };
+export { mountSummary, summaryData };
