@@ -221,13 +221,43 @@ async function exercise(engine, browser, width) {
     await states(list);
     assert.deepEqual(await row(list, 'plain').boundingBox(), priorRow);
     assert.equal(await railPins.count(), pinned);
-    await refresh(403);
-    await page.waitForFunction(() => !document.querySelector('.thread-pin'));
-    assert.equal(await railPins.count(), 0);
-    assert.equal(await find('#open-pins').textContent(), 'Pinned');
-    assert.deepEqual(await order(), original);
-    await refresh(false);
-    await states(list);
+    // Removing the marks above Gate repairs, or collapsing the Pinned
+    // rail, must not change the link under a press, even on a refusal.
+    for (const scope of phone ? [list] : [list, rail]) {
+      const link = row(scope, 'plain');
+      await link.scrollIntoViewIfNeeded();
+      const target = await link.elementHandle();
+      const before = await target.boundingBox();
+      // A phone can scroll-anchor the link when space is reclaimed. Check
+      // the span occupied by the preceding rows independently of scrolling.
+      const span = async () => (await target.boundingBox()).y - (await row(scope, 'ask').boundingBox()).y;
+      const markedSpan = await span();
+      const prior = await failed();
+      await target.evaluate(node => {
+        window.sameLink = false;
+        document.addEventListener('click', event => {
+          window.sameLink = event.target.closest('a') === node;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }, { capture: true, once: true });
+      });
+      await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+      await page.mouse.down();
+      await refresh(403);
+      await failureAfter(prior);
+      assert.equal(await find('.thread-pin').count(), 0);
+      assert.equal(await railPins.count(), 0);
+      assert.equal(await find('#open-pins').textContent(), 'Pinned');
+      assert.deepEqual(await target.boundingBox(), before, scope + ' moved on refusal');
+      await page.mouse.up();
+      await frames();
+      assert(await page.evaluate(() => window.sameLink), scope + ' received the wrong click');
+      assert(await span() < markedSpan, scope + ' kept the blank space after release');
+      assert.equal(await find('#pins-list').evaluate(node => node.style.height), '');
+      assert.deepEqual(await order(), original);
+      await refresh(false);
+      await states(list);
+    }
     await pick(row(list, 'one'));
     await find('#current-thread .thread-pin').waitFor({ state: 'attached' });
     const current = find('#current-thread .thread-pin');

@@ -2358,6 +2358,21 @@ function offerPins(page, signal, session, actions) {
     if (layout) rail.dispatchEvent(new Event('pins-layout'));
     view?.update(pieces, dirty);
   }
+  // A refusal must clear every pin immediately, even during a press.
+  // Keep only the space the rail and marked links occupied until release.
+  function reserveSpace() {
+    if (!press || !summary?.length) return;
+    const rows = [list];
+    for (const mark of page.querySelectorAll('.thread-pin')) {
+      rows.push(mark.closest('#current-thread, a[data-thread-id]'));
+    }
+    const sizes = rows.map(row => [row, row.style.height, getComputedStyle(row).height]);
+    for (const [row, , height] of sizes) row.style.height = height;
+    void press.then(() => {
+      for (const [row, original] of sizes) row.style.height = original;
+    });
+  }
+
   function readSummary(fresh = false, background = false) {
     if (reading && !fresh) return reading;
     clearTimeout(timer);
@@ -2381,6 +2396,7 @@ function offerPins(page, signal, session, actions) {
           refusedThrough = lastAttempt;
           confirmedAt.clear();
           notebookIds.clear();
+          reserveSpace();
           paint([]);
         }
         throw error;
