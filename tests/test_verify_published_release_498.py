@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -304,6 +305,168 @@ class VerifyPublishedRelease(unittest.TestCase):
 
         self.recorder.view.side_effect = board
         return folder, spec
+
+    def paired_carry(self, **options):
+        # Release 1289 shape. One source transferred both members to the release.
+        folder, spec = self.single_carry(ordinary=True, **options)
+        members = [498, 499]
+        spec.update(items=members, piece='piece')
+        self.records[0].update(items=members)
+        self.train['items'].append(dict(self.train['items'][0], item=499))
+        self.write(folder / 'SPEC.json', spec)
+        self.write(folder / 'TRAIN.json', dict(self.train, judgment=None))
+        merge = self.train['merge_commit']
+        self.freeze.update(source_piece_version=6, judged=False, base_commit=self.base,
+                           files=['web/app.mjs'], piece_revision=3)
+        frozen = {k: v for k, v in self.freeze.items() if not k.startswith('source_piece_')}
+        combined = dict(stage_id='wait', entered_ms=150, left_ms=250, left_outcome='combined')
+        source = dict(id='piece', kind='piece', items=[], version=6, topic={'id': 'topic'},
+                      freeze=frozen, approval={'at_ms': 150}, stages_so_far=[self.round, combined])
+        release = dict(id='release', kind='release', commit=merge, topic={'id': 'topic'}, items=members,
+                       freeze=self.freeze, source_piece_ids=['piece'], release_number=None)
+        self.pair_views = {n: deepcopy(dict(number=n, pieces=[source, release])) for n in members}
+        self.audit_id, self.original_id = 'm-' + 'a' * 32, 'm-' + 'b' * 32
+        offer = dict(status='ready', item=498, items=members, source_piece_id='piece', head=spec['source'],
+                     recipient='landing',
+                     base=spec['base'], message_id='m-' + 'c' * 32, merge_commit=merge,
+                     audit=[dict(item=n, message_id=self.audit_id, revision=1) for n in members])
+        self.transfer = dict(piece=dict(release, release_number=9, landing_offer=offer),
+                             stage=dict(stage_id='checks'))
+        self.merge_proof = dict(merge_commit=merge, parents=[spec['base'], spec['source']],
+                                offer_message_id=offer['message_id'])
+        self.write(folder / 'ITEM-STAGE-PREDEPLOY.json', dict(item=self.transfer))
+        self.write(folder / 'ORDINARY-MERGE.json', self.merge_proof)
+        self.review['body'] = self.review['body'].replace('item 498,', 'item 498 and 499,')
+        self.original_review = dict(self.review, seq=5, sent_ms=140,
+                                    body=self.review['body'].replace(spec['source'], spec['approved_head']))
+        previous = self.recorder.view.side_effect
+
+        def board(name, args):
+            if name == 'pipeline_item':
+                return {'item': self.pair_views[args['number']]}
+            if name == 'source' and args['source_ref']['id'] == self.original_id:
+                return self.original_review
+            return previous(name, args)
+
+        self.recorder.view.side_effect = board
+        return folder, spec
+
+    def test_pair_conflict_checks_both_transferred_items_and_retries_after_live_moves(self):
+        folder, spec = self.paired_carry()
+        self.serve()
+        result = self.verify(folder)
+        self.assertEqual(result['runtime']['observed'], 'live')
+        self.assertEqual(result['items'], [498, 499])
+        self.assertEqual(result['resolution'], dict(message_id=self.audit_id, revision=1, carry=spec['source']))
+        self.assertEqual(result['approved_heads'], [spec['source'], spec['approved_head']])
+        (self.live / 'later').write_text('Next release')
+        self.records.insert(0, dict(release=10, source='deploy', commit=self.commit('Later'), items=[500]))
+        retry = self.verify(folder)
+        self.assertEqual(retry['resolution'], result['resolution'])
+        self.assertEqual(retry['runtime']['observed'], 'original deployment')
+
+    def test_pair_conflict_refuses_a_later_verdict_for_either_member_on_either_head(self):
+        folder, spec = self.paired_carry()
+        self.serve()
+        for head in (spec['source'], spec['approved_head']):
+            for which in ('498', '499', '498 and 499'):
+                row = dict(author_id='other', sent_ms=300, body=f'(codex) hold — item {which}, round 2 at {head}')
+                self.later = [dict(items=[], next_cursor=11), dict(items=[row], next_cursor=None)]
+                with self.subTest(which=which, head=head), self.assertRaisesRegex(verification.Refused, 'Audit'):
+                    self.verify(folder)
+        for changes in (dict(sent_ms=301), dict(author_id='former'), dict(body=row['body'].replace('round 2', 'round 1'))):
+            with self.subTest(changes=changes), patch.dict(row, changes):
+                self.assertEqual(self.verify(folder)['runtime']['observed'], 'live')
+
+    def test_pair_conflict_refuses_a_different_transfer_or_review(self):
+        folder, spec = self.paired_carry()
+        source, release = self.pair_views[499]['pieces']
+        offer = self.transfer['piece']['landing_offer']
+        for target, change in (
+            (release, dict(id='wrong')), (release, dict(items=[498])), (release, dict(source_piece_ids=['split'])),
+            (release['freeze'], dict(by='other')), (source, dict(items=[499])), (source, dict(version=7)),
+            (source['freeze'], dict(head_commit=spec['source'])), (source['approval'], dict(at_ms=140)),
+            (source['stages_so_far'][0], dict(round=1)), (self.train['items'][1], dict(review='other')),
+            (self.train, dict(merged_tree='f' * 40)), (self.train, dict(merge_commit='e' * 40)),
+            (self.original_review, dict(revision=2, edited_ms=145)),
+            (self.original_review, dict(sent_ms=151)), (self.original_review, dict(seq=11)),
+            (self.review, dict(sent_ms=149)), (self.review, dict(withheld=True)),
+            (self.review, dict(author='landing')), (self.review, dict(author='recipient')),
+            (self.original_review, dict(body=self.review['body'])), (self.review, dict(author='former')),
+            (self.review, dict(revision=2, edited_ms=210)), (self.review, dict(sent_ms=301)),
+            (self.review, dict(body=self.review['body'].replace('498 and 499', '499'))),
+            (self.review, dict(body=self.review['body'].replace('round 2', 'round 1'))),
+            (self.review, dict(body=self.review['body'].replace('ship', 'hold'))),
+            (self.review, dict(body=self.review['body'].replace(spec['source'], spec['approved_head']))),
+            (offer, dict(source_piece_id='wrong')), (offer, dict(items=[499])), (offer, dict(item=499)),
+            (offer, dict(recipient='other')), (offer['audit'][1], dict(revision=True)),
+            (self.freeze, dict(files=[])), (source['stages_so_far'][-1], dict(left_outcome='set aside')),
+            (offer['audit'][1], dict(message_id=self.original_id)), (offer['audit'][0], dict(revision=2)),
+            (self.merge_proof, dict(offer_message_id='wrong')), (self.merge_proof, dict(parents=[spec['source'], spec['base']])),
+            (self.transfer['stage'], dict(stage_id='combine')), (spec, dict(review_head=spec['source'])),
+            (spec, dict(approved_head=spec['source'], review_head=spec['source'])),
+            (spec, dict(kind='judged-first', approved_head=spec['source'], review_head=spec['source'])),
+        ):
+            with self.subTest(change=change), patch.dict(target, change):
+                self.write(folder / 'SPEC.json', spec)
+                self.write(folder / 'ITEM-STAGE-PREDEPLOY.json', dict(item=self.transfer))
+                self.write(folder / 'ORDINARY-MERGE.json', self.merge_proof)
+                with self.assertRaises(verification.Refused):
+                    self.verify(folder)
+
+    def test_pair_conflict_checks_each_row_even_when_both_receipts_agree(self):
+        folder, spec = self.paired_carry()
+        for which, changes in ((0, dict(approved_head=spec['approved_head'])), (1, dict(review=self.audit_id))):
+            with self.subTest(which=which), patch.dict(self.train['items'][which], changes):
+                self.write(folder / 'TRAIN.json', dict(self.train, judgment=None))
+                with self.assertRaises(verification.Refused):
+                    self.verify(folder)
+        for review in (self.audit_id, self.original_id, self.audit_id + ' ' + self.audit_id):
+            for row in self.train['items']:
+                row['review'] = review
+            self.write(folder / 'TRAIN.json', dict(self.train, judgment=None))
+            self.write(folder / 'SPEC.json', dict(spec, review=review))
+            with self.subTest(review=review), self.assertRaises(verification.Refused):
+                self.verify(folder)
+
+    def test_pair_conflict_refuses_a_later_single_ship_even_in_preview(self):
+        folder, spec = self.paired_carry()
+        self.serve()
+        later_id = 'm-' + 'd' * 32
+        self.later = [dict(items=[dict(author_id='reviewer', sent_ms=200, preview=True, id=later_id)],
+                           next_cursor=None)]
+        # Resolve the preview separately from the two cited message reads.
+        previous = self.recorder.view.side_effect
+
+        def board(name, args):
+            if name == 'source' and args['source_ref']['id'] == later_id:
+                return dict(self.review, seq=11, body=f'(codex) ship — item 499, round 2 at {spec["source"]}')
+            return previous(name, args)
+
+        self.recorder.view.side_effect = board
+        with self.assertRaisesRegex(verification.Refused, 'Audit'):
+            self.verify(folder)
+
+    def test_pair_conflict_checks_carry_parents(self):
+        folder, _ = self.paired_carry(reverse_carry=True)
+        with self.assertRaisesRegex(verification.Refused, 'parents'):
+            self.verify(folder)
+
+    def test_pair_conflict_checks_release_parents(self):
+        folder, _ = self.paired_carry(reverse_release=True)
+        with self.assertRaisesRegex(verification.Refused, 'released commit'):
+            self.verify(folder)
+
+    def test_pair_clean_merge_still_uses_git_without_a_resolution(self):
+        folder, _ = self.paired_carry(clean=True)
+        (folder / 'ITEM-STAGE-PREDEPLOY.json').unlink()
+        self.serve()
+        self.assertNotIn('resolution', self.verify(folder))
+
+    def test_pair_clean_merge_cannot_authorize_extra_changes_with_a_verdict(self):
+        folder, _ = self.paired_carry(clean=True, extra=True)
+        with self.assertRaisesRegex(verification.Refused, 'changes more'):
+            self.verify(folder)
 
     def test_single_conflict_reaches_service_checks_twice_and_retries_after_live_moves(self):
         folder, spec = self.single_carry()

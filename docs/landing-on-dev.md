@@ -200,6 +200,17 @@ including deployment. The verifier refuses later edits to the cited verdict
 and records the message ID, revision and carry under `resolution` before
 cleanup. Startup archive receipts retain their separate verification path.
 
+For two ordinary items frozen together, keep both train rows, the original
+`approved_head` and `review_head`, and the carry as `source`. If Git reports
+a conflict, both rows must cite the same two unedited joint Audit decisions
+on the approved round, one for the freeze and one for the carry. The verifier
+checks the transfer in `ORDINARY-MERGE.json` and `ITEM-STAGE-PREDEPLOY.json`
+against both items and the shared source. A later decision on either item
+through deployment invalidates that carry verdict. Once the published release
+marker exists, retry `publish.sh ITEM ATTEMPT_DIR` on the saved successful
+attempt. Keep the receipts intact. The retry checks publication and cleanup
+without deploying or writing another card.
+
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
 their checkout evidence in `cleanup.worktrees`. While setting up the landing,
