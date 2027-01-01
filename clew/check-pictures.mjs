@@ -460,12 +460,13 @@ async function checkSelection(page, origin, reader, layout) {
   assert.deepEqual(visits.failures(), []);
 }
 
-async function checkCaptionAtTop(page, origin, engine, width) {
+async function checkTopOfTopic(page, origin, engine, width) {
   const { gate } = await board(page, origin, false, 'live-descriptor');
   const card = page.locator('#messages > .message-card').first();
   const picture = card.locator('[data-picture=media-Piers]');
+  const title = page.locator('#thread-title');
   const caption = card.locator('[data-start]').filter({ hasText: 'The middle pier has two boats.' }).first();
-  let before;
+  let before, beforeTitle, beforePicture;
   try {
     await page.goto(origin + '/clew/?topic=orchard');
     await caption.waitFor();
@@ -473,16 +474,23 @@ async function checkCaptionAtTop(page, origin, engine, width) {
     assert.equal(await page.evaluate(() => window.scrollY), 0, 'the reader starts at the top of the Feed');
     assert(await page.evaluate(() => document.getSelection().isCollapsed), 'the reader has no selection');
     assert.equal(await picture.locator('img').count(), 0, 'the picture bytes are still held');
-    assert.equal((await picture.boundingBox()).height, 44, 'Core provides no dimensions for this picture');
+    beforePicture = await picture.boundingBox();
+    assert.equal(beforePicture.height, 44, 'Core provides no dimensions for this picture');
     before = await caption.boundingBox();
+    beforeTitle = await title.boundingBox();
     assert(before.y > 0 && before.y + before.height < page.viewportSize().height, 'the caption starts in view');
+    assert(beforeTitle?.height > 0 && beforeTitle.y >= 0, 'the title starts in view');
   } finally { gate.resolve(); }
   await picture.locator('img').waitFor({ state: 'attached' });
   await frames(page);
-  const after = await caption.boundingBox();
-  assert.equal((await picture.boundingBox()).height, 420, 'the decoded picture reaches the height cap');
-  assert(Math.abs(after.y - before.y) <= 1, `the caption moved from ${before.y} to ${after.y}`);
-  console.log(engine.name(), width, 'caption held through a real-descriptor decode', before.y, after.y);
+  assert.equal(await page.evaluate(() => window.scrollY), 0, 'decoding a picture at the top scrolled the topic');
+  const afterPicture = await picture.boundingBox();
+  assert.equal(afterPicture.height, 420, 'the decoded picture reaches the height cap');
+  const { y } = await caption.boundingBox();
+  assert(Math.abs((await title.boundingBox()).y - beforeTitle.y) <= 1, 'the title moved during decode');
+  assert(Math.abs(afterPicture.y - beforePicture.y) <= 1, 'the top of the picture moved during decode');
+  assert(Math.abs(y - before.y - (afterPicture.height - beforePicture.height)) <= 1, 'the caption did not follow the growing picture');
+  console.log(engine.name(), width, 'title and picture top held at scrollY 0; caption moved once by', y - before.y);
 }
 
 async function check(page, origin, engine, width) {
@@ -679,7 +687,7 @@ for (const engine of [chromium, webkit]) {
       finally { await sizes.close(); }
       const caption = await browser.newPage(options);
       caption.setDefaultTimeout(7000);
-      try { await checkCaptionAtTop(caption, origin, engine, width); }
+      try { await checkTopOfTopic(caption, origin, engine, width); }
       finally { await caption.close(); }
       if (width === 390) {
         const unavailable = await browser.newPage(options);
