@@ -100,10 +100,10 @@ export async function checkCompletion(browser, origin, width, post) {
       assert.equal(writes.length, 1);
     }
     await press(find('#open-pins'));
-    const pinned = find('#pins-gallery #open-pins');
-    await pinned.press('Meta+Backspace');
-    await pinned.press('Meta+Shift+ArrowRight');
-    await press(find('#pins-gallery .topic-tabs .open-feed'));
+    const feed = find('#pins-gallery .topic-tabs .open-feed');
+    await feed.press('Meta+Backspace');
+    await feed.press('Meta+Shift+ArrowRight');
+    await press(feed);
     await find('#pins-gallery').waitFor({ state: 'hidden' });
     await ready(root);
     assert.equal(writes.length, 1);
