@@ -19,7 +19,7 @@ async function check(browser, width) {
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const { value } = await lines.next();
   assert(value, 'The isolated Core fixture did not start.');
-  const { origin, other, asks, thread, topic, answer, empty, quiet, only, otherSettle, otherTable,
+  const { origin, other, held, sent, asks, thread, topic, answer, empty, quiet, only, otherSettle, otherTable,
     editor, otherEditor } = JSON.parse(value);
   const control = async words => {
     child.stdin.write(words + '\n');
@@ -109,6 +109,13 @@ async function check(browser, width) {
       await find('#reply [data-close]:visible').tap();
       await find('#topic-list:visible').waitFor();
       await page.evaluate(() => window.scrollTo(0, 0));
+      const groupOf = id => find('#topic-active a[data-thread-id="' + id + '"]').evaluate(link => {
+        let heading = link.previousElementSibling;
+        while (heading && heading.tagName !== 'H2') heading = heading.previousElementSibling;
+        return heading?.textContent;
+      });
+      assert.equal(await groupOf(held), 'In their hands');
+      assert.equal(await groupOf(sent), 'Other threads');
     }
     await picture('populated');
     const next = title(asks[1][0]), rest = title(thread);

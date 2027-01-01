@@ -78,27 +78,22 @@ export function mountTopicHome(host, signal, session) {
     }
   }
 
-  function leaveSpace(entry) {
-    const height = entry.panel.getBoundingClientRect().height;
-    const spacer = doc.createElement('div');
-    spacer.className = 'topic-home-space';
-    spacer.setAttribute('aria-hidden', 'true');
-    spacer.style.height = height + 'px';
-    entry.panel.replaceWith(spacer);
-  }
-
-  function removeConfirmed(entry) {
+  function removeEntry(entry, height = entry.panel.getBoundingClientRect().height) {
     const position = ordered.indexOf(entry);
-    if (position < 0) return;
     const next = ordered[position + 1] || ordered[position - 1];
     const ownsFocus = entry.panel.contains(doc.activeElement);
-    leaveSpace(entry);
-    ordered.splice(position, 1);
+    if (entry.panel.isConnected) {
+      const spacer = doc.createElement('div');
+      spacer.className = 'topic-home-space';
+      spacer.setAttribute('aria-hidden', 'true');
+      spacer.style.height = height + 'px';
+      entry.panel.replaceWith(spacer);
+    }
+    if (position >= 0) ordered.splice(position, 1);
     retire(entry);
     entries.delete(entry.row.id);
     if (!ordered.length) host.replaceChildren();
     if (ownsFocus) (next?.title || doc.getElementById('topic-new')).focus({ preventScroll: true });
-    session.checkHands();
   }
 
   async function openReply(entry, ask, done) {
@@ -176,7 +171,8 @@ export function mountTopicHome(host, signal, session) {
         openReply: (_, done) => openReply(entry, ask, done),
         refreshAsk: session.checkHands,
         showReceipt() {
-          removeConfirmed(entry);
+          removeEntry(entry);
+          session.checkHands();
         },
         settled(result) {
           settledAsks.set(ask.id, result.until_ms ?? Infinity);
@@ -192,26 +188,22 @@ export function mountTopicHome(host, signal, session) {
   }
 
   function dropEntry(entry, repaint) {
-    const drop = () => {
-      retire(entry);
-      leaveSpace(entry);
-      entries.delete(entry.row.id);
-      const index = ordered.indexOf(entry);
-      if (index >= 0) ordered.splice(index, 1);
-      if (!ordered.length) host.replaceChildren();
-      repaint?.();
-    };
     if (writing?.entry !== entry) {
-      drop();
+      removeEntry(entry);
       return;
     }
     if (entry.retiring) return;
+    // Keep the editor's space while its draft is being saved.
+    const height = entry.panel.getBoundingClientRect().height;
+    entry.panel.style.minHeight = height + 'px';
     entry.body.hidden = true;
     entry.retiring = true;
     const writer = writing;
     void writer.keep().then(saved => {
       entry.retiring = false;
-      if (saved && !signal.aborted && writing === writer) drop();
+      if (!saved || signal.aborted || writing !== writer) return;
+      removeEntry(entry, height);
+      repaint?.();
     });
   }
 
@@ -230,7 +222,8 @@ export function mountTopicHome(host, signal, session) {
 
   function queue() {
     if (cancel || inFlight || closed || doc.hidden || signal.aborted) return;
-    const pending = ordered.filter(entry => entry.checked !== generation && !entry.failed).slice(0, batchSize);
+    const pending = ordered.filter(entry => entry.checked !== generation && !entry.failed && !entry.retiring)
+      .slice(0, batchSize);
     if (!pending.length) return;
     const stamp = generation, topic = views.topic.id;
     cancel = afterPaint(win, () => {
@@ -322,8 +315,10 @@ export function mountTopicHome(host, signal, session) {
       for (const [id, entry] of entries) {
         const row = keep.get(id);
         if (row?.hand.message === entry.message && row.kind === entry.row.kind) continue;
-        if (writing?.entry === entry && row) keep.delete(id);
-        dropEntry(entry, writing?.entry === entry ? () => this.paint(...latest) : undefined);
+        if (writing?.entry === entry) {
+          keep.set(id, entry.row);
+          dropEntry(entry, () => this.paint(...latest));
+        } else dropEntry(entry);
       }
       const byVisit = new Set([...prior, ...keep.keys()]);
       ordered.length = 0;

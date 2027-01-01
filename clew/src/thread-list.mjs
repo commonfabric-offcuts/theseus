@@ -230,15 +230,21 @@ export function threadList(doc, signal, session, preview) {
       composerClearance ??= keepComposerReachable(topic, newThread, signal);
       composerClearance();
       flatTopic = undefined;
-      const rows = [];
-      for (const { group, items } of hands) {
-        const remaining = items.filter(row => !homeRows.has(row.id) &&
-          !(group === 'In your hands' && (row.hand.reason === 'ask' || row.hand.reason === 'unread_answer')));
-        if (!remaining.length) continue;
+      const rows = [], groups = new Map([
+        ['In their hands', []], ['Answered', []], ['Other threads', []],
+      ]);
+      for (const row of all.values()) {
+        if (homeRows.has(row.id) || ['ask', 'unread_answer'].includes(row.hand.reason)) continue;
+        const { hands, who } = row.hand;
+        const group = hands === 'theirs' && who ? 'In their hands' : hands === 'answered' ? 'Answered' : 'Other threads';
+        groups.get(group).push(row);
+      }
+      for (const [group, items] of groups) {
+        if (!items.length) continue;
         const title = element('topic-heading:' + group, 'h2');
         text(title, group);
         rows.push(title);
-        for (const row of remaining) rows.push(link(row, 'Open', 'topic'));
+        for (const row of items) rows.push(link(row, 'Open', 'topic'));
       }
       newThread.hidden = doc.getElementById('new-thread').hidden;
       text(newThread, 'Start a thread in ' + views.topic.title + '…');

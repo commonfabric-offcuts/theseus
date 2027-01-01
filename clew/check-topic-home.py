@@ -33,6 +33,7 @@ def seed(board):
 
     held = board.post(topic, "Seed swap flyer", actor="reader", addressees=["worker"])
     board.command("message.thumb", {"thumbed": True}, {"message_id": held}, {"thumb_revision": 0}, actor="worker")
+    sent = board.post(topic, "Carry the paint tins", actor="reader", addressees=["worker"])
     board.topic("clear")
     clear = board.post("clear", "Copper label", actor="reader", addressees=["worker"])
     board.command("message.thumb", {"thumbed": True}, {"message_id": clear}, {"thumb_revision": 0}, actor="worker")
@@ -52,7 +53,8 @@ def seed(board):
     board.topic("editor")
     editor, _ = make_ask(board, "editor", "Confirm the workshop date")
     other_editor = board.post("editor", "Lock up the studio")
-    return {"topic": topic, "other": other, "asks": asks, "thread": thread, "answer": answer, "empty": clear,
+    return {"topic": topic, "other": other, "held": held, "sent": sent, "asks": asks,
+            "thread": thread, "answer": answer, "empty": clear,
             "quiet": quiet, "only": only, "otherSettle": other_settle, "otherTable": other_table,
             "editor": editor, "otherEditor": other_editor}
 
