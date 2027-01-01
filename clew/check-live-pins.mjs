@@ -70,13 +70,18 @@ async function exercise(engine, browser, width) {
           probe.bodies.push(...args.message_ids);
         if (name === 'changes' && window.changeGate) await window.changeGate;
         const response = await send.call(this, url, init);
-        if (name === 'topic_messages' && args.window_snapshot && args.message_ids?.includes(window.fileMessage)) {
-          if (window.holdBody) await new Promise(resolve => { window.resumeBody = resolve; });
+        const selected = args?.message_ids?.includes(window.fileMessage);
+        if (name === 'topic_messages' && args.window_snapshot && (selected || args.dossier_id)) {
+          if (selected && window.holdBody) {
+            window.holdBody = false;
+            await new Promise(resolve => { window.resumeBody = resolve; });
+          }
           // A file can be removed without editing its message. Project the
           // two PDF states on the disposable board's real message response.
           if (window.removed != null) {
             const data = await response.json();
-            data.items[0].attachments = [1, 2].map(n => ({
+            const target = args.dossier_id ? data.items.find(item => item.body === 'We have a new bridge') : data.items[0];
+            if (target) target.attachments = [1, 2].map(n => ({
               id: 'map-' + n, name: 'Map ' + n + '.pdf', content_type: 'application/pdf', size_bytes: 1536,
               ...(n <= window.removed && { removal: { at_ms: 1234, by: 'owner' } }),
             }));
@@ -233,7 +238,7 @@ async function exercise(engine, browser, width) {
     assert.equal(await heading.textContent(), label(delayed));
     const stamp = locator => locator.locator('time').first().getAttribute('datetime');
     assert.equal(await stamp(third), await stamp(rows.nth(2)));
-    await page.evaluate(() => { window.holdBody = false; window.resumeBody(); window.removed = 0; });
+    await page.evaluate(() => { window.resumeBody(); window.removed = 0; });
     await pick(heading);
     await checkCard(delayed);
     const file = n => third.locator('.message-file').filter({ hasText: 'Map ' + n });
@@ -277,6 +282,7 @@ async function exercise(engine, browser, width) {
     const result = await metrics();
     // The cover and the dossier share a root. Their bodies change without
     // the summary title changing. Notebook edits also keep their titles.
+    await page.evaluate(() => { window.removed = 0; });
     await edit('prepare');
     await page.evaluate(() => { window.rejectFirst = true; });
     if (phone) await pick(find('.clew-phone-nav:visible [aria-controls=topic-panel]'));
@@ -304,6 +310,16 @@ async function exercise(engine, browser, width) {
       await ready(card.locator('.pins-details').filter({ hasText: updated }));
       assert(await button.evaluate(node => node.isConnected));
     }
+    // The same no-event reopen must check files on a reply inside a
+    // pinned thread, without waiting for a change to the root message.
+    const thread = cards.nth(1);
+    await ready(thread.locator('button.message-file').filter({ hasText: 'Map 2' }));
+    await pick(gallery.locator('.open-feed'));
+    await gallery.waitFor({ state: 'hidden' });
+    await page.evaluate(() => { window.removed = 2; });
+    await open();
+    await ready(thread.locator('.message-file').filter({ hasText: 'Map 2' }).filter({ hasText: 'Removed' }));
+    assert.equal(await thread.locator('button.message-file').count(), 0);
     const lone = cards.nth(5);
     await lone.scrollIntoViewIfNeeded();
     await ready(lone.locator('.pins-details').filter({ hasText: 'Original sign' }));

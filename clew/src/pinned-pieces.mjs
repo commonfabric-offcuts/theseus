@@ -208,7 +208,8 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       latest = next;
       // A carrier change names the topic, not the affected file. A reload
       // may skip that event. Compare only cached messages carrying files.
-      const files = next.kind === 'message' && (hits.has('file_carriers') || hits.has('reload') || hits.has('reopen'));
+      const files = (next.kind === 'message' || next.kind === 'dossier') &&
+        (hits.has('file_carriers') || hits.has('reload') || hits.has('reopen'));
       if (files && pending && !changed) checkAfterRead = true;
       if (!retry && !recheck(next.kind, hits) && !(files && hasFiles && !pending)) {
         if (!changed && pending) return;
