@@ -571,6 +571,30 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
         later = self.acquire()
         self.admission.release(later)
 
+    def test_background_grant_precedes_a_later_probe_crossing_its_deadline(self):
+        held = self.acquire()
+        first = self.pool.submit(self.acquire)
+        self.queued(1)
+        releaser = threading.current_thread()
+
+        def later_probe():
+            if threading.current_thread() is releaser:
+                self.now = 10.501
+            return False
+
+        later = self.pool.submit(self.acquire, disconnected=later_probe)
+        self.queued(2)
+        self.now = 10.499
+        self.admission.release(held)
+        granted = first.result(timeout=1)
+        with self.assertRaises(http_server.RequestError):
+            later.result(timeout=1)
+        grants = [e["at"] for e in self.transitions
+                  if e["event"] == "granted" and e["request_id"] == granted.number]
+        self.assertEqual(grants, [10.499])
+        self.assertEqual(self.now, 10.501)
+        self.admission.release(granted)
+
     def test_granted_ticket_remains_owned_after_deadline_before_waiter_resumes(self):
         first = self.acquire()
         # Pause the waiter's own Event.wait AFTER it wakes, before acquire rechecks.

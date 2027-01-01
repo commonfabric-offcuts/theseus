@@ -176,6 +176,11 @@ class ReadAdmission:
             if state:
                 lane["queue"].remove(ticket)
                 self._settle(ticket, state)
+            elif lane["active"] is None and ticket.read_class == "background":
+                # Grant the first eligible waiter before a later socket probe
+                # can take it past its deadline. Still sweep the rest.
+                self._grant(lane, lane["queue"].pop(0))
+        # Foreground keeps its original scan-then-grant order.
         if lane["active"] is None and lane["queue"]:
             self._grant(lane, lane["queue"].pop(0))
 
