@@ -397,6 +397,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+    pinnedSource: item => pins?.watches(item),
+    pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
     selection, signal, changed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
@@ -488,7 +490,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     }
     if (!messageId && thread) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, signal, refresh,
+      editor: opening.editor, replyEditor: opening.replyEditor,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {

@@ -33,7 +33,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
   doc.getElementById('clew').append(note);
-  let items, target, reading, lit, hovered, click, noteTimer, touch;
+  let items, target, targetToggled, reading, lit, hovered, click, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
@@ -139,13 +139,17 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     });
   }
   function apply(card, item, allowFold, pending) {
-    if (item.acts?.starred || item.id === target || item.id === revealed) return display(card);
-    const manual = single.get(item.id), open = isOpen(manual);
-    const automatic = manual === undefined && !item.acts?.folded;
+    const replying = item.id === target;
+    if (item.acts?.starred || (!replying && item.id === revealed)) return display(card);
+    // Open once for a new reply without overwriting the tab's saved choice.
+    // After a manual toggle, refreshes must respect it even on a new card.
+    const manual = single.get(item.id);
+    const open = isOpen(manual) || (replying && (!targetToggled || manual === undefined));
+    const automatic = !replying && manual === undefined && !item.acts?.folded;
     if (automatic && (doc.documentElement.hasAttribute('data-expanded') ||
         protectedMessage(item, bootstrap.actor) || item.author_id === bootstrap.actor)) return display(card);
     // Leave newly read or unpinned words in place until off screen.
-    if (card.hidden || (!open && !allowFold && !card.dataset.foldLines)) return;
+    if (card.hidden || (!replying && !open && !allowFold && !card.dataset.foldLines)) return;
     const words = wordsOf(card), previous = old.get(card);
     const intro = automatic || manual === 'intro' || manual === 'open-intro';
     if (previous && previous.layout === layout && previous.first === words.firstChild &&
@@ -168,7 +172,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
       // An opened one-line message loses its Fold button at a wider
       // width. Its saved choice still matters when it wraps again.
       const cards = Array.from(host.querySelectorAll('.message-card:not([hidden])'))
-        .filter(card => old.get(card) || isOpen(single.get(card.dataset.id)));
+        .filter(card => card.dataset.id === target || old.get(card) || isOpen(single.get(card.dataset.id)));
       // reading-place already watches card sizes. Starting a new paint
       // here would replace its saved line with a transient resize position.
       const pending = [];
@@ -190,7 +194,6 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     const item = items.get(card.dataset.id);
     if (!item || !card.isConnected || card.hidden || item.removal || item.withheld) return;
     if (item.acts?.starred) return tell('A starred message stays open');
-    if (item.id === target) return tell('Close the reply before folding this message');
     if (item.id === revealed) revealed = null;
     const words = wordsOf(card), folding = !card.dataset.foldLines;
     const top = words.getBoundingClientRect().top;
@@ -209,6 +212,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
         card.focus({ preventScroll: true });
       }
     }
+    if (item.id === target) targetToggled = true;
     single.set(item.id, fold.intro ? (folding ? 'intro' : 'open-intro') : folding);
     pin(card, fold, top);
   }
@@ -325,6 +329,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     update(messages, active, cards, inView, batch) {
       items = messages;
       menus.messages(messages, { toggle, openReader, tell });
+      if (active !== target) targetToggled = false;
       target = active;
       if (reading && (!reading.card.isConnected || reading.card.hidden)) {
         reading.stop(false);

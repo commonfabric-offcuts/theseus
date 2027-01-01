@@ -331,6 +331,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-fold-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
@@ -461,7 +462,12 @@ checks the day, count, reading position, keyboard, taps, Reader and writer.
 The tab stores up to 300 manual fold choices per reader and topic by
 message ID. A second edge and a disclosure show what is hidden. The
 first tap or click opens a fold. A reader who opened a fold can fold it
-again with the Fold button. Other open messages have no such button.
+again with the Fold button. Opening a reply shows its target in full with
+the same button if the message can fold. X, the message menu and the
+button then control the fold across live updates, even after Send. Opening
+a new reply shows the target in full again. Starred messages stay open.
+`check-fold-reply.mjs` verifies the draft, caret, recipient, saved reply and
+target through these actions at 390 and 1280 px in both browsers.
 An automatic fold leaves the last line visible when the disclosure would
 take more room than that line and there is nothing else to reveal.
 The visible counts stay outside copied passages and quotes.
@@ -575,8 +581,19 @@ of the screen. Fold it with More or X. Reply starts the writer for that message.
 Thumbs up and React use the reader's reaction revisions. The pin here
 belongs to the message. The thread menu pins the entire thread.
 On your own messages, Reply, Pin and More keep their phone positions.
-On desktop, the bar sits beside bubbles narrower than 340px and overlaps
-the upper right edge of wider bubbles.
+On desktop, the bar sits beside bubbles narrower than 340px. On wider
+messages it sits at the right of the name line, clear of the focus outline.
+If needed it extends into the right margin, shortening the name only at
+the edge of the column and leaving Edited visible. Your own credits and
+edit labels use the right, so the bar stays on the left. When that label
+fills the line, the bar overlaps the bubble’s top padding.
+As the message scrolls under the heading, the bar stays six pixels below the held title until the bottom
+of the bubble carries it away.
+
+Run `node clew/check-message-bar.mjs FIXTURE SCRATCH [CHECKOUT]` to check
+both authors, short and wrapped titles, menu placement and the phone dock
+on a disposable board. Set `CLEW_PICTURES` to an existing directory to save
+the top, middle and end of each desktop case at 1280 and 1440 px.
 
 Use the dots on a message, thread or topic, right-click it, or press
 Shift-F10 while it has focus. On a phone, press and hold a thread or
@@ -615,8 +632,9 @@ navigation bar. The topic and thread lists stay available on desktop.
 Every topic visit reads the pin summary after first paint, including the
 topic home and threads without a public reply target. The side list uses
 only the name and a source timestamp when available. It reserves no space
-for old results. Opening Pinned rechecks the summary before loading
-bodies. The most recently selected row gets focus, including on Forward.
+for old results. Opening Pinned shows the current visit’s cached pieces
+immediately while it rechecks the summary. The most recently selected
+row gets focus, including on Forward.
 For an edited message the heading shows the last edit and the caption gives
 the original send time. The caption reveals changes when available.
 Keep beside the chat still opens the full piece beside the reader.
@@ -625,6 +643,24 @@ Run `node clew/check-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` using the
 loopback helper and browser settings below. The check exercises both
 browsers at 390, 1280 and 1728 px. Set `CLEW_CONTROL=1` with the previous
 checkout to reproduce the modal and missing home and read-only summaries.
+
+Clew asks for pin hits on the private change cursor. Topic reloads also
+invalidate the summary because they can skip the rest of the window.
+A burst shares a background read. Each piece keeps its own button and
+body until changed content is ready. Covers, threads and wiki pages
+have no body revision in the summary, so an ambiguous hit rechecks
+open pieces of the affected kind. A removed file can leave a message’s
+edit time unchanged. Reloads and reopening also check attachments
+on cached messages and on replies inside pinned threads. Unchanged files
+keep the same controls.
+Collapsing during an edit keeps the latest confirmed title and time.
+Leaving the topic releases the cache.
+
+Run `node clew/check-live-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"`
+to check remote edits, focus and scroll, Add, cached reopening, failed
+refreshes, simultaneous changes, unpinning and retraction in Chromium
+and WebKit at 390 and 1280 px. Set `CLEW_PICTURES` to an existing
+directory for before and after desktop pictures.
 
 ## Team list
 

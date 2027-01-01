@@ -367,7 +367,7 @@ export async function checkFolds(browser, origin) {
         await frames();
         const rect = await wide.boundingBox(), corner = await wide.locator('.message-bar').boundingBox();
         assert.equal(rect.width, 340);
-        assert.equal(corner.y, rect.y - 16);
+        assert.equal(corner.y + corner.height, rect.y - 6);
         assert.equal(corner.x + corner.width, rect.x + rect.width);
         await wide.evaluate(node => { node.style.width = ''; });
         await frames();
