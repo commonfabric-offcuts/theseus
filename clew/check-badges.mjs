@@ -51,33 +51,7 @@ async function check(browser, origin, width) {
   try {
     await other.goto(origin + '/?workspace=w');
     await other.locator('body[data-ready=true]').waitFor();
-    // Let the real commit reach For you, but delay the projected rail poll
-    // until navigating away has retired its workspace.
-    await page.addInitScript(() => {
-      const send = window.fetch;
-      window.fetch = async function(url, init) {
-        const request = String(url).endsWith('/api/view') && JSON.parse(init.body);
-        const response = await send.call(this, url, init);
-        if (window.delayRail && request.name === 'changes' && request.args.project) {
-          const body = await response.arrayBuffer();
-          window.delayRail = false;
-          await new Promise(resolve => {
-            window.releaseRail = resolve;
-            document.body.dataset.held = 'true';
-          });
-          return new Response(body, { status: response.status, headers: response.headers });
-        }
-        return response;
-      };
-    });
-    await page.goto(origin + '/clew/?topic=orchard');
-    await page.locator('#reply[data-journal=ready] textarea').waitFor();
-    const reader = await page.locator('#clew').elementHandle();
-    await compare('initial', false);
-    const press = css => phone ? page.locator(css).tap() : page.locator(css).click();
-    if (phone) await press('#phone-nav [aria-controls=topic-panel]');
-    for (const [followed, destination] of [[true], [false], [true, 'east'], [false, 'bay']]) {
-      if (destination) await page.evaluate(() => { window.delayRail = true; });
+    async function setFollowed(followed) {
       await other.locator('a.ol-name[data-workspace-id=w]').click({ button: 'right' });
       const action = other.getByRole('menuitem', { name: followed ? 'Follow' : 'Unfollow…', exact: true });
       if (!followed) await action.click();
@@ -91,6 +65,51 @@ async function check(browser, origin, width) {
       assert.equal(receipt.status, 'committed');
       assert.equal(receipt.result.unfollowed, !followed);
       assert.equal(receipt.result.changed, true);
+    }
+    // Let the real commit reach For you, but delay the projected rail poll
+    // until navigating away has retired its workspace.
+    await page.addInitScript(() => {
+      const send = window.fetch;
+      window.fetch = async function(url, init) {
+        const request = String(url).endsWith('/api/view') && JSON.parse(init.body);
+        const response = await send.call(this, url, init);
+        if ((window.delayRail && request.name === 'changes' && request.args.project) ||
+            (window.delayList && request.name === 'workspaces')) {
+          const body = await response.arrayBuffer();
+          window.delayRail = window.delayList = false;
+          await new Promise(resolve => {
+            window.releaseRail = resolve;
+            document.body.dataset.held = 'true';
+          });
+          return new Response(body, { status: response.status, headers: response.headers });
+        }
+        return response;
+      };
+    });
+    // A bare visit discovers its first outcome before baselining changes.
+    // Neither it nor a direct visit should fetch the same counts twice.
+    for (const path of ['/clew/', '/clew/?topic=orchard']) {
+      const reads = [];
+      const trace = request => {
+        if (request.url() !== origin + '/api/view') return;
+        const { name } = request.postDataJSON();
+        if (name === 'workspaces' || name === 'workspace_counts') reads.push(name);
+      };
+      page.on('request', trace);
+      await page.goto(origin + path);
+      await page.locator('#outcome-name[data-workspace-id]').waitFor({ state: 'attached' });
+      if (path.includes('topic=')) await page.locator('#reply[data-journal=ready] textarea').waitFor();
+      page.off('request', trace);
+      console.log(JSON.stringify({ engine, width, path, reads }));
+      assert.deepEqual(reads, ['workspaces']);
+    }
+    const reader = await page.locator('#clew').elementHandle();
+    await compare('initial', false);
+    const press = css => phone ? page.locator(css).tap() : page.locator(css).click();
+    if (phone) await press('#phone-nav [aria-controls=topic-panel]');
+    for (const [followed, destination] of [[true], [false], [true, 'east'], [false, 'bay']]) {
+      if (destination) await page.evaluate(() => { window.delayRail = true; });
+      await setFollowed(followed);
       const phase = followed ? 'follow' : 'unfollow';
       if (destination) {
         await page.locator('body[data-held]').waitFor({ state: 'attached' });
@@ -103,6 +122,22 @@ async function check(browser, origin, width) {
       }
       await compare(destination ? phase + '-switch' : phase, followed, !!destination);
       assert(await reader.evaluate(node => node.isConnected));
+    }
+    // A visit with no outcome in its URL reads the directory first.
+    // Commit after the list snapshot but before the first actor baseline.
+    await page.addInitScript(() => { window.delayList = true; });
+    for (const followed of [true, false]) {
+      await page.goto(origin + '/clew/');
+      await page.locator('body[data-held]').waitFor({ state: 'attached' });
+      const waiting = count => page.locator('#for-you-waiting').filter({ hasText: count }).waitFor({ state: 'attached' });
+      await waiting(followed ? '1' : '2');
+      await setFollowed(followed);
+      await waiting(followed ? '2' : '1');
+      await page.evaluate(() => window.releaseRail());
+      const first = page.locator('#outcome-name[data-workspace-id]');
+      await first.waitFor({ state: 'attached' });
+      await compare(followed ? 'follow-opening' : 'unfollow-opening', followed,
+        (await first.getAttribute('data-workspace-id')) !== 'w');
     }
     assert.deepEqual(errors, []);
   } finally { await context.close(); }

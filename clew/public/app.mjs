@@ -2500,7 +2500,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, controller, version = 0;
+  let rows, selected, stamp, listVersion, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
     if (!controller) controller = new AbortController();
@@ -2579,7 +2579,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     try {
       if (full) {
         const items = [], seen = new Set();
-        const observed = live?.outcomes;
+        const observed = live?.outcomes, reading = api.viewVersion;
         let cursor, order;
         do {
           const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
@@ -2597,6 +2597,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         if (current !== version) return;
         rows = arrangeItems(items, order);
         stamp = observed;
+        listVersion = reading;
         paint();
       } else if (badges) {
         const updates = new Map();
@@ -2650,7 +2651,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   function clear() {
     version++;
     controller?.abort();
-    controller = rows = members = selected = stamp = null;
+    controller = rows = members = selected = stamp = listVersion = null;
     needList = needCounts = needPeople = false;
     retry.hidden = people.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
@@ -2663,10 +2664,10 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     async first() { await load(); return rows?.[0]; },
     async lookup(id) {
       if (!rows || needList) await load();
-      else {
-        // The rail just baselined a new actor cursor. It may have skipped
-        // a follow change when the previous outcome's poll was cancelled.
-        // Reuse the names immediately and reconcile cached badges in parallel.
+      else if (selected || listVersion !== api.viewVersion) {
+        // A new cursor can skip a follow change if a switch cancelled the
+        // last poll. On a bare visit, reuse first()'s counts unless a live
+        // change invalidated them while we were choosing the first outcome.
         needCounts = true;
         void load();
       }
