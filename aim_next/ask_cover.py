@@ -9,7 +9,7 @@ from .ask_guidance import missing_choices
 from .delegation import writer_for
 from .contract import Refusal, _body, _identifier, _json, _revision
 from .cover_values import stored_value
-from .stacks import StackRoots
+from .stacks import StackRoots, _new_done
 
 ASK_COVER_SCHEMA = [
     "CREATE TABLE ask_cover_links (ask_id TEXT NOT NULL REFERENCES messages(id), actor_id TEXT NOT NULL REFERENCES actors(id), "
@@ -220,9 +220,8 @@ class AskCover:
                 revision = previous_revision + 1
                 self._clear_archive_new(db, actor, message, through)
                 done = {"ask_id": ask_id, "reply_id": reply["message_id"]}
-                version = self._record_act(db, "aside", message, actor, actor, {
-                    "through": through, "done": done,
-                }, revision)
+                value = _new_done(through, done)
+                version = self._record_act(db, "aside", message, actor, actor, value, revision, at_ms=value["done_ms"])
                 result["archived"] = {"root_id": root, "through": through, "aside_revision": revision, "before": before}
                 affected.append({"kind": "acts", "id": topic_id, "version": version})
                 result.update(self._wiki_dossier_marked_done(db, actor, topic, message, done))
