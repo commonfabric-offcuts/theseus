@@ -47,6 +47,16 @@ test('a newer content notice during opening requires a fresh reply, but a read r
   assert.equal(reads.length, 1);
 });
 
+test('a peer save announced during journal recovery refreshes the bundled reply just once', async () => {
+  const { open, reads, journal } = setup();
+  const live = { seq: 7, contentCurrentAt: () => false };
+  const own = journal.own.bind(journal);
+  journal.own = key => { live.seq++; return own(key); };
+  const { editor } = await open(state('a', 'Earlier'), live);
+  assert.equal(editor.draft.body, 'Latest');
+  assert.equal(reads.length, 1);
+});
+
 test('absent, differently ordered or stale opening targets read only the selected message', async () => {
   const { open, reads } = setup();
   for (const candidate of [undefined, state('b', 'Other'), { ...state('a', 'Old'), source_ref: { ...ref('a'), revision: 1 } },

@@ -1462,18 +1462,24 @@ class Conversation:
         attention_bytes = {}
         feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)
         answer["feed"] = feed
-        counts = feed["counts"]
-        # Pack the existing cards and editor before the optional waiting-root projection.
-        waiting_roots = counts.pop("waiting_roots")
-        left = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer))
-        optional_bytes = sum(attention_bytes.values())
-        if left + optional_bytes < 0:
-            raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
+        # Store measures the complete projection after media annotations.
+        # Only sparse previews need an earlier pass to decide which rows
+        # to give up for the topic editor. The header is already budgeted.
+        submission_budget = None
+        if attention_bytes:
+            counts = feed["counts"]
+            waiting_roots = counts.pop("waiting_roots")
+            left = feed_budget - _json_bytes(plain(feed))
+            counts["waiting_roots"] = waiting_roots
+            optional_bytes = sum(attention_bytes.values())
+            if left + optional_bytes < 0:
+                raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
+            submission_budget = left + optional_bytes + len("null")
         try:
             answer["editor"] = self._view_editor_state(db, actor, {
                 "source_ref": {"kind": "topic", "id": topic_id},
                 "topic_id": topic_id, "limit": 20, "unsent": True,
-            }, submission_budget=left + optional_bytes + len("null"))
+            }, submission_budget=submission_budget)
         except Refusal as exc:
             if exc.code != "VIEW_TOO_LARGE":
                 raise
@@ -1490,7 +1496,6 @@ class Conversation:
                     if over <= 0:
                         break
                 feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
-        counts["waiting_roots"] = waiting_roots
         # Reuse the standalone projections in this snapshot. A participant can
         # read the topic without being a member of the pipeline's workspace.
         # Store packs both before the speculative reply editor.
