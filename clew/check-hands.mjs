@@ -74,6 +74,79 @@ async function exercise(browser, origin, width, post, mode) {
     });
   }
   try {
+    if (mode === 'labels' || mode === 'calendar') {
+      if (mode === 'calendar') {
+        await page.route('**/api/view', async route => {
+          if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
+          const response = await route.fetch(), json = await response.json();
+          delete json.feed.dossiers.find(item => item.root_id === data.named).hands;
+          await route.fulfill({ response, json });
+        });
+      }
+      await open(data.active);
+      await overview();
+      const selected = phone ? row(data.active) : find('#current-thread');
+      const target = row(data.target), long = row(data.long);
+      const title = row(data.named).locator('span'), sent = row(data.sent);
+      await target.waitFor();
+      assert.equal(await selected.getAttribute('data-hands'), mode === 'calendar' ? null : 'none');
+      // Fit a read title exactly so making it bold requires another line.
+      const single = !phone && await title.evaluate(async node => {
+        await document.fonts.ready;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        node.style.maxWidth = Math.ceil(range.getBoundingClientRect().width) + 'px';
+        return node.getBoundingClientRect().height;
+      });
+      if (phone) {
+        await target.press('ArrowUp');
+        await page.keyboard.press('ArrowDown');
+      } else await target.hover();
+      const y = (await target.boundingBox()).y;
+      const countSlots = () => selected.evaluate(node => [...node.querySelectorAll('small, strong')]
+        .filter(part => /^\d+ new$/.test(part.textContent)).map(part => [part.tagName, part.textContent,
+          part.getBoundingClientRect().bottom <= node.getBoundingClientRect().bottom]));
+      for (const count of [1, 2]) {
+        await post('reply');
+        await page.waitForFunction(n => document.querySelector('#messages .new-line span')?.textContent === n + ' new', count);
+        assert.deepEqual(await countSlots(), []);
+        assert.equal((await target.boundingBox()).y, y);
+      }
+      if (!phone) {
+        assert(await long.evaluate(node => node.firstChild.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) + 1));
+        await post('ask');
+        await find(board + ' [data-thread-id="' + data.long + '"].fresh').waitFor();
+        assert.equal(await long.locator('span').evaluate(node => getComputedStyle(node).fontWeight), '650');
+        assert.equal(await long.locator('strong').textContent(), '');
+        assert.deepEqual(await countSlots(), []);
+        assert(await target.evaluate(node => node.matches(':hover')));
+        assert.equal((await target.boundingBox()).y, y);
+        await picture(mode + '-held');
+        await post('wrap');
+        await find(board + ' [data-thread-id="' + data.named + '"].fresh').waitFor();
+        assert.equal((await title.boundingBox()).height, single);
+        assert.equal((await target.boundingBox()).y, y);
+      }
+      if (mode === 'labels') {
+        await post('pickup');
+        await sent.filter({ hasText: 'worker has it' }).waitFor();
+        assert.equal(await sent.locator('.message-face').count(), 0);
+        assert.equal((await target.boundingBox()).y, y);
+      }
+      if (phone) await find('#back-to-thread').focus();
+      else await page.mouse.move(0, 0);
+      await selected.locator('strong').filter({ hasText: '2 new' }).waitFor();
+      assert.deepEqual(await countSlots(), [['STRONG', '2 new', true]]);
+      if (mode === 'labels') await sent.locator('.message-face').waitFor();
+      if (!phone) {
+        await long.locator('strong').filter({ hasText: /ask/i }).waitFor();
+        assert((await title.boundingBox()).height > single);
+        await title.evaluate(node => { node.style.maxWidth = ''; });
+        await picture(mode + '-released');
+      }
+      assert.deepEqual(visits.failures(), []);
+      return { mode, width, passed: true };
+    }
     if (mode === 'banner') {
       await open(data.done);
       await press(find('#close-thread'));
@@ -232,7 +305,7 @@ async function exercise(browser, origin, width, post, mode) {
       await find(board + ' [data-thread-id="' + data.named + '"].fresh').waitFor();
       assert.equal(await heading(), 'Today');
       assert.equal((await target.boundingBox()).y, dayY);
-      assert.match(await row(data.named).innerText(), /1 new/);
+      assert.doesNotMatch(await row(data.named).innerText(), /1 new/);
       if (recovering) {
         assert(before.y < dayY);
         await fresh.locator('p').waitFor({ state: 'detached' });
@@ -553,7 +626,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat', 'edge-flat', 'group-flat', 'delayed', 'banner']) {
+    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat', 'edge-flat', 'group-flat', 'delayed', 'banner', 'labels', 'calendar']) {
       const result = await exercise(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);

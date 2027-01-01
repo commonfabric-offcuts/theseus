@@ -732,6 +732,11 @@
   grid-area: 3 / 1 / auto / -1;
   text-align: left;
 }
+#clew :is(#threads, #topic-active, #day-list) [data-held] > strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 #day-list [data-hands] p { grid-column: 1 / -1; }
 #threads [data-hands] + .rail-heading { margin-top: 18px; }
 #topic-active h2:first-child { margin-top: 0; }

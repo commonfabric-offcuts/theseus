@@ -18,6 +18,15 @@ def answer(board, topic, mid, body):
 def prepare(board, topic):
     other = board.topic(topic)
 
+    if topic.endswith(("-labels", "-calendar")):
+        target = board.post(topic, "Check the garden fence")
+        named = board.post(topic, "New seedlings")
+        long = board.post(topic, "Choose a day this week to pick up the extra garden tools and take them to the shed")
+        sent = board.post(topic, "Book the garden room", addressees=["worker"], actor="reader")
+        active = board.post(topic, "Seed swap")
+        board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]}, {"topic_id": topic}, actor="reader")
+        return dict(topic=topic, target=target, named=named, long=long, active=active, sent=sent)
+
     def send(text):
         return board.post(topic, text, addressees=["worker"], actor="reader")
 
@@ -73,6 +82,14 @@ def main():
             if action.startswith("studio-"):
                 data = prepare(board, action)
                 result = data
+            elif action == "reply":
+                result = board.post(data["topic"], "I have more seeds.", data["active"])
+            elif action == "wrap":
+                result = board.post(data["topic"], "I have the trays.", data["named"], addressees=["reader"])
+            elif action == "ask":
+                board.command("message.post", {"body": "Can you collect them?", "reply_to": data["long"],
+                              "addressees": ["reader"], "intent": "ask"}, {"topic_id": data["topic"]})
+                result = True
             elif action == "arrival":
                 result = board.post(data["topic"], "Book the garden room")
             elif action == "file":

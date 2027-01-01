@@ -11288,15 +11288,17 @@ function threadList(doc, signal, session, preview) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
   }
-  // Changing a time to an unread count can wrap or unwrap the title
-  // above a held link. Read the old grid heights together, before any
-  // label changes. The plain topic uses a different box sizing.
+  // Bold can wrap a title above a held link. Measure before painting
+  // any changes. Preserve the row height even when old facts disappear
+  // and keep a one-line title from pushing its state out of the row.
   const fixed = new Set();
   function holdHeights(held, refilling) {
     if (!held.length && !refilling) {
       for (const node of fixed) {
         node.style.minHeight = node.style.maxHeight = '';
         node.style.overflow = '';
+        node.firstChild.style.webkitLineClamp = '';
+        node.removeAttribute('data-held');
       }
       fixed.clear();
       return;
@@ -11306,11 +11308,14 @@ function threadList(doc, signal, session, preview) {
       if (!refilling && !held.some(row => row.parentNode === host)) continue;
       for (const node of host.children) {
         if (fixed.has(node) || !session.threadRows.has(node)) continue;
-        const height = doc.defaultView.getComputedStyle(node).height;
-        if (parseFloat(height)) heights.push([node, height]);
+        const { height, lineHeight } = doc.defaultView.getComputedStyle(node);
+        if (parseFloat(height)) heights.push([node, height,
+          node.firstChild.getBoundingClientRect().height <= parseFloat(lineHeight) + 1]);
       }
     }
-    for (const [node, height] of heights) {
+    for (const [node, height, single] of heights) {
+      if (single) node.firstChild.style.webkitLineClamp = '1';
+      node.setAttribute('data-held', '');
       node.style.minHeight = node.style.maxHeight = height;
       node.style.overflow = 'clip';
       fixed.add(node);
@@ -11333,16 +11338,17 @@ function threadList(doc, signal, session, preview) {
     const hand = slot ? row.hand : null;
     const mark = node.children[1], detail = node.children[2];
     text$2(node.firstChild, row.title);
-    // Use the vacant face or time slot for a new count when a second
-    // line could move a held target during a layout switch.
+    // Update existing words in place. New labels and faces wait for
+    // release. A count never borrows the time or portrait column.
+    const held = fixed.has(node);
+    const showDetail = !held || !!detail.textContent;
+    const showAway = away && (!held || node.hasAttribute('data-away'));
     const news = row.arrivals || (row.count ? row.count + ' new' : '');
-    const inline = deferred && key === 'Open' && !away && !row.waiting && news &&
-      (slot ? !hand || hand.hands === 'none' && !detail.textContent : !detail.textContent);
     const agent = hand?.hands === 'theirs' && hand.who;
     if (slot) node.dataset.hands = hand?.hands ?? 'none';
     else delete node.dataset.hands;
-    node.toggleAttribute('data-away', Boolean(away));
-    if (agent && !away) {
+    node.toggleAttribute('data-away', Boolean(showAway));
+    if (agent && !away && (!held || mark.classList.contains('message-face'))) {
       mark.className = 'message-face';
       mark.dataset.tone = faceTone(agent);
       mark.setAttribute('aria-hidden', 'true');
@@ -11356,11 +11362,12 @@ function threadList(doc, signal, session, preview) {
         const { group, showTime } = calendarHeadings(Date.now())(row.ms);
         when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
       }
-      text$2(mark, away ? 'in its own window' : inline ? news : slot ? '' : when);
+      text$2(mark, showAway ? 'in its own window' : slot ? '' : when);
     }
     const owned = hand && hand.hands !== 'none';
-    detail.classList.toggle('ask', Boolean(!owned && row.waiting));
-    if (hand?.hands === 'theirs' && !agent) {
+    detail.classList.toggle('ask', Boolean(showDetail && !owned && row.waiting));
+    if (!showDetail) text$2(detail, '');
+    else if (hand?.hands === 'theirs' && !agent) {
       if (!detail.lastElementChild) {
         const extra = doc.createElement('i');
         extra.className = 'sr-only';
@@ -11368,7 +11375,7 @@ function threadList(doc, signal, session, preview) {
         detail.replaceChildren('Sent', extra);
       }
     } else text$2(detail, owned ? stateLine(hand, nameOf) :
-      row.waiting ? 'Ask' : inline ? '' : news);
+      row.waiting ? 'Ask' : news);
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -11647,8 +11654,8 @@ function threadList(doc, signal, session, preview) {
     pastRows.replaceChildren();
     nav.replaceChildren();
     nav.before(current);
-    current.replaceChildren();
     holdHeights([], false);
+    current.replaceChildren();
     current.removeAttribute('title');
   }, { once: true });
   return (next, rows, id, displayName) => {
@@ -11679,7 +11686,9 @@ function threadList(doc, signal, session, preview) {
     return count => {
       if (rows !== items || !row || row.waiting) return;
       row.arrivals = count + ' new';
-      if (current.parentNode && (!grouped || row.hand?.hands === 'none') && !page.hasAttribute('data-new-thread')) text$2(current.children[2], row.arrivals);
+      if (!current.parentNode || (grouped && row.hand?.hands !== 'none') || page.hasAttribute('data-new-thread')) return;
+      const detail = current.children[2];
+      if (!fixed.has(current) || detail.textContent) text$2(detail, row.arrivals);
     };
   };
 }
