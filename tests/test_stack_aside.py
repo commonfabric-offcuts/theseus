@@ -270,8 +270,14 @@ class AsideCase(StackCase):
         root = self.post()
         self.committed(self.aside(root, self.latest()))
         before = self.position(root)
-        self.post('Unrelated discussion')
-        self.assertEqual(self.position(root), before)
+        other = self.post('Unrelated discussion')
+        # The new root's cover advances the visible topic snapshot. All
+        # dossier clocks and the original placement must stay unchanged.
+        act, = self.sql("SELECT max(id) FROM message_acts WHERE message_id=?", (other,))[0]
+        snapshot, *clocks = before['cover_read_seq']
+        self.assertGreater(act, snapshot)
+        self.assertEqual(self.position(root), dict(before, cover_read_seq=[act, *clocks],
+                                                   at=dict(before['at'], acts=act)))
         self.assertTrue(self.position(root)['below'])
         self.rejected(self.aside(root, self.latest() + 1000, revision=1), 'INVALID_ARGUMENT')
         self.rejected(self.aside(root, True, revision=1), 'INVALID_ARGUMENT')
