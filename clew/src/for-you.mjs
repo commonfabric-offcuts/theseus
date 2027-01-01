@@ -440,7 +440,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       // boundary. Follow only this stream until the displayed rows have
       // been rechecked. Never splice saved content into a fresh result.
       const pending = new Set();
-      if (!start && depth > 1 && scope === displayedScope) {
+      if (!start && scope === displayedScope) {
         const sections = name === 'for_you' ? [asks, ready] : [arrivals];
         for (const { list } of sections) {
           for (const node of list.children) pending.add(node.dataset.message);
@@ -521,7 +521,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     // Anchor to a visible row that survives the refresh. One of the
     // rows above it may grow or disappear, even across group boundaries.
     let anchor, before;
-    if (replace && (overlay.scrollTop > 0 || pages > 1)) {
+    if (replace && (overlay.scrollTop > 0 || pages > 1 || panel.contains(doc.activeElement))) {
       const top = head.getBoundingClientRect().bottom, bottom = overlay.getBoundingClientRect().bottom;
       for (const row of items) {
         const rect = rows.get(key(row))?.node.getBoundingClientRect();

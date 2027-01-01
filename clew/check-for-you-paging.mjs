@@ -111,6 +111,46 @@ async function check(browser, width, { origin, instance, ask }) {
     const trigger = page.locator('#for-you');
     await trigger.waitFor();
     panel = true;
+    const question = n => ({ topic_id: 'orchard', topic_title: 'Community orchard', workspace_id: 'w',
+      wait: { kind: 'ask', message_id: 'ask-' + n, ask_id: 'ask-' + n, author_id: 'maple',
+        sent_ms: 1700000000000 - n * 60000, text: 'Water plot ' + n + '?', revision: 1,
+        can_choose: true, options: ['Yes', 'No'] } });
+    const asks = overlay.locator('article.for-you-ask');
+    // A live arrival can displace the focused last Ask even before the
+    // first press of Show more. Cover both sides of that boundary.
+    for (const local of [false, true]) for (const depth of [1, 2]) {
+      const last = 6 * depth;
+      questions = Array.from({ length: last }, (_, n) => question(n + 1));
+      await press(trigger);
+      await asks.nth(5).waitFor();
+      await idle();
+      if (local) {
+        await press(scope);
+        await idle();
+        assert.equal(await scope.getAttribute('aria-pressed'), 'true');
+      }
+      if (depth === 2) await press(more);
+      const link = overlay.locator('[data-message="ask-' + last + '"] a').first();
+      await link.waitFor();
+      await idle();
+      await link.focus();
+      const top = (await link.boundingBox()).y;
+      askReads.length = 0;
+      questions.unshift(question(0));
+      await page.evaluate(() => window.changeCount());
+      await overlay.locator('[data-message="ask-0"]').waitFor();
+      await idle();
+      assert.equal(await link.count(), 1, 'Live refresh dropped the focused last Ask');
+      assert(await focus(link), 'Live refresh moved focus off the last Ask');
+      const shift = (await link.boundingBox()).y - top;
+      assert(Math.abs(shift) <= 1, 'Live refresh moved the last link by ' + shift + ' px');
+      assert.deepEqual(askReads, depth === 1 ? [0, 6] : [0, 6, 12]);
+      assert.equal(await asks.count(), last + 1);
+      assert(await more.isHidden());
+      console.log(JSON.stringify({ engine, width, local, depth, focused: 'ask-' + last, shift, askReads }));
+      await press(overlay.locator('.for-you-close'));
+    }
+    questions = undefined;
     for (const local of [false, true]) {
       if (!local) await press(trigger);
       else await press(scope);
@@ -183,12 +223,7 @@ async function check(browser, width, { origin, instance, ask }) {
     // Hold page two as returned before six newer Asks arrive. The live
     // refresh must confirm the displaced page and leave its first link focused.
     await press(overlay.locator('.for-you-close'));
-    const question = n => ({ topic_id: 'orchard', topic_title: 'Community orchard', workspace_id: 'w',
-      wait: { kind: 'ask', message_id: 'ask-' + n, ask_id: 'ask-' + n, author_id: 'maple',
-        sent_ms: 1700000000000 - n * 60000, text: 'Water plot ' + n + '?', revision: 1,
-        can_choose: true, options: ['Yes', 'No'] } });
     questions = Array.from({ length: 12 }, (_, n) => question(n + 1));
-    const asks = overlay.locator('article.for-you-ask');
     const seventh = overlay.locator('[data-message="ask-7"] a').first();
     await press(trigger);
     await asks.nth(5).waitFor();
