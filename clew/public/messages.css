@@ -29,7 +29,7 @@
   font-weight: 650;
   line-height: 22px;
 }
-.message-link {
+.message-link, .clew-ask-time {
   position: absolute;
   top: 0;
   left: -77px;
@@ -84,7 +84,7 @@
 }
 
 @media (max-width: 760px) {
-  .message-link { position: static; width: auto; font-size: 13px; }
+  .message-link, .clew-ask-time { position: static; width: auto; font-size: 13px; }
   .own .message-words { max-width: 88%; }
   .message-meta:not([hidden]) + :is(.message-words, .message-bubble) { margin-top: 5px; }
 }

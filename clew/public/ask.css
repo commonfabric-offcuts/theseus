@@ -12,6 +12,11 @@
 }
 .clew-ask :is(p, h2) { margin: 0; }
 .clew-ask .clew-ask-author { font-size: 14px; font-weight: 600; }
+/* Keep the clock in the message gutter outside the padded card. The
+   narrow side panel and phone have room for it beside the author's name. */
+.clew-ask .message-day { color: inherit; }
+.clew-ask .message-meta { margin-left: -20px; padding-left: 20px; }
+#cover-side .clew-ask .clew-ask-time { position: static; width: auto; color: inherit; }
 .clew-ask .clew-ask-question {
   margin-top: 4px;
   font-size: 23px;
@@ -112,6 +117,9 @@
 .clew-ask-later .clew-ask-status { margin: 0; }
 @media (max-width: 760px) {
   .clew-ask { padding: 14px 16px 16px; }
+  #thread-asks .clew-ask { margin-inline: -10px; padding-inline: 10px; }
+  .clew-ask .message-meta { margin-left: 0; padding-left: 0; }
+  .clew-ask .clew-ask-time { color: inherit; }
   .clew-ask .clew-ask-question { font-size: 21px; }
   .clew-ask-choice, .clew-ask-link { min-height: 44px; }
   .clew-ask-link { min-width: 44px; }

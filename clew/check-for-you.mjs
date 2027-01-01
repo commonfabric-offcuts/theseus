@@ -283,7 +283,7 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     assert.equal(await writing.inputValue(), 'I’ll take the south wall after the survey.');
     await writing.press('Meta+Enter');
     await row(ask).waitFor({ state: 'detached' });
-    await row(second).getByRole('button', { name: 'Later', exact: true }).click();
+    await row(second).getByRole('button', { name: 'Remind me later', exact: true }).click();
     await page.getByRole('dialog', { name: 'Snooze until' }).getByRole('button', { name: /In 1 hour/ }).click();
     await row(second).waitFor({ state: 'detached' });
     await waitCount(0);

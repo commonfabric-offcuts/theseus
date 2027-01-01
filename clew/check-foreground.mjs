@@ -154,7 +154,7 @@ async function later(page, row, scenario) {
     assert(passive.reads.length);
     assert(passive.reads.every(r => r.lane === 'background'));
   }
-  await row.getByRole('button', { name: 'Later', exact: true }).click();
+  await row.getByRole('button', { name: 'Remind me later', exact: true }).click();
   if (liveFirst) await page.evaluate(() => hold('receipt'));
   await begin(page, !liveFirst);
   await page.getByRole('dialog', { name: 'Snooze until' }).getByRole('button', { name: /In 1 hour/ }).click();

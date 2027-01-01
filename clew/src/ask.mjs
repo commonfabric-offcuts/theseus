@@ -256,7 +256,7 @@ export function laterMenu(opener, now, select, signal) {
   dialog.showModal();
 }
 
-export function mountAsk(host, { ask: item, api, instanceId, authority, signal: visit, openReply, settled, refreshAsk, showReceipt }) {
+export function mountAsk(host, { ask: item, stamp, api, instanceId, authority, signal: visit, openReply, settled, refreshAsk, showReceipt }) {
   visit.throwIfAborted();
   mounted.get(host)?.abort();
   const life = new AbortController();
@@ -410,7 +410,14 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
     finish(outcome.result, until === undefined ? pressed.textContent : null, until);
   }
 
-  card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'));
+  const author = node(doc, 'p', 'clew-ask-author', ask.author + ' asks you');
+  if (stamp) {
+    const meta = node(doc, 'header', 'message-meta');
+    const clock = node(doc, 'span', 'clew-ask-time');
+    clock.append(stamp.time);
+    meta.append(clock, author);
+    card.append(stamp.day, meta);
+  } else card.append(author);
   paintAskWords(card, ask);
   if (ask.canChoose) {
     if (ask.goAhead) {
@@ -448,7 +455,7 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
     });
   }
   if (ask.canSnooze && (optionButtons.length || ask.snoozeWithoutChoices)) {
-    const later = button(links, 'Later', 'clew-ask-link', el => laterMenu(el, Date.now(),
+    const later = button(links, 'Remind me later', 'clew-ask-link', el => laterMenu(el, Date.now(),
       until => { if (alive()) start('ask.snooze', { until_ms: until }, el); }, signal));
     later.setAttribute('aria-haspopup', 'dialog');
     later.setAttribute('aria-expanded', 'false');

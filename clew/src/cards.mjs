@@ -116,6 +116,12 @@ export function restoreByline(card, afterHidden, previous) {
   run.paint(afterHidden, previous);
 }
 
+function paintAskDay({ askDay, sent }, now) {
+  if (!askDay) return;
+  const label = calendarDay(sent, now);
+  askDay.textContent = label === 'Today' ? '' : label;
+}
+
 function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handlers) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
@@ -204,6 +210,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     entry.retire = drawWords(entry.words, item, session, onExpanded, name);
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, item, ask, session, handlers);
   }
+  if (entry.askDay) paintAskDay(entry, Date.now());
 }
 
 // One direct child per message. A live read can change the day boundary or
@@ -224,8 +231,10 @@ export function mountCards(host, signal, session, onRead, handlers) {
   }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
     const now = Date.now();
-    for (const { day, sent } of cards.values()) {
+    for (const entry of cards.values()) {
+      const { day, sent } = entry;
       if (day.textContent) day.textContent = calendarDay(sent, now);
+      paintAskDay(entry, now);
     }
   } }), { once: true });
   return (views, target) => {

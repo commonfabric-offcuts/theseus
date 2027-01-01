@@ -66,7 +66,11 @@ export function showAsk(entry, item, ask, session, handlers) {
   };
   entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
   entry.askHost = host;
+  // The card moves with the cover. Give it its own copy of the original
+  // message time, independent of the thread's grouped day dividers.
+  entry.askDay = entry.day.cloneNode(false);
   mountAsk(host, {
+    stamp: { day: entry.askDay, time: entry.time.cloneNode(true) },
     ask: { ...ask, ...messageAskWords(item, ask.question, bootstrap.actor) },
     api, signal: AbortSignal.any([handlers.signal, life.signal]),
     instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
@@ -83,7 +87,7 @@ export function showAsk(entry, item, ask, session, handlers) {
       const pane = host.closest('#cover-drop, #cover-side');
       const above = pane || host.getBoundingClientRect().bottom <= top;
       handlers.place.paint(() => {
-        entry.askHost = null;
+        entry.askHost = entry.askDay = null;
         host.remove();
         jump.remove();
         entry.card.append(receipt());
@@ -100,7 +104,7 @@ export function showAsk(entry, item, ask, session, handlers) {
     },
   });
   return () => {
-    entry.askHost = null;
+    entry.askHost = entry.askDay = null;
     life.abort();
     jump.remove();
     host.remove();

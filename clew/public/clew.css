@@ -487,7 +487,8 @@ button:enabled, a[href] { cursor: pointer; }
     --bubble-width: calc(100% - 108px);
     --bubble-inset: 15px;
   }
-  #clew[data-thread-window] .message-link { position: absolute; width: 62px; font-size: 13.5px; }
+  #clew[data-thread-window] .clew-ask-time { color: var(--read); }
+  #clew[data-thread-window] :is(.message-link, .clew-ask-time) { position: absolute; width: 62px; font-size: 13.5px; }
 }
 
 /* In the compact header keep the thread and its actions reachable. */

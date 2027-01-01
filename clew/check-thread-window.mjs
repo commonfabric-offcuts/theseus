@@ -572,7 +572,7 @@ async function check(browser, origin, width) {
     await child.evaluate(() => { scrollTo(0, 0); return document.fonts.ready; });
     await child.locator('#thread-cover').waitFor();
     await child.locator('#thread-asks > div').first().waitFor();
-    await child.getByRole('button', { name: 'Later', exact: true }).waitFor();
+    await child.getByRole('button', { name: 'Remind me later', exact: true }).waitFor();
     const first = child.locator('#messages .message-card').first();
     for (const selector of ['.message-face', '.message-name', '.message-link']) {
       assert(await first.locator(selector).isVisible(), selector);
