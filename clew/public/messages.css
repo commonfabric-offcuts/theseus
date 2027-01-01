@@ -1,13 +1,13 @@
 .message-card { margin: 0; scroll-margin-block: 5px; }
 .message-card:focus-visible { outline: none; }
 .message-card[data-id]:focus-visible .message-words { outline: 2px solid var(--ink); outline-offset: 2px; }
-.message-card[data-space="5"] { padding-top: 5px; }
-.message-card[data-space="6"] { padding-top: 6px; }
-.message-card[data-space="12"] { padding-top: 12px; }
-.message-card[data-space="22"] { padding-top: 22px; }
-.message-card[data-space="34"] { padding-top: 34px; }
-.message-card[data-space="48"] { padding-top: 48px; }
-.message-card[data-space="58"] { padding-top: 58px; }
+:is(.message-card, .message-moved)[data-space="5"] { padding-top: 5px; }
+:is(.message-card, .message-moved)[data-space="6"] { padding-top: 6px; }
+:is(.message-card, .message-moved)[data-space="12"] { padding-top: 12px; }
+:is(.message-card, .message-moved)[data-space="22"] { padding-top: 22px; }
+:is(.message-card, .message-moved)[data-space="34"] { padding-top: 34px; }
+:is(.message-card, .message-moved)[data-space="48"] { padding-top: 48px; }
+:is(.message-card, .message-moved)[data-space="58"] { padding-top: 58px; }
 .message-divider {
   display: flex;
   align-items: baseline;
@@ -61,6 +61,41 @@
 .message-face[data-tone="y"] { background: var(--face-y); }
 .message-name { min-width: 0; color: var(--ink); }
 .message-detail { color: var(--read); font-weight: 400; }
+.message-moved {
+  margin-bottom: 4px;
+}
+.message-moved-line {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  color: var(--read);
+  font-size: 13.5px;
+  line-height: 22px;
+}
+.message-moved time {
+  position: absolute;
+  inset-inline-start: -77px;
+  width: 62px;
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.message-moved button {
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 760px) {
+  .message-moved time { position: static; width: auto; }
+  .message-moved button { min-height: 44px; padding-inline: 0; }
+}
 .message-words {
   box-sizing: border-box;
   width: fit-content;
@@ -209,6 +244,7 @@
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .message-meta.was-edited { flex-wrap: wrap; }
+.message-meta.was-edited .message-edited { min-width: 0; max-width: 100%; white-space: normal; }
 .message-card .message-meta.was-edited .message-link { top: 0; }
 .pins-details .pin-words > time { font-size: 13px; color: var(--read); margin-inline-end: 7px; }
 .pins-details .pin-words > .message-edited { padding-inline: 0; }
@@ -657,6 +693,7 @@ html { overflow-anchor: none; }
   line-height: 24px;
 }
 .fold-note:not(:empty) { bottom: 24px; }
+.action-notice:not(:empty) { z-index: 7; width: max-content; max-width: calc(100vw - 64px); pointer-events: none; }
 .fold-note:not(:empty), #connection-note:not(:empty) { left: 50%; transform: translateX(-50%); padding: 10px 15px; }
 #connection-note { width: max-content; max-width: calc(100% - 52px); pointer-events: none; text-align: center; }
 #connection-note button { pointer-events: auto; }
@@ -677,13 +714,7 @@ html { overflow-anchor: none; }
   #thread-title::after { background: var(--room); z-index: 3; }
 }
 .show-threads #thread-title::after { visibility: hidden; }
-/* Rail controls share their link's existing hit area and focus stop. */
-#threads a[data-thread-id], #outline a[data-topic-id]:not([data-conversation]) {
-  position: relative;
-  -webkit-touch-callout: none;
-}
-#thread-title::after, #threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after,
-#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after {
+#thread-title::after {
   content: '⋯' / '';
   position: absolute;
   right: 0;
@@ -693,32 +724,48 @@ html { overflow-anchor: none; }
   color: var(--read);
   text-align: center;
 }
-#threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after,
-#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after {
-  width: 18px;
-  opacity: var(--rail-menu, 0);
+#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id]:not([data-conversation]) {
+  position: relative;
+  -webkit-touch-callout: none;
 }
-#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after { display: none; }
+/* Reserve the same space inside the 12px row margin so counts stay
+   aligned across folders, topics and People at every depth. */
+#clew { --rail-action-width: 26px; }
+#topic-scroll #outline [data-folder], #topic-scroll #outline > a, #topic-scroll #people > a,
+#all-threads a[data-thread-id] { padding-right: var(--rail-action-width); }
+.rail-actions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--rail-action-width);
+  display: grid;
+  place-items: center;
+  color: var(--read);
+  font-style: normal;
+  opacity: var(--rail-menu, 0);
+  user-select: none;
+}
+.rail-actions::after { content: '⋯' / ''; }
+#outline [data-conversation] .rail-actions { display: none; }
 @media (min-width: 1200px) {
-  /* The connector starts at the padded label edge, even at rest. */
-  #outline a[data-topic-id]:not([data-conversation])[aria-current] span { position: relative; padding-right: 24px; }
-  #outline a[data-topic-id]:not([data-conversation])[aria-current]::after { content: none; }
-  #outline a[data-topic-id]:not([data-conversation])[aria-current] span::after { display: block; }
+  /* Keep the connector at the label's edge, just beyond the dots. */
+  #outline a[data-topic-id]:not([data-conversation])[aria-current] span { padding-right: var(--rail-action-width); }
+  #outline a[data-topic-id]:not([data-conversation])[aria-current] .rail-actions {
+    position: static;
+    flex: none;
+    align-self: stretch;
+    /* Cover the reserved space and the link's 10px gap. */
+    margin: -4px 0 -4px calc(-10px - var(--rail-action-width));
+  }
 }
 @media (min-width: 761px) {
-  /* Align times with New and Pinned. Trade 8px of the gap for the
-     menu on hover or focus so the title keeps exactly the same width. */
-  #threads > a[data-thread-id], #threads > #current-thread { column-gap: 18px; }
+  /* Trade gap for the menu without reflowing the thread name. */
+  #threads > a[data-thread-id], #threads > #current-thread { column-gap: 20px; }
   #threads > a[data-thread-id]:is(:hover, :focus-visible, [data-away]) {
-    column-gap: 10px;
-    padding-right: 18px;
+    column-gap: 4px;
+    padding-right: var(--rail-action-width);
   }
-  #outline > a[data-topic-id]:not([data-conversation]) {
-    padding-right: 22px;
-    margin-right: 0;
-  }
-  :is(#threads, #outline) a:hover,
-  #clew:not([data-rail-hover]) :is(#threads, #outline) a:focus-visible { --rail-menu: 1; }
+  :is(#threads, #all-threads, #outline) a:hover,
+  #clew:not([data-rail-hover]) :is(#threads, #all-threads, #outline) a:focus-visible { --rail-menu: 1; }
 }
 .toast-tray {
   position: fixed;
@@ -739,7 +786,7 @@ html { overflow-anchor: none; }
   border: 1px solid var(--way);
 }
 .release-toast button { min-height: 44px; min-width: 44px; background: none; color: var(--ink); border: 0; font: inherit; cursor: pointer; }
-.clew-menu, .wiki-filing {
+.clew-menu, .menu-recovery, .wiki-filing {
   box-sizing: border-box;
   position: fixed;
   z-index: 6;
@@ -757,7 +804,26 @@ html { overflow-anchor: none; }
   font-size: 14.5px;
   line-height: 1.5;
 }
+.menu-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  padding: 6px 8px;
+}
+.menu-recovery span { padding: 4px 6px; }
+.menu-recovery button {
+  color: var(--ink);
+  background: none;
+  padding: 5px 9px;
+  border: 1px solid var(--way);
+  border-radius: 4px;
+}
+.menu-recovery button:hover, .menu-recovery button:focus-visible { background: var(--hover); }
 .menu-caption { display: none; }
+.menu-notice { padding: 8px 14px; border-bottom: 1px solid var(--hair); }
 .menu-section + .menu-section { border-top: 1px solid var(--hair); margin-top: 5px; padding-top: 6px; }
 .menu-row, .menu-caption { align-items: center; }
 .menu-row { display: flex; }
@@ -787,8 +853,16 @@ html { overflow-anchor: none; }
 .wiki-filing label { display: block; margin-block: 8px; }
 @media (max-width: 760px) {
   #thread-title, #threads a[data-thread-id], #outline a[data-topic-id] { box-sizing: border-box; min-height: 44px; min-width: 44px; }
-  #threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after { content: none; }
+  #clew { --rail-action-width: 44px; }
+  .rail-actions { opacity: 1; }
   #threads a[data-thread-id], #outline a[data-topic-id] { -webkit-user-select: none; user-select: none; }
+  .menu-recovery {
+    inset: auto 8px calc(8px + env(safe-area-inset-bottom));
+    width: auto;
+    justify-content: center;
+    font-size: 16px;
+  }
+  .menu-recovery button { min-height: 44px; min-width: 44px; }
   .clew-menu {
     inset: auto 0 0;
     width: 100%;

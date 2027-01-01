@@ -98,6 +98,10 @@ def _parser():
     remove.add_argument("--profile", required=True)
     remove.add_argument("--record", required=True)
     remove.add_argument("--plan", action="store_true")
+    dimensions = verbs.add_parser("backfill-image-dimensions", add_help=False)
+    dimensions.add_argument("--profile", required=True)
+    dimensions.add_argument("--after")
+    dimensions.add_argument("--limit", type=int, default=32)
     return parser
 
 
@@ -202,6 +206,8 @@ def _run(options, release_stats):
         return profile.store().import_checks(_record(options.seed), options.actor)
     if options.verb == "record-checks":
         return profile.store().record_checks(_record(options.seed), options.actor)
+    if options.verb == "backfill-image-dimensions":
+        return profile.store().backfill_image_dimensions(after=options.after, limit=options.limit)
     if options.verb == "remove-attachments":
         record = _record(options.record)
         if options.plan:
@@ -239,7 +245,8 @@ def main(argv=None, *, stdout=None, stderr=None):
                      "       aim-next-admin pipeline-import --profile /abs/profile.json --seed /abs/seed.json --as ACTOR\n"
                      "       aim-next-admin checks-import --profile /abs/profile.json --seed /abs/checks.json --as ACTOR\n"
                      "       aim-next-admin record-checks --profile /abs/profile.json --run /abs/run.json --as ACTOR\n"
-                     "       aim-next-admin remove-attachments --profile /abs/profile.json --record /abs/list.json [--plan]\n")
+                     "       aim-next-admin remove-attachments --profile /abs/profile.json --record /abs/list.json [--plan]\n"
+                     "       aim-next-admin backfill-image-dimensions --profile /abs/profile.json [--after MEDIA_ID] [--limit N]\n")
         return 2
     release_stats = {}
     try:

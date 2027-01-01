@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate as settle } from 'node:timers/promises';
+import { Api } from '../web/api.mjs';
 import { directArrival, threadHistory } from './src/history.mjs';
 import { admitOpening, reader, workingSet } from './src/reader.mjs';
 import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
@@ -527,4 +529,74 @@ test('Retry goes directly to the opening even at the same commit and reports cur
   await refresh.foreground();
   assert.equal(painted.length, 1);
   assert.equal(confirmations, 2);
+});
+
+test('one warning deadline covers changes, reopening and named confirmations of held cards', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const api = new Api('fixture'), calls = [], warnings = [];
+  const signal = new AbortController().signal;
+  const history = heldWindow(api, signal);
+  const busy = { error: { code: 'SERVER_BUSY' } };
+  let blocked = 'changes';
+  api.view = (name, args, options) => {
+    const kind = name === 'topic_messages' ? args.message_ids[0] : name;
+    const answer = () => {
+      calls.push(kind);
+      if (kind === blocked) return busy;
+      if (name === 'changes') return changes(args.cursor, [key('topic', 'a', 5)]);
+      if (name === 'topic_opening') return opening(5);
+      assert.deepEqual(args.message_ids, [kind]);
+      return { ...opening().feed, items: [message(Number(kind.slice(3)))], next_cursor: null };
+    };
+    if (!painted.length) return answer();
+    assert.equal(options.readClass, 'background');
+    assert(options.whileBusy());
+    return options.readTurn(answer);
+  };
+  const { refresh, painted } = setup((_api, _bootstrap, _topic, options) =>
+    painted.length ? api.view('topic_opening', {}, options) : opening(), {
+    signal, api, prepare: history.prepare, selection: { id: 'id-2' }, warn: value => warnings.push(value),
+  });
+  await refresh();
+  showWindow(history, painted[0]);
+  const updated = refresh();
+  await settle();
+  async function advance(ms, refuse) {
+    blocked = refuse;
+    t.mock.timers.tick(ms);
+    await settle();
+    if (refuse) assert.equal(calls.at(-1), refuse);
+  }
+  await advance(25000, 'topic_opening');
+  await advance(250, 'id-3');
+  for (const delay of [250, 750, 1500]) await advance(delay, 'id-3');
+  assert.equal(calls.filter(kind => kind === 'id-3').length, 4);
+  await advance(2249, 'id-3');
+  assert.deepEqual(warnings, []);
+  await advance(1, 'id-3');
+  assert.deepEqual(warnings, [busy]);
+  await advance(4000, null);
+  await updated;
+  assert.deepEqual(painted.map(row => row.opening.commit), [4, 5]);
+  assert(painted[1].views.messages.has('id-3'));
+  await advance(60000, null);
+  assert.equal(warnings.length, 1);
+});
+
+test('only the foreground confirmation and its held rows share the send timing', async () => {
+  const reads = [], failures = [], timing = { finish: (...args) => failures.push(args) };
+  let calls = 0;
+  const { refresh, painted } = setup((_, __, ___, options) => {
+    reads.push(options.timing);
+    if (++calls === 3) throw Object.assign(Error('Refused'), { status: 403 });
+    return opening(3 + calls);
+  }, { prepare(_, initial, options) { reads.push(options.timing); } });
+  await refresh();
+  await refresh.foreground(timing);
+  assert.deepEqual(failures, []);
+  await assert.rejects(refresh.foreground(timing), /Refused/);
+  assert.deepEqual(failures, [['failed', 'refused']]);
+  await refresh.foreground();
+  assert.deepEqual(reads, [undefined, undefined, timing, timing, timing, undefined, undefined]);
+  assert.equal(painted.length, 3);
 });

@@ -1,3 +1,4 @@
+import { handOffLinks } from './full-app-links.mjs';
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
@@ -221,6 +222,7 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
           formatWords(body, message.body, { struck: message.struck });
           markTableCells(body);
           if (pin.kind === 'message' && hasPreface([...body.childNodes])) body.firstChild.remove();
+          handOffLinks(body);
         } else body.replaceChildren(...content);
       }, caption);
       if (caption) stamp.remove();
