@@ -1083,6 +1083,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             optional = [(counts, "waiting_roots", counts.pop("waiting_roots"))]
             if opening:
                 optional.extend((answer, key, answer.pop(key)) for key in ("marks", "pipeline_row") if key in answer)
+            reply = answer.pop("reply_editor", None) if opening else None
             limit = LIMITS["summary_utf8_bytes"]
             size = len(_json(answer).encode("utf-8"))
             if opening and size > limit:
@@ -1096,6 +1097,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 if size + field_bytes <= limit:
                     target[key] = value
                     size += field_bytes
+                else:
+                    reply = None
+            # Only spare bytes after every existing field, including media annotations.
+            if reply is not None and answer["editor"] is not None:
+                field_bytes = len(_json({"reply_editor": reply}).encode("utf-8")) - 1
+                if size + field_bytes <= limit:
+                    answer["reply_editor"] = reply
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
         if current.agent and marks:

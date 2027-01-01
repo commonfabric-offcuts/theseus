@@ -100,7 +100,7 @@ function connector(rail, signal) {
   function topicPath() {
     const summary = current === get('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get('knowledge-topic-title') ?? get('team-topic-title') ?? (get('all-threads').hidden ? title : get('overview-title'));
+    const target = get('knowledge-topic-title') ?? get('team-topic-title') ?? get('pins-topic-title') ?? (get('all-threads').hidden ? title : get('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
@@ -115,6 +115,7 @@ function connector(rail, signal) {
     const box = panel.getBoundingClientRect();
     if (!box.width || !get('all-threads').hidden || get('clew').dataset.summary) return;
     const composing = panel.closest('[data-new-thread]');
+    if (!composing && name.hidden) return;
     const clip = composing ? box : get('threads').getBoundingClientRect();
     const from = firstLine(composing ? draft : held.hidden ? name : heldTitle);
     const to = firstLine(composing ? writing : active.firstElementChild);
@@ -147,7 +148,7 @@ function connector(rail, signal) {
   size.observe(get('topic-form'));
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
-  for (const surface of [get('team-list'), get('knowledge')]) {
+  for (const surface of [get('team-list'), get('knowledge'), get('pins-gallery')]) {
     size.observe(surface);
     surface.addEventListener('scroll', schedule, { signal, passive: true });
     words.observe(surface, { childList: true, characterData: true, subtree: true });

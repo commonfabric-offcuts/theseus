@@ -161,7 +161,7 @@
 }
 #outline [data-folder][aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
 #outline [data-folder] span { white-space: normal; overflow-wrap: anywhere; }
-#outline .ask, #clew :is(#current-thread, #threads, #all-threads) strong.ask {
+#outline .ask, #clew :is(#current-thread, #threads, #topic-list, #all-threads) strong.ask {
   justify-self: start;
   width: fit-content;
   background: var(--plate);
@@ -216,7 +216,7 @@
   font-size: inherit;
   font-weight: inherit;
 }
-#current-thread, #threads a {
+#current-thread, #threads a, #topic-list a {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 1px 10px;
@@ -225,21 +225,21 @@
   padding: 6px 10px;
   font-size: 14.5px;
 }
-#current-thread:empty, #threads strong:empty { display: none; }
-#threads strong {
+#current-thread:empty, #threads strong:empty, #topic-list strong:empty { display: none; }
+#threads strong, #topic-list strong {
   grid-column: 1;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   line-height: 18px;
 }
-#thread-panel span {
+#thread-panel span, #topic-list a span {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-#thread-panel small {
+#thread-panel small, #topic-list small {
   flex: none;
   white-space: pre;
   text-align: right;
@@ -247,7 +247,7 @@
   font-weight: 400;
   color: var(--read);
 }
-#threads .fresh { color: var(--ink); font-weight: 650; }
+#threads .fresh, #topic-list .fresh { color: var(--ink); font-weight: 650; }
 #more-topics, .panel-back, .clew-phone-nav > button {
   border: none;
   background: none;
@@ -309,6 +309,41 @@
 }
 #thread-heading button:hover, #back-to-thread:hover { text-decoration: underline; }
 #thread-head { display: contents; }
+#topic-list { padding-bottom: 80px; }
+#topic-list a {
+  color: var(--read);
+  min-height: 44px;
+  align-content: center;
+  text-decoration: none;
+  border-radius: 8px;
+  margin-inline: -10px;
+  font-size: 16px;
+}
+#topic-list a:is(:hover, :focus-visible) span { text-decoration: underline; }
+#topic-list small, #topic-finished { color: var(--read); }
+#topic-finished { margin: 0 0 18px; }
+/* Saved positions in Done and Archived have no corresponding time. */
+#topic-past a:not([data-away]) { grid-template-columns: minmax(0, 1fr); }
+#topic-past a:not([data-away]) small { display: none; }
+#topic-list h2 { margin: 32px 0 8px; font-size: 16px; font-weight: 650; }
+#topic-list button {
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  text-align: start;
+  color: var(--read);
+  border: 0;
+  padding: 10px 0;
+  min-height: 44px;
+}
+#topic-list button:hover { color: var(--ink); }
+#topic-list #topic-new {
+  width: 100%;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+#topic-list .rail-more { font-size: 14px; }
 #close-thread {
   float: left;
   margin-left: -34px;
@@ -504,6 +539,21 @@
 #pins-rail [data-pins="large"] { min-width: 44px; text-align: end; }
 #pins-rail [data-pins="small"] { padding-inline: 6px; margin-inline-start: -6px; }
 #pins-rail [data-pins="small"] { color: var(--ink); font-weight: 650; }
+
+#pins-rail .pin-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding-block: 4px;
+  text-align: start;
+}
+.pin-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--read); }
+.pin-row:is(:hover, :focus) span { color: var(--ink); }
+.pin-row time { flex: none; margin-inline-start: auto; white-space: nowrap; font-size: 13px; }
+.pin-row:hover span { text-decoration: underline; text-underline-offset: 4px; }
+#pins-rail button:focus-visible { outline-offset: -2px; }
 
 /* The tabs scroll away under the sticky title. Both views use one row. */
 #clew[data-topic] #topic-title { margin-bottom: 4px; }

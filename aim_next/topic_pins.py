@@ -10,7 +10,7 @@ from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _pag
 from .delivery import _now_ms
 from .dossier_attachment_titles import IMAGE_TYPES
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
-from .message_edit import revision, words
+from .message_edit import edited, revision, words
 from .notebook_cards import pin_excerpt
 from .operation_records import NOT_RUN_NOTICE
 from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_for_roots, dossier_unread_rows
@@ -94,7 +94,7 @@ def _targets(db, actor, topic, ids, *, identity_only=False):
         return {}
     fields = "m.id,m.topic_id" if identity_only else (
         "m.id,m.topic_id,m.author_id,r.kind AS removal,x.message_id IS NOT NULL AS withdrawn,"
-        "m.author_id=:actor AS own,"
+        "m.author_id=:actor AS own,m.sent_ms," + edited() + " AS edited_ms,"
         "CASE WHEN m.topic_id=:topic AND r.kind IS NULL AND (x.message_id IS NULL OR m.author_id<>:actor) THEN "
         + words(chars=512, plain=True) + " END AS excerpt,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.title END AS destination,"
@@ -719,6 +719,8 @@ class TopicPins:
                 summary["agent_writer"] = source["agent_writer"]
             if kind == "message":
                 summary.update(author_id=row["author_id"], author_name=row["author_name"], replies=counts[mid]["replies"])
+                if not row["removal"] and not row["withdrawn"]:
+                    summary.update(sent_ms=row["sent_ms"], edited_ms=row["edited_ms"])
             answer["pins"].append(summary)
         dossiers = [pin for pin in answer["pins"] if pin["kind"] == "dossier" and not pin.get("moved")]
         if dossiers:

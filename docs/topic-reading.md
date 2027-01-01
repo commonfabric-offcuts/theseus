@@ -702,6 +702,17 @@ message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
 use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
 read and the browser uses the separate reads.
 
+The optional `reply_editor` is the same reader’s `editor_state` for one
+message with `limit: 1` and `unsent: true`. A public message address takes
+precedence, including one outside the preview. Otherwise Core chooses the
+newest public message in the open preview thread with the latest activity.
+Whispers, withheld, removed and withdrawn messages cannot supply this state.
+Core omits it first when the opening reaches the byte limit. Clew can use it
+only for the initial, exactly matching reply. Clew checks for newer content
+both before and after local draft recovery. A newer notice, a different
+selection, Retry or a return to the thread uses the ordinary editor read
+and local recovery.
+
 With a message address, Core checks access to both the message and its topic
 in the same snapshot. The required `landing` field contains only the instance,
 topic, message source reference, sequence and reader-visible dossier root.

@@ -206,6 +206,19 @@ POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "a
 POST_FIELDS |= {"exchange", "no_exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
+def _opening_reply(items):
+    # Match Clew’s initial thread by activity, independently of the reader’s
+    # saved dossier order. Work only on the already authorized, bounded page.
+    newest = max(items, key=lambda item: item["seq"], default=None)
+    if not newest:
+        return None
+    root = newest["stack_position"]["root_id"]
+    public = (item for item in items if item["stack_position"]["root_id"] == root
+              and not (item["whisper"] or item["withheld"] or item["removal"] or item.get("withdrawal")))
+    target = max(public, key=lambda item: item["seq"], default=None)
+    return target["id"] if target else None
+
+
 def _preview(value, size=1024):
     return value.encode("utf-8")[:size].decode("utf-8", errors="ignore")
 
@@ -1411,7 +1424,7 @@ class Conversation:
             return self._topic_opening(db, actor, args)
 
     def _topic_opening(self, db, actor, args):
-        landing = None
+        landing = reply = None
         if "message_id" in args:
             # A message can be readable by address alone. Require its own
             # visibility (including whispers and unsends) AND topic access below.
@@ -1421,6 +1434,9 @@ class Conversation:
                 raise Refusal("INVALID_ARGUMENT", "The message does not belong to this topic")
             args = {key: value for key, value in args.items() if key != "message_id"}
             landing = message["id"]
+            if (message["private_to"] is None and not withheld(landing)
+                    and not removal_value(db, landing) and not self._withdrawal_value(db, landing)):
+                reply = landing
         header = self._view_topic(db, actor, args)
         topic_id = header["topic"]["id"]
         answer = {
@@ -1446,18 +1462,24 @@ class Conversation:
         attention_bytes = {}
         feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)
         answer["feed"] = feed
-        counts = feed["counts"]
-        # Pack the existing cards and editor before the optional waiting-root projection.
-        waiting_roots = counts.pop("waiting_roots")
-        left = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer))
-        optional_bytes = sum(attention_bytes.values())
-        if left + optional_bytes < 0:
-            raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
+        # Store measures the complete projection after media annotations.
+        # Only sparse previews need an earlier pass to decide which rows
+        # to give up for the topic editor. The header is already budgeted.
+        submission_budget = None
+        if attention_bytes:
+            counts = feed["counts"]
+            waiting_roots = counts.pop("waiting_roots")
+            left = feed_budget - _json_bytes(plain(feed))
+            counts["waiting_roots"] = waiting_roots
+            optional_bytes = sum(attention_bytes.values())
+            if left + optional_bytes < 0:
+                raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
+            submission_budget = left + optional_bytes + len("null")
         try:
             answer["editor"] = self._view_editor_state(db, actor, {
                 "source_ref": {"kind": "topic", "id": topic_id},
                 "topic_id": topic_id, "limit": 20, "unsent": True,
-            }, submission_budget=left + optional_bytes + len("null"))
+            }, submission_budget=submission_budget)
         except Refusal as exc:
             if exc.code != "VIEW_TOO_LARGE":
                 raise
@@ -1474,16 +1496,25 @@ class Conversation:
                     if over <= 0:
                         break
                 feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
-        counts["waiting_roots"] = waiting_roots
         # Reuse the standalone projections in this snapshot. A participant can
         # read the topic without being a member of the pipeline's workspace.
-        # The final response budget in Store gives both fields last priority.
+        # Store packs both before the speculative reply editor.
         for name, view, scope in (
             ("marks", self._view_marks, {"topic_id": topic_id, "limit": 50}),
             ("pipeline_row", self._view_pipeline_row, {"workspace_id": header["topic"]["workspace_id"]}),
         ):
             try:
                 answer[name] = view(db, actor, scope)
+            except Refusal as exc:
+                if exc.code not in ("FORBIDDEN", "VIEW_TOO_LARGE"):
+                    raise
+        reply = reply or _opening_reply(feed["items"])
+        if reply and answer["editor"] is not None:
+            try:
+                answer["reply_editor"] = self._view_editor_state(db, actor, {
+                    "source_ref": {"kind": "message", "id": reply},
+                    "topic_id": topic_id, "limit": 1, "unsent": True,
+                })
             except Refusal as exc:
                 if exc.code not in ("FORBIDDEN", "VIEW_TOO_LARGE"):
                     raise

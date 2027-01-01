@@ -309,3 +309,81 @@ test('a sparse opening keeps all six attention previews between the root and las
   const views = admitOpening(bootstrap, 'a', data);
   assert.deepEqual([...views.messages.keys()], items.map(m => m.id));
 });
+
+test('private pin hits, including unloaded edits and workspace pages, do not reopen the chat', async () => {
+  const hits = [];
+  let seq = 4;
+  const api = { view(name, { windows }) {
+    assert.equal(name, 'changes');
+    const [topic, actor] = windows;
+    assert.equal(topic.pin_topic, undefined);
+    assert.equal(actor.pin_topic, 'a');
+    const keys = [
+      { ...key('edit', 'id-3', ++seq), pin_hit: true },
+      key('pin_workspace', 'a', ++seq),
+      key('pin_workspace', 'other', ++seq),
+      { ...key('delivery', 'unrelated', ++seq), pin_hit: false },
+    ];
+    return { instance_id: 'board', windows: [
+      changes(topic.cursor, [], seq), changes(actor.cursor, keys, seq),
+    ] };
+  } };
+  const { refresh, painted } = setup(async () => opening(seq),
+    { api, live: { connected: true }, pinsChanged: kinds => hits.push([...kinds]) });
+  await refresh();
+  await refresh();
+  assert.equal(painted.length, 1);
+  assert.deepEqual(hits, [['edit', 'pin_workspace']]);
+});
+
+test('a pin hit after a private continuation is observed, unrelated windows cost no pin read', async () => {
+  const hits = [];
+  const api = { view(name, { scope, cursor, pin_topic }) {
+    if (scope.kind === 'topic') {
+      assert.equal(pin_topic, undefined);
+      return changes(cursor, [], cursor.after_seq + 2);
+    }
+    assert.equal(pin_topic, 'a');
+    if (cursor.kind === 'continuation') return changes(cursor, [{ ...key('delivery', 'opaque', 6), pin_hit: true }], 6);
+    if (cursor.after_seq === 6) return changes(cursor, [
+      { ...key('edit', 'id-2', 7), pin_hit: false }, key('pin_workspace', 'other', 8)], 8);
+    return { ...changes(cursor), has_more: true, covered_versions: null, checkpoint: null,
+      continuation: { ...cursor, kind: 'continuation', after_seq: 5, through_seq: 6, covered_versions: {} } };
+  } };
+  const { refresh, painted } = setup(async () => opening(), { api, pinsChanged: kinds => hits.push([...kinds]) });
+  await refresh();
+  await refresh();
+  await refresh();
+  assert.equal(painted.length, 1);
+  assert.deepEqual(hits, [['delivery']]);
+});
+
+test('a reload invalidates pins even if the topic change preempts the private window', async () => {
+  let reads = 0;
+  const hits = [];
+  const api = { view(name, { cursor }) {
+    assert.equal(cursor.scope.kind, 'topic');
+    return changes(cursor, [key('topic', 'a', 5)]);
+  } };
+  const { refresh, painted } = setup(async () => opening(4 + reads++), { api, pinsChanged: kinds => hits.push([...kinds]) });
+  await refresh();
+  await refresh();
+  assert.equal(painted.length, 2);
+  assert.deepEqual(hits, [['reload']]);
+});
+
+test('Notebook and linked wiki signals only refresh a matching pinned source', async () => {
+  const hits = [];
+  const api = { view(name, { cursor }) {
+    return cursor.scope.kind === 'topic'
+      ? changes(cursor, [key('memory', 'my-page', 5), key('memory', 'other-page', 6)], 8)
+      : changes(cursor, [key('linked_knowledge', 'here', 7), key('linked_knowledge', 'elsewhere', 8)], 8);
+  } };
+  const { refresh, painted } = setup(async () => opening(), { api,
+    pinnedSource: item => ['my-page', 'here'].includes(item.resource_id),
+    pinsChanged: kinds => hits.push([...kinds]) });
+  await refresh();
+  await refresh();
+  assert.equal(painted.length, 1);
+  assert.deepEqual(hits, [['memory', 'linked_knowledge']]);
+});

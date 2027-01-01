@@ -37,6 +37,20 @@ test('the link wins on entry and another thread cannot steal a live visit or dra
   assert.equal(publicTarget(groups[0], 1), 1);
 });
 
+test('a closed topic stays on its list through arrivals but an explicit message opens even a done thread', () => {
+  const done = root(3, 10);
+  Object.assign(done.stack_position, { below: true, aside_done: { manual: true } });
+  const only = list(done);
+  assert.equal(chooseThread(only), null);
+  const open = root(1, 2);
+  const both = list(open, done, reply(4, done));
+  assert.equal(chooseThread(both).id, 1);
+  assert.equal(chooseThread(both, null, null), null);
+  assert.equal(chooseThread(both, 4, null).id, 3);
+  assert.equal(chooseThread(both, null, 3).id, 3);
+  assert.equal(chooseThread(list(open, reply(5, open)), null, null), null);
+});
+
 test('automatic thread names read the label of a written link in either view', () => {
   const [thread] = list({ ...root(1, 1), body: '[Source](https://example.org/plan) and **two tasks**.' });
   assert.equal(thread.title, 'Source and two tasks.');

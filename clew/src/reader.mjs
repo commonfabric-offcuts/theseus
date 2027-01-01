@@ -41,26 +41,32 @@ export function workingSet(views, count) {
 // through the reader's private scope without moving the topic version.
 // Advance the pair only after both windows finish. On a relevant change,
 // the next confirmed opening itself supplies both new checkpoints.
-function followOpening(api, bootstrap, live, topicId, signal) {
+function followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinnedSource) {
+  const windowFor = cursor => ({ scope: cursor.scope, cursor,
+    ...(pinsChanged && cursor.scope.kind === 'actor' && { pin_topic: topicId }) });
   const read = args => api.view('changes', args, { readClass: 'background', signal });
   const batch = live && changeWindows(live, bootstrap, read);
   return async ({ cursors, version, ids }) => {
-    const next = [];
+    const next = [], hits = new Set();
     try {
-      const pages = await batch?.(cursors.map(cursor => ({ scope: cursor.scope, cursor })));
+      const pages = await batch?.(cursors.map(windowFor));
       for (let cursor of cursors) {
         const { scope } = cursor;
         for (;;) {
           signal.throwIfAborted();
           const page = pages?.(cursor) ?? scopedChangesPage(
-            await read({ scope, cursor, limit: 50 }), bootstrap, scope, cursor);
+            await read({ ...windowFor(cursor), limit: 50 }), bootstrap, scope, cursor);
+          for (const item of page.items) {
+            if (item.pin_hit === true || pinnedSource?.(item)) hits.add(item.resource_kind);
+            if (item.resource_kind === 'pin_workspace' && item.resource_id === topicId) hits.add('pin_workspace');
+          }
           if (scope.kind === 'topic') {
             if (page.items.some(item => ['topic', 'workspace'].includes(item.resource_kind)) ||
                 !page.has_more && page.covered_versions.topic !== version) return null;
           } else if (page.items.some(({ resource_id: id, resource_kind: kind }) =>
             // The editor owns draft receipts. Clew displays no note or
             // saved-reply marker ("yours") in its feed or thread lists.
-            !['draft', 'dossier_draft', 'yours'].includes(kind) &&
+            !['draft', 'dossier_draft', 'yours', 'pin_workspace'].includes(kind) &&
             (id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/')))) return null;
           if (!page.has_more) {
             next.push(page.checkpoint);
@@ -69,6 +75,7 @@ function followOpening(api, bootstrap, live, topicId, signal) {
           cursor = page.continuation;
         }
       }
+      if (hits.size && !signal.aborted) pinsChanged?.(hits);
       return next;
     } catch (error) {
       if (readFailure(error).kind === 'resync') return null;
@@ -79,8 +86,8 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
-  const follow = followOpening(api, bootstrap, live, topicId, signal);
+export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, pinsChanged, pinnedSource, read = readTopicOpening }) {
+  const follow = followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinnedSource);
   let state;
   async function update() {
     if (signal.aborted) return;
@@ -100,6 +107,9 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     }, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
+    // A reload can skip the entire private window, or advance past its
+    // right edge. Invalidate after the new snapshot, even on a resync.
+    if (!initial) pinsChanged?.(new Set(['reload']));
     if (state && opening.commit <= state.commit) return;
     const views = admitOpening(bootstrap, topicId, opening);
     // The current visit can show a confirmed contiguous arrival while we
@@ -109,7 +119,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     }
     // A selected reply stays in the sparse set, even when it has aged
     // out of the preview. Only the initial deep link moves the viewport.
-    const pinned = messageId || selection?.id;
+    const pinned = messageId || (!initial || views.threadCounts?.open !== 0) && selection?.id;
     if (pinned && !views.messages.has(pinned)) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
         { signal }), bootstrap.instance_id);
