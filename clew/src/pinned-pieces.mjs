@@ -1,13 +1,13 @@
 import { checkedView } from '../../web/freshness.mjs';
-import { inlineNodes, inlineWords } from '../../web/message-format.mjs';
+import { inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
-import { pinContent, pinKey, pinTarget } from './pin-content.mjs';
+import { pinContent, pinTarget } from './pin-content.mjs';
+import { pinKey, pinTime } from './pins-load.mjs';
 
-const date = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const attempts = new Map();
 let style;
 
-function loadStyle(doc) {
+export function loadStyle(doc) {
   return style ??= new Promise((resolve, reject) => {
     const link = doc.createElement('link');
     link.rel = 'stylesheet';
@@ -18,12 +18,10 @@ function loadStyle(doc) {
   });
 }
 
-export function mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
-  navigate, initialPins, compactOpen, remember, onSummary, mountPhoneNav, cancelPendingSearch }) {
+export function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, place, current,
+  navigate, load, mountPhoneNav, close, searchSignal }) {
   const doc = page.ownerDocument, { api, bootstrap } = session;
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
-  const smallButton = rail.querySelector('[data-pins="small"]');
-  const list = rail.querySelector('#pins-list');
   const make = (tag, cls, words) => {
     const node = doc.createElement(tag);
     if (cls) node.className = cls;
@@ -39,16 +37,13 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
   const live = () => current() && page.dataset.topic === topicId;
   const read = async (name, args, readSignal = signal) => checkedView(
     await api.view(name, args, { signal: readSignal, whileBusy: live }), bootstrap.instance_id);
-  let pins = initialPins ?? [], compact = compactOpen, galleryOpener, besideOpener, besidePin, listVersion = 0;
-  let forYouPlace, feedTab, searchScope;
-  const forYou = doc.getElementById('for-you');
-  const dialog = make('dialog', 'pins-gallery');
-  dialog.id = 'pins-gallery';
-  dialog.setAttribute('aria-labelledby', 'pins-heading');
-  entry.setAttribute('aria-controls', dialog.id);
-  entry.setAttribute('aria-expanded', 'false');
-  const toolbar = make('header', 'pins-bar'), heading = make('h2', null, 'Pinned pieces');
-  heading.id = 'pins-heading';
+  let pins = [], besidePin, behind, choosing;
+  const holder = doc.getElementById('topic-views'), feed = tabs.querySelector('.open-feed');
+  const host = doc.getElementById('pins-gallery');
+  const header = make('header', 'pins-heading'), toolbar = make('div', 'pins-bar');
+  const path = make('div', 'pins-path'), title = make('h1'), summary = make('div', 'topic-summary');
+  mountPhoneNav(header, close, signal, { searchSignal });
+  header.append(path, title, summary);
   const status = make('p', 'pins-status');
   status.setAttribute('role', 'status');
   const grid = make('div', 'pins-grid'), addList = make('section', 'pins-picker');
@@ -64,16 +59,11 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
   switches.setAttribute('aria-label', 'Other pinned pieces');
   const sideContent = make('div', 'pins-beside-content');
   side.append(sideBar, switches, sideContent);
-  const feed = click('Open the topic here', closeGallery);
   const add = click('Add', () => void showAdd());
   add.setAttribute('aria-expanded', 'false');
-  toolbar.append(heading, feed, add);
-  mountPhoneNav(dialog, afterClose => {
-    dialog.addEventListener('close', afterClose, { once: true, signal });
-    closeGallery();
-  }, signal, { dialog, searchSignal: () => searchScope.signal });
-  dialog.append(toolbar, status, addList, grid);
-  page.append(dialog, side);
+  toolbar.append(add);
+  host.append(header, toolbar, status, addList, grid);
+  page.append(side);
 
   function tell(words, host = status) { host.textContent = words; }
   function explain(error, host) {
@@ -94,14 +84,13 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
       side.hidden = true;
       delete page.dataset.pinsBeside;
     });
-    if (focus) (besideOpener?.isConnected ? besideOpener : smallButton).focus({ preventScroll: true });
+    if (focus) entry.focus({ preventScroll: true });
   }
 
   function showBeside(pin, nextFocus) {
     if (!desktop.matches || !live()) return;
-    if (side.hidden) besideOpener = galleryOpener;
+    if (!host.hidden) return close(() => showBeside(pin, nextFocus));
     besidePin = pinKey(pin);
-    if (dialog.open) closeGallery();
     if (page.hasAttribute('data-cover-side')) page.querySelector('#cover-side button')?.click();
     reset(sideContent);
     place.paint(() => {
@@ -127,24 +116,16 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
     const node = make('article', 'pins-card'), line = make('div', 'pins-item-bar');
     const details = make('div', 'pins-details'), controls = make('div', 'pins-actions');
     const title = click(pin.title || (pin.gone ? 'Link removed' : 'Pinned piece'), () => {
-      if (size === 'small') void showGallery(title, pinKey(pin));
-      else if (details.hidden) void open();
+      if (details.hidden) void open();
       else close();
     }, 'pins-piece-name');
     node.dataset.pin = pinKey(pin);
     line.append(title);
-    if (Number.isSafeInteger(pin.pinned_ms)) {
-      const time = make('time', null, date.format(pin.pinned_ms));
-      time.dateTime = new Date(pin.pinned_ms).toISOString();
-      line.append(time);
-    }
-    const summary = size === 'small' && pin.excerpt ? make('div', 'pins-excerpt') : null;
-    if (summary) summary.append(...inlineNodes(pin.excerpt, { doc }));
+    const time = pinTime(pin, doc);
+    if (time) line.append(time);
     node.append(line);
-    if (summary) node.append(summary);
     details.hidden = true;
-    if (size === 'small') title.setAttribute('aria-haspopup', 'dialog');
-    else title.setAttribute('aria-expanded', 'false');
+    title.setAttribute('aria-expanded', 'false');
     node.append(details, controls);
     let request, dispose, frameWatcher, reveal;
     const cardStatus = make('p', 'pins-status');
@@ -160,7 +141,7 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
       dispose = null;
       details.replaceChildren();
       details.hidden = true;
-      if (size !== 'small') title.setAttribute('aria-expanded', 'false');
+      title.setAttribute('aria-expanded', 'false');
       controls.querySelector('.topic-pin-update')?.remove();
     }
     async function open() {
@@ -169,7 +150,7 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
       const active = () => live() && node.isConnected && request === operation && !operation.signal.aborted;
       const readSignal = AbortSignal.any([signal, operation.signal]);
       details.hidden = false;
-      if (size !== 'small') title.setAttribute('aria-expanded', 'true');
+      title.setAttribute('aria-expanded', 'true');
       const feedback = make('p', 'pins-status', 'Loading…');
       feedback.setAttribute('role', 'status');
       details.replaceChildren(feedback);
@@ -200,7 +181,7 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
           frameWatcher.observe(details, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
           finish();
         }
-        if (piece.update && size !== 'small') {
+        if (piece.update) {
           const update = pinUpdateButton(doc, piece.update, pin.kind === 'cover', null, active);
           if (update) controls.prepend(update);
         }
@@ -208,70 +189,51 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
         if (active()) explain(error, feedback);
       }
     }
-    if (size !== 'small') {
-      if (!pin.gone && !pin.moved && size === 'large' && desktop.matches) {
-        controls.append(click('Keep beside the chat', () => showBeside(pin)));
-      }
-      const source = sourceButton(pin);
-      if (source) controls.append(source);
-      const unpin = click('Unpin', () => void setPin(pin, false, unpin, cardStatus));
-      controls.append(unpin);
+    if (!pin.gone && !pin.moved && size === 'large' && desktop.matches) {
+      controls.append(click('Keep beside the chat', () => showBeside(pin)));
     }
+    const source = sourceButton(pin);
+    if (source) controls.append(source);
+    const unpin = click('Unpin', () => void setPin(pin, false, unpin, cardStatus));
+    controls.append(unpin);
     node.addEventListener('pin-close', close);
-    return { node, open, summary };
+    return { node, open };
   }
 
-  // Closed rail rows keep their names visible. Preview bodies and media are
-  // opened explicitly, or as their cards come into view on the large page.
-  const showVisible = (entries, observer) => {
-    for (const item of entries) if (item.isIntersecting) {
-      observer.unobserve(item.target);
-      item.target.dispatchEvent(new Event('pin-visible'));
+  // Only the open page and the explicitly chosen side card need bodies.
+  // Visibility opens a card once. A later side-row selection can reopen
+  // it after a manual collapse, without replacing an existing body.
+  const cards = new Map();
+  const visible = new IntersectionObserver(entries => {
+    for (const { isIntersecting, target } of entries) {
+      const item = cards.get(target.dataset.pin);
+      if (!isIntersecting || item?.node !== target) continue;
+      visible.unobserve(target);
+      void item.open();
     }
-  };
-  const visible = new IntersectionObserver(showVisible, { root: dialog });
-  const visibleRail = new IntersectionObserver(showVisible, { root: rail });
-  const layout = () => {
-    smallButton.setAttribute('aria-expanded', String(compact));
-    entry.textContent = pins.length ? 'Pinned ' + pins.length : 'Pinned';
-    heading.textContent = pins.length === 1 ? '1 pinned piece' : pins.length + ' pinned pieces';
-    reset(list);
-    visibleRail.disconnect();
-    if (!pins.length && compact) list.append(make('p', 'pins-status', 'Nothing pinned here yet.'));
-    for (const pin of pins) {
-      const item = card(pin, 'small');
-      if (item.summary) item.summary.hidden = !compact;
-      list.append(item.node);
-      if (compact) {
-        item.node.addEventListener('pin-visible', () => {
-          if (item.summary) item.summary.hidden = true;
-          void item.open();
-        }, { once: true });
-        visibleRail.observe(item.node);
-      }
-    }
-    if (!pins.length) rail.style.minHeight = '';
-    rail.dispatchEvent(new Event('pins-layout'));
-    if (!dialog.open) return;
+  }, { root: host });
+  function focus(key) {
+    const item = cards.get(key);
+    if (!item) return;
+    visible.unobserve(item.node);
+    void item.open();
+    item.node.scrollIntoView({ block: 'center' });
+    item.node.querySelector('.pins-piece-name').focus({ preventScroll: true });
+  }
+  function update(pieces) {
+    pins = pieces;
+    if (host.hidden) return;
+    add.disabled = false;
+    tell(pins.length ? '' : 'Nothing pinned here yet.');
     reset(grid);
     visible.disconnect();
+    cards.clear();
     for (const pin of pins) {
       const item = card(pin, 'large');
       grid.append(item.node);
-      item.node.addEventListener('pin-visible', () => void item.open(), { once: true });
+      cards.set(item.node.dataset.pin, item);
       visible.observe(item.node);
     }
-  };
-
-  async function load() {
-    const version = ++listVersion;
-    const answer = await read('topic_pins', { topic_id: topicId });
-    if (!live() || version !== listVersion) return;
-    if (answer.topic_id !== topicId || !Array.isArray(answer.pins)) throw Error('Pins could not be verified for this topic.');
-    pins = answer.pins;
-    onSummary(pins);
-    if (dialog.open) tell(pins.length ? '' : 'Nothing pinned here yet.');
-    layout();
   }
 
   async function setPin(pin, pinned, button, feedback = status) {
@@ -292,23 +254,32 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
       if (!live()) return;
       if (receipt.status !== 'committed' || Object.entries({ ...target, ...args })
         .some(([field, value]) => receipt.result?.[field] !== value)) throw Error('The pin change was refused.');
-      if (!pinned && besidePin === pinKey(pin)) clearSide(!dialog.open);
-      if (pinned) { addList.hidden = true; add.setAttribute('aria-expanded', 'false'); }
+      if (!pinned && besidePin === pinKey(pin)) clearSide(host.hidden);
+      if (pinned && addList.contains(button)) closeAdd();
       await load();
-      if (dialog.open) (pinned ? add : feed).focus({ preventScroll: true });
+      if (!host.hidden) add.focus({ preventScroll: true });
     } catch (error) {
       if (live()) explain(error, feedback);
     } finally { button.disabled = false; }
   }
 
-  async function showAdd() {
-    addList.hidden = !addList.hidden;
-    add.setAttribute('aria-expanded', String(!addList.hidden));
+  function closeAdd() {
+    choosing?.abort();
+    choosing = null;
+    addList.hidden = true;
     addList.replaceChildren();
-    if (addList.hidden) return;
+    add.setAttribute('aria-expanded', 'false');
+  }
+
+  async function showAdd() {
+    if (choosing) return closeAdd();
+    const visit = choosing = new AbortController();
+    const active = () => choosing === visit && live();
+    addList.hidden = false;
+    add.setAttribute('aria-expanded', 'true');
     try {
-      const answer = await read('topic_messages', { topic_id: topicId, direction: 'before', limit: 24 });
-      if (!live() || !dialog.open || addList.hidden) return;
+      const answer = await read('topic_messages', { topic_id: topicId, direction: 'before', limit: 24 }, visit.signal);
+      if (!active()) return;
       if (!Array.isArray(answer.items) || answer.topic_id != null && answer.topic_id !== topicId) {
         throw Error('Couldn’t read the topic.');
       }
@@ -331,8 +302,8 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
       }
       const scopes = [{ kind: 'topic', id: topicId }, { kind: 'workspace', id: workspaceId }];
       const pages = await Promise.allSettled(scopes.map(owner_scope =>
-        read('memory_items', { owner_scope, limit: 16 })));
-      if (!live() || !dialog.open || addList.hidden) return;
+        read('memory_items', { owner_scope, limit: 16 }, visit.signal)));
+      if (!active()) return;
       for (const [index, result] of pages.entries()) {
         if (result.status !== 'fulfilled') continue;
         for (const item of result.value.items ?? []) {
@@ -343,103 +314,67 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
       }
       if (!addList.childNodes.length) tell('No other recent pieces to pin.', addList);
       else addList.querySelector('button').focus();
-    } catch (error) { explain(error, addList); }
+    } catch (error) { if (active()) explain(error, addList); }
   }
 
-  function closeGallery() {
-    searchScope?.abort();
-    dialog.close();
+  function updateTopic() {
+    path.textContent = doc.getElementById('topic-path').textContent;
+    title.textContent = doc.getElementById('topic-title').textContent;
+    summary.textContent = holder.querySelector('.topic-summary').textContent;
   }
-
-  async function showGallery(opener, focusKey) {
-    if (dialog.open || !live()) return;
-    cancelPendingSearch();
-    searchScope?.abort();
-    searchScope = new AbortController();
-    galleryOpener = opener;
-    tell('Opening…');
-    const edge = entry.getBoundingClientRect().bottom;
-    dialog.style.setProperty('--pins-top', edge > 40 && edge < window.innerHeight / 2 ? edge + 'px' : '0px');
-    entry.setAttribute('aria-expanded', 'true');
+  function show() {
+    updateTopic();
+    title.id = 'pins-topic-title';
+    // Reserve the exact height of the tabs while the feed remains mounted.
+    holder.style.height = holder.getBoundingClientRect().height + 'px';
+    header.append(tabs);
+    feed.disabled = false;
+    feed.removeAttribute('aria-current');
     entry.setAttribute('aria-current', 'page');
-    feedTab = entry.parentElement.querySelector('.open-feed[aria-current]');
-    feedTab?.removeAttribute('aria-current');
-    page.dataset.pinsGallery = '';
-    if (forYou && !forYou.hidden) {
-      forYouPlace = forYou.nextSibling;
-      dialog.append(forYou);
-    }
-    dialog.showModal();
+    entry.setAttribute('aria-expanded', 'true');
+    entry.disabled = true;
+    behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
+      node.id !== 'for-you' && !node.inert);
+    for (const node of behind) node.inert = true;
+    doc.documentElement.classList.add('show-pins');
+    host.hidden = false;
+    host.scrollTop = 0;
     feed.focus({ preventScroll: true });
-    try {
-      await load();
-      if (!dialog.open || !live()) return;
-      if (focusKey) {
-        const title = [...grid.children].find(node => node.dataset.pin === focusKey)?.querySelector('.pins-piece-name');
-        title?.focus();
-      }
-    } catch (error) { explain(error); }
+    add.disabled = true;
+    tell('Opening…');
   }
 
-  function restoreFeed() {
-    delete page.dataset.pinsGallery;
+  function hide() {
+    if (host.hidden) return;
+    host.hidden = true;
+    doc.documentElement.classList.remove('show-pins');
+    title.removeAttribute('id');
+    for (const node of behind) node.inert = false;
+    behind = null;
+    holder.append(tabs);
+    holder.style.removeProperty('height');
+    feed.setAttribute('aria-current', 'page');
+    feed.disabled = true;
+    entry.disabled = false;
     entry.removeAttribute('aria-current');
-    feedTab?.setAttribute('aria-current', 'page');
-    feedTab = null;
-    rail.dispatchEvent(new Event('pins-layout'));
-    if (forYou?.parentNode === dialog) page.insertBefore(forYou, forYouPlace ?? null);
-  }
-  dialog.addEventListener('cancel', () => searchScope?.abort(), { signal });
-  dialog.addEventListener('close', () => {
-    restoreFeed();
     entry.setAttribute('aria-expanded', 'false');
     visible.disconnect();
+    cards.clear();
     reset(grid);
-    addList.hidden = true;
-    add.setAttribute('aria-expanded', 'false');
-    if (live() && side.hidden) {
-      const opener = galleryOpener?.isConnected && !galleryOpener.hidden ? galleryOpener : smallButton;
-      opener.focus({ preventScroll: true });
-    }
-  });
+    closeAdd();
+  }
   desktop.addEventListener('change', () => { if (!desktop.matches) clearSide(false); }, { signal });
   const cover = new MutationObserver(() => {
     if (page.hasAttribute('data-cover-side')) clearSide(false);
   });
   cover.observe(page, { attributes: true, attributeFilter: ['data-cover-side'] });
-  const railSize = new ResizeObserver(() => {
-    const height = rail.getBoundingClientRect().height;
-    if (height > 0) remember(height, compact);
-  });
-  railSize.observe(rail);
-  if (initialPins) layout();
   signal.addEventListener('abort', () => {
-    searchScope?.abort();
-    visible.disconnect();
-    visibleRail.disconnect();
+    hide();
     cover.disconnect();
-    railSize.disconnect();
-    restoreFeed();
-    for (const host of [list, grid, sideContent]) reset(host);
-    dialog.remove();
-    entry.removeAttribute('aria-controls');
-    entry.removeAttribute('aria-expanded');
+    reset(sideContent);
+    host.replaceChildren();
     side.remove();
     delete page.dataset.pinsBeside;
-    smallButton.setAttribute('aria-expanded', 'false');
   }, { once: true });
-
-  return { update(pieces) { pins = pieces; layout(); }, async toggle(button) {
-    await loadStyle(doc);
-    if (!live()) return;
-    if (button.dataset.pins === 'small') {
-      compact = !compact;
-      rail.style.minHeight = '';
-      tell('');
-      layout();
-      if (compact && !initialPins) await load();
-      return;
-    }
-    await showGallery(button);
-  } };
+  return { show, hide, update, updateTopic, focus };
 }

@@ -78,7 +78,7 @@ export function overview(doc, signal, paint) {
     else show(false);
   }
   function open(trigger) {
-    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge')) return;
+    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge, .show-pins')) return;
     if (!list.hidden) return dismiss();
     restore = trigger;
     try { history.pushState({ ...history.state, clewThreads: true }, ''); }
@@ -87,8 +87,8 @@ export function overview(doc, signal, paint) {
   }
   for (const button of controls) button.addEventListener('click', () => open(button), { signal });
   // Let the next page claim history after the list has given it back.
-  list.addEventListener('click', event => {
-    const button = event.target.closest('.topic-tabs button:enabled');
+  page.addEventListener('click', event => {
+    const button = event.target.closest('.topic-tabs button:enabled, #pins-rail .pin-row, #pins-rail [data-pins=large]');
     if (!button || list.hidden) return;
     event.preventDefault();
     event.stopPropagation();
@@ -110,7 +110,7 @@ export function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge') && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge, #pins-gallery') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });

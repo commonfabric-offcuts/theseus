@@ -10,7 +10,8 @@ def prepare(board, suffix):
         topic = label + suffix
         target = {"opening_id": topic}
         board.command("opening.save", {"workspace_id": "w", "topic_id": topic, "title": title,
-                      "participants": ["reader"], "body": "", "attachments": []}, target, {"opening_revision": 0})
+                      "participants": ["reader", "worker"] if suffix.startswith("finish") else ["reader"],
+                      "body": "", "attachments": []}, target, {"opening_revision": 0})
         board.command("opening.publish", {}, target, {"opening_revision": 1})
         return topic
 
@@ -20,8 +21,12 @@ def prepare(board, suffix):
 
     active = empty("active", "Garden plans")
     if suffix.startswith("finish"):
+        if suffix != "finish1440":
+            for label in ["Fill the water tank", "Check the drip lines"]:
+                file(board.post(active, label), done=True)
         other = board.post(active, "Where should we plant the new fruit trees?")
-        root = board.post(active, "Can we use the greenhouse before the first frost?", actor="reader")
+        root = board.post(active, "Can we use the greenhouse before the first frost?", actor="worker",
+                          divergence_reason="Separate greenhouse repair")
         result = board.post(active, "I fitted a new pane and checked the windows.", root)
         return dict(topic=active, root=root, result=result, other=other)
     prior = board.post(active, "Choose a spot for the greenhouse")

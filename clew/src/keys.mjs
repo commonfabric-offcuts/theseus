@@ -66,7 +66,7 @@ export function mountThreadKeys(page, signal, { current, finishThread, undoThrea
     if (!key || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() ||
         page.hasAttribute('data-new-thread') || doc.querySelector('[role=menu]:not([hidden]), dialog[open], [aria-modal=true]:not([hidden])') ||
         doc.getElementById('messages').inert || page.inert ||
-        doc.documentElement.matches('.show-team, .show-knowledge, .show-threads, .show-settings') ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads, .show-settings') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
     if (key === 'undo') {
       const run = undoThread();

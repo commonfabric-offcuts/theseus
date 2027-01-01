@@ -1,5 +1,6 @@
 import { messageWriter } from '../../web/message-attribution.mjs';
 import { messagePreview } from '../../web/message-preview.mjs';
+import { faceTone, initials } from './cards.mjs';
 
 function elapsed(ms) {
   if (!Number.isFinite(ms) || ms < 0) return '';
@@ -16,12 +17,14 @@ export function recap({ thread, cover, size, reader, nameOf }, doneMs) {
   const helpers = new Set(messages.filter(item => !item.removal && !item.withdrawal && !item.withheld && !item.whisper)
     .map(messageWriter).filter(id => id && id !== reader));
   const n = messages.length;
+  const opening = messagePreview(messages[0])?.trim();
   return {
     title: thread.title,
-    asked: messagePreview(messages[0]) || thread.title,
+    opening: opening && opening !== thread.title.trim()
+      ? [messageWriter(messages[0]) === reader ? 'You asked' : 'Began with', opening] : null,
     finished: cover?.payload?.text || 'Marked done',
     took: elapsed(doneMs - messages[0].sent_ms) + n + (n < size ? '+ messages' : n === 1 ? ' message' : ' messages'),
-    thanks: Array.from(helpers, id => nameOf(id)),
+    thanks: Array.from(helpers, id => ({ name: nameOf(id), tone: faceTone(id) })),
   };
 }
 
@@ -121,15 +124,19 @@ export function showRecap(doc, signal, result, undo) {
   mark.setAttribute('aria-hidden', 'true');
   const disc = add(mark, 'i', '', 'disc'), tick = add(disc, 'i', '', 'tick'), ring = add(mark, 'i', '', 'ring');
   const rows = add(host, 'dl');
-  for (const [label, value] of [['You asked', summary.asked], ['Finished', summary.finished], ['Took', summary.took]]) {
+  const details = [['Finished', summary.finished], ['Took', summary.took]];
+  if (summary.opening) details.unshift(summary.opening);
+  for (const [label, value] of details) {
     add(rows, 'dt', label);
     add(rows, 'dd', value);
   }
   add(rows, 'dt', 'Thanks to');
   const helpers = add(rows, 'dd', summary.thanks.length ? '' : '—');
-  const hands = summary.thanks.map(name => {
+  const hands = summary.thanks.map(({ name, tone }) => {
     const person = add(helpers, 'span', '', 'helper');
-    add(person, 'b', Array.from(name).slice(0, 2).join('').toUpperCase()).setAttribute('aria-hidden', 'true');
+    const face = add(person, 'b', initials(name), 'message-face');
+    face.dataset.tone = tone;
+    face.setAttribute('aria-hidden', 'true');
     person.append(name);
     const hand = add(person, 'i', '🙌');
     hand.setAttribute('aria-hidden', 'true');
@@ -148,8 +155,8 @@ export function showRecap(doc, signal, result, undo) {
   const back = add(actions, 'button', 'Undo');
   back.type = 'button';
   add(back, 'kbd', '⌘Z');
-  back.hidden = !undo;
-  if (undo) back.onclick = () => undo.click();
+  back.setAttribute('aria-keyshortcuts', 'Meta+Z');
+  back.onclick = undo;
   host.hidden = false;
   signal.addEventListener('abort', () => {
     observer.disconnect();
@@ -196,5 +203,4 @@ export function showRecap(doc, signal, result, undo) {
     const end = setTimeout(finish, Math.max(2100 + 130 * hands.length, 1300 + 45 * dots.length));
     ended.then(() => clearTimeout(end));
   }
-  return back;
 }

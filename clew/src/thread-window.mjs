@@ -44,10 +44,12 @@ function topicPage(session, navigate, ticket, result) {
     transfer: { topic, root, target, writer, caret, place } } });
 }
 
-export async function closeThread(session, navigate, room, root, result, current, tell) {
+export async function closeThread(session, navigate, room, root, result, current, tell, place) {
   if (room.closeWindow) return room.closeWindow({ result });
   const saved = await keep(room, current);
   if (!saved) return tell('Finish switching or saving your reply and try again.');
+  // Use the position at Done, before confirmation can change the feed.
+  if (place) saved.place = place;
   if (current()) return topicPage(session, navigate,
     { topic: room.topicId, root, target: root, ...saved }, result);
 }

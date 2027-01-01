@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readyToFinish, canFinish } from './src/threads.mjs';
-import { doneToday, retainDone } from './src/done-today.mjs';
+import { doneToday, obsoleteMarks, retainDone } from './src/done-today.mjs';
+import { faceTone } from './src/cards.mjs';
 import { recap } from './src/thread-finish.mjs';
 import { threadKey } from './src/keys.mjs';
 import { listPage } from './src/thread-overview.mjs';
@@ -62,6 +63,16 @@ test('Done today dates only confirmed operations, using the local day, never act
   const pos = { root_id: 'root', below: true, aside_done: { operation_id: 'latest' }, aside_done_ms: now };
   const loaded = [{ stack_position: pos }, { stack_position: pos }];
   assert.deepEqual(doneToday(undefined, 2, receipt, now, loaded), { dots: ['latest'], partial: true });
+  assert.deepEqual(doneToday(page, 3, null, now, null, 'new').dots, []);
+  assert.deepEqual(doneToday(undefined, 2, null, now, loaded, 'latest').dots, []);
+  assert.deepEqual(doneToday(undefined, 2, null, now, loaded, 'new').dots, ['latest']);
+  assert.deepEqual(doneToday(page, 0, null, now).dots, []);
+  for (const total of [3, 4]) {
+    assert.deepEqual(doneToday(page, total, null, now, loaded, 'new').dots, ['latest']);
+    assert.deepEqual(doneToday(page, total, null, now, loaded, 'latest').dots, ['new']);
+  }
+  assert.deepEqual(doneToday(undefined, 1, receipt, now, loaded, 'latest').dots, ['superseded']);
+  assert.deepEqual(doneToday(undefined, 1, receipt, now, null, 'superseded').dots, []);
   pos.trashed = true;
   assert.deepEqual(doneToday(undefined, 2, null, now, loaded).dots, []);
   assert.deepEqual(doneToday(undefined, 1, { ...receipt, done_ms: undefined }, now).dots, []);
@@ -70,7 +81,12 @@ test('Done today dates only confirmed operations, using the local day, never act
 test('an unrelated post preserves the dot, a reopen, Trash or replacement mark invalidates it', () => {
   const receipt = { message_id: 'root', done: { operation_id: 'op' }, done_ms: 1000,
     loadedDone: [{ id: 'sibling' }] };
-  const update = (open, done, pos) => retainDone(receipt, 2, done, open, [{ stack_position: pos }]);
+  const stale = (open, pos) => obsoleteMarks(receipt, open, [{ stack_position: pos }]);
+  const update = (open, done, pos) => retainDone(receipt, 2, done, stale(open, pos));
+  assert.equal(stale([{ id: 'sibling' }]).has('root'), false);
+  assert.equal(stale([{ id: 'root' }]).has('root'), true);
+  assert.equal(stale([], { root_id: 'root', below: true, aside_done: receipt.done }).has('root'), false);
+  assert.equal(stale([], { root_id: 'root', below: true, aside_done: { operation_id: 'new' } }).has('root'), true);
   assert.deepEqual(update([{ id: 'other' }], 2), receipt);
   assert.deepEqual(update([{ id: 'sibling' }], 2).loadedDone, []);
   assert.equal(update([{ id: 'root' }], 2), undefined);
@@ -79,11 +95,26 @@ test('an unrelated post preserves the dot, a reopen, Trash or replacement mark i
   assert.equal(update([], 2, { root_id: 'root', below: true, aside_done: { operation_id: 'again' } }), undefined);
 });
 
+test('More retires only a mark disproved by the page that loaded', () => {
+  const mark = { message_id: 'root', done: { operation_id: 'a' } };
+  const stale = (group, id, operation) => obsoleteMarks(mark, [{ id, operation }], null, group).has('root');
+  for (const group of ['Open', 'Archived', 'Trash']) {
+    assert.equal(stale(group, 'root'), true);
+    assert.equal(stale(group, 'other'), false);
+  }
+  assert.equal(stale('Done', 'root', 'a'), false);
+  assert.equal(stale('Done', 'root'), false);
+  assert.equal(stale('Done', 'root', 'b'), true);
+  assert.equal(stale('Done', 'other', 'b'), false);
+});
+
 test('recap gives credit once, uses the result verbatim and reports sparse counts as lower bounds', () => {
   const input = { thread: { ...thread, messages: [root, { author_id: 'jon' }, { author_id: 'jon' },
     { author_id: 'private', withheld: true }] }, cover, reader: 'reader', nameOf: id => id.toUpperCase(), size: 7 };
-  assert.deepEqual(recap(input, 3601000), { title: thread.title, asked: root.body, finished: payload.text,
-    took: '1 hour, 4+ messages', thanks: ['JON'] });
+  assert.deepEqual(recap(input, 3601000), { title: thread.title, opening: ['You asked', root.body], finished: payload.text,
+    took: '1 hour, 4+ messages', thanks: [{ name: 'JON', tone: faceTone('jon') }] });
+  assert.deepEqual(recap({ ...input, reader: 'jon' }).opening, ['Began with', root.body]);
+  assert.equal(recap({ ...input, thread: { ...thread, title: root.body } }).opening, null);
   assert.equal(recap({ ...input, cover: null }).finished, 'Marked done');
 });
 

@@ -1,5 +1,5 @@
 import { playFinish, recap, showRecap } from './thread-finish.mjs';
-import { showDossierUndo } from '../../web/dossier-undo-notice.mjs';
+import { dossierUndoNotice, showDossierUndo } from '../../web/dossier-undo-notice.mjs';
 import { rails, threadId } from './menu-targets.mjs';
 import { openWikiFiling } from '../../web/wiki-filing.mjs';
 import { topicMenuItems } from '../../web/topic-menu-items.mjs';
@@ -98,16 +98,22 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     // saving the draft, before the new visit owns the Undo control.
     const pending = transferring;
     if (pending) return () => { pending.skip = 'undo'; };
-    const undo = threadNotice?.undo;
-    if (undo?.isConnected) return () => undo.click();
+    return threadNotice?.undo;
   }
-  function offer(id, words, label, restore, transfer) {
+  function offer(id, words, label, restore, transfer, summary) {
     threadNotice?.dismiss();
     const ticket = threadNotice = { id };
     const press = async () => {
+      if (!current() || threadNotice !== ticket || ticket.busy) return;
+      ticket.busy = true;
+      let restored;
+      try { restored = await restore(); }
+      finally { ticket.busy = false; }
       if (!current() || threadNotice !== ticket) return;
-      const restored = await restore();
-      if (!restored || !current() || threadNotice !== ticket) return;
+      if (!restored) {
+        if (ticket.retired) ticket.dismiss();
+        return;
+      }
       ticket.dismiss();
       if (!transfer || page.hasAttribute('data-new-thread')) return refresh();
       const url = new URL('/clew/', location.href);
@@ -115,27 +121,57 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       url.searchParams.set('message', transfer.target);
       return navigate(url.href, { transfer });
     };
-    ticket.dismiss = showDossierUndo(doc, words, press, undefined, label,
-      { duration: 8000, dismissOnUndo: false,
-        onNotice(node) { if (label === 'Undo') ticket.undo = node.querySelector('button'); },
-        removed() {
-          if (ticket.back) ticket.back.hidden = true;
-          if (threadNotice === ticket) threadNotice = null;
-        } });
+    function clear() {
+      if (threadNotice === ticket) threadNotice = null;
+    }
+    if (summary) {
+      // The summary owns Undo for this visit, including the gap before
+      // the topic opens. A later filing supersedes this particular mark.
+      const visit = new AbortController();
+      const retry = doc.getElementById('retry');
+      let fallback;
+      ticket.undo = press;
+      ticket.dismiss = () => {
+        visit.abort();
+        fallback?.remove();
+        delete completion.failed;
+        delete completion.retire;
+        delete completion.present;
+        clear();
+      };
+      completion.retire = () => {
+        // A live opening can reflect our own inverse before the reply
+        // arrives. Let that receipt take the reader back to the draft.
+        if (ticket.busy) ticket.retired = true;
+        else ticket.dismiss();
+      };
+      const present = () => {
+        fallback?.remove();
+        delete completion.failed;
+        showRecap(doc, visit.signal, summary, press);
+      };
+      if (completion.ready) present();
+      else {
+        completion.present = present;
+        completion.failed = () => {
+          if (fallback) return;
+          fallback = dossierUndoNotice(doc, words, press, label);
+          retry.after(fallback);
+        };
+        if (!retry.hidden) completion.failed();
+      }
+    } else {
+      ticket.dismiss = showDossierUndo(doc, words, press, undefined, label,
+        { duration: 8000, dismissOnUndo: false, removed: clear,
+          onNotice(node) { if (label === 'Undo') ticket.undo = () => node.querySelector('button').click(); } });
+    }
     return ticket;
   }
   function notice(result, transfer) {
-    const ticket = offer(result.message_id, result.done ? 'Marked done' : result.trashed ? 'Moved to Trash' : 'Archived', 'Undo', () => actions.undoThread(result), transfer);
-    // This module may already be warm before the new topic has any rows.
-    // Keep Undo available immediately, then animate the actual loaded dot.
-    if (transfer && result.summary) {
-      const present = () => {
-        ticket.back = showRecap(doc, signal, result, threadNotice === ticket ? ticket.undo : null);
-      };
-      if (completion.ready) present();
-      else completion.present = present;
-    }
-    if (result.skip === 'undo') ticket.undo.click();
+    const words = result.done ? 'Marked done' : result.trashed ? 'Moved to Trash' : 'Archived';
+    const ticket = offer(result.message_id, words, 'Undo', () => actions.undoThread(result), transfer,
+      transfer && result.summary ? result : null);
+    if (result.skip === 'undo') void ticket.undo();
   }
   if (closed?.result) notice(closed.result, closed.transfer);
   // A second window may return while this visit is on another thread.
@@ -201,6 +237,10 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     }
     if (key === 'reopen') return tell('This thread is already open.');
     const snapshot = active && key === 'mark-done' && completion.thread;
+    // A short thread can show both cover and messages. Anchor to the
+    // message so Undo reserves enough space before the reply mounts.
+    const line = snapshot && room().place.visible();
+    const place = line && { id: line.id, top: line.top };
     const result = await actions.message(item, key, messages, undefined, row?.newest);
     if (!result || !current()) return;
     if (active && selected() === id && !page.hasAttribute('data-new-thread')) {
@@ -217,7 +257,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
           return refresh();
         }
       }
-      await closeThread(session, navigate, room(), id, result, current, tell);
+      await closeThread(session, navigate, room(), id, result, current, tell, place);
       // A failed device save can veto navigation after Core filed the
       // thread. Keep the draft open and still offer the inverse action.
       if (current() && !page.inert) notice(result);
