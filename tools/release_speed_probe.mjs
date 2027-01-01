@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 
-export function instrument({ instance, actor, delayed }) {
+export function instrument({ instance, actor, delayed, cards }) {
   delayed ??= sessionStorage.getItem('release-speed-delay-editor') === '1';
   localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ every: true, marks: {} }));
   const trace = window.speedTrace = { reads: [], opens: [], action: null, endpoint: null };
@@ -24,11 +24,30 @@ export function instrument({ instance, actor, delayed }) {
       return response;
     } finally { row.finished = performance.now(); }
   };
-  const visible = node => {
+  const visible = (node, clew = false) => {
     if (!node || getComputedStyle(node).visibility !== 'visible') return false;
     const rect = node.getBoundingClientRect();
+    if (clew && (rect.right <= 0 || rect.left >= innerWidth || node.closest('[inert]') ||
+        !node.checkVisibility({ opacityProperty: true }))) return false;
     return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
   };
+  if (cards && window.location.pathname === '/clew/') {
+    // Check the actual controls at the two production marks. A later check
+    // after the timing record arrives could miss an early "ready" signal.
+    trace.marks = [];
+    window[Symbol.for('theseus.dossierMilestone')] = (topic, name, start, at) => {
+      const host = document.querySelector('#clew');
+      if (!cards[topic] || host?.dataset.topic !== topic || document.visibilityState !== 'visible') return;
+      if (name === 'first_card') {
+        const card = host.querySelector(`#messages .message-card[data-id="${cards[topic]}"]`);
+        if (!visible(card, true)) return;
+      } else if (name === 'ready') {
+        const reply = host.querySelector('#reply[data-journal=ready] textarea');
+        if (!visible(reply, true) || reply.matches(':disabled') || reply.readOnly) return;
+      } else return;
+      trace.marks.push({ topic, name, ms: at - start });
+    };
+  }
   const start = event => {
     const action = trace.action;
     if (!action || action.started != null || (event.type === 'keydown' && (action.kind !== 'reader' || event.key !== 'Enter'))) return;
@@ -138,19 +157,51 @@ async function action(page, kind, id, button, { topic = null, keyboard = false }
   });
 }
 
-export async function sample(browser, server, delayed = false) {
+async function withProbePage(browser, server, options, run) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
-    await context.addInitScript(instrument, { instance: server.instance, actor: server.actor, delayed });
+    await context.addInitScript(instrument, { instance: server.instance, actor: server.actor, ...options });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    return await samplePage(page, server, delayed);
+    return await run(page);
   } finally { await context.close(); }
 }
 
+export async function sample(browser, server, delayed = false) {
+  return withProbePage(browser, server, { delayed }, page => samplePage(page, server, delayed));
+}
+
+async function clewTrace(page, topic, opening, messages) {
+  const open = await openTrace(page, topic, opening);
+  assert.equal(open.page, 'clew', 'the timing came from Clew');
+  assert.equal(open.messages, messages, 'the measured topic has the fixture history');
+  const marks = await page.evaluate(() => window.speedTrace.marks);
+  for (const name of ['first_card', 'ready']) {
+    assert.ok(marks.some(mark => mark.topic === topic && mark.name === name && mark.ms === open[name + '_ms']),
+      `Clew ${opening} did not show ${name === 'ready' ? 'a writable reply box' : 'a card'} at its recorded mark`);
+  }
+  return open;
+}
+
+async function clewOpenings(browser, server) {
+  // Clew and the old Reader share origin storage. Never warm the Reader's
+  // journal or leave a writer running on just one side of its delay control.
+  const cards = { [server.target_topic]: server.link, [server.medium_topic]: server.medium };
+  return withProbePage(browser, server, { delayed: false, cards }, async page => {
+    await page.goto(server.origin + '/clew/?topic=' + server.target_topic);
+    const cold = await clewTrace(page, server.target_topic, 'cold', server.large_messages);
+    await page.locator(`#outline a[data-topic-id="${server.medium_topic}"]`).first().click();
+    const switchedOpen = await clewTrace(page, server.medium_topic, 'switch', server.medium_messages);
+    return { cold, switchedOpen };
+  });
+}
+
 export async function samplePage(page, server, delayed, { keyboardJump = false } = {}) {
+  const openings = delayed ? null : await clewOpenings(page.context().browser(), server);
+  // Keep the historical star, jump, Reader and authored-link controls on
+  // their original page. Their opening records never supply Clew timings.
   await page.goto(server.origin + '/?topic=' + server.target_topic);
-  const cold = await openTrace(page, server.target_topic, 'cold');
+  await openTrace(page, server.target_topic, 'cold');
   const star = page.locator(`#outline a[data-dossier-id="${server.resident}"] .ol-dossier-words`);
   const resident = page.locator(`#messages .message-card[data-id="${server.resident}"]`);
   const passage = resident.locator(':scope > .message-preview .md-p').last();
@@ -173,14 +224,14 @@ export async function samplePage(page, server, delayed, { keyboardJump = false }
   await page.locator('#reader-close').click();
   await page.locator('#reader[open]').waitFor({ state: 'detached' });
   const switched = await action(page, 'switch', server.medium, topicLink, { topic: server.medium_topic });
-  const switchedOpen = await openTrace(page, server.medium_topic, 'switch');
+  await openTrace(page, server.medium_topic, 'switch');
   const switchStars = await settledStars(page, switched.start, false);
   await page.goBack();
   await page.waitForFunction(topic => new URLSearchParams(location.search).get('topic') === topic, server.target_topic);
   await authored.waitFor();
   await page.locator('body[data-ready=true]').waitFor();
   const link = await action(page, 'link', server.medium, authored, { topic: server.medium_topic });
-  return { cold, coldStars, switchStars, jump, reader, switchedOpen, link };
+  return { ...openings, coldStars, switchStars, jump, reader, link };
 }
 
 function measureOpening({ instance, actor, topic, windowIds, outcome }) {

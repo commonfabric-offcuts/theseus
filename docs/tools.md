@@ -898,9 +898,20 @@ In the paired browser check, every view has 25 ms of added delay. A second
 Reader open adds 80 ms to its editor-state read with the ordinary open as its
 control.
 
+The cold and switch openings use the served Clew bundle at `/clew/`.
+The probe opens the large topic and selects the medium topic in Clew's
+outline. At each opening it checks for a visible card at the first paint
+mark and an editable reply box when the draft journal reports ready.
+In `speed.json`, both `cold` and `switchedOpen` must name `page: "clew"`
+and match the fixture's topic sizes. Subtract the read burst from first
+paint for the 300 ms target. The 1,000 ms target measures time from the
+first cold card to reply readiness, or zero if the box was ready earlier.
+The other twelve checks keep their original page and controls, including
+the separate Reader delay and saved-window comparisons.
+
 Each measure has three samples per tree. Measurements keeps the first and
 replay samples from both sides. The eleven relative checks pass when the
-application, web and tools Git trees and their archived contents match
+`aim_next`, `web`, `clew/public` and `tools` Git trees and their archived contents match
 Live. For changed trees, a relative
 timing can hold a candidate only if it exceeds the timing floor in both
 pairs. Each side's replay uses the same tools and archived contents as the

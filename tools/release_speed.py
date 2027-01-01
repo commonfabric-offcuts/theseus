@@ -25,7 +25,7 @@ from tools import checks as outcome_checks, release_check, release_speed_seed, s
 HARNESS = Path(__file__).resolve().parents[1]
 NATIVE = HARNESS / "tools/release_speed_native.mjs"
 FIXTURE = HARNESS / "tools/release_speed_fixture.py"
-RUNTIME_TREES = ("aim_next", "web", "tools")
+RUNTIME_TREES = ("aim_next", "web", "clew/public", "tools")
 HARNESS_FILES = (NATIVE, HARNESS / "tools/release_speed_probe.mjs", FIXTURE,
                  HARNESS / "tests/fixtures/scale_history.py", HARNESS / "tests/fixtures/scale_1250.py")
 RECIPE_FILES = (*HARNESS_FILES, Path(__file__), Path(release_speed_seed.__file__), Path(speed_checks.__file__))
@@ -106,6 +106,14 @@ def prepare_seeds(seeds, browser, live, next_, archives, *, base, candidate, rec
 
 def sample_values(sample):
     cold, switch, jump, reader, link = (sample[k] for k in ("cold", "switchedOpen", "jump", "reader", "link"))
+    for record, opening in ((cold, "cold"), (switch, "switch")):
+        if (record.get("page") != "clew" or record.get("opening") != opening
+                or not record.get("topic_id") or record.get("outcome")
+                or not all(_finite_mark(record.get(key)) for key in ("first_card_ms", "burst_ms", "ready_ms"))
+                or record["first_card_ms"] < record["burst_ms"]):
+            raise ValueError(f"The speed run needs a successful Clew {opening} opening")
+    if cold["topic_id"] == switch["topic_id"] or switch["topic_id"] != link["topic"]:
+        raise ValueError("The Clew switch did not reach the comparison topic")
     opening = next((r["started"] for r in link["reads"]
                     if r["name"] == "topic_opening" and r["args"].get("topic_id") == link["topic"]), None)
     if opening is None:
@@ -183,6 +191,10 @@ def steps(report):
         raise ValueError("The speed report used an undersized fixture")
     measured = {}
     for side in ("base", "candidate"):
+        for sample in report[side]:
+            if (sample["cold"].get("messages"), sample["switchedOpen"].get("messages")) != (
+                    fixture["large_messages"], fixture["medium_messages"]):
+                raise ValueError("The Clew openings do not match the measured topic sizes")
         values = [sample_values(sample) + window_speed_values(sample) for sample in report[side]]
         if len(values) != speed_checks.REPEATS:
             raise ValueError("The %s speed samples are incomplete" % side)
@@ -283,10 +295,10 @@ def runtime_trees(repo, commit):
             value, name = row.split("\t")
             mode, kind, oid = value.split(" ")
             if mode != "040000" or kind != "tree" or not re.fullmatch(r"[0-9a-f]{40}", oid):
-                raise ValueError("The speed comparison needs the application, web and tools trees")
+                raise ValueError("The speed comparison needs the application, web, Clew public and tools trees")
             trees[name] = oid
     if set(trees) != set(RUNTIME_TREES):
-        raise ValueError("The speed comparison needs the application, web and tools trees")
+        raise ValueError("The speed comparison needs the application, web, Clew public and tools trees")
     return trees
 
 
