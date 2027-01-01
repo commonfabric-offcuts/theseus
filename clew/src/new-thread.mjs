@@ -101,7 +101,7 @@ export async function writingJournal({ bootstrap, windows }, topicId, root, item
 
 // The topic and the selected message have distinct journal keys. Switch
 // between them only after the current writer has kept the last local edit.
-export function mountWriting(host, { editor, ...options }, { write, published, resume, remember, closePanels }) {
+export function mountWriting(host, { editor, replyEditor, ...options }, { write, published, resume, remember, closePanels }) {
   const { signal, selection, messages, bootstrap, topicId } = options;
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
   let target = selection.id, confirmAnswer;
@@ -188,6 +188,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       }
       target = requested;
       selection.id = target;
+      if (!create && !options.threadId) {
+        if (returning) document.getElementById('topic-new').focus({ preventScroll: true });
+        return;
+      }
       if (!create && messages().size && !target) {
         host.dataset.journal = 'read-only';
         host.textContent = 'No public message to reply to in this thread.';
@@ -206,7 +210,6 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
         confirmed(result) {
           if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
         },
-        // The opening's topic draft predates any edits made in this visit.
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
@@ -230,12 +233,13 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     }
   }
   start.addEventListener('click', () => show(true), { signal });
+  document.getElementById('topic-new').addEventListener('click', () => show(true), { signal });
   // Only our own writing field may surrender a text shortcut. Other
   // inputs, open menus and input methods keep their keystrokes.
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
-        document.documentElement.matches('.show-team, .show-knowledge') ||
+        document.documentElement.matches('.show-team, .show-knowledge, .show-pins') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -246,7 +250,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       shortcut(event);
     }
   }, { signal });
-  const ready = show(write && canStart, { initial: true, openingEditor: editor });
+  // Only this first attempt receives a snapshot. A failed journal open,
+  // a different target or New thread also spends the opportunity.
+  const create = write && canStart;
+  const ready = show(create, { initial: true, openingEditor: create ? editor : replyEditor });
   // Preserve the first failure for opening timing. Reader, For you and
   // Ask need the current writer, which may have recovered through Retry.
   const settled = ready.catch(() => {});

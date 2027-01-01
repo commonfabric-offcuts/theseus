@@ -618,6 +618,13 @@ whatever its words start with: an "@auditor" at the start of a post changes
 nothing. Only writing from the web page's composers is sent to the members
 its leading @names name ([reader.md](reader.md#naming-who-a-message-is-to)).
 
+When an agent uses `post` or `reply` with `--asks` or `--decide` for a person,
+[open with the question](agent-guide.md#ask-a-person-one-question). After a
+successful send, the CLI prints a reminder on stderr if the first sentence
+lacks a question mark within 120 characters or starts with an `@name`.
+The reminder leaves the message, cover wait and JSON receipt unchanged.
+Existing requirements for choices and `--decide` still apply.
+
 A new agent ask to a human carries `ask_wait`: root_id, cover_revision and one
 question per human, with actor_id, text, literal options, default and reason.
 Everyday `post`/`reply` fill this when `--ask-wait` is omitted: the last line

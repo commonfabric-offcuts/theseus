@@ -4,7 +4,7 @@ import { keyAction } from '../../web/pane-keys.mjs';
 // focus. Links keep their native Return and the page's guarded click path.
 const topics = '#outline a[data-topic-id]';
 const card = '#messages > .message-card[data-id]';
-const messages = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a';
+const messages = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a, #topic-list a, #topic-list button';
 const threads = '#threads a[data-thread-id], #day-list a[data-thread-id], #latest a';
 const columns = [topics, messages, threads];
 
