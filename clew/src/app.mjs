@@ -2,7 +2,9 @@ import { offerPins } from './pins-load.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
-import { ClewOpening, observeVisibility } from './opening.mjs';
+import { build, ClewOpening, observeVisibility } from './opening.mjs';
+import { sendClock, sentCard } from './send-timing.mjs';
+import { timingCall } from '../../web/action-timing.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
@@ -73,9 +75,9 @@ function readWaitingCount(readClass = 'background') {
   if (countsStarted && !session.api.peopleChecking) void waiting.refresh(readClass);
 }
 
-function answeredForYou() {
+function answeredForYou(result, timing) {
   readWaitingCount('foreground');
-  return refreshSaved();
+  return refreshSaved(result, timing);
 }
 
 function offerForYou(workspace, signal) {
@@ -147,7 +149,14 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
     signal.throwIfAborted();
     const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
       messages: () => new Map([[target.id, target]]), journal: lease.journal,
-      refresh: result => result?.answered_ask?.id === target.id ? answeredForYou() : refreshSaved(),
+      refresh(result, timing) {
+        // For you can answer a different topic while the reader stays put.
+        if (item.topic_id !== page.dataset.topic) {
+          timingCall(timing, 'finish', 'incomplete', 'unknown');
+          timing = undefined;
+        }
+        return result?.answered_ask?.id === target.id ? answeredForYou(result, timing) : refreshSaved(result, timing);
+      },
       confirmed: published, close, beforeSubmit, commit: item.commit_seq });
     signal.throwIfAborted();
     signal.addEventListener('abort', release, { once: true });
@@ -309,7 +318,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -501,11 +510,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
         if (deferred) changed(deferred);
         deferred = null;
       },
-      published(id, target) {
-        if (signal.aborted || location.href !== visitURL) return;
+      published(id, target, clock) {
+        if (signal.aborted || location.href !== visitURL) return timingCall(clock, 'finish', 'incomplete', 'retired');
         const destination = new URL(visitURL);
         destination.searchParams.set('message', id);
-        void navigate(destination.href, { previous: target || priorThread });
+        void navigate(destination.href, { previous: target || priorThread, sent: clock && { id, timing: clock } });
       },
     });
     keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
@@ -521,26 +530,32 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     notice.clear();
     status.textContent = write && !messages.childElementCount ? 'Nothing here yet' : '';
   }
-  reload = direct => (direct ? read.foreground() : read()).catch(failed);
-  await reload();
+  reload = (direct, receipt) => {
+    const loaded = direct ? read.foreground(receipt?.timing) : read();
+    return receipt ? loaded.then(() => sentCard(messages, receipt, room.messages), failed) : loaded.catch(failed);
+  };
+  await reload(Boolean(sent), sent);
 }
 
-function refreshSaved() {
-  return refresh(true);
+function refreshSaved(result, timing) {
+  const sent = timing && { id: result?.message_id, timing };
+  if (sent && (!page.dataset.topic || !reload)) timingCall(timing, 'finish', 'incomplete', 'unknown');
+  return refresh(true, sent);
 }
 
-function refresh(direct = false) {
+function refresh(direct = false, sent) {
   if (life.signal.aborted) return;
   void outline?.refresh();
   void teamCards?.update();
-  return reload?.(direct === true);
+  return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
   if (teamCards?.canClose() === false || forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'cancelled');
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -551,7 +566,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
     }
     return;
   }
-  if (life.signal.aborted || step !== navigation) return;
+  if (life.signal.aborted || step !== navigation) return timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
   if (previous && history.state?.clewReply?.id !== previous) {
     // Keep the original URL and its reading position when the reply was
     // recorded. For an unpinned visit, Back still needs a destination.
@@ -563,7 +578,10 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent).catch(error => {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
+    if (error?.name !== 'AbortError') expired();
+  });
 }
 
 window.addEventListener('pagehide', () => {
@@ -683,6 +701,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.sendClock = sendClock(session, life.signal, build);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {

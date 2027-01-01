@@ -485,6 +485,22 @@ The output records foreground behavior and list warnings separately.
 A warning on either surface fails the full run, including a list warning
 from a background retry unrelated to the saved action.
 
+Use `node clew/check-send-timing.mjs "$FIXTURE" "$SCRATCH" "$CHECKOUT"`
+on the same disposable fixture for private Send timings. A press starts
+one clock for a new draft. Any remaining mention verification,
+preparation, publication and the foreground read share that clock. Lookup
+time before the press is excluded. Editing during the wait cancels the
+send and records an incomplete attempt. Only confirmed message content
+still visible in the reading column through two frames earns
+`send_canonical_dom`. A covered card or a For you answer in another topic
+can be published successfully with incomplete display timing. A refresh of
+an unrelated topic stays outside the record. It counts requests made with
+this timer, including the For you source check. To fit 32 phases and 4 KB
+it keeps the latest attempt for preparation, publication, opening and up
+to two other calls. All pages contribute to total time and read failures.
+The check holds one report across the next Send and verifies that Core
+accepts the records without draft text, message IDs or command IDs.
+
 Run `check-unread.mjs` with the same fixture and scratch arguments as
 `check-reply.mjs`. It checks a send after six messages, a refresh marking
 eight read, and sparse openings with 14 and 60 unread messages. The send

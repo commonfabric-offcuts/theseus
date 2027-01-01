@@ -528,3 +528,21 @@ test('Retry goes directly to the opening even at the same commit and reports cur
   assert.equal(painted.length, 1);
   assert.equal(confirmations, 2);
 });
+
+test('only the foreground confirmation and its held rows share the send timing', async () => {
+  const reads = [], failures = [], timing = { finish: (...args) => failures.push(args) };
+  let calls = 0;
+  const { refresh, painted } = setup((_, __, ___, options) => {
+    reads.push(options.timing);
+    if (++calls === 3) throw Object.assign(Error('Refused'), { status: 403 });
+    return opening(3 + calls);
+  }, { prepare(_, initial, options) { reads.push(options.timing); } });
+  await refresh();
+  await refresh.foreground(timing);
+  assert.deepEqual(failures, []);
+  await assert.rejects(refresh.foreground(timing), /Refused/);
+  assert.deepEqual(failures, [['failed', 'refused']]);
+  await refresh.foreground();
+  assert.deepEqual(reads, [undefined, undefined, timing, timing, timing, undefined, undefined]);
+  assert.equal(painted.length, 3);
+});

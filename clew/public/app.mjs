@@ -150,9 +150,77 @@ function startupModules(head, build) {
 
 // Own-action observations. No ambient "last action", writing, or awaited report.
 const copy$5 = value => structuredClone(value);
+const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
 const reportMs = value => Math.round(value * 1000) / 1000;
+const editSample = kind => kind === 'edit_open' || kind === 'edit_save';
+const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold', 'star', 'choose', 'edit_open', 'edit_save']);
+// Only recorder-generated request IDs correlate these phases. The command
+// operation, submission and message identifiers stay off the timing record.
+const privateCommand = kind => kind === 'star' || kind === 'choose' || editSample(kind);
+const editCommands = new Set(['message.edit', 'message.edit_draft', 'message.edit_close', 'message.edit_open']);
+const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id$1 = () => crypto.randomUUID();
+const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'edit_focused', 'edit_prior_draft', 'edit_shown', 'edit_confirmed', 'edit_closed', 'edit_read', 'edit_draft_wait', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
+const sendDetailPriority = 5;
+const admissionPriority = 7;
+const requestPriority = 8;
+const callIdentifier = /^[a-z][a-z0-9_.-]{0,63}$/;
+
+// Journal and queue detail can fill a trace before its final request starts.
+// Keep request milestones and paint while either limit still has room for them.
+function phasePriority(name, request, phases) {
+  if (name.startsWith('journal_')) return 0;
+  switch (name) {
+    case 'api_queue': return 1;
+    // Keep the start of the post-send interval ahead of diagnostic spans,
+    // even when a later placement read adds another response.
+    case 'response_decoded': return request && phases.some(phase =>
+      phase.name === 'fetch_dispatch' && phase.request === request && phase.call === 'message.send') ? 6 : 2;
+    case 'session_queue': return 3;
+    case 'server_admission': return admissionPriority;
+    case 'fetch_dispatch':
+    case 'response_headers':
+    case 'server_store': return requestPriority;
+    default: return endpointPhase(name) ? 9 : name.startsWith('send_') ? sendDetailPriority : 4;
+  }
+}
+
+function phaseToDrop(phases, below = Infinity) {
+  let drop = -1;
+  for (const [index, phase] of phases.entries()) {
+    const priority = phasePriority(phase.name, phase.request, phases);
+    if (priority < below) {
+      drop = index;
+      below = priority;
+      if (priority === 0) break;
+    }
+  }
+  return drop;
+}
+
+function trimReportPhases(row, tooLarge, below) {
+  while (tooLarge(row)) {
+    const drop = phaseToDrop(row.phases, below);
+    if (drop < 0) return;
+    row.phases.splice(drop, 1);
+    row.dropped_phases++;
+  }
+}
+
+function compactRequestOperations(row) {
+  const operations = new Map();
+  for (const phase of row.phases) {
+    if (phase.name === 'fetch_dispatch' && phase.request && phase.operation) {
+      operations.set(phase.request, phase.operation);
+    }
+  }
+  // The dispatch still correlates the operation with every milestone sharing its request ID.
+  const phases = row.phases.map(phase =>
+    phase.name !== 'fetch_dispatch' && operations.get(phase.request) === phase.operation
+      ? { ...phase, operation: null } : phase);
+  return { ...row, phases };
+}
 
 // Use the same notTaken kind as the card, without reporting its error text.
 function timingFailure(kind) {
@@ -203,6 +271,333 @@ function actionReporter({ instanceId, send, authority }) {
     }
     return send(copy$5(saved));
   };
+}
+
+function confirmedActionReport(answer, instanceId, operation) {
+  return answer?.instance_id === instanceId && answer.operation_id === operation && answer.kind === 'performance.record' &&
+    answer.recorded === true && answer.status === 'committed';
+}
+
+class ActionTimings {
+  constructor({ instanceId, build, report, burden = () => ({}), now = () => performance.now(), wall = () => Date.now(),
+    frame = globalThis.requestAnimationFrame?.bind(globalThis), cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis),
+    timers = realTimers, uuid = id$1, Observer = globalThis.PerformanceObserver, flushDelayMs = 10000, actionTimeoutMs = 60000 } = {}) {
+    Object.assign(this, { instanceId, build, report, burden, now, wall, frame, cancelFrame, timers, uuid, Observer, flushDelayMs, actionTimeoutMs });
+    this.tab = uuid(); this.records = new Map(); this.dirty = new Set(); this.localDropped = 0; this.failedReports = 0;
+    this.support = { long_tasks: false, resource_timing: Boolean(globalThis.performance?.getEntriesByName), frames: Boolean(frame) };
+    this.disposed = false; this.flight = null; this.reporting = null; this.demand = false; this.pendingActions = new Map();
+  }
+
+  begin(kind, event = null) {
+    if (this.disposed) return null;
+    const start = this.now(), values = this.burden() ?? {};
+    const row = { v: 1, id: this.uuid(), tab: this.tab, sequence: 1, kind, build: this.build, started_ms: this.wall(),
+      elapsed_ms: 0, outcome: 'running', operations: [], submission: null,
+      burden: Object.fromEntries(burdenKeys.map(key => [key, Math.max(0, Math.min(10000000, Number.isSafeInteger(values[key]) ? values[key] : 0))])),
+      phases: [], support: { ...this.support }, overhead_ms: 0, dropped_phases: 0, lost_records: this.localDropped,
+      report_failures: this.failedReports, counts: { backend_puts: 0, journal_writes: 0, journal_transactions: 0, requests: 0, retries: 0 }, long_tasks: { count: 0, duration_ms: 0 }, idle: { samples: 0, maximum_gap_ms: null }, failure: null };
+    const trace = new ActionTrace(this, row, start);
+    this.records.set(row.id, trace); this.dirty.add(row.id);
+    if (kind !== 'idle') trace.timeout = this.timers.setTimeout(() => trace.finish('incomplete', 'timeout'), this.actionTimeoutMs);
+    if (kind !== 'idle') trace.mark('input');
+    while (this.records.size > 128) {
+      const oldest = [...this.records].find(([, trace]) => trace.row.kind !== 'idle')?.[0] ?? this.records.keys().next().value, gone = this.records.get(oldest);
+      const covered = this.flight?.records.some(row => row.id === oldest && row.sequence === gone.row.sequence);
+      const lost = this.dirty.has(oldest) && !covered;
+      gone.retire(false); this.records.delete(oldest); this.dirty.delete(oldest); this.pendingActions.delete(oldest);
+      if (lost) this.localDropped++;
+    }
+    this.schedule();
+    row.overhead_ms += finite(this.now() - start);
+    return trace;
+  }
+
+  completed(trace) {
+    if (trace.row.kind === 'idle') return;
+    this.pendingActions.set(trace.row.id, trace.row.sequence);
+    this.schedule(true);
+  }
+  schedule(trigger = false) {
+    if (trigger) this.demand = true;
+    if (this.disposed || !this.demand || this.reporting || this.flushTimer !== undefined) return;
+    this.flushTimer = this.timers.setTimeout(() => { this.flushTimer = undefined; void this.flush(); }, this.flushDelayMs);
+  }
+
+  async flush() {
+    if (this.reporting) return this.reporting;
+    this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined; this.demand = false;
+    if (!this.flight) {
+      const actions = [...this.dirty].map(key => this.records.get(key)).filter(trace =>
+        trace && trace.row.kind !== 'idle' && (!terminalSamples.has(trace.row.kind) || trace.terminalAt !== undefined));
+      actions.sort((a, b) => Number(this.pendingActions.has(b.row.id)) - Number(this.pendingActions.has(a.row.id)));
+      const idle = this.idleTrace && !this.idleTrace.retired ? this.idleTrace : null;
+      const traces = actions.slice(0, idle ? 15 : 16);
+      if (traces.length && idle) traces.push(idle);
+      if (!traces.length) return false;
+      const began = this.now(), records = traces.map(trace => {
+        const row = trace.snapshot();
+        if (row.kind === 'idle') { row.outcome = 'complete'; row.elapsed_ms = finite(this.now() - trace.start); }
+        return row;
+      });
+      const overhead = finite(this.now() - began) / records.length;
+      for (const [index, row] of records.entries()) {
+        row.overhead_ms = finite(row.overhead_ms + overhead);
+        // The idle interval and amortized cost can widen the encoding after snapshot().
+        // Freeze the fitted copy once so retries keep exactly the same batch.
+        if (row.kind === 'idle' || (overhead && nearLimit.has(row))) records[index] = fitReport(row);
+      }
+      this.flight = { id: this.uuid(), records };
+    }
+    const batch = this.flight;
+    let confirmed = false;
+    const work = async () => {
+      try {
+        const answer = await this.report(copy$5(batch.records), batch.id);
+        if (!confirmedActionReport(answer, this.instanceId, batch.id)) throw Error('Observation not confirmed');
+        for (const row of batch.records) {
+          if (this.records.get(row.id)?.row.sequence === row.sequence) this.dirty.delete(row.id);
+          if ((this.pendingActions.get(row.id) ?? Infinity) <= row.sequence) this.pendingActions.delete(row.id);
+        }
+        confirmed = true;
+        if (this.flight === batch) this.flight = null;
+        return true;
+      } catch { this.failedReports++; return false; }
+      finally { this.reporting = null; if (confirmed && this.pendingActions.size) this.demand = true; this.schedule(); }
+    };
+    this.reporting = Promise.resolve().then(work);
+    return this.reporting;
+  }
+
+  async reportOpening(row, send) {
+    try {
+      if (confirmedActionReport(await send(row), this.instanceId, row.id)) return true;
+    } catch {
+      // Transport retries are complete by the time the upload rejects.
+    }
+    this.failedReports++;
+    return false;
+  }
+
+  observe() {
+    if (this.disposed || this.observing) return;
+    this.observing = true;
+    // Some browsers silently ignore an unsupported entry type.
+    if (this.Observer && this.Observer.supportedEntryTypes?.includes('longtask') !== false) {
+      try {
+        this.observer = new this.Observer(list => {
+          const began = this.now();
+          for (const entry of list.getEntries()) for (const trace of this.records.values()) {
+            const end = trace.row.outcome === 'running' ? this.now() : trace.start + trace.row.elapsed_ms;
+            const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(trace.start, entry.startTime);
+            if (trace.retired || !(overlap > 0) ||
+                (terminalSamples.has(trace.row.kind) && trace.terminalAt !== undefined)) continue;
+            trace.change(() => {
+              trace.row.long_tasks.count++;
+              trace.row.long_tasks.duration_ms += finite(overlap);
+              // Delivery can follow either paint. Clip to this send's own
+              // pending window using entry times, never observer delivery time.
+              const window = trace.pendingFrame;
+              if (window) {
+                const busy = Math.min(window.end, entry.startTime + entry.duration) - Math.max(window.start, entry.startTime);
+                if (busy > 0) window.busy += busy;
+              }
+            });
+          }
+          const overhead = finite(this.now() - began);
+          for (const trace of this.records.values()) if (!trace.retired && trace.row.outcome === 'running') trace.row.overhead_ms += overhead;
+        });
+        this.observer.observe({ type: 'longtask', buffered: false }); this.support.long_tasks = true;
+      } catch { this.observer?.disconnect(); this.observer = null; }
+    }
+    let last = this.now(); const window = this.idleTrace = this.begin('idle');
+    const sample = () => {
+      if (this.disposed) return;
+      const now = this.now(), gap = finite(Math.max(0, now - last - 5000)); last = now;
+      window?.change(() => { window.row.idle.samples++; window.row.idle.maximum_gap_ms = Math.max(window.row.idle.maximum_gap_ms ?? 0, gap); });
+      if (window && now - window.start >= 60000) window.change(() => {
+        window.start = now; window.row.started_ms = this.wall();
+        window.row.idle = { samples: 0, maximum_gap_ms: null }; window.row.long_tasks = { count: 0, duration_ms: 0 };
+      });
+      this.idleTimer = this.timers.setTimeout(sample, 5000);
+    };
+    this.idleTimer = this.timers.setTimeout(sample, 5000);
+  }
+
+  dispose({ departing = false } = {}) {
+    if (this.disposed) return;
+    const active = [...this.records.values()].filter(trace => trace.row.kind !== 'idle' && trace.row.outcome === 'running');
+    const shouldFlush = this.demand || active.length > 0;
+    for (const trace of this.records.values()) if (trace.row.outcome === 'running') trace.retire();
+    this.disposed = true; this.observer?.disconnect();
+    this.timers.clearTimeout(this.idleTimer); this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined;
+    // An in-place switch can still report. A document leaving the browser
+    // cannot reliably start a fetch here, and WebKit reports it as a page error.
+    if (shouldFlush && !departing) void this.flush();
+  }
+}
+
+class ActionTrace {
+  constructor(owner, row, start) { Object.assign(this, { owner, row, start, frames: new Set(), endpoints: new Set(), retired: false, desired: null }); }
+  change(work) {
+    if (this.retired || !this.owner.records.has(this.row.id)) return;
+    const began = this.owner.now();
+    try { work(); this.row.sequence++; this.row.elapsed_ms = finite((this.terminalAt ?? this.owner.now()) - this.start); this.owner.dirty.add(this.row.id); this.owner.schedule(); }
+    finally { this.row.overhead_ms = finite(this.row.overhead_ms + finite(this.owner.now() - began)); }
+  }
+  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
+    if (this.terminalAt !== undefined) return;
+    // A pending edit can repaint on each state change. Keep only the first
+    // visible frame, without completing the save or starting another clock.
+    if (name === 'edit_shown' && (this.row.kind !== 'edit_save' || clock !== 'browser' ||
+        request !== null || duration_ms !== null || this.row.phases.some(p => p.name === name))) return;
+    this.change(() => {
+      if (this.row.phases.length >= 32) {
+        this.row.dropped_phases++;
+        const index = phaseToDrop(this.row.phases, phasePriority(name, request, this.row.phases));
+        if (index < 0) return;
+        this.row.phases.splice(index, 1);
+      }
+      if (privateCommand(this.row.kind)) operation = null;
+      const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' &&
+          (editSample(this.row.kind) ? editCommands.has(call) : callIdentifier.test(call))) phase.call = call;
+      this.row.phases.push(phase);
+    });
+  }
+  span(name, fields = {}) {
+    const start = this.owner.now(), at_ms = finite(start - this.start); let ended = false;
+    return () => { if (!ended) { ended = true; this.mark(name, { ...fields, at_ms, duration_ms: finite(this.owner.now() - start) }); } };
+  }
+  link(operation, submission = null) {
+    if (this.terminalAt !== undefined || privateCommand(this.row.kind)) return;
+    this.change(() => {
+      if (operation && !this.row.operations.includes(operation) && this.row.operations.length < 8) this.row.operations.push(operation);
+      if (submission) this.row.submission = submission;
+    });
+  }
+  requestId() { return this.owner.uuid(); }
+  wantsResourceTag() { return !terminalSamples.has(this.row.kind); }
+  observedMark(name, at, fields) {
+    if (this.row.kind === 'edit_save' && at < this.start && fields?.clock !== 'server') {
+      // A draft can already be in flight. Don't invent a dispatch at Done.
+      if (name === 'fetch_dispatch') this.mark('edit_prior_draft', { at_ms: 0, request: fields.request });
+      return;
+    }
+    this.mark(name, { at_ms: finite(at - this.start), ...fields });
+  }
+  count(name, by = 1) {
+    if (this.terminalAt !== undefined) return;
+    this.change(() => { if (Object.hasOwn(this.row.counts, name)) this.row.counts[name] += by; });
+  }
+  hasEndpoint(name) { return this.endpoints.has(name); }
+  endpoint(name) {
+    if (this.endpoints.has(name) || this.retired || this.terminalAt !== undefined) return;
+    this.endpoints.add(name);
+    this.mark(name);
+    if (!this.owner.frame || this.retired) return;
+    if (name === 'send_pending_dom' && this.row.support.long_tasks) {
+      const pending = this.row.phases.find(phase => phase.name === name);
+      if (pending) this.pendingFrame = { start: this.start + pending.at_ms, end: Infinity, busy: 0 };
+    }
+    const schedule = (phase, next) => {
+      const token = this.owner.frame(() => {
+        this.frames.delete(token);
+        if (this.retired) return;
+        this.mark(phase, { request: name });
+        if (name === 'send_pending_dom' && phase === 'frame1' && this.pendingFrame) {
+          const frame = this.row.phases.find(p => p.name === phase && p.request === name);
+          if (frame) {
+            this.pendingFrame.end = this.start + frame.at_ms;
+            this.mark('send_pending_busy', { at_ms: this.pendingFrame.start - this.start });
+          }
+        }
+        if (next) next(); else this.settle();
+      });
+      this.frames.add(token);
+    };
+    schedule('frame1', () => schedule('frame2'));
+  }
+  finish(outcome = 'complete', failure = null) {
+    if (this.terminalAt !== undefined) return;
+    // A switch can interrupt the optional frames after focus or redraw.
+    // It cannot undo an endpoint that was already observed while visible.
+    if (outcome === 'incomplete' && editSample(this.row.kind) && this.desired === 'complete' && this.endpoints.size) {
+      for (const token of this.frames) this.owner.cancelFrame?.(token);
+      this.frames.clear();
+      this.settle();
+      return;
+    }
+    this.desired = outcome;
+    this.change(() => { this.row.failure = failure; this.row.outcome = outcome === 'complete' && this.frames.size ? 'running' : outcome; });
+    this.mark('action_end');
+    if (this.row.outcome !== 'running') this.seal();
+    if (outcome !== 'complete' || !this.frames.size) this.owner.timers.clearTimeout(this.timeout);
+  }
+  seal() {
+    if (this.terminalAt !== undefined) return;
+    this.terminalAt = this.owner.now();
+    // Frames describe later opportunities to paint. Keep the edit's reported
+    // duration at actual focus or redraw, even when a frame is delayed.
+    const end = editSample(this.row.kind) && this.row.outcome === 'complete'
+      ? this.row.phases.find(p => this.endpoints.has(p.name)) : null;
+    this.row.elapsed_ms = end?.at_ms ?? finite(this.terminalAt - this.start);
+    this.owner.completed(this);
+    this.releaseObserver();
+  }
+  settle() { if (this.terminalAt === undefined && !this.frames.size && this.desired === 'complete') { this.change(() => { this.row.outcome = 'complete'; }); this.seal(); this.owner.timers.clearTimeout(this.timeout); } }
+  releaseObserver() {
+    const done = this.onEnd;
+    if (!done) return;
+    this.onEnd = null;
+    timingCall(done, 'call');
+  }
+  retire(report = true) {
+    if (this.retired) return;
+    if (report && this.row.outcome === 'running') this.finish('incomplete', 'retired');
+    this.releaseObserver();
+    this.retired = true; this.owner.timers.clearTimeout(this.timeout);
+    for (const token of this.frames) this.owner.cancelFrame?.(token);
+    this.frames.clear();
+  }
+  snapshot() {
+    const row = copy$5(this.row); row.lost_records = this.owner.localDropped; row.report_failures = this.owner.failedReports;
+    if (this.pendingFrame) {
+      const pending = row.phases.find(phase => phase.name === 'send_pending_busy');
+      if (pending) pending.duration_ms = finite(this.pendingFrame.busy);
+    }
+    return fitReport(row);
+  }
+}
+
+// One bounded JS duration can grow by less than 32 bytes. Avoid encoding
+// ordinary snapshots twice when adding their share of the recording cost.
+const nearLimit = new WeakSet();
+// Account for Python's two-digit negative exponents when validating a timing row.
+// Other fields use the existing ASCII identifiers and bounded numeric values.
+function fitReport(row) {
+  const encoder = new TextEncoder();
+  const tooLarge = record => {
+    const wire = JSON.stringify(record);
+    const bytes = encoder.encode(wire).length + (wire.match(/e-[789](?=[,}])/g)?.length ?? 0);
+    if (bytes > 4096 - 32) nearLimit.add(record);
+    return bytes > 4096;
+  };
+  if (!tooLarge(row)) return row;
+  // Round only the oversized snapshot, keeping microsecond resolution.
+  for (const phase of row.phases) {
+    phase.at_ms = reportMs(phase.at_ms);
+    if (phase.duration_ms !== null) phase.duration_ms = reportMs(phase.duration_ms);
+  }
+  if (row.kind === 'send') {
+    trimReportPhases(row, tooLarge, sendDetailPriority);
+    if (!tooLarge(row)) return row;
+    const compact = compactRequestOperations(row);
+    trimReportPhases(compact, tooLarge, requestPriority);
+    if (!tooLarge(compact)) return compact;
+    // If the required milestones still cannot fit, retain the original links for survivors.
+  }
+  trimReportPhases(row, tooLarge);
+  return row;
 }
 
 const openingReadLimit = 96;
@@ -5204,6 +5599,142 @@ class ClewOpening extends TopicOpeningTiming {
     this.finish({ topicId: opening.header.topic.id, messageCount: opening.header.summary.message_count,
       serverBuild: bootstrap.clew_build, confirmedBuild, current, send: row => report([row], row.id) });
   }
+}
+
+// A trace follows one press. Even a queued report must still belong to
+// this reader and to the copy of Clew which accepted the press.
+function sendClock({ api, bootstrap, confirmedBuild }, signal, build) {
+  const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking &&
+    build && build === bootstrap.clew_build && build === confirmedBuild();
+  let actions;
+  return {
+    begin() {
+      if (!current()) return;
+      if (!actions) {
+        const instanceId = bootstrap.instance_id;
+        const report = actionReporter({ instanceId, authority: () => bootstrap.authority,
+          send: envelope => current() && api.command(envelope) });
+        actions = new ActionTimings({ instanceId, build, report });
+        signal.addEventListener('abort', () => actions.dispose({ departing: true }), { once: true });
+      }
+      const trace = actions.begin('send');
+      // Correlate requests only within this 4 KB row. Repeating UUIDs
+      // can evict the receipt when an opening also reads held messages.
+      // Keep normal API URLs and leave operation and submission IDs out.
+      let serial = 0;
+      const mark = requestMarks(trace);
+      return {
+        requestId: () => 'r' + ++serial,
+        wantsResourceTag: () => false,
+        mark,
+        count: name => trace.count(name),
+        span: name => trace.span(name),
+        paint: visible => confirmPaint(trace, actions, visible),
+        finish: (...args) => trace.finish(...args),
+        watch(owner) {
+          trace.releaseObserver();
+          if (trace.retired || trace.terminalAt !== undefined || !owner) return;
+          const retire = () => trace.finish('incomplete', 'retired');
+          if (owner.aborted) return retire();
+          owner.addEventListener('abort', retire, { once: true });
+          trace.onEnd = () => owner.removeEventListener('abort', retire);
+        },
+      };
+    },
+  };
+}
+
+// The 32-phase limit leaves room for five detailed requests. Keep the
+// latest attempt per call so a busy response cannot displace its retry.
+// Count all requests and retries, including additional pages of history.
+function requestMarks(trace) {
+  const latest = new Map([['submission.prepare', null], ['message.send', null], ['topic_opening', null]]);
+  let read;
+  return (name, fields = {}) => {
+    if (trace.retired || trace.terminalAt !== undefined) return;
+    const { request, call } = fields;
+    // The API marks a read immediately before naming it at dispatch.
+    if (name === 'followup_read') { read = request; return; }
+    if (name === 'fetch_dispatch' && (latest.has(call) || latest.size < 5)) {
+      const previous = latest.get(call);
+      if (previous) trace.change(() => {
+        const { phases } = trace.row;
+        trace.row.phases = phases.filter(phase => phase.request !== previous);
+        trace.row.dropped_phases += phases.length - trace.row.phases.length;
+      });
+      latest.set(call, request);
+      if (request === read) trace.mark('followup_read', { request });
+    }
+    if (request && ![...latest.values()].includes(request)) {
+      trace.change(() => { trace.row.dropped_phases += name === 'fetch_dispatch' && request === read ? 2 : 1; });
+      return;
+    }
+    trace.mark(name, { ...fields, operation: null });
+  };
+}
+
+// Begin before waiting for a prerequisite. A canceled wait never enters
+// EditorSession, which normally accounts for failures after preparation.
+async function timeSend(clock, signal, send) {
+  const timing = timingCall(clock, 'begin');
+  timingCall(timing, 'watch', signal);
+  try {
+    const item = await send(timing);
+    if (!item) timingCall(timing, 'finish', 'incomplete', 'cancelled');
+    else if (item.status !== 'confirmed') timingCall(timing, 'finish', 'failed', 'refused');
+    return item;
+  } catch (error) {
+    timingCall(timing, 'finish', 'failed', 'unknown');
+    throw error;
+  }
+}
+
+// The shared endpoint records its DOM mark immediately. Here a dialog
+// can cover the message between layout and the next paint. Save the
+// observation times and commit the marks only after seeing both frames.
+function confirmPaint(trace, actions, visible) {
+  const request = 'send_canonical_dom', times = [];
+  function sample() {
+    if (trace.retired || trace.terminalAt !== undefined) return;
+    try {
+      if (actions.frame && visible()) {
+        times.push(actions.now());
+        if (times.length < 3) return actions.frame(sample);
+        trace.observedMark(request, times[0]);
+        trace.observedMark('frame1', times[1], { request });
+        trace.observedMark('frame2', times[2], { request });
+        return trace.finish();
+      }
+    } catch { /* A missing observation cannot fail a read. */ }
+    trace.finish('incomplete', 'unknown');
+  }
+  sample();
+}
+
+// Hit-test the message contents. The article also includes its margin,
+// byline and unread divider, and may still exist after a retraction.
+function onScreen(body, doc) {
+  if (!body?.isConnected || doc.hidden || body.closest('[hidden]')) return false;
+  const view = doc.defaultView, viewport = view.visualViewport;
+  const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
+  const box = body.getBoundingClientRect();
+  const left = Math.max(x, box.left), right = Math.min(x + (viewport?.width ?? view.innerWidth), box.right);
+  const top = Math.max(y, box.top), bottom = Math.min(y + (viewport?.height ?? view.innerHeight), box.bottom);
+  // Match readingPlace's visible line. A strip of bubble padding can
+  // pass the hit test even when every word or picture is out of view.
+  if (bottom - top < Math.min(24, box.height) || right - left < Math.min(24, box.width)) return false;
+  return right > left && bottom > top && body.contains(doc.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+}
+
+function sentCard(messages, sent, current) {
+  if (!sent) return;
+  const { timing, id } = sent;
+  timingCall(timing, 'paint', () => {
+    const item = id && current()?.get(id);
+    if (!item || item.removal || item.withheld) return false;
+    const card = messages.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]');
+    return onScreen(card?.querySelector('.message-words'), messages.ownerDocument);
+  });
 }
 
 // Only the reader's three choices belong in the opening. The page, its
@@ -10654,11 +11185,12 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
   changed, prepare, preview, pinsChanged, pinnedSource, confirmed, read = readTopicOpening }) {
   let state;
-  async function update({ signal }, direct) {
+  async function update({ signal }, direct, timing) {
     if (signal.aborted) return;
     const initial = !state;
     const account = api?.peopleCheckVersion;
     const options = initial || direct ? { signal, readClass: 'foreground' } : passiveRead(signal);
+    if (timing) options.timing = timing;
     if (state && !direct) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
@@ -10703,18 +11235,21 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
 
-  async function load(owner, direct) {
+  async function load(owner, direct, timing) {
     const { signal } = owner;
     try {
-      try { await update(owner, direct); }
+      try { await update(owner, direct, timing); }
       catch (error) {
         // Only retry once, after the same reader has been confirmed.
         if (signal.aborted || !error.renewal || !await error.renewal) throw error;
-        await update(owner, direct);
+        await update(owner, direct, timing);
       }
       if (!signal.aborted) confirmed?.();
     } catch (error) {
-      if (!signal.aborted) throw error;
+      if (!signal.aborted) {
+        timingCall(timing, 'finish', 'failed', readFailure(error).unreached ? 'transport' : 'refused');
+        throw error;
+      }
     }
   }
 
@@ -10732,10 +11267,11 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
   }
   let current = start();
   const refresh = () => current.passive();
-  refresh.foreground = () => {
+  refresh.foreground = timing => {
     current.controller.abort();
     current = start();
-    current.direct = load(current, true);
+    timingCall(timing, 'watch', current.signal);
+    current.direct = load(current, true, timing);
     return current.direct;
   };
   return refresh;
@@ -18270,7 +18806,11 @@ class InlineMentions extends MentionPick {
     choice.done = this.verify(choice).finally(() => this.pending.delete(choice));
     return choice.done;
   }
-  cancelSubmit() { this.waiting = null; }
+  cancelSubmit() {
+    const request = this.waiting;
+    this.waiting = null;
+    request?.cancel?.();
+  }
   track() {
     this.cancelSubmit();
     // A check belongs to this occurrence alone. Follow edits on either
@@ -18310,12 +18850,12 @@ class InlineMentions extends MentionPick {
     field.dispatchEvent(new Event('input', { bubbles: true }));
     return false;
   }
-  async whenChecked(action, version) {
+  async whenChecked(action, version, cancel) {
     if (this.waiting || this.options.signal.aborted) return;
     if (!this.pending.size) return action();
     // Never send a different draft from the one the writer submitted.
     const value = this.field.value, submitted = version?.();
-    const request = this.waiting = {};
+    const request = this.waiting = { cancel };
     const ok = await Promise.all([...this.pending].map(choice => choice.done));
     if (request !== this.waiting) return;
     this.waiting = null;
@@ -18596,7 +19136,7 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
     } finally { clearTimeout(hint); }
   }
 
-  async function ready(send, pending) {
+  async function ready(send, pending, timing) {
     const stop = (reason, body) => {
       report({ reason, body, notSent: send && !pending && reason !== 'sent' });
       return false;
@@ -18609,7 +19149,7 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
     const read = (name, params) => {
       current.throwIfAborted();
       return limit.bound(session.api.view(name, params, {
-        signal: current, whileBusy: send ? () => !current.aborted : undefined,
+        signal: current, timing, whileBusy: send ? () => !current.aborted : undefined,
       }));
     };
     let state, prior;
@@ -18691,10 +19231,10 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
         if (e.conflict && !e.sendConflict) report({ reason: 'read' });
       }
     }),
-    send: (prior, waiting) => lock(async () => {
+    send: (prior, waiting, timing) => lock(async () => {
       if (prior) return checkReply(session, prior, () => prior.status === 'prepared' && e.sourceRef.kind === 'message' ||
         ready(true, prior));
-      if (await ready(true)) return session.send();
+      if (await ready(true, undefined, timing)) return session.send({ timing });
     }, waiting),
     recover: () => lock(async () => {
       const review = session.recovery;
@@ -18932,8 +19472,11 @@ async function mountReply(host, options) {
     setWriting(false);
   }, { once: true });
 
-  function published(_, item) {
+  function published(_, item, timing) {
     if (signal.aborted) return;
+    // The receipt can retire this writer synchronously. The destination
+    // owns the trace from here until its read and paint finish.
+    timingCall(timing, 'watch', null);
     if (newThread) {
       const id = item.receipt.result.message_id;
       if (id && editor.journalExtras?.clewCopies?.length) {
@@ -18941,9 +19484,13 @@ async function mountReply(host, options) {
         const link = find('[data-view-sent]');
         link.hidden = false;
         link.onclick = () => newThread.published(id);
+        timingCall(timing, 'finish', 'incomplete', 'unknown');
         void refresh();
-      } else if (typeof id === 'string' && id) newThread.published(id);
-      else notice = 'Sent. Reload to find the thread.';
+      } else if (typeof id === 'string' && id) newThread.published(id, timing);
+      else {
+        timingCall(timing, 'finish', 'incomplete', 'unknown');
+        notice = 'Sent. Reload to find the thread.';
+      }
       return;
     }
     selection.remember(null);
@@ -18958,7 +19505,7 @@ async function mountReply(host, options) {
       done.hidden = false;
       done.onclick = () => options.confirmed(item.receipt.result);
       done.focus();
-      void refresh(item.receipt.result);
+      void refresh(item.receipt.result, timing);
       return;
     }
     options.confirmed?.(item.receipt.result);
@@ -18966,7 +19513,7 @@ async function mountReply(host, options) {
     if (!copied) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
-    void Promise.resolve(refresh(item.receipt.result)).then(() => {
+    void Promise.resolve(refresh(item.receipt.result, timing)).then(() => {
       if (!follow || signal.aborted || document.hidden ||
           !host.hasAttribute('data-writing') || host.closest('dialog, [inert], [hidden]') ||
           field.value || (document.activeElement !== document.body && !host.contains(document.activeElement))) return;
@@ -19124,11 +19671,18 @@ async function mountReply(host, options) {
     if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
     await submit();
   }
-  function submit() { return mentions.whenChecked(sendDraft, () => editor.localVersion); }
-  async function sendDraft() {
-    if (busy || composing || signal.aborted) return;
+  function submit() {
+    if (busy || composing || signal.aborted || mentions.waiting) return;
     const prior = pendingReply(editor);
     if (!prior && send.disabled) return;
+    // Include only the remaining roster wait. Checking an existing
+    // submission must not create a second timing for the same Send.
+    const checked = timing => mentions.whenChecked(() => sendDraft(prior, timing),
+      () => editor.localVersion, () => timingCall(timing, 'finish', 'incomplete', 'cancelled'));
+    return prior ? checked() : timeSend(options.sendClock, signal, checked);
+  }
+  async function sendDraft(prior, timing) {
+    if (busy || composing || signal.aborted || pendingReply(editor) !== prior || (!prior && send.disabled)) return;
     busy = true;
     cancelSave();
     changed();
@@ -19136,15 +19690,18 @@ async function mountReply(host, options) {
       if (!prior && options.beforeSubmit) {
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
-        await options.beforeSubmit();
+        await options.beforeSubmit(timing);
         signal.throwIfAborted();
       }
-      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
+      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); }, timing);
       if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
-    } catch (error) { failed(error); }
-    finally {
+      return item;
+    } catch (error) {
+      timingCall(timing, 'finish', 'failed', 'unknown');
+      failed(error);
+    } finally {
       busy = waitingForTab = false;
       if (!signal.aborted) {
         showWriting();
@@ -19548,7 +20105,10 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
         newThread: create ? {
           recipient,
           close: () => show(false),
-          published(id) { if (!leaving && !switching) published(id, target); },
+          published(id, timing) {
+            if (leaving || switching) return timingCall(timing, 'finish', 'incomplete', 'retired');
+            published(id, target, timing);
+          },
         } : null,
       });
       if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
@@ -19899,9 +20459,9 @@ function readWaitingCount(readClass = 'background') {
   if (countsStarted && !session.api.peopleChecking) void waiting.refresh(readClass);
 }
 
-function answeredForYou() {
+function answeredForYou(result, timing) {
   readWaitingCount('foreground');
-  return refreshSaved();
+  return refreshSaved(result, timing);
 }
 
 function offerForYou(workspace, signal) {
@@ -19973,7 +20533,14 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
     signal.throwIfAborted();
     const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
       messages: () => new Map([[target.id, target]]), journal: lease.journal,
-      refresh: result => result?.answered_ask?.id === target.id ? answeredForYou() : refreshSaved(),
+      refresh(result, timing) {
+        // For you can answer a different topic while the reader stays put.
+        if (item.topic_id !== page.dataset.topic) {
+          timingCall(timing, 'finish', 'incomplete', 'unknown');
+          timing = undefined;
+        }
+        return result?.answered_ask?.id === target.id ? answeredForYou(result, timing) : refreshSaved(result, timing);
+      },
       confirmed: published, close, beforeSubmit, commit: item.commit_seq });
     signal.throwIfAborted();
     signal.addEventListener('abort', release, { once: true });
@@ -20135,7 +20702,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -20327,11 +20894,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
         if (deferred) changed(deferred);
         deferred = null;
       },
-      published(id, target) {
-        if (signal.aborted || location.href !== visitURL) return;
+      published(id, target, clock) {
+        if (signal.aborted || location.href !== visitURL) return timingCall(clock, 'finish', 'incomplete', 'retired');
         const destination = new URL(visitURL);
         destination.searchParams.set('message', id);
-        void navigate(destination.href, { previous: target || priorThread });
+        void navigate(destination.href, { previous: target || priorThread, sent: clock && { id, timing: clock } });
       },
     });
     keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
@@ -20347,26 +20914,32 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     notice.clear();
     status.textContent = write && !messages.childElementCount ? 'Nothing here yet' : '';
   }
-  reload = direct => (direct ? read.foreground() : read()).catch(failed);
-  await reload();
+  reload = (direct, receipt) => {
+    const loaded = direct ? read.foreground(receipt?.timing) : read();
+    return receipt ? loaded.then(() => sentCard(messages, receipt, room.messages), failed) : loaded.catch(failed);
+  };
+  await reload(Boolean(sent), sent);
 }
 
-function refreshSaved() {
-  return refresh(true);
+function refreshSaved(result, timing) {
+  const sent = timing && { id: result?.message_id, timing };
+  if (sent && (!page.dataset.topic || !reload)) timingCall(timing, 'finish', 'incomplete', 'unknown');
+  return refresh(true, sent);
 }
 
-function refresh(direct = false) {
+function refresh(direct = false, sent) {
   if (life.signal.aborted) return;
   void outline?.refresh();
   void teamCards?.update();
-  return reload?.(direct === true);
+  return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
   if (teamCards?.canClose() === false || forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'cancelled');
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -20377,7 +20950,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
     }
     return;
   }
-  if (life.signal.aborted || step !== navigation) return;
+  if (life.signal.aborted || step !== navigation) return timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
   if (previous && history.state?.clewReply?.id !== previous) {
     // Keep the original URL and its reading position when the reply was
     // recorded. For an unpinned visit, Back still needs a destination.
@@ -20389,7 +20962,10 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent).catch(error => {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
+    if (error?.name !== 'AbortError') expired();
+  });
 }
 
 window.addEventListener('pagehide', () => {
@@ -20509,6 +21085,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.sendClock = sendClock(session, life.signal, build);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
