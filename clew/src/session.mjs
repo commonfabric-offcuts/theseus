@@ -14,11 +14,20 @@ export class ClewApi extends Api {
       Array.isArray(formats) && formats.includes(POSITION_FORMAT));
   }
 
-  view(name, args = {}, options) {
-    if (name !== 'topic_opening' && name !== 'topic_dossiers') return super.view(name, args, options);
-    const query = this.packFeeds && !Object.hasOwn(args, 'position_format')
-      ? { ...args, position_format: POSITION_FORMAT } : args;
-    const read = super.view(name, query, options);
+  // A queued or replayed read can outlive its session. Choose the wire
+  // format alongside the bearer on every attempt, leaving shared args alone.
+  attempt(path, data, options, observation) {
+    if (path === '/api/view' && this.packFeeds &&
+        (data.name === 'topic_opening' || data.name === 'topic_dossiers') &&
+        !Object.hasOwn(data.args, 'position_format')) {
+      data = { ...data, args: { ...data.args, position_format: POSITION_FORMAT } };
+    }
+    return super.attempt(path, data, options, observation);
+  }
+
+  view(name, args, options) {
+    const read = super.view(name, args, options);
+    if (name !== 'topic_opening' && name !== 'topic_dossiers') return read;
     if (name === 'topic_dossiers') return read.then(expandPositions);
     return read.then(answer => answer?.feed && !answer.error
       ? { ...answer, feed: expandPositions(answer.feed) } : answer);
