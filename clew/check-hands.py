@@ -43,6 +43,8 @@ def prepare(board, topic):
         return dict(topic=topic, sent=sent)
     named = send("Seed swap flyer")
     pickup(board, named)
+    if topic.endswith("-flat"):
+        return dict(topic=topic, named=named, done=done, sent=sent)
     if topic.endswith("-refusal"):
         return dict(topic=topic, named=named, done=done, older=older)
     fresh = send("Kiln firing on Friday")

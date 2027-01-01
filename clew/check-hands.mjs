@@ -45,6 +45,19 @@ async function exercise(browser, origin, width, post, mode) {
     await page.screenshot({ path: join(process.env.CLEW_PICTURES,
       [browser.browserType().name(), width, label].join('-') + '.png') });
   }
+  async function omitHolder() {
+    await page.evaluate(id => {
+      const send = window.fetch;
+      window.fetch = async (url, init) => {
+        const result = await send(url, init);
+        if (!window.dropHand || !String(url).endsWith('/api/view') || JSON.parse(init.body).name !== 'topic_opening') return result;
+        const answer = await result.json();
+        delete answer.feed.dossiers.find(item => item.root_id === id).hands;
+        return new Response(JSON.stringify(answer), { status: result.status, headers: result.headers });
+      };
+      window.dropHand = true;
+    }, data.named);
+  }
   try {
     if (mode === 'refusal') {
       await open(data.done);
@@ -84,17 +97,7 @@ async function exercise(browser, origin, width, post, mode) {
         assert(await target.evaluate(node => node === document.activeElement));
       };
       const release = () => phone ? find('#back-to-thread').focus() : page.mouse.move(0, 0);
-      await page.evaluate(id => {
-        const send = window.fetch;
-        window.fetch = async (url, init) => {
-          const result = await send(url, init);
-          if (!window.dropHand || !String(url).endsWith('/api/view') || JSON.parse(init.body).name !== 'topic_opening') return result;
-          const answer = await result.json();
-          delete answer.feed.dossiers.find(item => item.root_id === id).hands;
-          return new Response(JSON.stringify(answer), { status: result.status, headers: result.headers });
-        };
-        window.dropHand = true;
-      }, data.named);
+      await omitHolder();
       await hold();
       const y = (await target.boundingBox()).y;
       if (mode === 'preview') {
@@ -164,6 +167,45 @@ async function exercise(browser, origin, width, post, mode) {
         await row(data.named).locator('p').waitFor();
         assert.equal(await fresh.evaluate(node => node.style.minHeight), '');
       }
+      assert.deepEqual(visits.failures(), []);
+      return { mode, width, passed: true };
+    }
+    if (mode === 'flat') {
+      await open(data.done);
+      await press(find('#close-thread'));
+      const active = find('#topic-active');
+      const target = active.locator('[data-thread-id="' + data.done + '"]');
+      const ids = () => active.locator('a').evaluateAll(rows => rows.map(row => row.dataset.threadId));
+      await target.waitFor();
+      await omitHolder();
+      await post('pickup');
+      await active.locator('h2').first().waitFor({ state: 'detached' });
+      if (phone) {
+        await target.press('ArrowUp');
+        await page.keyboard.press('ArrowDown');
+        assert(await target.evaluate(node => node === document.activeElement));
+      } else await target.hover();
+      const y = (await target.boundingBox()).y;
+      const order = await ids();
+      assert(order.indexOf(data.done) > 0);
+      const arrivals = [];
+      for (const missing of [false, true, false]) {
+        await page.evaluate(drop => { window.dropHand = drop; }, missing);
+        const id = await post('arrival');
+        await active.locator('[data-thread-id="' + id + '"]').waitFor();
+        arrivals.push(id);
+        assert.deepEqual(await ids(), [...order, ...arrivals]);
+        assert.equal((await target.boundingBox()).y, y);
+        assert.equal(await active.locator('h2').count(), 0);
+      }
+      await post('answer');
+      await active.locator('[data-thread-id="' + data.named + '"].fresh').waitFor();
+      assert.deepEqual(await ids(), [...order, ...arrivals]);
+      assert.equal((await target.boundingBox()).y, y);
+      if (phone) await page.keyboard.press('Shift+Tab');
+      else await page.mouse.move(0, 0);
+      await active.locator('[data-hands=answered]').first().waitFor();
+      await active.locator('[data-hands=yours]').filter({ hasText: 'worker answered' }).first().waitFor();
       assert.deepEqual(visits.failures(), []);
       return { mode, width, passed: true };
     }
@@ -374,7 +416,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery']) {
+    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat']) {
       const result = await exercise(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);

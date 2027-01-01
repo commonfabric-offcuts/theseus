@@ -11379,20 +11379,23 @@ function threadList(doc, signal, session, preview) {
     text$2(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : wide === 'topic' ? 'More' : 'More threads');
     return button;
   }
-  function showTopic(all, groups, hasMore, totals) {
+  let flatTopic;
+  function showTopic(all, groups, hasMore, totals, holdingRows) {
     topic.hidden = !!active;
     if (active) return;
-    // Use the same saved order as the page cursors for all three lists.
-    // A self-reply can advance latest without raising the thread.
+    // The plain topic follows page order, which can differ from the
+    // calendar. Keep its own slots across arrivals and ownership changes.
+    if (grouped) flatTopic = undefined;
+    else flatTopic = holdingRows && flatTopic ? heldGroups(flatTopic, all) : [{ items: [...all.values()] }];
     const rows = [];
-    if (grouped) {
-      for (const { group, items } of groups) {
+    for (const { group, items } of flatTopic ?? groups) {
+      if (grouped) {
         const title = element('topic-heading:' + group, 'h2');
         text$2(title, group);
         rows.push(title);
-        for (const row of items) rows.push(link(row, 'Open', 'topic'));
       }
-    } else for (const row of all.values()) rows.push(link(row, 'Open', 'topic'));
+      for (const row of items) rows.push(link(row, 'Open', 'topic'));
+    }
     const empty = !rows.length && !hasMore;
     if (hasMore) rows.push(pager('Open', 'topic'));
     finished.hidden = !empty || !(totals.Done || totals.Archived);
@@ -11448,9 +11451,7 @@ function threadList(doc, signal, session, preview) {
       !node.closest('[hidden]') && all.has(session.threadRows.get(node).id));
     // An insertion or change in another group can move this target too.
     // Switching to or from calendar headings also moves the held row.
-    // Once a switch is pending, keep the hold even if the next refresh
-    // loses ownership evidence again before the reader moves away.
-    const holdingRows = Boolean(layout && held.length && (grouped || hands || deferred));
+    const holdingRows = Boolean(layout && held.length);
     deferred = holdingRows;
     if (deferred) {
       layout = heldGroups(layout, all);
@@ -11478,7 +11479,7 @@ function threadList(doc, signal, session, preview) {
       if (!holding || note !== undefined) text$2(node.lastElementChild, note || '');
     }
     const totals = shelfTotals(counts);
-    showTopic(all, layout, hasMore, totals);
+    showTopic(all, layout, hasMore, totals, holdingRows);
     let first = true;
     for (const group of sections$2) {
       if (!totals[group]) continue;
