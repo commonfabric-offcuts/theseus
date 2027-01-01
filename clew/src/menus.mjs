@@ -8,6 +8,7 @@ import { presentMenu } from './menu.mjs';
 import { pinIsSaved } from './pin-targets.mjs';
 import { menuActions } from './menu-actions.mjs';
 import { closeThread, threadWindows } from './thread-window.mjs';
+export { writePin } from './pin-write.mjs';
 export { windowView } from './thread-window.mjs';
 
 export function showPinUndo(doc, undo, removed) {

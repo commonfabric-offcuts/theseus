@@ -194,9 +194,22 @@
 #knowledge .knowledge-pin-piece { position: relative; min-width: 0; }
 #knowledge .kp .knowledge-pin-piece > a { box-sizing: border-box; height: 100%; padding-inline-end: 48px; }
 #knowledge .kf .knowledge-file { width: 100%; }
-#knowledge .knowledge-pin-piece > .pin-piece-menu { inset-block-start: 4px; inset-inline-end: 4px; }
+#knowledge .knowledge-pin-piece > .pin-piece-menu {
+  display: grid;
+  place-items: center;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  color: var(--read);
+  text-decoration: none;
+}
+#knowledge .knowledge-pin-piece > .pin-piece-menu:is([data-pin-kind=picture], :hover, :focus-visible, [aria-expanded=true]) {
+  color: var(--ink);
+}
+#knowledge .knowledge-pin-piece[data-pin-kind=page] > .pin-piece-menu {
+  inset-block-start: calc(28px - var(--pin-menu-size) / 2);
+}
 #knowledge .knowledge-pin-piece[data-pin-kind=file] > .pin-piece-menu {
-  inset-block-start: 78px;
+  inset-block-start: calc(103px - var(--pin-menu-size) / 2);
   inset-inline-end: 0;
 }
 #knowledge .knowledge-pin-piece[data-pin-kind=file] .knowledge-file :is(b, small) {

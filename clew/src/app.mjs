@@ -1,5 +1,4 @@
 import { afterPaint } from '../../web/after-paint.mjs';
-import { writePin } from './pin-write.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
@@ -283,6 +282,11 @@ function offerPins(signal, { topicId, workspaceId, place, hasWriter }) {
   const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
   let pins, opening, summary, undo, lastRemoval, version = 0;
 
+  async function savePin(pin, pinned) {
+    const menus = await loadMenus();
+    return menus.writePin(session, signal, current, topicId, pin, pinned);
+  }
+
   function focusElsewhere() {
     const candidates = [get('thread-title'), get('new-thread'), page.querySelector('.open-feed')];
     const target = candidates.find(el => el && !el.disabled && el.getClientRects().length &&
@@ -349,7 +353,7 @@ function offerPins(signal, { topicId, workspaceId, place, hasWriter }) {
       ticket.dismiss = showPinUndo(document, async () => {
         if (!current() || undo !== ticket) return;
         try {
-          const result = await writePin(session, signal, current, topicId, pin, true);
+          const result = await savePin(pin, true);
           if (result && current()) ticket.dismiss();
         } catch (error) {
           if (current()) status.textContent = error.message || 'Couldn’t restore the pin.';
@@ -379,7 +383,7 @@ function offerPins(signal, { topicId, workspaceId, place, hasWriter }) {
         signal.throwIfAborted();
         pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
           initialPins: summary, compactOpen: saved?.compact ?? false, mountPhoneNav, cancelPendingSearch,
-          readSummary, focusElsewhere,
+          readSummary, focusElsewhere, savePin,
           ready() { if (current() && !undo) rail.style.minHeight = ''; },
           remember(height, compact) { if (summary?.length) pinLayouts.set(layoutKey, { height, compact }); },
           navigate: (topic, message) => {

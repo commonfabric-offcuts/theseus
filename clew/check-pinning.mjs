@@ -99,16 +99,14 @@ async function exercise(browser, width, { origin, instance, message }) {
     assert(Math.abs(start - await card.evaluate(el => el.getBoundingClientRect().top)) <= 1);
     await shot('one-pin');
 
-    if (phone) {
-      const writer = page.locator('#reply .reply-box');
-      await writer.scrollIntoViewIfNeeded();
-      await page.waitForFunction(() => {
-        const notice = document.querySelector('.fold-note[data-above-reply]');
-        const box = document.querySelector('#reply .reply-box');
-        return notice?.textContent === 'Pinned' && notice.getBoundingClientRect().bottom <= box.getBoundingClientRect().top;
-      });
-      await shot('notice');
-    }
+    const writer = page.locator('#reply .reply-box');
+    await writer.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => {
+      const notice = document.querySelector('.fold-note[data-above-reply]');
+      const box = document.querySelector('#reply .reply-box');
+      return notice?.textContent === 'Pinned' && notice.getBoundingClientRect().bottom <= box.getBoundingClientRect().top;
+    });
+    await shot('notice');
 
     await card.locator('.message-words').scrollIntoViewIfNeeded();
     const words = card.getByText('Saturday train', { exact: true });
@@ -146,7 +144,9 @@ async function exercise(browser, width, { origin, instance, message }) {
 
     await press(page.getByRole('button', { name: 'Knowledge', exact: true }));
     const pageMenu = page.locator('#knowledge').getByRole('button', { name: 'Page menu for Saturday timetable', exact: true });
-    await page.locator('#knowledge .kf .pin-piece-menu').first().waitFor();
+    const pictureTile = page.locator('#knowledge .knowledge-pin-piece[data-pin-kind=picture]');
+    await pictureTile.waitFor();
+    if (!phone) await pictureTile.hover();
     await shot('knowledge');
     await press(pageMenu);
     await choosePin('page', true, { item_id: 'n-timetable' }, pageMenu);

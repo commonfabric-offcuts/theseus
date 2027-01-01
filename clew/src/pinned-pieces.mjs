@@ -3,7 +3,6 @@ import { inlineNodes, inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
 import { pinContent } from './pin-content.mjs';
 import { attachmentToPin, pinKey } from './pin-targets.mjs';
-import { writePin } from './pin-write.mjs';
 
 const date = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 let style;
@@ -20,7 +19,7 @@ function loadStyle(doc) {
 }
 
 export function mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
-  navigate, initialPins, compactOpen, remember, readSummary, focusElsewhere, ready, mountPhoneNav, cancelPendingSearch }) {
+  navigate, initialPins, compactOpen, remember, readSummary, focusElsewhere, ready, savePin, mountPhoneNav, cancelPendingSearch }) {
   const doc = page.ownerDocument, { api, bootstrap } = session;
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
   const smallButton = rail.querySelector('[data-pins="small"]');
@@ -266,7 +265,7 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
     if (!live() || button.disabled) return;
     button.disabled = true;
     try {
-      const result = await writePin(session, signal, live, topicId, pin, pinned);
+      const result = await savePin(pin, pinned);
       if (!result || !live()) return;
       if (!pinned && besidePin === pinKey(pin)) clearSide(!dialog.open);
       if (pinned) { addList.hidden = true; add.setAttribute('aria-expanded', 'false'); }

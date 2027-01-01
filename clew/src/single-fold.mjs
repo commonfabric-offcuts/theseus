@@ -53,7 +53,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     notePosition?.abort();
     note.toggleAttribute('data-above-reply', aboveReply);
     note.textContent = message;
-    if (aboveReply && win.matchMedia('(max-width: 760px)').matches) {
+    if (aboveReply) {
       notePosition = new AbortController();
       const options = { signal: notePosition.signal, passive: true };
       win.addEventListener('scroll', placePinNotice, options);
