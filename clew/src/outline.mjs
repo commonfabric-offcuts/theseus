@@ -376,8 +376,17 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     // The selected outcome can differ from the topic in the reading column.
     const workspace = returning?.piece.workspace ?? id;
     if (workspace) directory.select(workspace);
-    await list.show(workspace);
-    if (returning?.current()) creation.restore(returning.piece);
+    await list.show(workspace, returning?.piece);
+    if (!returning?.current() || workspace !== list.id) return;
+    const { piece } = returning;
+    if (piece.name === 'New topic') return creation.restore(piece);
+    // Wait for the original level and its links before opening the menu.
+    // A missing row must not substitute the current topic or another alias.
+    const link = links.get(key({ id: piece.topic, parentFolder: piece.parentFolder }));
+    if (!link || link.hasAttribute('data-conversation')) return;
+    reveal(link);
+    link.scrollIntoView({ block: 'nearest' });
+    menus?.resume(piece, link);
   }
   retry.addEventListener('click', () => {
     if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
@@ -385,6 +394,10 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   more.addEventListener('click', () => list.more(), { signal });
   return {
     get workspace() { return list.id; },
+    topicPlace(link) {
+      const row = choices.find(item => links.get(key(item)) === link);
+      if (row) return { workspace: row.workspace_id, parentFolder: row.parentFolder, pages: list.loaded(row.parentFolder) };
+    },
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();

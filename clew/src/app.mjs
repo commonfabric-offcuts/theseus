@@ -419,7 +419,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   }
   const returning = takeReturn(bootstrap);
   if (returning?.writing) write = true;
-  const creation = returning?.piece.name === 'New topic'
+  const sidebar = returning?.piece.name === 'New topic' || returning?.piece.name === 'Menu' && returning.piece.topic
     ? { piece: returning.piece, current: latestPress(signal) } : null;
   watchPieces(page, session, signal, async () => {
     if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) return false;
@@ -433,7 +433,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   status.textContent = '';
   const summary = !topicId && query.get('outcome');
   if (summary) page.dataset.summary = summary;
-  outline.select(topicId, summary, creation);
+  outline.select(topicId, summary, sidebar);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -454,7 +454,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     notice.failed();
   };
   const threadRows = new WeakMap();
-  const menus = mountMenus(page, signal, session, { threadRows,
+  const menus = mountMenus(page, signal, session, { threadRows, topicPlace: outline.topicPlace,
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
@@ -467,7 +467,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (!topicId) {
     offerForYou(summary || null, signal);
     menus.start();
-    if (returning) afterPaint(window, () => { if (!signal.aborted) void reopen(returning.piece, null, menus, signal); });
+    if (returning && !sidebar) afterPaint(window, () => { if (!signal.aborted) void reopen(returning.piece, null, menus, signal); });
     if (!summary) return;
     const start = async () => {
       const { mountSummary } = await import('./summary.mjs').catch(error => {
@@ -561,10 +561,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       if (closed?.result || session.windowView) menus.start();
-      if (!session.windowView) outline.show(views.topic.workspace_id, creation);
-      if (returning && (!returning.thread || returning.thread === thread?.id)) {
-        void reopen(returning.piece, room, menus, signal);
-      }
+      const restore = returning && (!returning.thread || returning.thread === thread?.id);
+      if (!session.windowView) outline.show(views.topic.workspace_id, restore ? sidebar : null);
+      if (restore && !sidebar) void reopen(returning.piece, room, menus, signal);
     });
     signal.addEventListener('abort', cancel, { once: true });
     if (session.windows?.away(topicId, thread?.id)) {

@@ -39,6 +39,7 @@ const views = {
   Edit: ['dialog.room[open] .room-edit-button', '.room-edit textarea'],
   Space: [null, 'dialog.room[open] .room-side textarea'],
   Menu: [null, '[role=menu] [data-command=reader]'],
+  'Topic menu': ['#outline a[data-topic-id=dock]', '[role=menu] [data-command=state]:not([aria-disabled=true])'],
   Reactions: ['.message-bar [data-action=react]', '.emoji-picker-browse button:first-of-type'],
   Threads: ['#thread-heading [aria-controls=all-threads]:visible, #phone-nav [aria-controls=all-threads]:visible',
     '#all-threads:not([aria-busy=true]) a[data-thread-id]'],
@@ -58,6 +59,12 @@ async function exercise(browser, engine, width, mode, name) {
   const ready = get('#reply[data-journal=ready] textarea');
   const prompt = get('.piece-failure');
   const [button, opened] = views[name];
+  const dockWrites = [];
+  if (name === 'Topic menu') page.on('request', request => {
+    if (request.url() !== board.origin + '/api/command') return;
+    const { kind, target } = request.postDataJSON();
+    if (target?.topic_id === 'dock') dockWrites.push(kind);
+  });
   page.setDefaultTimeout(4500);
   page.on('pageerror', error => errors.push(error.message));
   page.on('response', response => { if (response.status() === 404) rejected.push(response.url()); });
@@ -101,8 +108,13 @@ async function exercise(browser, engine, width, mode, name) {
       await get(button).first().waitFor();
     }
     if (name === 'For you' && phone) await ready.press('Escape');
-    if (phone && ['Settings', 'New topic', 'Summary'].includes(name)) {
+    if (phone && ['Settings', 'New topic', 'Summary', 'Topic menu'].includes(name)) {
       await press(get('#phone-nav [aria-controls=topic-panel]'));
+    }
+    if (name === 'Topic menu') {
+      // The selected sidebar outcome and the draft's topic are independent.
+      await press(get('[data-outcome=east]'));
+      await get(button).waitFor();
     }
     const title = ['New orchard', engine, width, mode].join(' ');
     if (name === 'New topic') {
@@ -150,6 +162,7 @@ async function exercise(browser, engine, width, mode, name) {
     else await change('after');
     if (name === 'Space') { await focus(); await page.keyboard.press('Space'); }
     else if (name === 'Menu') await showMenu();
+    else if (name === 'Topic menu') await get(button).press('Shift+F10');
     else await press(get(button).first());
     if (CLEW_CONTROL) {
       await get('#reader-status').filter({ hasText: 'Try again' }).waitFor();
@@ -167,7 +180,7 @@ async function exercise(browser, engine, width, mode, name) {
       assert.equal(await prompt.count(), 0);
     } else {
       await prompt.waitFor();
-      const label = { Space: 'Reader', Menu: 'the menu', Picture: 'the picture' }[name] ?? name;
+      const label = { Space: 'Reader', Menu: 'the menu', 'Topic menu': 'the menu', Picture: 'the picture' }[name] ?? name;
       assert.equal(await prompt.locator('span').textContent(), 'Clew was updated. Reload to open ' + label + '.');
       assert.equal(await page.evaluate(() => performance.timeOrigin), old[0]);
       assert(rejected.some(url => url.includes('/b/' + board.before + '/')));
@@ -199,6 +212,15 @@ async function exercise(browser, engine, width, mode, name) {
       const next = await page.evaluate(() => ({ y: scrollY, first: history.state?.clew }));
       const expectedY = name === 'Summary' ? old[2] : beforeReload.y;
       assert(Math.abs(next.y - expectedY) < 3, JSON.stringify({ old, beforeReload, next }));
+    }
+    if (name === 'Topic menu') {
+      assert.equal(await get('#outcome-name').getAttribute('data-workspace-id'), 'east');
+      assert.equal(new URL(page.url()).searchParams.get('topic'), 'orchard');
+      assert.equal(await get(opened).textContent(), 'Mark done');
+      assert(await get(button).isVisible());
+      await page.keyboard.press('Escape');
+      assert(await get(button).evaluate(row => row === document.activeElement));
+      assert.deepEqual(dockWrites, []);
     }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine, width, mode, name, phone, y: old[2], control: !!CLEW_CONTROL }));

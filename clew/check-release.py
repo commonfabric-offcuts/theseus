@@ -39,6 +39,10 @@ def main():
         after = load(public, content_urls=False)
         assert after.stamp != before.stamp
         board.command("workspace.create", {"id": "east", "title": "East pier", "team": ["reader"]})
+        opening = {"opening_id": "east-opening"}
+        board.command("opening.save", {"workspace_id": "east", "topic_id": "dock", "title": "East dock",
+                      "participants": ["reader"], "body": "", "attachments": []}, opening, {"opening_revision": 0})
+        board.command("opening.publish", {}, opening, {"opening_revision": 1})
         root = board.roots["orchard"]
         files = attachments(board, {"attachments": 1, "pictures": 1, "attachment_bytes": 8192}, "owner")
         board.post("orchard", "Orchard map\n\n![Map](attachment:" + files[0]["id"] + ")", root, attachments=files)

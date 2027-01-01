@@ -26,7 +26,7 @@ export function mountMenus(page, signal, session, actions) {
     }
     lit = messages = topics = tools = null;
   }
-  let intended, onTopics;
+  let intended;
   function start() {
     if (live || loading || signal.aborted) return;
     if (ready) return mount(ready);
@@ -43,6 +43,11 @@ export function mountMenus(page, signal, session, actions) {
     if (!rail && !card) return;
     const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
     intended = { id: identity(), rail: rail?.id, topic: rail?.dataset.topicId, thread: rail?.dataset.threadId };
+    if (intended.topic) {
+      const place = actions.topicPlace(rail);
+      if (!place) return;
+      Object.assign(intended, place);
+    }
     if (key === 'reader' && card) intended.name = 'Reader';
     const id = identity(), revision = messages?.get(id)?.revision;
     if (!id) return;
@@ -57,11 +62,11 @@ export function mountMenus(page, signal, session, actions) {
   }
   function dismiss() {
     cancelHold();
-    onTopics = pending = lit = null;
+    pending = lit = null;
     live?.dismiss();
   }
   // Escape, a different press or a new editing gesture supersedes the request.
-  const forget = () => { onTopics = pending = null; };
+  const forget = () => { pending = null; };
   for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, forget, { signal, capture: true });
   function finish(id, key, source) {
     if (!id || !current()) return;
@@ -206,14 +211,9 @@ export function mountMenus(page, signal, session, actions) {
   if (ready) mount(ready);
   return {
     start, dismiss,
-    resume(piece, card, waitForTopics = true) {
-      const target = piece.rail || piece.topic || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
-        piece.rail ? node.id === piece.rail : piece.topic ? node.dataset.topicId === piece.topic :
-          node.dataset.threadId === piece.thread) : card;
-      if (!target && piece.topic && waitForTopics) {
-        // The outline can arrive a paint later than the reading column.
-        onTopics = () => this.resume(piece, card, false);
-      }
+    resume(piece, row) {
+      const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
+        piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;
       if (!target) return;
       const show = () => {
         if (!current() || !target.isConnected) return;
@@ -252,10 +252,6 @@ export function mountMenus(page, signal, session, actions) {
     topics(rows) {
       if (live) live.topics(rows);
       else topics = rows;
-      if (onTopics && rows.length) queueMicrotask(() => {
-        if (current()) onTopics?.();
-        onTopics = null;
-      });
     },
     messages(rows, handlers) {
       if (live) live.messages(rows, handlers);

@@ -102,6 +102,24 @@ test('an actor continuation keeps the workspace for projections without advancin
   assert.equal(reads(), 1);
 });
 
+test('restoring a topic menu re-reads only the pages already shown at its level', async () => {
+  const page = ({ cursor }) => cursor ? { items: [row('b')], next_cursor: 'more' } :
+    { items: [row('a')], next_cursor: 'next' };
+  const previous = setup({ page });
+  await previous.list.show('w');
+  await previous.list.more();
+  const pages = previous.list.loaded();
+  assert.equal(pages, 2);
+  const { list, paints, reads, errors } = setup({ page });
+  await list.show('w', { pages });
+  assert.equal(reads(), 2);
+  assert.deepEqual(paints, [[[row('a'), row('b')], 'w', true]]);
+  assert.deepEqual(errors, []);
+  const otherLevel = setup({ page });
+  await otherLevel.list.show('w', { pages, parentFolder: 'another' });
+  assert.equal(otherLevel.reads(), 1);
+});
+
 test('a failed next page leaves both changes and page cursor available for retry', async () => {
   const seen = [];
   let blocked = true;
