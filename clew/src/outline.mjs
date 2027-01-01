@@ -247,11 +247,32 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
   let menus, choices = [];
+  const openings = new Map();
+  function opening(button, active) {
+    const previous = openings.get(button);
+    if (!active) {
+      if (!previous) return;
+      clearTimeout(previous.timer);
+      openings.delete(button);
+      button.removeAttribute('aria-busy');
+    } else if (!previous) {
+      button.setAttribute('aria-busy', 'true');
+      const entry = { slow: false };
+      openings.set(button, entry);
+      entry.timer = setTimeout(() => {
+        entry.slow = true;
+        paintCounts();
+      }, 500);
+    }
+  }
+  signal.addEventListener('abort', () => {
+    for (const button of openings.keys()) opening(button, false);
+  }, { once: true });
   function paintCounts() {
     const counts = directory.counts(list.id);
     for (const button of rail.querySelectorAll('button[data-folder]')) {
-      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
-      paintBadge(button, count, button.hasAttribute('aria-busy'));
+      const show = button.getAttribute('aria-expanded') === 'false' || button.hasAttribute('data-unloaded');
+      paintBadge(button, show && counts?.get(button.dataset.folder), openings.get(button)?.slow);
     }
   }
   const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
@@ -321,6 +342,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       menus?.topics(choices);
       const ids = new Set(items.map(key));
       for (const [id, link] of links) if (!ids.has(id)) {
+        opening(link, false);
         link.remove();
         links.delete(id);
       }
@@ -340,8 +362,8 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         if (item.folder) {
           link.dataset.folder = item.folder.id;
           link.setAttribute('aria-expanded', String(item.expanded));
-          if (item.loading) link.setAttribute('aria-busy', 'true');
-          else link.removeAttribute('aria-busy');
+          link.toggleAttribute('data-unloaded', !!item.unloaded);
+          opening(link, item.loading);
           if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
           text(link.firstChild, item.folder.name);
         } else if (item.more) {

@@ -215,3 +215,31 @@ test('closing during a held folder read restores the closed row before the late 
   assert.equal(paints.at(-1)[0].length, 1);
   assert.deepEqual(errors, []);
 });
+
+for (const after of ['wait', 'close', 'retire', 'forbidden']) {
+  test('an unfinished opening retains its count and retries only while wanted: ' + after, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let reads = 0;
+    const { list, paints, errors } = setup({ page(args) {
+      if (!args.folder_id) return { items: [], folders: [{ id: 'garden', name: 'Garden', parent_id: null }] };
+      if (++reads === 1) return { error: { code: after === 'forbidden' ? 'FORBIDDEN' : 'SERVER_BUSY' } };
+      return { items: [row('inside')] };
+    } });
+    await list.show('w');
+    await list.toggle('garden');
+    const failed = paints.at(-1)[0][0];
+    assert.equal(failed.expanded, true);
+    assert.equal(failed.unloaded, true);
+    assert(!failed.loading);
+    assert.equal(errors.length, after === 'forbidden' ? 1 : 0);
+    if (after === 'close') await list.toggle('garden');
+    if (after === 'retire') list.clear();
+    t.mock.timers.tick(3000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads, after === 'wait' ? 2 : 1);
+    if (after === 'wait') {
+      assert(!paints.at(-1)[0][0].unloaded);
+      assert.equal(paints.at(-1)[0][1].id, 'inside');
+    }
+  });
+}

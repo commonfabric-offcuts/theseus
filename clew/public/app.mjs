@@ -3900,7 +3900,7 @@ const waiting = row => row.wait_counts ? row.wait_counts.questions + row.wait_co
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
-function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired, paintFolders) {
+function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choose, moved, expired, paintFolders) {
   const nav = get$2('outcomes'), people = get$2('people'), toggle = get$2('show-people');
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
@@ -3908,18 +3908,50 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired,
   const limit = Math.min(50, bootstrap.limits.page_max);
   let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
-  let visible, needFolders = false;
-  // Selection can precede the first level by several reads. Wait for that
-  // level to paint, and don't schedule another read on every disclosure.
+  let visible;
+  function accept(target, page, sequence) {
+    if (visible !== target || sequence < target.applied) return;
+    const counts = folderCounts(page, target.id, bootstrap.instance_id);
+    // An omitted outcome didn't fit. Only an explicit empty map clears it.
+    if (!counts) return;
+    target.applied = sequence;
+    if (sequence > target.pendingSequence) target.pending?.abort();
+    totals.delete(target.id);
+    totals.set(target.id, counts);
+    if (totals.size > 4) totals.delete(totals.keys().next().value);
+    paintFolders();
+  }
+  // A first count can be refused long after the list has painted. Never
+  // hold the directory loader, including a change of membership, behind it.
+  async function readFolders(target) {
+    target.pending?.abort();
+    const sequence = target.pendingSequence = ++target.sequence;
+    const pending = target.pending = new AbortController();
+    const { signal } = pending;
+    const owner = refreshes?.owner(signal, () => {});
+    try {
+      const page = await api.view('workspace_counts', { workspace_ids: [target.id], folder_counts: true },
+        owner?.options ?? { signal, readClass: 'background', quietBusy: true, whileBusy: () => !signal.aborted });
+      if (signal.aborted) return;
+      checkedView(page, bootstrap.instance_id);
+      if (page.items?.length === 1 && page.items[0].id === target.id) accept(target, page, sequence);
+    } catch (error) {
+      if (!signal.aborted) expired(error);
+    } finally {
+      owner?.finish();
+      if (target.pending === pending) target.pending = null;
+    }
+  }
   function painted(id) {
     if (id === visible?.id) return;
+    visible?.pending?.abort();
     visible = null;
     if (!id) return;
-    const visit = visible = { id, ready: false };
+    const visit = visible = { id, ready: false, sequence: 0, applied: 0 };
     afterPaint(window, () => {
       if (visit !== visible || signal.aborted) return;
-      visit.ready = needFolders = true;
-      void load();
+      visit.ready = true;
+      void readFolders(visit);
     });
   }
   const begin = () => {
@@ -3991,43 +4023,12 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired,
     if (!entries.length) people.textContent = 'No people to show.';
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
-  async function refreshCounts(target, all) {
-    const updates = new Map();
-    // Core rolls up every ID in a flagged request. Give the visible
-    // outcome its own first batch, then count the others as before.
-    const include = target && visible === target && rows.some(row => row.id === target.id);
-    if (include) {
-      const page = await read('workspace_counts', { workspace_ids: [target.id], folder_counts: true });
-      if (page.items.length !== 1 || page.items[0].id !== target.id) throw Error('Invalid outcome counts.');
-      updates.set(target.id, page.items[0]);
-      const counts = folderCounts(page, target.id, bootstrap.instance_id);
-      // An omitted outcome didn't fit. Only an explicit empty map clears it.
-      if (visible === target && counts) {
-        totals.delete(target.id);
-        totals.set(target.id, counts);
-        if (totals.size > 4) totals.delete(totals.keys().next().value);
-        paintFolders();
-      }
-    }
-    if (!all) return;
-    const rest = rows.map(row => row.id).filter(id => !updates.has(id));
-    for (let i = 0; i < rest.length; i += limit) {
-      const ids = rest.slice(i, i + limit);
-      const page = await read('workspace_counts', { workspace_ids: ids });
-      if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
-        throw Error('Invalid outcome counts.');
-      for (const row of page.items) updates.set(row.id, row);
-    }
-    rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
-    paint();
-  }
   const load = reloader(async () => {
     const current = version;
     const full = !rows || needList;
     const badges = needCounts;
     const target = visible?.ready ? visible : null;
-    const folders = badges || needFolders || full ? target : null;
-    needList = needCounts = needFolders = false;
+    needList = needCounts = false;
     try {
       if (full) {
         const items = [], seen = new Set();
@@ -4049,11 +4050,31 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired,
         if (current !== version) return;
         rows = arrangeItems(items, order);
         for (const id of totals.keys()) if (!seen.has(id)) totals.delete(id);
+        if (visible && !seen.has(visible.id)) painted(null);
         stamp = observed;
         paint();
+        if (target && visible === target) void readFolders(target);
+      } else if (badges) {
+        const updates = new Map(), order = rows.map(row => row.id);
+        // Core keeps complete folder maps in request order until the
+        // response fills. Keep the selected outcome first without moving it
+        // on the page or adding a round trip for the other outcomes.
+        const index = target ? order.indexOf(target.id) : -1;
+        if (index > 0) order.unshift(...order.splice(index, 1));
+        for (let i = 0; i < order.length; i += limit) {
+          const ids = order.slice(i, i + limit);
+          const folders = i === 0 && index >= 0;
+          const sequence = folders && ++target.sequence;
+          const page = await read('workspace_counts', { workspace_ids: ids, ...(folders && { folder_counts: true }) });
+          if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
+            throw Error('Invalid outcome counts.');
+          if (folders) accept(target, page, sequence);
+          for (const row of page.items) updates.set(row.id, row);
+        }
+        if (current !== version) return;
+        rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
+        paint();
       }
-      if (folders || badges && !full) await refreshCounts(folders, badges && !full);
-      if (current !== version) return;
       if (!people.hidden && (!members || needPeople)) {
         needPeople = false;
         const page = await read('people', {});
@@ -4064,7 +4085,6 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired,
       retry.hidden = true;
     } catch (error) {
       if (current !== version || signal.aborted || expired(error)) return;
-      needFolders ||= !!folders && visible === target;
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
@@ -4092,8 +4112,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired,
   retry.addEventListener('click', load, { signal });
   function clear() {
     version++;
-    visible = null;
-    needFolders = false;
+    painted(null);
     totals.clear();
     controller?.abort();
     controller = rows = members = selected = stamp = null;
@@ -4118,9 +4137,9 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired,
         stamp != null && stamp !== live?.outcomes;
       needCounts ||= ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
         'dossier_move', 'checks', 'outcome_color'].some(k => kinds.has(k));
-      needFolders ||= visible?.ready && kinds.has('folder');
+      if (!needCounts && !needList && visible?.ready && kinds.has('folder')) void readFolders(visible);
       needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
-      if (!rows || needList || needCounts || needFolders || needPeople && !people.hidden) void load();
+      if (!rows || needList || needCounts || needPeople && !people.hidden) void load();
     },
   };
 }
@@ -4179,7 +4198,7 @@ function outlineRows(tree, levels, state) {
       const folder = folders.get(key);
       if (folder) {
         const expanded = state.open(folder.id);
-        items.push({ folder, expanded, depth });
+        items.push({ folder, expanded, depth, ...(expanded && !levels.has(folder.id) && { unloaded: true }) });
         if (expanded) append(folder.id, depth + 1);
       } else {
         const row = topics.get(key);
@@ -4264,7 +4283,8 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let more, disclosure = 0, painted = false, retry;
+    signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -4392,20 +4412,20 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         present();
       }
     }
-    function present(loading = false) {
+    function present(opening) {
       const items = outlineRows(snapshot.tree, snapshot.levels, folders);
-      if (loading) for (const item of items) {
-        if (item.folder && item.expanded && !snapshot.levels.has(item.folder.id)) item.loading = true;
-      }
+      for (const item of items) if (item.unloaded && item.folder.id === opening) item.loading = true;
       const conversation = items.find(row => row.kind === 'conversation');
       if (conversation) {
         items.splice(items.indexOf(conversation), 1);
         items.unshift({ ...conversation, title: 'Conversation' });
       }
       paint(items, snapshot.title, !!snapshot.levels.get(null).next);
+      return items.some(item => item.unloaded);
     }
     const refresh = reloader(async () => {
       if (signal.aborted) return;
+      clearTimeout(retry);
       busy(true);
       try {
         try { await update(); }
@@ -4417,8 +4437,11 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         if (!signal.aborted) failed(null);
       } catch (error) {
         if (!signal.aborted) {
-          if (painted && snapshot.disclosure !== disclosure) present();
-          failed(error);
+          const missing = painted && snapshot.disclosure !== disclosure && present();
+          // Only a transient failure of an unfinished opening needs a
+          // wake-up. Another refresh, a close or a new visit supersedes it.
+          if (missing && readFailure(error).kind === 'retry') retry = setTimeout(refresh, 3000);
+          else failed(error);
         }
       } finally {
         if (!signal.aborted) busy(false);
@@ -4447,7 +4470,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         disclosure++;
         // Show the turn immediately. The revision check above prevents a
         // held level from replacing a closed folder's badge on arrival.
-        if (painted) present(true);
+        if (painted) present(id);
         return refresh();
       } };
   }
@@ -4718,11 +4741,32 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
   let menus, choices = [];
+  const openings = new Map();
+  function opening(button, active) {
+    const previous = openings.get(button);
+    if (!active) {
+      if (!previous) return;
+      clearTimeout(previous.timer);
+      openings.delete(button);
+      button.removeAttribute('aria-busy');
+    } else if (!previous) {
+      button.setAttribute('aria-busy', 'true');
+      const entry = { slow: false };
+      openings.set(button, entry);
+      entry.timer = setTimeout(() => {
+        entry.slow = true;
+        paintCounts();
+      }, 500);
+    }
+  }
+  signal.addEventListener('abort', () => {
+    for (const button of openings.keys()) opening(button, false);
+  }, { once: true });
   function paintCounts() {
     const counts = directory.counts(list.id);
     for (const button of rail.querySelectorAll('button[data-folder]')) {
-      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
-      paintBadge(button, count, button.hasAttribute('aria-busy'));
+      const show = button.getAttribute('aria-expanded') === 'false' || button.hasAttribute('data-unloaded');
+      paintBadge(button, show && counts?.get(button.dataset.folder), openings.get(button)?.slow);
     }
   }
   const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
@@ -4792,6 +4836,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       menus?.topics(choices);
       const ids = new Set(items.map(key));
       for (const [id, link] of links) if (!ids.has(id)) {
+        opening(link, false);
         link.remove();
         links.delete(id);
       }
@@ -4811,8 +4856,8 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
         if (item.folder) {
           link.dataset.folder = item.folder.id;
           link.setAttribute('aria-expanded', String(item.expanded));
-          if (item.loading) link.setAttribute('aria-busy', 'true');
-          else link.removeAttribute('aria-busy');
+          link.toggleAttribute('data-unloaded', !!item.unloaded);
+          opening(link, item.loading);
           if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
           text$3(link.firstChild, item.folder.name);
         } else if (item.more) {

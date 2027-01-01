@@ -74,7 +74,8 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let more, disclosure = 0, painted = false, retry;
+    signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -202,20 +203,20 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         present();
       }
     }
-    function present(loading = false) {
+    function present(opening) {
       const items = outlineRows(snapshot.tree, snapshot.levels, folders);
-      if (loading) for (const item of items) {
-        if (item.folder && item.expanded && !snapshot.levels.has(item.folder.id)) item.loading = true;
-      }
+      for (const item of items) if (item.unloaded && item.folder.id === opening) item.loading = true;
       const conversation = items.find(row => row.kind === 'conversation');
       if (conversation) {
         items.splice(items.indexOf(conversation), 1);
         items.unshift({ ...conversation, title: 'Conversation' });
       }
       paint(items, snapshot.title, !!snapshot.levels.get(null).next);
+      return items.some(item => item.unloaded);
     }
     const refresh = reloader(async () => {
       if (signal.aborted) return;
+      clearTimeout(retry);
       busy(true);
       try {
         try { await update(); }
@@ -227,8 +228,11 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         if (!signal.aborted) failed(null);
       } catch (error) {
         if (!signal.aborted) {
-          if (painted && snapshot.disclosure !== disclosure) present();
-          failed(error);
+          const missing = painted && snapshot.disclosure !== disclosure && present();
+          // Only a transient failure of an unfinished opening needs a
+          // wake-up. Another refresh, a close or a new visit supersedes it.
+          if (missing && readFailure(error).kind === 'retry') retry = setTimeout(refresh, 3000);
+          else failed(error);
         }
       } finally {
         if (!signal.aborted) busy(false);
@@ -257,7 +261,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         disclosure++;
         // Show the turn immediately. The revision check above prevents a
         // held level from replacing a closed folder's badge on arrival.
-        if (painted) present(true);
+        if (painted) present(id);
         return refresh();
       } };
   }

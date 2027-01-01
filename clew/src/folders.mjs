@@ -54,7 +54,7 @@ export function outlineRows(tree, levels, state) {
       const folder = folders.get(key);
       if (folder) {
         const expanded = state.open(folder.id);
-        items.push({ folder, expanded, depth });
+        items.push({ folder, expanded, depth, ...(expanded && !levels.has(folder.id) && { unloaded: true }) });
         if (expanded) append(folder.id, depth + 1);
       } else {
         const row = topics.get(key);
