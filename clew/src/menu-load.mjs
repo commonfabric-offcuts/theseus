@@ -54,6 +54,24 @@ export function mountMenus(page, signal, session, actions) {
     };
     start();
   }
+  function pinMenu(anchor, label, pin, valid) {
+    if (!current() || !anchor.isConnected || !valid()) return;
+    if (live) return live.pinMenu(anchor, label, pin, valid);
+    pending = () => {
+      if (anchor.isConnected && valid()) live.pinMenu(anchor, label, pin, valid);
+    };
+    start();
+  }
+  doc.addEventListener('click', event => {
+    const anchor = event.target.closest('[data-attachment-menu]');
+    if (!anchor || event.defaultPrevented || page.dataset.topic !== anchor.dataset.pinTopic) return;
+    event.preventDefault();
+    const { attachmentMenu: kind, pinMessage, pinAttachment } = anchor.dataset;
+    pinMenu(anchor, kind === 'picture' ? 'Picture' : 'File',
+      { kind, id: pinMessage, attachment_id: pinAttachment },
+      () => anchor.dataset.pinMessage === pinMessage && anchor.dataset.pinAttachment === pinAttachment &&
+        anchor.dataset.attachmentMenu === kind);
+  }, { signal });
   function dismiss() {
     cancelHold();
     pending = lit = null;
@@ -197,7 +215,7 @@ export function mountMenus(page, signal, session, actions) {
   }, { signal });
   if (ready) mount(ready);
   return {
-    start, dismiss,
+    start, dismiss, pinMenu,
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;
