@@ -3,11 +3,13 @@ from __future__ import annotations
 import copy
 import io
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
 import test_store as fixtures
-from aim_next import cli, topic_open_timing
+from aim_next import action_performance, cli, topic_open_timing
 from aim_next.health import HANDOVER_MS
 from aim_next.profile import write_profile
 
@@ -732,6 +734,71 @@ class ActionTimingCase(fixtures.StoreCase):
         with patch("aim_next.delivery._now_ms", return_value=4600001):
             self.assertEqual([row["id"] for row in self.performance()["latest_sends"]], ["late-upload"])
         self.assertEqual(self.performance("agent-a")["latest_sends"], [])
+
+    def test_recent_sends_keep_slow_command_receipt_and_read_after_five_slower_openings(self):
+        self.save_draft("d1", self.create_topic(), "t1", "private writing")
+        self.prepare("d1", "t1", submission="submission-one", send_op="send-operation")
+        sent = self.command("message.send", {"submission_id": "submission-one"},
+                            target={"topic_id": "t1"}, op="send-operation")
+        self.assertEqual(sent["status"], "committed", sent)
+        dispatch = dict(name="fetch_dispatch", at_ms=2, duration_ms=None, clock="browser",
+                        request="r1", operation="send-operation", call="message.send")
+        decoded = dict(name="response_decoded", at_ms=500, duration_ms=None, clock="browser",
+                       request="r1", operation=None)
+        phases = [dispatch, dict(decoded, name="server_store", clock="server", at_ms=0, duration_ms=480),
+                  decoded, dict(decoded, name="send_persist", request=None, at_ms=501, duration_ms=10),
+                  dict(decoded, name="followup_read", request="r2", at_ms=512),
+                  dict(dispatch, request="r2", operation=None, call="topic_messages", at_ms=512),
+                  dict(decoded, request="r2", at_ms=880),
+                  dict(decoded, name="send_canonical_dom", request=None, at_ms=900)]
+        self.record([reading("slow", started_ms=1000, elapsed_ms=900, phases=phases),
+                     reading("fast", started_ms=2000)])
+        self.record([reading(f"open-{n}", kind="reply_open", started_ms=3000 + n, elapsed_ms=1000 + n)
+                     for n in range(5)])
+        value = self.performance()
+        self.assertEqual([r["id"] for r in value["latest_sends"]], ["fast"])
+        self.assertEqual([r["kind"] for r in value["slowest"]], ["reply_open"] * 5)
+        fast, slow = value["recent_sends"]
+        self.assertNotIn("private writing", json.dumps(value["recent_sends"]))
+        self.assertEqual(fast["started_ms"], 2000)
+        marks = [{k: v for k, v in phase.items() if k != "operation"} for phase in phases]
+        self.assertEqual(slow, dict(started_ms=1000, elapsed_ms=900, build="build-447", outcome="complete",
+                                    failure=None, dropped_phases=0, phases=marks))
+        self.assertEqual(self.performance()["recent_sends"], [fast, slow])
+
+    def test_recent_sends_limit_after_filtering_across_builds_and_outcomes(self):
+        rows = [reading(f"send-{n}", started_ms=n, build=f"build-{n % 2}") for n in range(23)]
+        rows[0].update(build="earlier")  # Still the latest on this build, outside the recent 20.
+        rows[-1].update(outcome="failed", failure="transport")
+        rows[-2].update(outcome="incomplete", failure="retired")
+        rows[-3].update(outcome="running")
+        self.record(rows[12:] + [reading("later", started_ms=99, kind="thumb")])
+        self.record(rows[:12])  # Older sends can arrive after newer ones.
+        self.assertEqual(self.performance("agent-a")["recent_sends"], [])
+        self.record([reading("send-22", started_ms=100, build="other")], actor="agent-a")
+        value = self.performance()
+        fields = ("started_ms", "build", "outcome", "failure")
+        self.assertEqual([[r[k] for k in fields] for r in value["recent_sends"]],
+                         [[r[k] for k in fields] for r in reversed(rows[-20:])])
+        self.assertEqual([r["started_ms"] for r in value["latest_sends"]], [19, 18, 0])
+        self.assertEqual([r["build"] for r in self.performance("agent-a")["recent_sends"]], ["other"])
+
+    def test_recent_sends_break_start_ties_by_receipt_then_tab_and_id(self):
+        with patch("aim_next.delivery._now_ms", return_value=1000000):
+            self.record([reading("first", tab="a", elapsed_ms=1)])
+        with patch("aim_next.delivery._now_ms", return_value=1000100):
+            self.record([reading("z", tab="b", elapsed_ms=2), reading("a", tab="c", elapsed_ms=3),
+                         reading("y", tab="b", elapsed_ms=4)])
+            self.assertEqual([r["elapsed_ms"] for r in self.performance()["recent_sends"]], [4, 2, 3, 1])
+
+    def test_recent_sends_expire_by_receipt_without_writes(self):
+        with patch("aim_next.delivery._now_ms", return_value=1000000):
+            self.record([reading("old", started_ms=1)])
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("PRAGMA query_only=ON")
+            self.assertEqual(len(action_performance.health(db, "owner", 4600000)["recent_sends"]), 1)
+            self.assertEqual(action_performance.health(db, "owner", 4600001)["recent_sends"], [])
+            self.assertEqual(db.total_changes, 0)
 
     def test_optional_fixed_call_names_belong_only_to_request_phases(self):
         phase = dict(name="response_headers", at_ms=8, duration_ms=None, request="request", operation=None, clock="browser")

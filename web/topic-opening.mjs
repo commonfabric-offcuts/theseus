@@ -34,7 +34,15 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
     const args = { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) };
     if (messageId !== null) args.message_id = messageId;
     answer = checkedView(await displayView(api, 'topic_opening', args, options), bootstrap.instance_id);
+    // A reader with its own recovery policy must see refusals before
+    // confirmation turns an unusable snapshot into a plain null.
+    if (options?.propagateOpeningErrors) {
+      for (const part of [answer.header, answer.feed, answer.topic_changes, answer.actor_changes, answer.landing]) {
+        if (part?.error) checkedView(part, bootstrap.instance_id);
+      }
+    }
   } catch (error) {
+    if (options?.propagateOpeningErrors) throw error;
     // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.
     const code = error.details?.error?.code ?? error.code;
@@ -103,7 +111,7 @@ export function confirmTopicOpening(answer, bootstrap, topicId, messageId = null
     if (editor !== null && (editor?.instance_id !== bootstrap.instance_id || editor.source_ref?.kind !== 'topic' ||
         editor.source_ref.id !== topicId || editor.destination?.topic_id !== topicId)) return null;
     return { header, feed, landing: messageId === null ? null : landing, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint,
-      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor,
+      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor, replyEditor: answer.reply_editor,
       marks: answer.marks, // Marks validates this page just like a standalone read.
       pipelineRow: openingPipeline(answer.pipeline_row, bootstrap.instance_id, header.topic.workspace_id) };
   } catch {

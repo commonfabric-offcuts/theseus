@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import image_dimensions
 from .contract import LIMITS, Refusal, _bounded_page, _page_size
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE
@@ -191,4 +192,9 @@ class WikiPhotos:
 
         keys = {row["id"]: [row["sort_revision"], row["id"]] if row["sort_revision"] else row["id"]
                 for row in rows}
-        return _bounded_page(answer, rows, limit, photo, lambda item: keys[item["attachment"]["id"]])
+        items = [photo(row) for row in rows]
+        visible = items[:limit]
+        if answer.get("hero"):
+            visible.append(answer["hero"])
+        image_dimensions.measure_page(db, visible)
+        return _bounded_page(answer, items, limit, dict, lambda item: keys[item["attachment"]["id"]])

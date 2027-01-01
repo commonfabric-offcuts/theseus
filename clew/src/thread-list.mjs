@@ -1,3 +1,4 @@
+import { pagedThreads, railActions } from './menu-targets.mjs';
 import { loadOverview, overview } from './overview-load.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
@@ -53,10 +54,15 @@ export function threadList(doc, signal, session, preview) {
     if (node === current) node.tabIndex = -1;
     if (node !== current) {
       node.dataset.threadId = row.id;
+      if (row.menuTarget) pagedThreads.set(node, row.menuTarget);
+      else pagedThreads.delete(node);
       node.setAttribute('aria-keyshortcuts', 'Shift+F10');
       node.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
     }
-    if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
+    if (!node.firstChild) {
+      node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
+      if (node !== current) node.append(railActions(doc));
+    }
     text(node.firstChild, row.title);
     let when = row.date || row.time || '';
     if (!when && Number.isSafeInteger(row.ms)) {

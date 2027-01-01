@@ -51,7 +51,7 @@
         <section id="pins-rail" aria-label="Pinned pieces" hidden>
           <div class="pins-bar">
             <button type="button" data-pins="small" aria-controls="pins-list" aria-expanded="false">Pinned</button>
-            <button type="button" data-pins="large" aria-haspopup="dialog">Open</button>
+            <button type="button" data-pins="large" aria-controls="pins-gallery">Open</button>
           </div>
           <div id="pins-list"></div>
         </section>
@@ -65,7 +65,6 @@
       <div id="topic-path"></div>
       <span id="topics-failure" hidden>Couldn’t refresh your topics.<button id="retry-topics" type="button">Retry</button></span>
       <h1 id="topic-title">Clew</h1>
-      <button type="button" id="open-pins" data-pins="large" aria-haspopup="dialog" hidden>Pinned</button>
       <button type="button" id="open-team-cards" aria-controls="clew-team-cards" aria-expanded="false" hidden>Team</button>
     </header>
     <section id="summary" hidden aria-labelledby="topic-title"></section>
@@ -76,8 +75,10 @@
         <button type="button" class="open-team" aria-controls="team-list" aria-expanded="false">Team</button>
         <button type="button" data-knowledge aria-controls="knowledge" aria-expanded="false">Knowledge</button>
         <a data-more target="_blank" rel="noopener" title="Open in the full app">More</a>
+        <button type="button" id="open-pins" data-pins="large" aria-controls="pins-gallery" aria-expanded="false" hidden>Pinned</button>
       </nav>
     </div>
+    <section id="pins-gallery" class="pins-gallery" hidden aria-label="Pinned pieces"></section>
     <section id="knowledge" hidden aria-label="Knowledge"></section>
     <section id="team-list" hidden aria-labelledby="team-title"></section>
     <section id="settings" hidden aria-labelledby="settings-title"></section>

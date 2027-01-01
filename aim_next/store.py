@@ -991,7 +991,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
-                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
+                return {"read_formats": {"dossier_positions": [FORMAT], "topic_feed_positions": [FORMAT],
+                                         "release_cards": ["release-card-v1"],
                                          "image_stars": ["image-stars-v1"], "outline_star_pages": ["outline-star-pages-v1"],
                                          "dossier_reading": ["dossier-reading-v1"]},
                         "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
@@ -1072,30 +1073,17 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             message_edit.reading.reset(token)
         answer, pairs = message_edit.handed(db, current, answer)
         removal.refuse_unsent_projection(db, removal.content_ids(answer, pairs, args))
-        media_removal.project(db, answer)
+        # Topic openings already projected media before fitting the page.
+        if handler != self._view_topic_opening:
+            media_removal.project(db, answer)
         if handler == self._view_workspace_opening and len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
             raise Refusal("VIEW_TOO_LARGE", "The outcome opening cannot fit in the bounded response")
-        opening = handler == self._view_topic_opening
-        if opening or handler == self._view_topic_dossiers:
-            counts = (answer["feed"] if opening else answer)["counts"]
-            # The optional projection uses only space left by the existing
-            # cards and editor, including final attachment annotations.
-            optional = [(counts, "waiting_roots", counts.pop("waiting_roots"))]
-            if opening:
-                optional.extend((answer, key, answer.pop(key)) for key in ("marks", "pipeline_row") if key in answer)
-            limit = LIMITS["summary_utf8_bytes"]
+        if handler == self._view_topic_dossiers:
+            counts = answer["counts"]
+            waiting = counts.pop("waiting_roots")
             size = len(_json(answer).encode("utf-8"))
-            if opening and size > limit:
-                answer["editor"] = None
-                size = len(_json(answer).encode("utf-8"))
-                if size > limit:
-                    raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
-            for target, key, value in optional:
-                # Both objects already have fields. Replace the braces with one comma.
-                field_bytes = len(_json({key: value}).encode("utf-8")) - 1
-                if size + field_bytes <= limit:
-                    target[key] = value
-                    size += field_bytes
+            if size + len(_json({"waiting_roots": waiting}).encode("utf-8")) - 1 <= LIMITS["summary_utf8_bytes"]:
+                counts["waiting_roots"] = waiting
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
         if current.agent and marks:
