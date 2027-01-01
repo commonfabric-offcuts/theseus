@@ -4,7 +4,7 @@ from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_words, words_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
-from . import delegation, dossier_defaults, dossier_exchanges, mail_delivery, media_removal, message_design
+from . import delegation, dossier_defaults, dossier_exchanges, image_dimensions, mail_delivery, media_removal, message_design
 from . import agent_prose, agent_tldr, ask_guidance, reply_passages
 from . import action_notices, addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions, position_of, remove_preview_items
@@ -35,7 +35,7 @@ from .questions import record_exact_reply_start, record_question_back
 from . import cover_trial
 from .topic_reading import reading_fields, unread_groups, writing_fields
 from .stacks import (
-    MEMBERS, StackRoots, act_fields, awaiting_fields, current_acts,
+    MEMBERS, StackRoots, act_fields, awaiting_fields, current_acts, human_reader,
     record_wait_start, source_dossier, topic_stars,
 )
 from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edit_history_diff, edit_history_page, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
@@ -1550,9 +1550,9 @@ class Conversation:
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, ATTENTION_REPLIES, OPENING_CARDS, PAGE_SIZE, REPLIES,
             attention_preview_ids, collect_unread_preview,
-            cursor_key, key, page_roots, recent_members,
+            cursor_key, key, page_roots,
         )
-        from .edit_placement import latest_moved_reply, reply_summaries
+        from .edit_placement import latest_moved_reply, reply_previews
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
@@ -1564,8 +1564,10 @@ class Conversation:
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
             counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
-        members = recent_members(db, actor, topic["id"], roots[:limit])
-        summaries = reply_summaries(db, actor, members, context)
+        page = [row["id"] for row in roots[:limit]]
+        sends = {root: [root] for root in page} if page and human_reader(db, actor, context) else None
+        unread_ids = set() if sends is not None else None
+        members, summaries = reply_previews(db, actor, page, context, REPLIES + 1, sends=sends)
         sent = {root: row for root, row in summaries.items() if row["id"] is not None}
         required = {}
         for root, replies in members.items():
@@ -1582,7 +1584,7 @@ class Conversation:
         ancestry = context.setdefault("roots", StackRoots(db, actor))
         followups = {}
         unread_rows = (collect_unread_preview(db, actor, topic["id"], ancestry, known, preview_unread,
-                                              sent=sent, followups=followups)
+                                              sent=sent, followups=followups, unread_ids=unread_ids)
                        if members else None)
         counts.update(self._topic_agent_attention(db, actor, topic["id"], unread_rows=unread_rows,
                                                   preview_waits=preview_waits))
@@ -1625,6 +1627,14 @@ class Conversation:
         expanded_ids = preview_ids + list(attention_ids) + [
             mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
         ]
+        states = {}
+        if sends is not None:
+            from .thread_hands import page_hands
+            states = page_hands(db, actor, topic, {root: sends[root] for root in members}, unread_ids)
+            # Reserve the added fields before the preview is trimmed, keeping
+            # the existing allowance for cursors, counts and positions intact.
+            budget = opening_budget if opening_budget is not None else LIMITS["summary_utf8_bytes"]
+            opening_budget = budget - sum(_json_bytes(state) for state in states.values())
         preview_args = {"topic_id": topic["id"]}
         if "position_format" in args:
             preview_args["position_format"] = args["position_format"]
@@ -1689,6 +1699,8 @@ class Conversation:
                 elif opening_page is not None and layouts[root][0]:
                     # Restore ordinary paging if the expansion is peeled.
                     opening_page.exchanges[root] = (layouts[root][0], history)
+            if states:
+                dossiers[-1].update(states[root])
         if roots and not dossiers:
             raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,
@@ -2024,8 +2036,9 @@ class Conversation:
             # on an empty feed. Charge the public fields to the preview budget.
             defaults = dossier_defaults.preferences(db, actor, topic["id"], dossier_context)
             answer.update(dossier_defaults.public(defaults))
-            # Final handover annotates removals too. Include those fields when
-            # sizing both the feed page and the sparse replies it carries.
+        # Size exactly what handover annotates, including a page that mixes
+        # measured pictures and removed files.
+        if dossier_preview_ids is not None or any(item["attachments"] for item in items):
             media_removal.project(db, items)
         total_budget = min(LIMITS["summary_utf8_bytes"], opening_budget) if opening_budget is not None else LIMITS["summary_utf8_bytes"]
         byte_limit = total_budget - (4096 if dossier_preview_ids is not None else 0)
@@ -2144,6 +2157,7 @@ class Conversation:
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items,
                   "topics": [place["id"] for place in topics], "window": IMAGE_WINDOW}
         if include_files:
+            image_dimensions.measure_page(db, items)
             size = len(_json(answer).encode("utf-8"))
             while items and size > LIMITS["summary_utf8_bytes"]:
                 size -= len(_json(items.pop()).encode("utf-8")) + bool(items)

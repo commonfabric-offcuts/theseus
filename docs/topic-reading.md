@@ -766,6 +766,44 @@ and a `message_cursor` when more replies are available. The cursor starts from t
 contiguous recent replies, so an older preview can appear again in an earlier page.
 Clients merge these pages by message ID.
 
+### Who has the thread
+
+For a person, each row of `topic_dossiers.dossiers`, the same rows in
+`topic_opening.feed`, and each `topic_open_dossiers.items` row reports
+`hands` for that reader. This does not change the saved order or move any
+cards. It uses the current thread membership, including joins. Activity
+elsewhere in the topic cannot answer a thread.
+
+| hands | reason | message_id |
+| --- | --- | --- |
+| `none` | null | null when the reader has never written here |
+| `yours` | `ask` | Oldest open Ask on the reader |
+| `yours` | `unread_answer` | Newest unread public agent answer |
+| `yours` | `no_answer` | Reader's outstanding message |
+| `theirs` | null | Reader's outstanding message |
+| `answered` | null | Newest public agent answer |
+
+An Ask takes precedence over an unread answer, which takes precedence over
+an overdue reply. An Ask from a person carries its message ID with `who`
+null and `agent_count` zero. Reading the answer updates the next read on every device.
+A partial answer in a conversation leaves work with the agent. If the
+reader wrote here and responsibility is unclear, the row stays with the
+reader. Private messages and removed words cannot count as public answers.
+
+`since` is a timestamp in milliseconds since the Unix epoch. A delivery
+alone has `sign: "received"`, `who: null` and `agent_count: 0`.
+A thumbs-up, an explicit acknowledgement or a hosted turn handed the message
+shows `thumb`, `ack` or `turn`. `who` identifies the first agent to pick it
+up and `agent_count` counts distinct agents. A claim made before an edit
+hold was released cannot take up that message. A turn handed only a
+whisper counts for its sender without recording public activity.
+A running turn keeps the work
+active. At 20 minutes without a further sign or an answer, including from
+the end of a turn, `sign` becomes `no_answer_yet`. Clients can use
+`message_id` to load the relevant card even when it fell outside the preview.
+
+### Reply counts
+
 In both `topic_dossiers` and the `topic_opening` feed, a dossier with a non-null
 `message_cursor` includes `reply_total`. It counts all replies visible to this
 reader under the current joins, including replies in the preview and excluding
