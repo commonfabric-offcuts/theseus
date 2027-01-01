@@ -70,6 +70,19 @@ async function exercise(engine, browser, width) {
           probe.bodies.push(...args.message_ids);
         if (name === 'changes' && window.changeGate) await window.changeGate;
         const response = await send.call(this, url, init);
+        if (name === 'topic_messages' && args.window_snapshot && args.message_ids?.includes(window.fileMessage)) {
+          if (window.holdBody) await new Promise(resolve => { window.resumeBody = resolve; });
+          // A file can be removed without editing its message. Project the
+          // two PDF states on the disposable board's real message response.
+          if (window.removed != null) {
+            const data = await response.json();
+            data.items[0].attachments = [1, 2].map(n => ({
+              id: 'map-' + n, name: 'Map ' + n + '.pdf', content_type: 'application/pdf', size_bytes: 1536,
+              ...(n <= window.removed && { removal: { at_ms: 1234, by: 'owner' } }),
+            }));
+            return Response.json(data);
+          }
+        }
         if (name === 'changes' && (args.windows || [args]).some(w => w.pin_topic === 'orchard' || w.pin_topic === 'trail')) {
           probe.windows++;
           const data = await response.clone().json();
@@ -208,6 +221,41 @@ async function exercise(engine, browser, width) {
       assert(Math.abs(await position() - y) < 1, 'A table edit moved the next visible pin.');
       if (action === 'grow') await capture('height-after');
     }
+    // Collapse between the confirmed summary and the delayed body.
+    const heading = third.locator('.pins-piece-name');
+    await heading.scrollIntoViewIfNeeded();
+    await page.evaluate(id => { window.fileMessage = id; window.holdBody = true; }, mid);
+    const delayed = await edit();
+    await page.waitForFunction(() => window.resumeBody != null);
+    await checkCard(delayed - 1);
+    await pick(heading);
+    assert.equal(await heading.getAttribute('aria-expanded'), 'false');
+    assert.equal(await heading.textContent(), label(delayed));
+    const stamp = locator => locator.locator('time').first().getAttribute('datetime');
+    assert.equal(await stamp(third), await stamp(rows.nth(2)));
+    await page.evaluate(() => { window.holdBody = false; window.resumeBody(); window.removed = 0; });
+    await pick(heading);
+    await checkCard(delayed);
+    const file = n => third.locator('.message-file').filter({ hasText: 'Map ' + n });
+    await ready(file(2));
+    const original = await file(2).elementHandle();
+    const beforeReload = await metrics();
+    await edit('arrival');
+    await page.waitForFunction(n => window.probe.bodies.length > n, beforeReload.bodies.length);
+    await frame();
+    assert(await original.evaluate(node => node.isConnected));
+    assert.deepEqual((await metrics()).bodies.slice(beforeReload.bodies.length), [mid]);
+    await page.evaluate(() => { window.removed = 1; });
+    await edit('arrival');
+    await ready(file(1).filter({ hasText: 'Removed' }));
+    assert.equal(await third.locator('button.message-file').count(), 1);
+    await pick(gallery.locator('.open-feed'));
+    await gallery.waitFor({ state: 'hidden' });
+    await page.evaluate(() => { window.removed = 2; });
+    await open();
+    await ready(file(2).filter({ hasText: 'Removed' }));
+    assert.equal(await third.locator('button.message-file').count(), 0);
+    await checkCard(delayed);
     await pick(cards.first().getByText('Unpin', { exact: true }));
     await ready(find('#open-pins').filter({ hasText: 'Pinned 4' }));
     assert.equal(await cards.count(), 4);

@@ -152,7 +152,8 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     const update = pin.agent_writer === writer && writer !== bootstrap.actor ? { ...cover, root_id: id, revision } : null;
     return { nodes, update, version: revision };
   }
-  const nodes = [];
+  const nodes = [], versions = [];
+  let hasFiles = false;
   for (const item of items) {
     const source = item.preview ? await read('source', { kind: 'message', id: item.id }) : item;
     if (!alive()) return null;
@@ -183,9 +184,10 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     }
     words.append(body);
     messageDetails(words, message, session);
+    if (message.attachments?.length) hasFiles = true;
+    versions.push([item.id, item.revision, item.edited_ms, item.struck, message.attachments, message.unavailable_file_ids]);
     nodes.push(words);
   }
-  const version = single ? undefined : JSON.stringify(items.map(item =>
-    [item.id, item.revision, item.edited_ms, item.struck, item.attachments]));
-  return { nodes, version, update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
+  return { nodes, version: JSON.stringify(versions), hasFiles,
+    update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
 }

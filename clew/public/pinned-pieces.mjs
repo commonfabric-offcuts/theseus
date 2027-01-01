@@ -1320,7 +1320,8 @@ async function pinContent({ doc, pin, topicId, workspaceId, session, read, alive
     const update = pin.agent_writer === writer && writer !== bootstrap.actor ? { ...cover, root_id: id, revision } : null;
     return { nodes, update, version: revision };
   }
-  const nodes = [];
+  const nodes = [], versions = [];
+  let hasFiles = false;
   for (const item of items) {
     const source = item.preview ? await read('source', { kind: 'message', id: item.id }) : item;
     if (!alive()) return null;
@@ -1351,16 +1352,17 @@ async function pinContent({ doc, pin, topicId, workspaceId, session, read, alive
     }
     words.append(body);
     messageDetails(words, message, session);
+    if (message.attachments?.length) hasFiles = true;
+    versions.push([item.id, item.revision, item.edited_ms, item.struck, message.attachments, message.unavailable_file_ids]);
     nodes.push(words);
   }
-  const version = single ? undefined : JSON.stringify(items.map(item =>
-    [item.id, item.revision, item.edited_ms, item.struck, item.attachments]));
-  return { nodes, version, update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
+  return { nodes, version: JSON.stringify(versions), hasFiles,
+    update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
 }
 
 // Counts, waits and unread badges aren't part of a Clew pin's body.
 // Core supplies an edit time for messages and a revision for Notebook
-// pages. Three kinds need a body comparison on an ambiguous signal.
+// pages. A file removal doesn't change its message's edit time.
 function contentKey(pin) {
   return JSON.stringify([pin.root_id, pin.revision, pin.edited_ms, pin.sent_ms, pin.title,
     pin.link_seq, pin.url, pin.gone, pin.moved, pin.destination, pin.agent_writer,
@@ -1370,7 +1372,7 @@ const wikiHits = new Set(['pin_workspace', 'knowledge_page', 'linked_knowledge']
 function recheck(kind, hits) {
   if (kind === 'wiki_page') return hits.has('reload') || [...hits].some(hit => wikiHits.has(hit));
   if (kind === 'cover') return hits.has('reload') || hits.has('acts');
-  if (kind === 'dossier') return [...hits].some(hit => !wikiHits.has(hit) && hit !== 'memory');
+  if (kind === 'dossier') return [...hits].some(hit => !wikiHits.has(hit) && hit !== 'memory' && hit !== 'reopen');
   return false;
 }
 
@@ -1529,6 +1531,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
     title.setAttribute('aria-expanded', 'false');
     node.append(details, controls);
     let request, pending, dispose, frameWatcher, reveal, version, latest = pin, retry = false;
+    let hasFiles = false, checkAfterRead = false;
     const cardStatus = make('p', 'pins-status');
     cardStatus.setAttribute('role', 'status');
     node.append(cardStatus);
@@ -1541,6 +1544,10 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
       dispose?.();
       dispose = null;
     }
+    function updateHeading() {
+      pin = latest;
+      pinHeading(line, title, pin);
+    }
     function close() {
       pending?.abort();
       pending = null;
@@ -1548,12 +1555,18 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
       details.replaceChildren();
       details.hidden = true;
       title.setAttribute('aria-expanded', 'false');
+      // Collapsing cancels the body, but the new summary is confirmed.
+      if (pin !== latest) updateHeading();
       controls.querySelector('.topic-pin-update')?.remove();
     }
     function patch(next, hits) {
       const changed = contentKey(latest) !== contentKey(next);
       latest = next;
-      if (!retry && !recheck(next.kind, hits)) {
+      // A carrier change names the topic, not the affected file. A reload
+      // may skip that event. Compare only cached messages carrying files.
+      const files = next.kind === 'message' && (hits.has('file_carriers') || hits.has('reload') || hits.has('reopen'));
+      if (files && pending && !changed) checkAfterRead = true;
+      if (!retry && !recheck(next.kind, hits) && !(files && hasFiles && !pending)) {
         if (!changed && pending) return;
         if (contentKey(pin) === contentKey(next)) {
           if (changed) {
@@ -1565,8 +1578,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
       }
       if (details.hidden) {
         const restore = anchorBelow(node);
-        pin = next;
-        pinHeading(line, title, pin);
+        updateHeading();
         restore?.();
       } else void open(next);
     }
@@ -1575,7 +1587,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
       const background = Boolean(next);
       next ??= latest;
       pending?.abort();
-      retry = false;
+      retry = checkAfterRead = false;
       const operation = pending = new AbortController();
       const active = () => live() && node.isConnected && !operation.signal.aborted &&
         (pending === operation || request === operation);
@@ -1591,6 +1603,10 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
           alive: active, signal: readSignal });
         if (!active()) { piece?.dispose?.(); return; }
         if (!piece) return;
+        if (checkAfterRead && piece.hasFiles) {
+          piece.dispose?.();
+          return open(latest);
+        }
         const same = request && piece.version != null && piece.version === version && contentKey(pin) === contentKey(next);
         if (same) { operation.abort(); return; }
         // Commit heading and body together. The last good content and its
@@ -1599,10 +1615,12 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
         releaseBody();
         request = operation;
         version = piece.version;
-        pin = next;
-        pinHeading(line, title, pin);
+        hasFiles = piece.hasFiles;
+        updateHeading();
         dispose = piece.dispose;
+        const focused = details.contains(doc.activeElement);
         details.replaceChildren(...piece.nodes);
+        if (focused) title.focus({ preventScroll: true });
         if (details.querySelector('iframe.html-frame')) {
           details.dataset.loadingFrame = '';
           details.prepend(feedback);
@@ -1823,7 +1841,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
     host.hidden = false;
     host.scrollTop = 0;
     feed.focus({ preventScroll: true });
-    if (cached) update(cached);
+    if (cached) update(cached, new Set(['reopen']));
     else {
       add.disabled = true;
       tell('Opening…');

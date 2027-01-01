@@ -104,6 +104,10 @@ def main():
                 others[action]()
                 print("true", flush=True)
                 continue
+            if action == "arrival":
+                board.post("orchard", "Checking the route.")
+                print("true", flush=True)
+                continue
             if action == "reload":
                 board.post("orchard", "The truck has arrived.")
             if action not in ("edit", "reload", "burst", "grow"):
