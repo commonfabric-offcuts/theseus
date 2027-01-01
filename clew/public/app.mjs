@@ -5866,6 +5866,99 @@ async function connect({ token, signal, refresh, reading, expired, cover, reconn
   return { api, bootstrap, live, confirm, confirmedBuild: () => confirmed };
 }
 
+// Core chooses the owner from the complete thread. Sparse cards, delivery,
+// unread counts and elapsed time alone cannot establish a pickup.
+function handOf(row) {
+  const { hands, reason, message_id: message, who, agent_count: count, sign, since } = row;
+  if (hands === 'none' && message === null && who === null && count === 0 && reason === null && sign === null) return { hands };
+  if (!message || typeof message !== 'string' || !Number.isSafeInteger(since)) return;
+  const named = typeof who === 'string' && who.trim() && Number.isSafeInteger(count) && count > 0;
+  const unnamed = who === null && count === 0;
+  if (hands === 'theirs' && reason === null) {
+    if (unnamed && sign === 'received') return { hands, message, since };
+    if (named && ['ack', 'thumb', 'turn'].includes(sign)) return { hands, message, since, who, count };
+  }
+  if (hands === 'answered' && reason === null && !sign && named) return { hands };
+  if (hands === 'yours') {
+    if (reason === 'no_answer' && sign === 'no_answer_yet') return { hands, reason };
+    if (!sign && (reason === 'ask' && (named || unnamed) || reason === 'unread_answer' && named))
+      return { hands, reason, who };
+  }
+}
+
+function handoff(hand, nameOf) {
+  if (hand?.hands !== 'theirs' || !hand.who) return '';
+  return nameOf(hand.who) + ' has it' + (hand.count > 1 ? ' +' + (hand.count - 1) : '');
+}
+
+function stateLine(hand, nameOf) {
+  if (hand.hands === 'theirs') return handoff(hand, nameOf) || 'Sent';
+  if (hand.reason === 'ask') return hand.who ? nameOf(hand.who) + ' asks you' : 'Asks you';
+  if (hand.reason === 'unread_answer') return nameOf(hand.who) + ' answered';
+  if (hand.reason === 'no_answer') return 'No answer yet';
+  return '';
+}
+
+function byHands(rows) {
+  const buckets = { yours: [], theirs: [], answered: [], none: [] };
+  for (const row of rows) {
+    if (!row.hand) return null;
+    buckets[row.hand.hands].push(row);
+  }
+  return [
+    { group: 'In your hands', items: buckets.yours },
+    { group: 'In their hands', items: buckets.theirs },
+    { group: 'Answered', items: buckets.answered },
+    { group: 'Other threads', items: buckets.none },
+  ].filter(group => group.items.length);
+}
+
+function nextForYou(rows, active) {
+  if (!active) return;
+  let first, found = false;
+  for (const row of rows) {
+    if (row.id === active) found = row.hand.hands === 'yours';
+    else if (row.hand.hands === 'yours') {
+      first ??= row;
+      if (found) return row;
+    }
+  }
+  return first;
+}
+
+// A deadline is a reason to read, never itself evidence that a turn ended.
+// Agent acknowledgements and hosted turns can be private to the agent.
+// Check for those on a short backoff while a send still has no holder.
+function nextHandCheck(rows, now) {
+  let delay = Infinity;
+  for (const { hand } of rows) {
+    if (hand?.hands !== 'theirs') continue;
+    const elapsed = now - hand.since;
+    const left = 20 * 60_000 - elapsed;
+    delay = Math.min(delay, left > 0 ? left + 100 : 60_000);
+    if (!hand.who) {
+      const check = [15_000, 60_000, 180_000, 600_000].find(ms => ms > elapsed);
+      if (check) delay = Math.min(delay, check - elapsed);
+    }
+  }
+  return Number.isFinite(delay) ? Math.min(delay, 20 * 60_000) : Infinity;
+}
+
+// Never announce an empty queue while older pages are still unknown.
+function clearHands(rows) {
+  let theirs = 0, answered = 0;
+  for (const row of rows) {
+    if (!row.hand || row.hand.hands === 'yours' || row.waiting) return;
+    if (row.hand.hands === 'theirs') theirs++;
+    if (row.hand.hands === 'answered') answered++;
+  }
+  const count = theirs || answered;
+  const word = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][count] || count;
+  if (theirs) return theirs === 1 ? 'One thread is with someone.' : word + ' threads are with someone.';
+  if (answered) return answered === 1 ? 'One thread has been answered.' : word + ' threads have been answered.';
+  return '';
+}
+
 // The red New line in a topic ("New above"): just below the oldest message
 // the reader has not read (docs/attention.md, "The New line"). Messages are
 // newest first, so the line sits under that message's card, with every
@@ -10272,6 +10365,7 @@ function admitOpening(bootstrap, topicId, opening) {
   // A sparse preview can prove a lower bound without reading old replies.
   views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  views.threadHands = new Map((page.dossiers ?? []).map(row => [row.root_id, handOf(row)]));
   views.threadCounts = page.counts;
   views.threadCursor = page.next_cursor;
   views.newest = page.newest_seq;
@@ -10330,12 +10424,16 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 // more pass. Neither an old response nor its error can paint a later visit.
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
-  let state;
+  let state, checkHands = false;
   async function update() {
     if (signal.aborted) return;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    if (state) {
+    // The quiet deadline can pass without any commit. Use the same
+    // serialized reader and still reject a genuinely older snapshot.
+    const timed = checkHands;
+    checkHands = false;
+    if (state && !timed) {
       const cursors = await follow(state);
       if (signal.aborted) return;
       if (cursors) {
@@ -10349,7 +10447,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
     }, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
-    if (state && opening.commit <= state.commit) return;
+    if (state && (opening.commit < state.commit || !timed && opening.commit === state.commit)) return;
     const views = admitOpening(bootstrap, topicId, opening);
     // The current visit can show a confirmed contiguous arrival while we
     // re-read held cards. Neither checkpoint moves until the full update.
@@ -10375,7 +10473,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
-  return reloader(async () => {
+  const reload = reloader(async () => {
     try { await update(); }
     catch (error) {
       // Opening and background reads return a refused session to their
@@ -10384,6 +10482,10 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
       await update();
     }
   });
+  return (timed = false) => {
+    checkHands ||= timed;
+    return reload();
+  };
 }
 
 // The shared code-copy formatter listens for document events and drops
@@ -10854,6 +10956,24 @@ function showAsk(entry, ask, session, handlers) {
   };
 }
 
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
+
+function initials(name) {
+  const parts = name.trim().split(/\s+/);
+  const first = word => graphemes.segment(word).containing(0)?.segment ?? '';
+  const start = first(parts[0]);
+  const pair = start + first(parts.length > 1 ? parts.at(-1) : parts[0].slice(start.length));
+  return pair.toUpperCase() || '?';
+}
+
+// Keep the same face on a rename and when the participant list changes.
+function faceTone(id) {
+  let value = 2166136261;
+  for (const char of id) value = Math.imul(value ^ char.codePointAt(0), 16777619);
+  return tones[(value >>> 0) % tones.length];
+}
+
 // Share one request, including a close and reopen before the first response.
 let loading;
 function loadOverview() {
@@ -11071,7 +11191,29 @@ function threadList(doc, signal, session, preview) {
   const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
-  let views, items, active, counts, more;
+  const next = doc.getElementById('next-for-you');
+  const clear = doc.querySelectorAll('.hands-clear');
+  let views, items, active, counts, more, nameOf, grouped, layout, pointer, timer;
+  const pinned = new Set();
+  function rowAt(target) {
+    return target?.closest?.('[data-thread-id], #current-thread');
+  }
+  // Keep both pointer and keyboard targets still across live refreshes.
+  // On exit paint the newest model, never a queued intermediate update.
+  function release() {
+    if (pinned.size) queueMicrotask(paint);
+  }
+  for (const host of [nav, days, openRows, next]) {
+    host.addEventListener('pointerover', event => {
+      if (event.pointerType !== 'touch') pointer = rowAt(event.target);
+    }, { signal });
+    host.addEventListener('pointerout', event => {
+      if (event.pointerType === 'touch' || rowAt(event.relatedTarget) === pointer) return;
+      pointer = null;
+      release();
+    }, { signal });
+    host.addEventListener('focusout', release, { signal });
+  }
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
@@ -11090,15 +11232,40 @@ function threadList(doc, signal, session, preview) {
     }
     if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
     text$2(node.firstChild, row.title);
-    let when = row.date || row.time || '';
-    if (!when && Number.isSafeInteger(row.ms)) {
-      const { group, showTime } = calendarHeadings(Date.now())(row.ms);
-      when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
-    }
+    const hand = grouped && key === 'Open' ? row.hand : null;
+    const mark = node.children[1], detail = node.children[2];
+    const agent = hand?.hands === 'theirs' && hand.who;
+    if (hand) node.dataset.hands = hand.hands;
+    else delete node.dataset.hands;
     node.toggleAttribute('data-away', Boolean(away));
-    text$2(node.children[1], away ? 'in its own window' : when);
-    node.children[2].classList.toggle('ask', Boolean(row.waiting));
-    text$2(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    if (agent && !away) {
+      mark.className = 'message-face';
+      mark.dataset.tone = faceTone(agent);
+      mark.setAttribute('aria-hidden', 'true');
+      text$2(mark, initials(nameOf(agent)));
+    } else {
+      mark.className = '';
+      delete mark.dataset.tone;
+      mark.removeAttribute('aria-hidden');
+      let when = row.date || row.time || '';
+      if (!hand && !when && Number.isSafeInteger(row.ms)) {
+        const { group, showTime } = calendarHeadings(Date.now())(row.ms);
+        when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
+      }
+      text$2(mark, away ? 'in its own window' : hand ? '' : when);
+    }
+    const owned = hand && hand.hands !== 'none';
+    detail.classList.toggle('ask', Boolean(!owned && row.waiting));
+    if (hand?.moving) text$2(detail, '');
+    else if (hand?.hands === 'theirs' && !agent) {
+      if (!detail.lastElementChild) {
+        const extra = doc.createElement('i');
+        extra.className = 'sr-only';
+        extra.textContent = ', no one has picked it up yet';
+        detail.replaceChildren('Sent', extra);
+      }
+    } else text$2(detail, owned ? stateLine(hand, nameOf) :
+      row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -11128,12 +11295,20 @@ function threadList(doc, signal, session, preview) {
     text$2(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : wide === 'topic' ? 'More' : 'More threads');
     return button;
   }
-  function showTopic(all, hasMore, totals) {
+  function showTopic(all, groups, hasMore, totals) {
     topic.hidden = !!active;
     if (active) return;
     // Use the same saved order as the page cursors for all three lists.
     // A self-reply can advance latest without raising the thread.
-    const rows = [...all.values()].map(row => link(row, 'Open', 'topic'));
+    const rows = [];
+    if (grouped) {
+      for (const { group, items } of groups) {
+        const title = element('topic-heading:' + group, 'h2');
+        text$2(title, group);
+        rows.push(title);
+        for (const row of items) rows.push(link(row, 'Open', 'topic'));
+      }
+    } else for (const row of all.values()) rows.push(link(row, 'Open', 'topic'));
     const empty = !rows.length && !hasMore;
     if (hasMore) rows.push(pager('Open', 'topic'));
     finished.hidden = !empty || !(totals.Done || totals.Archived);
@@ -11157,7 +11332,19 @@ function threadList(doc, signal, session, preview) {
       if (!target && prior && [...pages.values()].some(page => page.loading)) return;
       focusPending = false;
       if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
-        (target || rows[0] || newThread).focus({ preventScroll: true });
+        (target || openRows.querySelector('a, button') || newThread).focus({ preventScroll: true });
+    }
+  }
+  function showNext(row) {
+    next.hidden = !row;
+    const link = next.lastElementChild;
+    text$2(next.children[1], row?.title || '');
+    if (row) {
+      link.dataset.threadId = row.id;
+      link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
+    } else {
+      delete link.dataset.threadId;
+      link.removeAttribute('href');
     }
   }
   function paint() {
@@ -11167,18 +11354,50 @@ function threadList(doc, signal, session, preview) {
     for (const row of expanded?.rows ?? []) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
-      else all.set(row.id, { ...old, count: row.count, arrivals: '' });
+      else all.set(row.id, { ...old, hand: row.hand, count: row.count, arrivals: '' });
     }
-    const groups = byDay(all.values(), Date.now());
-    for (const { group, items: rows } of groups) {
-      const show = opened.get(group) ?? (group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
+    const hands = byHands(all.values());
+    clearTimeout(timer);
+    const delay = nextHandCheck(all.values(), Date.now());
+    if (Number.isFinite(delay)) timer = setTimeout(session.checkHands, delay);
+    const focused = rowAt(doc.activeElement);
+    const held = [pointer, focused].filter(node => node?.isConnected && session.threadRows.has(node) &&
+      !node.closest('[hidden]'));
+    for (const node of pinned) if (!held.includes(node)) pinned.delete(node);
+    for (const node of held) {
+      const id = session.threadRows.get(node).id;
+      const was = node.dataset.hands;
+      if (was !== (hands ? all.get(id)?.hand?.hands : undefined)) pinned.add(node);
+    }
+    // Keep the order until the last affected target is released. Read
+    // current titles and discard removed rows even while order is pinned.
+    if (layout && pinned.size) {
+      layout = layout.map(section => ({ ...section, items: section.items.filter(row => all.has(row.id)).map(row => {
+        const fresh = all.get(row.id);
+        const hand = grouped && row.hand?.hands !== fresh.hand?.hands ? { hands: row.hand.hands, moving: true } : fresh.hand;
+        return { ...fresh, date: row.date, hand };
+      }) })).filter(section => section.items.length);
+    } else {
+      grouped = !!hands;
+      layout = hands || byDay(all.values(), Date.now());
+    }
+    const go = next.lastElementChild;
+    if ((focused === go || pointer === go) && all.has(go.dataset.threadId)) pinned.add(go);
+    else showNext(hands && nextForYou(all.values(), active));
+    for (const { group, items: rows } of layout) {
+      const show = opened.get(group) ?? (grouped || group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
       visible.push(heading(group, rows.length, show));
       if (show) for (const row of rows) visible.push(link(row, 'Open'));
     }
     const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
     if (hasMore) visible.push(pager('Open'));
+    const note = grouped && !hasMore && all.size && !pinned.size ? clearHands(all.values()) : undefined;
+    for (const node of clear) {
+      node.hidden = note === undefined;
+      text$2(node.lastElementChild, note || '');
+    }
     const totals = shelfTotals(counts);
-    showTopic(all, hasMore, totals);
+    showTopic(all, layout, hasMore, totals);
     let first = true;
     for (const group of sections$2) {
       if (!totals[group]) continue;
@@ -11196,7 +11415,7 @@ function threadList(doc, signal, session, preview) {
     }
     reconcile(nav, visible);
     if (!full.hidden) overviewPage.draw({
-      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
+      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups: layout, grouped, more: hasMore, shelves,
     }, { element, text: text$2, link, pager, heading, reconcile });
     // A long visit can see many more rows than are still in the feed.
     for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
@@ -11244,7 +11463,7 @@ function threadList(doc, signal, session, preview) {
       let loaded = replace ? 0 : depth;
       do {
         const result = await listPage(read, views.topic.id, group, next, data => preview(data, session.bootstrap.actor),
-          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept);
+          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept, handOf);
         if (signal.aborted || pages.get(group) !== page) return;
         rows.push(...result.rows);
         next = result.next;
@@ -11278,8 +11497,11 @@ function threadList(doc, signal, session, preview) {
   composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
   const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });
   signal.addEventListener('abort', () => {
+    clearTimeout(timer);
     composing.disconnect();
     stop();
+    showNext(null);
+    for (const node of clear) node.hidden = true;
     topic.hidden = true;
     openRows.replaceChildren();
     pastRows.replaceChildren();
@@ -11288,7 +11510,8 @@ function threadList(doc, signal, session, preview) {
     current.replaceChildren();
     current.removeAttribute('title');
   }, { once: true });
-  return (next, rows, id) => {
+  return (next, rows, id, displayName) => {
+    nameOf = displayName;
     const changed = views !== next, previous = items;
     views = next;
     active = id;
@@ -11315,7 +11538,7 @@ function threadList(doc, signal, session, preview) {
     return count => {
       if (rows !== items || !row || row.waiting) return;
       row.arrivals = count + ' new';
-      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(current.children[2], row.arrivals);
+      if (current.parentNode && (!grouped || row.hand?.hands === 'none') && !page.hasAttribute('data-new-thread')) text$2(current.children[2], row.arrivals);
     };
   };
 }
@@ -13963,7 +14186,7 @@ function threadInfo(group, sizes) {
   return time$2.format(latest.sent_ms) + arrivals;
 }
 
-function threadRow(group, sizes, reader) {
+function threadRow(group, sizes, reader, hand) {
   const waiting = group.messages.some(item => {
     const ask = item.question && askFor(item, reader);
     return ask && !(ask.snoozed > Date.now());
@@ -13971,7 +14194,7 @@ function threadRow(group, sizes, reader) {
   const [time, arrivals] = threadInfo(group, sizes).split('\n');
   const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
   const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
-  return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+  return { id: group.id, title: group.title, hand, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
 // Only keep display fields from additional pages. They never join the
@@ -13979,8 +14202,9 @@ function threadRow(group, sizes, reader) {
 function previewRows(page, reader) {
   const sizes = new Map(page.dossiers.map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  const hands = new Map(page.dossiers.map(row => [row.root_id, handOf(row)]));
   const groups = threadsOf({ reader, messages: page.items });
-  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader));
+  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader, hands.get(group.id)));
 }
 
 // Freeze the opening line and timestamp. Receipts cannot shrink the
@@ -14035,7 +14259,8 @@ function mountThreads(host, signal, session) {
     host.dataset.threadId = active ?? '';
     title.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
-    const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
+    const showCount = list(views, groups.filter(activeThread).map(group =>
+      threadRow(group, views.threadSizes, views.reader, views.threadHands?.get(group.id))), active, nameOf);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     thread.showCount = showCount;
@@ -15680,23 +15905,6 @@ function drawWords(host, item, session, onExpanded, stamp) {
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date$1 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
-const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
-
-function initials(name) {
-  const parts = name.trim().split(/\s+/);
-  const first = word => graphemes.segment(word).containing(0)?.segment ?? '';
-  const start = first(parts[0]);
-  const pair = start + first(parts.length > 1 ? parts.at(-1) : parts[0].slice(start.length));
-  return pair.toUpperCase() || '?';
-}
-
-// Keep the same face on a rename and when the participant list changes.
-function faceTone(id) {
-  let value = 2166136261;
-  for (const char of id) value = Math.imul(value ^ char.codePointAt(0), 16777619);
-  return tones[(value >>> 0) % tones.length];
-}
 
 function calendarDay(sent, now) {
   const today = dayStart(now);
@@ -15886,6 +16094,8 @@ function mountCards(host, signal, session, onRead, handlers) {
     const thread = choose(views, target, nameOf);
     cover(thread, views.topic.title, nameOf);
     const items = thread?.messages ?? [];
+    const hand = views.threadHands?.get(thread?.id);
+    const held = handoff(hand, nameOf);
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
       retire(entry);
@@ -15925,6 +16135,17 @@ function mountCards(host, signal, session, onRead, handlers) {
         separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session, reading.schedule, handlers);
       runs.set(entry.card, { paint, key: false });
       paint(false);
+      if (held && item.id === hand.message && item.author_id === views.reader && !item.removal && !item.withheld && !item.withdrawal) {
+        if (!entry.handoff) {
+          entry.handoff = doc.createElement('div');
+          entry.handoff.className = 'message-handoff';
+          entry.card.append(entry.handoff);
+        }
+        if (entry.handoff.textContent !== held) entry.handoff.textContent = held;
+      } else if (entry.handoff) {
+        entry.handoff.remove();
+        entry.handoff = null;
+      }
 
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
@@ -19913,6 +20134,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     message: actor => writer?.message(actor), navigate: href => navigate(href),
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+    checkHands: () => read(true).then(confirmed, failed),
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
@@ -20211,7 +20433,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #next-for-you a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;

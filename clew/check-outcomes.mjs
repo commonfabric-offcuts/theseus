@@ -77,6 +77,16 @@ async function exercise(browser, seed, width, post) {
           const { name, args } = JSON.parse(init.body);
           if (['workspaces','workspace','workspace_counts','workspace_topics','people','dossier_archive','dossier_trash',
             'topic_dossiers'].includes(name)) window.listReads.push({ name, seen });
+          // Preserve the by-day contract on the first visit by serving
+          // the legacy opening. Later visits use the full projection.
+          if (name === 'topic_opening' && args.topic_id === 'orchard' && !sessionStorage.checkedCalendar) {
+            sessionStorage.checkedCalendar = 'yes';
+            return send.call(this, url, init).then(async response => {
+              const answer = await response.json();
+              for (const row of answer.feed.dossiers) delete row.hands;
+              return new Response(JSON.stringify(answer), { status: response.status, headers: response.headers });
+            });
+          }
           const east = hold && name === 'workspace_topics' && args.workspace_id === 'east';
           if (east || window.holdThreads && name === 'topic_dossiers') {
             if (east) hold = false;

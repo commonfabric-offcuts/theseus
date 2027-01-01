@@ -1,3 +1,6 @@
+import { faceTone, initials } from './face.mjs';
+import { handoff } from './thread-hands.mjs';
+export { faceTone, initials } from './face.mjs';
 import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
 import { delegationLabel, messageWriter } from '../../web/message-attribution.mjs';
 import { outsideOwner } from '../../web/outside-agent.mjs';
@@ -11,23 +14,6 @@ import { dayStart, nextDayStart, watchDays } from '../../web/times.mjs';
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
-const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
-
-export function initials(name) {
-  const parts = name.trim().split(/\s+/);
-  const first = word => graphemes.segment(word).containing(0)?.segment ?? '';
-  const start = first(parts[0]);
-  const pair = start + first(parts.length > 1 ? parts.at(-1) : parts[0].slice(start.length));
-  return pair.toUpperCase() || '?';
-}
-
-// Keep the same face on a rename and when the participant list changes.
-export function faceTone(id) {
-  let value = 2166136261;
-  for (const char of id) value = Math.imul(value ^ char.codePointAt(0), 16777619);
-  return tones[(value >>> 0) % tones.length];
-}
 
 function calendarDay(sent, now) {
   const today = dayStart(now);
@@ -217,6 +203,8 @@ export function mountCards(host, signal, session, onRead, handlers) {
     const thread = choose(views, target, nameOf);
     cover(thread, views.topic.title, nameOf);
     const items = thread?.messages ?? [];
+    const hand = views.threadHands?.get(thread?.id);
+    const held = handoff(hand, nameOf);
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
       retire(entry);
@@ -256,6 +244,17 @@ export function mountCards(host, signal, session, onRead, handlers) {
         separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session, reading.schedule, handlers);
       runs.set(entry.card, { paint, key: false });
       paint(false);
+      if (held && item.id === hand.message && item.author_id === views.reader && !item.removal && !item.withheld && !item.withdrawal) {
+        if (!entry.handoff) {
+          entry.handoff = doc.createElement('div');
+          entry.handoff.className = 'message-handoff';
+          entry.card.append(entry.handoff);
+        }
+        if (entry.handoff.textContent !== held) entry.handoff.textContent = held;
+      } else if (entry.handoff) {
+        entry.handoff.remove();
+        entry.handoff = null;
+      }
 
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;

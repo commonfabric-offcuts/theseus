@@ -1,3 +1,5 @@
+import { faceTone, initials } from './face.mjs';
+import { byHands, clearHands, handOf, nextForYou, nextHandCheck, stateLine } from './thread-hands.mjs';
 import { loadOverview, overview } from './overview-load.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
@@ -39,7 +41,29 @@ export function threadList(doc, signal, session, preview) {
   const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
-  let views, items, active, counts, more;
+  const next = doc.getElementById('next-for-you');
+  const clear = doc.querySelectorAll('.hands-clear');
+  let views, items, active, counts, more, nameOf, grouped, layout, pointer, timer;
+  const pinned = new Set();
+  function rowAt(target) {
+    return target?.closest?.('[data-thread-id], #current-thread');
+  }
+  // Keep both pointer and keyboard targets still across live refreshes.
+  // On exit paint the newest model, never a queued intermediate update.
+  function release() {
+    if (pinned.size) queueMicrotask(paint);
+  }
+  for (const host of [nav, days, openRows, next]) {
+    host.addEventListener('pointerover', event => {
+      if (event.pointerType !== 'touch') pointer = rowAt(event.target);
+    }, { signal });
+    host.addEventListener('pointerout', event => {
+      if (event.pointerType === 'touch' || rowAt(event.relatedTarget) === pointer) return;
+      pointer = null;
+      release();
+    }, { signal });
+    host.addEventListener('focusout', release, { signal });
+  }
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
@@ -58,15 +82,40 @@ export function threadList(doc, signal, session, preview) {
     }
     if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
     text(node.firstChild, row.title);
-    let when = row.date || row.time || '';
-    if (!when && Number.isSafeInteger(row.ms)) {
-      const { group, showTime } = calendarHeadings(Date.now())(row.ms);
-      when = !showTime ? date.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
-    }
+    const hand = grouped && key === 'Open' ? row.hand : null;
+    const mark = node.children[1], detail = node.children[2];
+    const agent = hand?.hands === 'theirs' && hand.who;
+    if (hand) node.dataset.hands = hand.hands;
+    else delete node.dataset.hands;
     node.toggleAttribute('data-away', Boolean(away));
-    text(node.children[1], away ? 'in its own window' : when);
-    node.children[2].classList.toggle('ask', Boolean(row.waiting));
-    text(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    if (agent && !away) {
+      mark.className = 'message-face';
+      mark.dataset.tone = faceTone(agent);
+      mark.setAttribute('aria-hidden', 'true');
+      text(mark, initials(nameOf(agent)));
+    } else {
+      mark.className = '';
+      delete mark.dataset.tone;
+      mark.removeAttribute('aria-hidden');
+      let when = row.date || row.time || '';
+      if (!hand && !when && Number.isSafeInteger(row.ms)) {
+        const { group, showTime } = calendarHeadings(Date.now())(row.ms);
+        when = !showTime ? date.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
+      }
+      text(mark, away ? 'in its own window' : hand ? '' : when);
+    }
+    const owned = hand && hand.hands !== 'none';
+    detail.classList.toggle('ask', Boolean(!owned && row.waiting));
+    if (hand?.moving) text(detail, '');
+    else if (hand?.hands === 'theirs' && !agent) {
+      if (!detail.lastElementChild) {
+        const extra = doc.createElement('i');
+        extra.className = 'sr-only';
+        extra.textContent = ', no one has picked it up yet';
+        detail.replaceChildren('Sent', extra);
+      }
+    } else text(detail, owned ? stateLine(hand, nameOf) :
+      row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -96,12 +145,20 @@ export function threadList(doc, signal, session, preview) {
     text(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : wide === 'topic' ? 'More' : 'More threads');
     return button;
   }
-  function showTopic(all, hasMore, totals) {
+  function showTopic(all, groups, hasMore, totals) {
     topic.hidden = !!active;
     if (active) return;
     // Use the same saved order as the page cursors for all three lists.
     // A self-reply can advance latest without raising the thread.
-    const rows = [...all.values()].map(row => link(row, 'Open', 'topic'));
+    const rows = [];
+    if (grouped) {
+      for (const { group, items } of groups) {
+        const title = element('topic-heading:' + group, 'h2');
+        text(title, group);
+        rows.push(title);
+        for (const row of items) rows.push(link(row, 'Open', 'topic'));
+      }
+    } else for (const row of all.values()) rows.push(link(row, 'Open', 'topic'));
     const empty = !rows.length && !hasMore;
     if (hasMore) rows.push(pager('Open', 'topic'));
     finished.hidden = !empty || !(totals.Done || totals.Archived);
@@ -125,7 +182,19 @@ export function threadList(doc, signal, session, preview) {
       if (!target && prior && [...pages.values()].some(page => page.loading)) return;
       focusPending = false;
       if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
-        (target || rows[0] || newThread).focus({ preventScroll: true });
+        (target || openRows.querySelector('a, button') || newThread).focus({ preventScroll: true });
+    }
+  }
+  function showNext(row) {
+    next.hidden = !row;
+    const link = next.lastElementChild;
+    text(next.children[1], row?.title || '');
+    if (row) {
+      link.dataset.threadId = row.id;
+      link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
+    } else {
+      delete link.dataset.threadId;
+      link.removeAttribute('href');
     }
   }
   function paint() {
@@ -135,18 +204,50 @@ export function threadList(doc, signal, session, preview) {
     for (const row of expanded?.rows ?? []) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
-      else all.set(row.id, { ...old, count: row.count, arrivals: '' });
+      else all.set(row.id, { ...old, hand: row.hand, count: row.count, arrivals: '' });
     }
-    const groups = byDay(all.values(), Date.now());
-    for (const { group, items: rows } of groups) {
-      const show = opened.get(group) ?? (group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
+    const hands = byHands(all.values());
+    clearTimeout(timer);
+    const delay = nextHandCheck(all.values(), Date.now());
+    if (Number.isFinite(delay)) timer = setTimeout(session.checkHands, delay);
+    const focused = rowAt(doc.activeElement);
+    const held = [pointer, focused].filter(node => node?.isConnected && session.threadRows.has(node) &&
+      !node.closest('[hidden]'));
+    for (const node of pinned) if (!held.includes(node)) pinned.delete(node);
+    for (const node of held) {
+      const id = session.threadRows.get(node).id;
+      const was = node.dataset.hands;
+      if (was !== (hands ? all.get(id)?.hand?.hands : undefined)) pinned.add(node);
+    }
+    // Keep the order until the last affected target is released. Read
+    // current titles and discard removed rows even while order is pinned.
+    if (layout && pinned.size) {
+      layout = layout.map(section => ({ ...section, items: section.items.filter(row => all.has(row.id)).map(row => {
+        const fresh = all.get(row.id);
+        const hand = grouped && row.hand?.hands !== fresh.hand?.hands ? { hands: row.hand.hands, moving: true } : fresh.hand;
+        return { ...fresh, date: row.date, hand };
+      }) })).filter(section => section.items.length);
+    } else {
+      grouped = !!hands;
+      layout = hands || byDay(all.values(), Date.now());
+    }
+    const go = next.lastElementChild;
+    if ((focused === go || pointer === go) && all.has(go.dataset.threadId)) pinned.add(go);
+    else showNext(hands && nextForYou(all.values(), active));
+    for (const { group, items: rows } of layout) {
+      const show = opened.get(group) ?? (grouped || group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
       visible.push(heading(group, rows.length, show));
       if (show) for (const row of rows) visible.push(link(row, 'Open'));
     }
     const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
     if (hasMore) visible.push(pager('Open'));
+    const note = grouped && !hasMore && all.size && !pinned.size ? clearHands(all.values()) : undefined;
+    for (const node of clear) {
+      node.hidden = note === undefined;
+      text(node.lastElementChild, note || '');
+    }
     const totals = shelfTotals(counts);
-    showTopic(all, hasMore, totals);
+    showTopic(all, layout, hasMore, totals);
     let first = true;
     for (const group of sections) {
       if (!totals[group]) continue;
@@ -164,7 +265,7 @@ export function threadList(doc, signal, session, preview) {
     }
     reconcile(nav, visible);
     if (!full.hidden) overviewPage.draw({
-      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
+      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups: layout, grouped, more: hasMore, shelves,
     }, { element, text, link, pager, heading, reconcile });
     // A long visit can see many more rows than are still in the feed.
     for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
@@ -212,7 +313,7 @@ export function threadList(doc, signal, session, preview) {
       let loaded = replace ? 0 : depth;
       do {
         const result = await listPage(read, views.topic.id, group, next, data => preview(data, session.bootstrap.actor),
-          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept);
+          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept, handOf);
         if (signal.aborted || pages.get(group) !== page) return;
         rows.push(...result.rows);
         next = result.next;
@@ -246,8 +347,11 @@ export function threadList(doc, signal, session, preview) {
   composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
   const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });
   signal.addEventListener('abort', () => {
+    clearTimeout(timer);
     composing.disconnect();
     stop();
+    showNext(null);
+    for (const node of clear) node.hidden = true;
     topic.hidden = true;
     openRows.replaceChildren();
     pastRows.replaceChildren();
@@ -256,7 +360,8 @@ export function threadList(doc, signal, session, preview) {
     current.replaceChildren();
     current.removeAttribute('title');
   }, { once: true });
-  return (next, rows, id) => {
+  return (next, rows, id, displayName) => {
+    nameOf = displayName;
     const changed = views !== next, previous = items;
     views = next;
     active = id;
@@ -283,7 +388,7 @@ export function threadList(doc, signal, session, preview) {
     return count => {
       if (rows !== items || !row || row.waiting) return;
       row.arrivals = count + ' new';
-      if (current.parentNode && !page.hasAttribute('data-new-thread')) text(current.children[2], row.arrivals);
+      if (current.parentNode && (!grouped || row.hand?.hands === 'none') && !page.hasAttribute('data-new-thread')) text(current.children[2], row.arrivals);
     };
   };
 }

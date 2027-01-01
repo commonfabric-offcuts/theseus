@@ -309,3 +309,20 @@ test('a sparse opening keeps all six attention previews between the root and las
   const views = admitOpening(bootstrap, 'a', data);
   assert.deepEqual([...views.messages.keys()], items.map(m => m.id));
 });
+
+test('a quiet boundary can change hands without a commit and still rejects an older read', async () => {
+  const sent = { root_id: 'id-1', hands: 'theirs', sign: 'received', message_id: 'id-1', agent_count: 0,
+    who: null, since: 100, reason: null };
+  const quiet = { ...sent, hands: 'yours', sign: 'no_answer_yet', reason: 'no_answer' };
+  const reads = [[4, sent], [4, quiet], [3, sent]];
+  const { refresh, painted } = setup(async () => {
+    const [commit, hand] = reads.shift();
+    const result = opening(commit);
+    result.feed.dossiers = [hand];
+    return result;
+  });
+  await refresh();
+  await refresh(true);
+  await refresh(true);
+  assert.deepEqual(painted.map(update => update.views.threadHands.get('id-1').hands), ['theirs', 'yours']);
+});

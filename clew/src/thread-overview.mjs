@@ -1,11 +1,12 @@
 // The full list and shelf pages share the rail’s cursors and row cache,
 // so opening and closing this view never requests a second copy of a page.
-export function renderOverview(doc, { title, total, groups, more, shelves }, ui) {
+export function renderOverview(doc, { title, total, groups, more, shelves, grouped }, ui) {
   const { element, text, link, pager, heading, reconcile } = ui;
   text(doc.getElementById('overview-title'), title);
   text(doc.getElementById('overview-path'), doc.getElementById('topic-path').textContent);
   text(doc.getElementById('thread-total'), total + (total === 1 ? ' thread' : ' threads'));
 
+  doc.getElementById('day-list').setAttribute('aria-label', grouped ? 'Threads' : 'Threads by day');
   const center = [], past = [];
   function thread(row, group) {
     const node = link(row, group, true);
@@ -32,7 +33,7 @@ export function renderOverview(doc, { title, total, groups, more, shelves }, ui)
   reconcile(doc.getElementById('past-list'), past);
 }
 
-export async function listPage(read, topic, group, cursor, preview, limit = 24, kept = false) {
+export async function listPage(read, topic, group, cursor, preview, limit = 24, kept = false, handOf) {
   const open = group === 'Open', trash = group === 'Trash';
   // The sparse opening excludes dossiers closed with Keep on the full
   // page. Only topics reporting those rows need the inclusive projection.
@@ -44,7 +45,7 @@ export async function listPage(read, topic, group, cursor, preview, limit = 24, 
       throw Error('Unexpected active threads.');
     return { next, rows: answer.items.map(item => {
       if (!item.root_id || typeof item.root_id !== 'string') throw Error('Unexpected thread.');
-      return { id: item.root_id, title: item.title || 'Thread', count: item.unread ?? 0, waiting: item.waits,
+      return { id: item.root_id, ...(handOf && { hand: handOf(item) }), title: item.title || 'Thread', count: item.unread ?? 0, waiting: item.waits,
         newest: item.placement?.observed_through, ms: item.activity_ms };
     }) };
   }

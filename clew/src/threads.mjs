@@ -1,3 +1,4 @@
+import { handOf } from './thread-hands.mjs';
 import { askFor } from './feed-ask.mjs';
 import { threadList } from './thread-list.mjs';
 import { gather, ordered, stackCover, stackName } from '../../web/stack-order.mjs';
@@ -92,7 +93,7 @@ export function threadInfo(group, sizes) {
   return time.format(latest.sent_ms) + arrivals;
 }
 
-function threadRow(group, sizes, reader) {
+function threadRow(group, sizes, reader, hand) {
   const waiting = group.messages.some(item => {
     const ask = item.question && askFor(item, reader);
     return ask && !(ask.snoozed > Date.now());
@@ -100,7 +101,7 @@ function threadRow(group, sizes, reader) {
   const [time, arrivals] = threadInfo(group, sizes).split('\n');
   const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
   const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
-  return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+  return { id: group.id, title: group.title, hand, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
 // Only keep display fields from additional pages. They never join the
@@ -108,8 +109,9 @@ function threadRow(group, sizes, reader) {
 function previewRows(page, reader) {
   const sizes = new Map(page.dossiers.map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  const hands = new Map(page.dossiers.map(row => [row.root_id, handOf(row)]));
   const groups = threadsOf({ reader, messages: page.items });
-  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader));
+  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader, hands.get(group.id)));
 }
 
 // Freeze the opening line and timestamp. Receipts cannot shrink the
@@ -164,7 +166,8 @@ export function mountThreads(host, signal, session) {
     host.dataset.threadId = active ?? '';
     title.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
-    const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
+    const showCount = list(views, groups.filter(activeThread).map(group =>
+      threadRow(group, views.threadSizes, views.reader, views.threadHands?.get(group.id))), active, nameOf);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     thread.showCount = showCount;

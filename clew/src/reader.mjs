@@ -1,3 +1,4 @@
+import { handOf } from './thread-hands.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { changeWindows, checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { readTopicOpening } from '../../web/topic-opening.mjs';
@@ -23,6 +24,7 @@ export function admitOpening(bootstrap, topicId, opening) {
   // A sparse preview can prove a lower bound without reading old replies.
   views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  views.threadHands = new Map((page.dossiers ?? []).map(row => [row.root_id, handOf(row)]));
   views.threadCounts = page.counts;
   views.threadCursor = page.next_cursor;
   views.newest = page.newest_seq;
@@ -81,12 +83,16 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 // more pass. Neither an old response nor its error can paint a later visit.
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
-  let state;
+  let state, checkHands = false;
   async function update() {
     if (signal.aborted) return;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    if (state) {
+    // The quiet deadline can pass without any commit. Use the same
+    // serialized reader and still reject a genuinely older snapshot.
+    const timed = checkHands;
+    checkHands = false;
+    if (state && !timed) {
       const cursors = await follow(state);
       if (signal.aborted) return;
       if (cursors) {
@@ -100,7 +106,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     }, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
-    if (state && opening.commit <= state.commit) return;
+    if (state && (opening.commit < state.commit || !timed && opening.commit === state.commit)) return;
     const views = admitOpening(bootstrap, topicId, opening);
     // The current visit can show a confirmed contiguous arrival while we
     // re-read held cards. Neither checkpoint moves until the full update.
@@ -126,7 +132,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
-  return reloader(async () => {
+  const reload = reloader(async () => {
     try { await update(); }
     catch (error) {
       // Opening and background reads return a refused session to their
@@ -135,4 +141,8 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
       await update();
     }
   });
+  return (timed = false) => {
+    checkHands ||= timed;
+    return reload();
+  };
 }

@@ -158,9 +158,25 @@ positions and phone taps through eight levels of nesting.
 After the draft guard succeeds, `outline.select()` highlights the pressed
 link and sets the title before the opening answers. The reader owns the
 opening receipt. Keep topic links in `#outline`, person and conversation
-links, and thread links in `#threads`, `#topic-list` and `#all-threads` on that same path.
+links, and thread links in `#threads`, `#topic-list`, `#next-for-you` and `#all-threads` on that same path.
 
-## Threads by day
+## Who has each thread
+
+Clew reads [ownership](../docs/topic-reading.md#who-has-the-thread) with the
+existing dossier pages. Active rows retain saved order within In your hands,
+In their hands, Answered and Other threads. The last group includes threads
+where the reader has never written. A missing or inconsistent ownership
+record restores the calendar list for the entire page. Empty groups have
+no heading. A live change waits to move a row until the pointer and focus
+leave it. The row can still be filed or removed.
+
+A delivery shows Sent. A real pickup adds the first agent’s mark and
+name, and a line on the matching message by this reader. A timed read
+can confirm pickup or a quiet return without a topic change. Core
+decides whether an agent is still active. Next for you advances through
+the loaded reader-owned threads in saved order, wrapping past the end
+and excluding the current thread. More extends the same list.
+
 
 The **Threads** button opens the full list over the reader.
 The phone also accepts a left swipe. Back or Escape restores the thread,
@@ -173,7 +189,7 @@ A plus on the unread count means the visible messages give a lower bound.
 
 The reader's sparse opening supplies the first page and group totals.
 More threads follows the dossier cursor independently of message history.
-Done, Archived and Trash expand in the desktop column or below the days on
+Done, Archived and Trash expand in the desktop column or below the active groups on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
@@ -202,7 +218,7 @@ With no active threads the page offers New thread and ten rows each of
 Done and Archived, with More for each list. All three lists follow the rail’s
 saved order. A reply you wrote can change the latest message without moving a
 thread, so loading the next page keeps the first ten in place.
-Only active rows show activity times on the topic page. Done and Archived
+Only the calendar fallback shows activity times on active rows. Done and Archived
 give the title the full row unless the thread is open in another window.
 Run `check-topic-page.mjs`
 with the same fixture and scratch arguments as `check-outcomes.mjs`.
@@ -344,6 +360,7 @@ node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-hands.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 

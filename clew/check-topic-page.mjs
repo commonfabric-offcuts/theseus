@@ -92,7 +92,8 @@ async function exercise(browser, origin, width, post) {
     assert.deepEqual(await order(rows), [latest, kept, prior]);
     assert(await focused(row(prior)));
     assert.equal(await toast.count(), 0);
-    assert(await row(latest).locator('small').isVisible());
+    assert.equal(await row(latest).getAttribute('data-hands'), 'none');
+    assert.equal(await row(latest).locator('small').textContent(), '');
     await picture('active');
     await press(row(kept));
     await ready(kept);

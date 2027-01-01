@@ -691,3 +691,58 @@
     margin-inline: -14px;
   }
 }
+
+/* The title and state share one column. Only a confirmed pickup gets a mark. */
+#clew :is(#threads, #topic-active, #day-list) > [data-hands] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+#clew #day-list a[data-hands] { margin-left: 0; }
+#clew :is(#threads, #topic-active, #day-list) [data-hands] > span { grid-area: 1 / 1; }
+#clew :is(#threads, #topic-active, #day-list) [data-hands] > small {
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+}
+#clew :is(#threads, #topic-active, #day-list) [data-hands] > small.message-face {
+  text-align: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--faceInk);
+}
+#clew :is(#threads, #topic-active, #day-list) [data-hands] > strong {
+  grid-area: 2 / 1;
+  overflow-wrap: anywhere;
+}
+#clew :is(#threads, #topic-active, #day-list) [data-hands]:not([data-hands="none"]) > strong {
+  color: var(--read);
+  font-weight: 400;
+  line-height: 18px;
+}
+#clew :is(#threads, #topic-active, #day-list) [data-hands="yours"] > span {
+  font-weight: 650;
+  color: var(--ink);
+}
+#clew :is(#threads, #topic-active, #day-list) [data-hands][data-away] small {
+  grid-area: 3 / 1 / auto / -1;
+  text-align: left;
+}
+#day-list [data-hands] p { grid-column: 1 / -1; }
+#threads [data-hands] + .rail-heading { margin-top: 18px; }
+#topic-active h2:first-child { margin-top: 0; }
+
+.hands-clear { margin: 20px 0; color: var(--ink); font-size: 20px; font-weight: 650; }
+#clew .hands-clear small {
+  display: block;
+  margin-top: 5px;
+  color: var(--read);
+  font-size: 15px;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+#clew .hands-clear small:empty { display: none; }

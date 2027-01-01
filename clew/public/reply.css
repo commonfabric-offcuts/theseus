@@ -111,7 +111,7 @@
 #writing-thread small { margin-left: 5px; font: 400 13.5px/1.5 var(--type); color: var(--read); }
 #clew:not([data-new-thread]) :is(#writing-thread, #new-thread-title),
 #current-thread:empty,
-#clew[data-new-thread] :is(#thread-title, #thread-people, #thread-cover, #held, #thread-asks, #thread-end, #messages,
+#clew[data-new-thread] :is(#thread-title, #thread-people, #thread-cover, #held, #thread-asks, #thread-end, #next-for-you, #messages,
     #reading-space, #reading-adjust, #reader-status:empty) {
   display: none;
 }
