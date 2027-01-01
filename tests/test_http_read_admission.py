@@ -210,11 +210,16 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(second.result()[0], 200)
 
     def test_background_queue_full_expiry_and_no_late_store(self):
+        # Let all 18 real requests reach admission even on a slow test runner.
+        now = time.monotonic()
+        self.admission().clock = lambda: now
         entered, release = self.probe.hold("held")
         first = self.pool.submit(self.request, "held", "background")
         self.assertTrue(entered.wait(1))
         waiters = [self.pool.submit(self.request, "expired-%d" % n, "background") for n in range(16)]
         self.queued("background", 16)
+        self.assertEqual(self.request("foreground", "foreground")[0], 200)
+        self.assertEqual(self.admission().snapshot()["background"], {"active": 1, "waiting": 16})
         before = self.probe.created
         overflow_id = self.admission().number + 1
         full = self.pool.submit(self.request, "over-capacity", "background")
@@ -225,6 +230,7 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(body["error"]["code"], "SERVER_BUSY")
         self.assertTrue(body["error"]["retryable"])
         self.assertFalse(body["recorded"])
+        now += 0.5
         for waiter in waiters:
             self.assertEqual(waiter.result(timeout=1)[0], 503)
         self.assertEqual(sum(e["event"] == "expired" for e in self.transitions), 16)
