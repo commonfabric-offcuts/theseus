@@ -330,7 +330,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
         reading.stop(false);
       } else if (reading && wordsOf(reading.card)?.firstChild !== reading.first) {
         const live = items.get(reading.card.dataset.id);
-        if (room.keepingEdit?.(live)) {
+        if (room.refreshReader?.(live)) {
           reading.first = wordsOf(reading.card)?.firstChild;
           room.navigate?.();
         } else reading.stop(false);

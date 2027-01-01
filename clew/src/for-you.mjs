@@ -1,3 +1,4 @@
+import { visibleDetails } from './for-you-details.mjs';
 import { laterMenu, mountAsk } from './ask.mjs';
 import { inlineWords, listLineParts, quoteLinePrefix } from '../../web/message-format.mjs';
 
@@ -85,7 +86,7 @@ function excerptWords(words = '') {
   }).filter(Boolean).slice(0, 3).join(' ');
 }
 
-export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount }) {
+export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount, loaded }) {
   await Promise.all([style('./for-you.css'), style('./ask.css')]);
   visit.throwIfAborted();
   if (!usable()) return;
@@ -127,6 +128,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   const retry = action(panel, 'Retry', () => void load(true));
   retry.hidden = more.hidden = true;
   const groups = new Map([['ask', asks], ['ready', ready], ['new', arrivals], ['upcoming', upcoming]]);
+  const details = visibleDetails({ overlay, signal, loaded, session, read, usable });
   const rows = new Map(), removed = new Map();
   let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
   let reply, concealedFocus;
@@ -366,6 +368,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     entry.retry = action(node, 'Check and retry', () => void entry.check?.());
     entry.retry.hidden = true;
     rows.set(key(row), entry);
+    details.observe(row, entry);
     return entry;
   }
 
@@ -379,17 +382,22 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   });
 
   function reconcile(items, replace) {
+    let firstNew;
     const keep = new Set();
     for (const row of items) {
       const id = key(row);
       keep.add(id);
       if (removed.get(id) === stamp(row)) continue;
       const entry = rows.get(id);
+      if (entry && entry.stamp !== stamp(row)) entry.retireDetails?.();
       if (!entry) {
-        mount(row);
-      } else if (entry.stamp !== stamp(row) && reply?.entry === entry) {
+        const fresh = mount(row);
+        firstNew ??= fresh.node;
+      } else if (entry.stamp === stamp(row)) {
+        if (replace || !entry.retireDetails) details.observe(row, entry);
+      } else if (reply?.entry === entry) {
         entry.status.textContent = 'This message changed. Your draft is kept.';
-      } else if (entry.stamp !== stamp(row) && !working(entry)) {
+      } else if (!working(entry)) {
         const fresh = mount(row);
         const controls = [...entry.node.querySelectorAll('a, button:not([hidden])')];
         const focus = controls.indexOf(doc.activeElement);
@@ -402,7 +410,9 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     }
     if (replace) {
       for (const [id, entry] of rows) {
-        if (keep.has(id) || working(entry) || reply?.entry === entry) continue;
+        if (keep.has(id)) continue;
+        entry.retireDetails?.();
+        if (working(entry) || reply?.entry === entry) continue;
         if (entry.node.contains(doc.activeElement)) dismiss.focus({ preventScroll: true });
         entry.life.abort();
         entry.node.remove();
@@ -410,10 +420,18 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       }
       for (const id of removed.keys()) if (!keep.has(id)) removed.delete(id);
     }
+    const paging = doc.activeElement === more;
     updateGroups();
+    if (paging && more.hidden) {
+      (firstNew?.querySelector('a[href], button:not([hidden], :disabled)') ?? dismiss).focus();
+    }
   }
 
   async function load(replace) {
+    // Paging must not abort the refresh that rechecks existing rows.
+    if (!replace && more.hasAttribute('aria-disabled')) return;
+    more.setAttribute('aria-disabled', 'true');
+    if (replace) details.pause();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
@@ -472,15 +490,19 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       displayedScope = scope;
       all.setAttribute('aria-pressed', String(!scope));
       here.setAttribute('aria-pressed', String(scope));
-      reconcile([...immediate, ...fresh, ...later], replace);
+      details.hold(() => reconcile([...immediate, ...fresh, ...later], replace));
       notice.textContent = rows.size || !more.hidden ? '' : 'You’re caught up.';
     } catch {
       if (!requestSignal.aborted) {
+        if (replace) details.invalidate();
         notice.textContent = 'Couldn’t refresh For you.';
         retry.hidden = false;
       }
     } finally {
-      if (!requestSignal.aborted) panel.removeAttribute('aria-busy');
+      if (!requestSignal.aborted) {
+        more.removeAttribute('aria-disabled');
+        panel.removeAttribute('aria-busy');
+      }
     }
   }
 
@@ -534,6 +556,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       if (!overlay.open || signal.aborted) return;
       concealedFocus = overlay.contains(doc.activeElement) ? doc.activeElement : dismiss;
       doc.querySelector('dialog.clew-ask-later[open]')?.close();
+      details.invalidate();
       overlay.close();
       opener.setAttribute('aria-expanded', 'false');
       reading?.abort();
