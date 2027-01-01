@@ -189,7 +189,9 @@ async function exercise(browser, engine, width, mode, name) {
       assert(bounds.x >= 8 && bounds.x + bounds.width <= width - 8);
       assert(await reload.evaluate(button => button.offsetHeight >= 44 && button.scrollWidth === button.clientWidth &&
         getComputedStyle(button).whiteSpace === 'nowrap'));
-      if (CLEW_PICTURES && ['Team', 'Knowledge'].includes(name)) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, name].join('-') + '.png') });
+      if (CLEW_PICTURES && ['Team', 'Knowledge', 'Topic menu'].includes(name)) {
+        await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, name.replace(' ', '-')].join('-') + '.png') });
+      }
       if (name === 'Team' || name === 'Knowledge') {
         await page.evaluate(() => scrollTo(0, 150));
         await page.waitForFunction(() => scrollY > 100);
@@ -218,6 +220,9 @@ async function exercise(browser, engine, width, mode, name) {
       assert.equal(new URL(page.url()).searchParams.get('topic'), 'orchard');
       assert.equal(await get(opened).textContent(), 'Mark done');
       assert(await get(button).isVisible());
+      if (CLEW_PICTURES && mode === 'early') {
+        await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-restored.png') });
+      }
       await page.keyboard.press('Escape');
       assert(await get(button).evaluate(row => row === document.activeElement));
       assert.deepEqual(dockWrites, []);
