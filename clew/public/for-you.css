@@ -84,7 +84,7 @@
 }
 .for-you-meta a { text-decoration: none; }
 .for-you-meta a:hover { text-decoration: underline; }
-.for-you-meta time { flex: none; white-space: nowrap; }
+.for-you-meta time { margin-inline-start: auto; flex: none; white-space: nowrap; }
 .for-you-ask + .for-you-ask { margin-block-start: 17px; }
 .for-you-ready, .for-you-upcoming {
   margin-block-start: 6px;
