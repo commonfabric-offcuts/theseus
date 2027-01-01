@@ -22,8 +22,12 @@ class OpeningReads(PipelineCase):
         if limit is None:
             limit = len(_json(expected).encode())
         with patch.dict(LIMITS, summary_utf8_bytes=limit):
-            # The editor echoes the server's advertised limits.
-            self.assertEqual(self.snapshot(), dict(expected, editor=dict(expected["editor"], limits=dict(LIMITS))))
+            # Both editors echo the server's advertised limits.
+            expected = dict(expected)
+            for name in ("editor", "reply_editor"):
+                if name in expected:
+                    expected[name] = dict(expected[name], limits=dict(LIMITS))
+            self.assertEqual(self.snapshot(), expected)
 
     def test_reader_specific_views_share_the_opening_transaction(self):
         self.assertIsNone(self.snapshot()["pipeline_row"]["pipeline"])
@@ -60,11 +64,14 @@ class OpeningReads(PipelineCase):
         full = self.snapshot()
         self.assertIsNotNone(full["editor"])
         self.assertIn("waiting_roots", full["feed"]["counts"])
-        required = {k: v for k, v in full.items() if k not in ("marks", "pipeline_row")}
-        for expected in (required, dict(required, marks=full["marks"]), full):
+        self.assertIn("reply_editor", full)
+        previous = {k: v for k, v in full.items() if k != "reply_editor"}
+        required = {k: v for k, v in previous.items() if k not in ("marks", "pipeline_row")}
+        for expected in (required, dict(required, marks=full["marks"]), previous, full):
             with self.subTest(fields=list(expected)):
                 self.assert_fits(expected)
-        self.assert_fits(dict(required, marks=full["marks"]), len(_json(full).encode()) - 1)
+        self.assert_fits(previous, len(_json(full).encode()) - 1)
+        self.assert_fits(dict(required, marks=full["marks"]), len(_json(previous).encode()) - 1)
 
     def test_marks_continue_after_the_first_page_and_can_be_omitted_alone(self):
         self.committed(self.save_draft("draft", {"kind": "topic", "id": "t1"}, "t1", "x" * 96000))
@@ -77,5 +84,6 @@ class OpeningReads(PipelineCase):
         following = self.store.view("owner", "marks", {"topic_id": "t1", "cursor": page["next_cursor"]})
         self.assertEqual(len(following["items"]), 1)
         self.assertGreater(following["items"][0]["seq"], page["next_cursor"])
+        del full["reply_editor"]
         del full["marks"]
         self.assert_fits(full)

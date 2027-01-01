@@ -1,9 +1,12 @@
 import { nameForId } from '../../web/actor-names.mjs';
+import { mountMentions } from './mentions.mjs';
 import { PencilInput } from '../../web/pencil-keys.mjs';
 import { holdsWriting, keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
 import { imageTypes, rejectedPaste } from '../../web/upload-state.mjs';
+import { timingCall } from '../../web/action-timing.mjs';
+import { timeSend } from './send-timing.mjs';
 import { draftNotice } from './reply-notice.mjs';
 import { openWriter, pendingReply, visibleQuote } from './writer.mjs';
 
@@ -137,8 +140,11 @@ export async function mountReply(host, options) {
     setWriting(false);
   }, { once: true });
 
-  function published(_, item) {
+  function published(_, item, timing) {
     if (signal.aborted) return;
+    // The receipt can retire this writer synchronously. The destination
+    // owns the trace from here until its read and paint finish.
+    timingCall(timing, 'watch', null);
     if (newThread) {
       const id = item.receipt.result.message_id;
       if (id && editor.journalExtras?.clewCopies?.length) {
@@ -146,9 +152,13 @@ export async function mountReply(host, options) {
         const link = find('[data-view-sent]');
         link.hidden = false;
         link.onclick = () => newThread.published(id);
+        timingCall(timing, 'finish', 'incomplete', 'unknown');
         void refresh();
-      } else if (typeof id === 'string' && id) newThread.published(id);
-      else notice = 'Sent. Reload to find the thread.';
+      } else if (typeof id === 'string' && id) newThread.published(id, timing);
+      else {
+        timingCall(timing, 'finish', 'incomplete', 'unknown');
+        notice = 'Sent. Reload to find the thread.';
+      }
       return;
     }
     selection.remember(null);
@@ -163,6 +173,7 @@ export async function mountReply(host, options) {
       done.hidden = false;
       done.onclick = () => options.confirmed(item.receipt.result);
       done.focus();
+      void refresh(item.receipt.result, timing);
       return;
     }
     options.confirmed?.(item.receipt.result);
@@ -170,7 +181,7 @@ export async function mountReply(host, options) {
     if (!copied) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
-    void Promise.resolve(refresh()).then(() => {
+    void Promise.resolve(refresh(item.receipt.result, timing)).then(() => {
       if (!follow || signal.aborted || document.hidden ||
           !host.hasAttribute('data-writing') || host.closest('dialog, [inert], [hidden]') ||
           field.value || (document.activeElement !== document.body && !host.contains(document.activeElement))) return;
@@ -219,6 +230,7 @@ export async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
+  const mentions = mountMentions(field, options, target);
   const recipients = find('.reply-to strong');
   const drafts = draftNotice(session, options, find, changed, failed, schedule);
   if (newThread) {
@@ -284,6 +296,7 @@ export async function mountReply(host, options) {
         button.setAttribute('aria-label', label + ' ' + name);
         button.onclick = async () => {
           if (signal.aborted || field.readOnly || !button.isConnected) return;
+          mentions.cancelSubmit();
           button.disabled = true;
           notice = '';
           try { await uploads[method](id); }
@@ -343,10 +356,18 @@ export async function mountReply(host, options) {
     if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
     await submit();
   }
-  async function submit() {
-    if (busy || composing || signal.aborted) return;
+  function submit() {
+    if (busy || composing || signal.aborted || mentions.waiting) return;
     const prior = pendingReply(editor);
     if (!prior && send.disabled) return;
+    // Include only the remaining roster wait. Checking an existing
+    // submission must not create a second timing for the same Send.
+    const checked = timing => mentions.whenChecked(() => sendDraft(prior, timing),
+      () => editor.localVersion, () => timingCall(timing, 'finish', 'incomplete', 'cancelled'));
+    return prior ? checked() : timeSend(options.sendClock, signal, checked);
+  }
+  async function sendDraft(prior, timing) {
+    if (busy || composing || signal.aborted || pendingReply(editor) !== prior || (!prior && send.disabled)) return;
     busy = true;
     cancelSave();
     changed();
@@ -354,15 +375,18 @@ export async function mountReply(host, options) {
       if (!prior && options.beforeSubmit) {
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
-        await options.beforeSubmit();
+        await options.beforeSubmit(timing);
         signal.throwIfAborted();
       }
-      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
+      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); }, timing);
       if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
-    } catch (error) { failed(error); }
-    finally {
+      return item;
+    } catch (error) {
+      timingCall(timing, 'finish', 'failed', 'unknown');
+      failed(error);
+    } finally {
       busy = waitingForTab = false;
       if (!signal.aborted) {
         showWriting();
@@ -377,6 +401,7 @@ export async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    mentions.cancelSubmit();
     if (options.close) return void options.close();
     if (newThread) return newThread.close();
     setWriting(false);
@@ -445,7 +470,7 @@ export async function mountReply(host, options) {
       if (!send.disabled) void submit();
     }
   });
-  add.onclick = () => picker.click();
+  add.onclick = () => { mentions.cancelSubmit(); picker.click(); };
   field.addEventListener('paste', event => {
     if (signal.aborted) return;
     const images = pasteImages(event, files => files);
@@ -467,6 +492,7 @@ export async function mountReply(host, options) {
     }
     if (!images) return;
     selection.remember(target?.id);
+    if (images.length) mentions.cancelSubmit();
     for (const image of images) {
       if (image) void uploads.add(namedPastedImage(image), { pasted: true }).catch(failed);
     }
@@ -475,6 +501,7 @@ export async function mountReply(host, options) {
     const file = picker.files[0];
     picker.value = '';
     if (!signal.aborted && file && !add.disabled) {
+      mentions.cancelSubmit();
       selection.remember(target?.id);
       void uploads.add(file, { fromFilePicker: true }).catch(failed);
     }

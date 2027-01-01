@@ -6,6 +6,10 @@ on the cover.
 
 Ask a person with choices: --option.
 
+1. The first sentence of an Ask is the question itself, ending in "?", in 120 characters or fewer.
+2. Then at most three short facts, one per choice where that helps.
+3. No "@name" at the start, since the card already says who's asked.
+
 Read the incoming report and its linked work. Record reproduction and next steps
 on the cover. Ask for details only when they change the decision.
 

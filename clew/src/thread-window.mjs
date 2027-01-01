@@ -1,3 +1,4 @@
+import { openWindow } from './popup.mjs';
 import { pendingReturn, rememberReturn } from './window-return.mjs';
 
 // Each popup has its own authenticated Clew visit. Only a journal pointer,
@@ -30,6 +31,25 @@ async function keep(room, current) {
   const next = room.handoff();
   return next && next.primary === state.primary && next.target === state.target &&
     other === room.keep && current() ? position(room, state) : null;
+}
+
+// Keep just the journal pointer and reading position. The history entry
+// itself stores only that this topic was deliberately left unselected.
+function topicPage(session, navigate, ticket, result) {
+  rememberReturn(session.bootstrap, ticket);
+  const url = new URL('/clew/', location.href);
+  url.searchParams.set('topic', ticket.topic);
+  const { topic, root, target, writer, caret, place } = ticket;
+  return navigate(url.href, { closed: { focus: result ? null : root, result,
+    transfer: { topic, root, target, writer, caret, place } } });
+}
+
+export async function closeThread(session, navigate, room, root, result, current, tell) {
+  if (room.closeWindow) return room.closeWindow({ result });
+  const saved = await keep(room, current);
+  if (!saved) return tell('Finish switching or saving your reply and try again.');
+  if (current()) return topicPage(session, navigate,
+    { topic: room.topicId, root, target: root, ...saved }, result);
 }
 
 function windowNote(host, signal, ...parts) {
@@ -84,6 +104,12 @@ export function threadWindows(session, life, navigate) {
       rememberReturn(session.bootstrap, entry.ticket);
       forget(id, entry);
       changed();
+      if (entry.ticket.closed) {
+        if (document.getElementById('messages').dataset.threadId === entry.ticket.root)
+          void topicPage(session, navigate, entry.ticket, entry.ticket.closed.result);
+        else if (entry.ticket.closed.result) session.windowFiled?.(entry.ticket.closed.result);
+        continue;
+      }
       if (entry.sent) void navigate(new URL(address(entry.ticket), location.href).href, { transfer: entry.ticket });
     }
   }
@@ -92,9 +118,8 @@ export function threadWindows(session, life, navigate) {
     const id = key(topic, root);
     if (focus(topic, root)) return;
     const ticket = { account: identity(session), topic, root, target: item.id };
-    const child = window.open('about:blank', '_blank', 'popup,width=680,height=840');
+    const child = openWindow();
     if (!child || child.closed) return blocked(host, ticket, room.signal);
-    child.opener = null;
     const active = document.getElementById('messages').dataset.threadId === root;
     if (!active && item.id === root) Object.assign(ticket, pendingReturn(session.bootstrap, topic, root));
     const token = crypto.randomUUID(), channel = new BroadcastChannel(prefix + token);
@@ -183,7 +208,9 @@ export function windowView(session, life, navigate) {
     window.addEventListener('pagehide', update, { signal, capture: true });
     document.addEventListener('selectionchange', selection, { signal });
     page.addEventListener('input', selection, { signal });
-    back.addEventListener('click', async () => {
+    back.addEventListener('click', () => returnWindow(), { signal });
+    room.closeWindow = returnWindow;
+    async function returnWindow(closed) {
       if (!current() || back.disabled) return;
       page.querySelector('.window-note')?.remove();
       back.disabled = true;
@@ -199,6 +226,7 @@ export function windowView(session, life, navigate) {
         delete page.dataset.threadWindow;
         back.hidden = true;
         page.inert = false;
+        if (closed) return topicPage(session, navigate, ticket, closed.result);
         history.replaceState(null, '', address(ticket));
         void navigate(undefined, { transfer: ticket });
       }, 800);
@@ -210,8 +238,8 @@ export function windowView(session, life, navigate) {
         back.disabled = false;
         windowNote(page, signal, 'Couldn’t return the draft. Keep this window open and try again.');
       };
-      publish(saved, true);
-    }, { signal });
+      publish({ ...saved, closed }, true);
+    }
     room.primary.then(() => { if (!signal.aborted) update(); });
   }
   return { ticket, bind };

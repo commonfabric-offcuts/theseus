@@ -1,9 +1,12 @@
+import { fullAppLink, handOffLinks } from './full-app-links.mjs';
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
-import { formatNodes } from '../../web/message-format.mjs';
+import { editMark, messageDetails } from './message-details.mjs';
+import { editCaption } from './cards.mjs';
+import { timeNode } from '../../web/times.mjs';
+import { formatNodes, formatWords } from '../../web/message-format.mjs';
 import { releaseChart } from '../../web/release-chart.mjs';
 
-export const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
 export const attachmentPin = kind => kind === 'picture' || kind === 'file';
 
 export function pinTarget(topic_id, pin) {
@@ -48,6 +51,11 @@ async function attachmentContent(doc, pin, api, instance, alive, signal) {
     image.alt = attachment.name;
     image.src = url;
     return { nodes: [image], dispose: () => URL.revokeObjectURL(url) };
+  }
+  if (attachment.content_type === 'application/pdf') {
+    const host = doc.createElement('div');
+    messageDetails(host, { id: source.id, attachments: [attachment] }, { api, bootstrap: { instance_id: instance } });
+    return { nodes: [host] };
   }
   const button = doc.createElement('button'), status = doc.createElement('span');
   button.type = 'button';
@@ -119,7 +127,8 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
       row.textContent = fact.words || fact.value || fact.subject || '';
       if (row.textContent) list.append(row);
     }
-    return { nodes: list.childNodes.length ? [list] : [doc.createTextNode(next_cursor ? 'Open wiki for facts.' : 'No facts yet.')] };
+    return { version: JSON.stringify([items.map(f => f.words || f.value || f.subject), Boolean(next_cursor)]),
+      nodes: list.childNodes.length ? [list] : [doc.createTextNode(next_cursor ? 'Open wiki for facts.' : 'No facts yet.')] };
   }
 
   const single = pin.kind !== 'dossier', id = pin.kind === 'cover' ? pin.root_id : pin.id;
@@ -128,20 +137,24 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
   if (!Array.isArray(view.items) || view.topic_id != null && view.topic_id !== topicId) throw Error('This thread is unavailable.');
   const items = view.items.filter(item => visibleMessage(item, topicId) &&
     item.stack_position?.root_id === pin.root_id && (!single || item.id === id));
-  if (!items.length) throw Error('This pin is no longer readable.');
+  // A confirmed empty view retires the old words. A failed request
+  // still throws above and leaves the previous, usable body in place.
+  const unavailable = () => ({ nodes: [doc.createTextNode('This pin is no longer readable.')], version: 'unavailable' });
+  if (!items.length) return unavailable();
   const head = items.find(item => item.id === id);
   if (pin.kind === 'cover') {
     const position = head?.stack_position;
     const cover = position?.cover ?? head?.acts?.cover;
     const revision = position?.cover_revision ?? head?.acts?.cover_revision;
-    if (!cover) throw Error('This cover is unavailable.');
+    if (!cover) return unavailable();
     const nodes = coverWords(doc, cover.stands ?? '', cover);
     for (const section of cover.sections ?? []) nodes.push(...coverWords(doc, section.text ?? '', cover));
     const writer = cover.writer ?? cover.by;
     const update = pin.agent_writer === writer && writer !== bootstrap.actor ? { ...cover, root_id: id, revision } : null;
-    return { nodes, update };
+    return { nodes, update, version: revision };
   }
-  const nodes = [];
+  const nodes = [], versions = [];
+  let hasFiles = false;
   for (const item of items) {
     const source = item.preview ? await read('source', { kind: 'message', id: item.id }) : item;
     if (!alive()) return null;
@@ -152,10 +165,34 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     const content = prose(doc, source.body ?? '');
     if (pin.kind === 'message') {
       const first = content.findIndex(node => node.classList?.contains('md-p'));
-      if (first >= 0 && content[first].textContent.trim() === pin.title) content.splice(first, 1);
+      // A plain pin title cannot replace a link to the full app.
+      if (first >= 0 && content[first].textContent.trim() === pin.title &&
+          ![...content[first].querySelectorAll('a')].some(fullAppLink)) content.splice(first, 1);
     }
-    words.append(...content);
+    const message = { ...item, ...source, id: item.id };
+    const body = doc.createElement('div');
+    body.append(...content);
+    if (message.edited_ms || message.struck || message.revision > 1) {
+      // A message pin already shows the latest edit on the title line.
+      // Thread pins can contain multiple messages, each with its own time.
+      const caption = pin.kind === 'message' && pin.edited_ms != null
+        ? editCaption(message, { at_ms: pin.edited_ms }) : undefined;
+      const stamp = timeNode(item.sent_ms, doc);
+      words.append(stamp);
+      editMark(stamp, message, show => {
+        if (show) {
+          formatWords(body, message.body, { struck: message.struck });
+          handOffLinks(body);
+        } else body.replaceChildren(...content);
+      }, caption);
+      if (caption) stamp.remove();
+    }
+    words.append(body);
+    messageDetails(words, message, session);
+    if (message.attachments?.length) hasFiles = true;
+    versions.push([item.id, item.revision, item.edited_ms, item.struck, message.attachments, message.unavailable_file_ids]);
     nodes.push(words);
   }
-  return { nodes, update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
+  return { nodes, version: JSON.stringify(versions), hasFiles,
+    update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
 }

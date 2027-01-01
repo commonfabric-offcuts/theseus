@@ -109,7 +109,11 @@ it:
 
     {instance_id, topic_id, topics: [topic ids read], window: 200,
      items: [{source_ref: {kind: "message", id}, topic_id, author_id, sent_ms,
-              attachment: {id, name, content_type, size_bytes, sha256, inline}}]}
+              attachment: {id, name, content_type, size_bytes, sha256, inline, width?, height?}}]}
+
+Where available, `width` and `height` are positive pixel dimensions after
+EXIF rotation. A reader can use the pair to reserve space before download.
+If Core cannot measure the header, both fields are absent.
 
 `limit` is 1 to 50 (default 24). Only verified inline images (PNG, JPEG, GIF,
 WebP) are listed. The window bounds the read however long the topic is, so an

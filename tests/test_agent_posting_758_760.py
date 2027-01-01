@@ -550,6 +550,123 @@ class AgentPostingCarryCase(ReaderCase):
                 question = next(row for row in current["cover"]["waiting"] if row["ask_id"] == message)
                 self.assertEqual((question["options"], question["default"]), (options, default))
 
+    def test_human_ask_opening_counts_authored_question_only(self):
+        for body, clean in [
+                ("> Is this ready?\n\nPlease decide.", False),
+                ("> Context.\n\n**Should Dr. Lee ship?** A check passed.", True),
+                ("> Context.\n\n**@owner** May I ship?", False),
+                ("@[owner]\nMay I ship?", False),
+                ("Can I use the [report](https://example.org/" + "a" * 2000 + ")?", True),
+                ("[" + "é" * 119 + "?](https://example.org/?)", True),
+                ("[" + "é" * 120 + "?](https://example.org/?)", False),
+                ("I chose A. Should I proceed?", False),
+                ("Check [the report](https://example.org/?)", False),
+                ("Use `ready?` as the label.", False),
+                ("?", False)]:
+            with self.subTest(body=body):
+                self.assertEqual(cli._short_ask_opening(body), clean)
+
+    def test_human_ask_question_first_boundary_and_leading_name(self):
+        command = ("post", "t1", "--divergence-reason", "A separate decision",
+                   "--asks", "owner", "--option", "Ship", "--option", "Wait", "--default", "Wait")
+        for body, warn in [
+                ("**" + "é" * 119 + "?** More detail.", False),
+                ("é" * 120 + "?", True),
+                ("Please decide.", True),
+                ("Ready. May I ship?", True),
+                ("@owner May I ship?", True),
+                ("**May I ship?** The checks passed.", False)]:
+            with self.subTest(body=body):
+                code, output, advice = self.run_cli(*command, body)
+                self.assertEqual(code, 0, advice)
+                sent = self.source({"kind": "message", "id": output.split()[1]})
+                self.assertEqual(sent["body"], body)
+                self.assertNotIn("120 characters", output)
+                self.assertEqual("120 characters" in advice, warn, advice)
+
+    def test_human_ask_advice_matches_guides_and_preserves_json_and_replay(self):
+        body = "@owner **May I ship?**"
+        command = ("--json", "reply", self.root(), "--quote", "Opening", "--asks", "owner,agent-b",
+                   "--option", "Ship", "--option", "Wait", "--default", "Wait", "--operation", "ask-advice", body)
+        code, output, advice = self.run_cli(*command)
+        self.assertEqual(code, 0, output)
+        receipt = next(row for row in map(json.loads, output.splitlines()) if row.get("kind") == "message.post")
+        sent = self.source({"kind": "message", "id": receipt["result"]["message_id"]})
+        self.assertEqual(sent["addressees"], ["owner", "agent-b"])
+        self.assertTrue(sent["body"].endswith(body))
+        self.assertEqual(sent["quotes"][0]["excerpt"], "Opening")
+        self.assertNotIn("120 characters", output)
+        rules = """1. The first sentence of an Ask is the question itself, ending in "?", in 120 characters or fewer.
+2. Then at most three short facts, one per choice where that helps.
+3. No "@name" at the start, since the card already says who's asked."""
+        self.assertEqual(advice.count(rules), 1, advice)
+        docs = Path(cli.__file__).resolve().parents[1] / "docs"
+        for guide in [docs / "agent-guide.md", *(docs / "seats").glob("*.md")]:
+            self.assertIn(rules, guide.read_text(), guide)
+        before = self.public()
+        for retry in [command, ("--json", "retry", "ask-advice")]:
+            code, output, advice = self.run_cli(*retry)
+            self.assertEqual(code, 0, output)
+            self.assertNotIn("120 characters", output + advice)
+            self.assertEqual(self.public(), before)
+
+    def test_human_ask_checks_the_visible_link_label_before_looking_for_a_question(self):
+        command = ("reply", self.root(), "--quote", "Opening", "--exchange", "Check links",
+                   "--asks", "owner", "--option", "Ship", "--option", "Wait", "--default", "Wait")
+        for body, warn in [
+                ("[Checks passed.](https://example.org) May I ship?", True),
+                ("[@owner](https://example.org) May I ship?", True),
+                ("Can I share [this](https://example.org/?) today?", False),
+                ("[Can I share this?](https://example.org/a(b)) The check passed.", False),
+                ("[Check](https://example.org/?) [this](<https://example.org/?>).", True)]:
+            with self.subTest(body=body):
+                code, output, advice = self.run_cli(*command, body)
+                self.assertEqual(code, 0, advice)
+                self.assertTrue(self.source({"kind": "message", "id": output.split()[1]})["body"].endswith(body))
+                self.assertEqual("120 characters" in advice, warn)
+
+    def test_human_ask_advice_is_independent_of_decision_extraction(self):
+        command = ("reply", self.root(), "--quote", "Opening")
+        choices = ("--option", "Ship", "--option", "Wait", "--default", "Wait")
+        late = "I chose A. Should I proceed?"
+        linked = "Can I send the [report](https://example.org/" + "a" * 2000 + ")?"
+        for body, warn in [(late, True), (linked, False)]:
+            with self.subTest(body=body[:22]):
+                code, output, advice = self.run_cli(*command, "--asks", "owner", *choices, body)
+                self.assertEqual(code, 0, advice)
+                self.assertTrue(self.source({"kind": "message", "id": output.split()[1]})["body"].endswith(body))
+                self.assertEqual("120 characters" in advice, warn)
+        # A saved decision uses literal text, including its URL, and the existing wait limit.
+        self.assertEqual(cli._first_decision_question(late), late)
+        self.assertIsNone(cli._first_decision_question(linked))
+        code, _, advice = self.run_cli(*command, "--decide", "owner", *choices, linked)
+        self.assertEqual(code, 2)
+        self.assertIn("DECISION_QUESTION_REQUIRED", advice)
+        self.assertNotIn("120 characters", advice)
+
+    def test_human_ask_go_ahead_still_posts_twice_with_advice(self):
+        command = ("reply", self.root(), "--quote", "Opening", "--asks", "owner", "--go-ahead")
+        ids = set()
+        for body in ("Please approve the release.", "Ready. May I ship?"):
+            code, output, advice = self.run_cli(*command, body)
+            self.assertEqual(code, 0, advice)
+            self.assertEqual(advice.count("120 characters"), 1)
+            ids.add(output.split()[1])
+        self.assertEqual(len(ids), 2)
+
+    def test_human_ask_decide_only_advises_after_a_successful_send(self):
+        command = ("reply", self.root(), "--quote", "Opening", "--decide", "owner",
+                   "--option", "Ship", "--option", "Wait", "--default", "Wait")
+        code, _, advice = self.run_cli(*command, "Please decide.")
+        self.assertEqual(code, 2)
+        self.assertIn("DECISION_QUESTION_REQUIRED", advice)
+        self.assertNotIn("120 characters", advice)
+        for body, warn in [("**The checks passed.** May I ship?", True), ("**May I ship?**", False)]:
+            code, output, advice = self.run_cli(*command, body)
+            self.assertEqual(code, 0, advice)
+            self.assertEqual("120 characters" in advice, warn, advice)
+            self.assertTrue(self.source({"kind": "message", "id": output.split()[1]})["body"].endswith(body))
+
     def test_no_advisory_for_tells_human_asks_or_agent_only_asks(self):
         for actor, flag, receiver in [("agent-a", "--tells", "owner"),
                                       ("owner", "--asks", "agent-a"), ("agent-a", "--asks", "agent-b")]:
@@ -560,6 +677,10 @@ class AgentPostingCarryCase(ReaderCase):
                     "--divergence-reason", "Separate fixture question", body, actor=actor)
                 self.assertEqual(code, 0, stderr)
                 self.assertNotIn("CHOICES_NEEDED", stdout + stderr)
+                code, stdout, stderr = self.run_cli("post", "t1", flag, receiver, *decision,
+                    "--divergence-reason", "Separate fixture request", "Please review.", actor=actor)
+                self.assertEqual(code, 0, stderr)
+                self.assertNotIn("120 characters", stdout + stderr)
 
     def test_target_ask_in_requires_choices_before_publication(self):
         code, _, stderr = self.run_cli("target", "w1", "Initial target.")

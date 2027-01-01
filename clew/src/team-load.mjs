@@ -76,7 +76,7 @@ export function teamPage(page, signal, session, actions) {
   page.addEventListener('click', event => {
     // Settings may already have claimed this click to close its own entry.
     if (!pending || event.defaultPrevented) return;
-    const button = event.target.closest('#thread-heading button');
+    const button = event.target.closest('[data-pins=large], .pin-row, #thread-heading button');
     if (!button) return;
     event.preventDefault();
     event.stopPropagation();

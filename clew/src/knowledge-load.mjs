@@ -86,7 +86,7 @@ export function knowledgePage(page, signal, session, actions) {
   // A column action must retire this history entry before creating another.
   page.addEventListener('click', event => {
     if (!pending || event.defaultPrevented) return;
-    const button = event.target.closest('#thread-heading button, button.open-team, #open-pins');
+    const button = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, button.open-team');
     if (!button) return;
     event.preventDefault();
     event.stopPropagation();
