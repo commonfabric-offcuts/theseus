@@ -206,7 +206,7 @@ async function exercise(browser, seed, width, post) {
     assert.deepEqual([count('dossier_archive'),count('dossier_trash')], [2,1]);
     if (phone) await press('#back-to-thread');
     else {
-      await press('#close-thread');
+      await press('#thread-heading [aria-controls=all-threads]');
       await find('#all-threads').waitFor();
       await visits.goBack();
     }
@@ -428,7 +428,15 @@ async function checkOutline(browser, { origin, garden, nested, conversation, dee
       if (id !== 'orchard') {
         await press(topic(id));
         await page.locator('#outline [aria-current][data-topic-id="' + id + '"]').waitFor({ state: 'attached' });
-        await page.locator('#clew[data-topic="' + id + '"] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+        // The empty workspace Conversation opens on the topic page.
+        if (id === conversation) {
+          const view = page.locator('#clew[data-topic="' + id + '"]');
+          await view.locator('#topic-list #topic-new').waitFor();
+          assert.equal(await view.locator('#messages').getAttribute('data-thread-id'), '');
+          assert.equal(await view.locator('#messages .message-card, #reply textarea').count(), 0);
+        } else {
+          await page.locator('#clew[data-topic="' + id + '"] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+        }
         await show();
       }
       await page.mouse.move(1, 1);

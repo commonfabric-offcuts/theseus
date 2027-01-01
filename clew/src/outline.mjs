@@ -115,6 +115,7 @@ function connector(rail, signal) {
     const box = panel.getBoundingClientRect();
     if (!box.width || !get('all-threads').hidden || get('clew').dataset.summary) return;
     const composing = panel.closest('[data-new-thread]');
+    if (!composing && name.hidden) return;
     const clip = composing ? box : get('threads').getBoundingClientRect();
     const from = firstLine(composing ? draft : held.hidden ? name : heldTitle);
     const to = firstLine(composing ? writing : active.firstElementChild);

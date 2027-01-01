@@ -490,13 +490,22 @@ async function check(browser, origin, width) {
     await save(topic, 'state', 'topic.update', { topic_id: 'trail' });
     await hidePanel('topic');
     await showPanel('thread');
-    await save(thread, 'keep-dossier', 'stack.aside', { message_id: await thread.getAttribute('data-thread-id') });
+    const active = await page.locator('#messages').getAttribute('data-thread-id');
+    const filed = [];
+    page.on('request', r => {
+      if (r.url() === origin + '/api/command' && r.postDataJSON().kind === 'stack.aside') filed.push(r);
+    });
+    await focus(thread);
+    await press('Shift+F10');
+    await choose('close-thread');
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), active);
+    assert.equal(filed.length, 0);
     if (phone) {
       await thread.tap();
       await page.waitForURL(/message=/);
     }
     assert.deepEqual(errors, []);
-    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: phone ? 15 : 17, moved: true, catalogs: catalogs.length };
+    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: phone ? 14 : 16, moved: true, catalogs: catalogs.length };
   } finally { await page.close(); }
 }
 const directory = await mkdtemp(join(scratch, 'menus-'));

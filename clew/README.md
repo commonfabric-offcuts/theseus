@@ -129,11 +129,11 @@ positions and phone taps through eight levels of nesting.
 After the draft guard succeeds, `outline.select()` highlights the pressed
 link and sets the title before the opening answers. The reader owns the
 opening receipt. Keep topic links in `#outline`, person and conversation
-links, and thread links in `#threads` and `#all-threads` on that same path.
+links, and thread links in `#threads`, `#topic-list` and `#all-threads` on that same path.
 
 ## Threads by day
 
-Threads or the open thread's chevron opens the full list over the reader.
+The **Threads** button opens the full list over the reader.
 The phone also accepts a left swipe. Back or Escape restores the thread,
 reading position and draft. This view has a same-address history entry.
 The compact rail uses the opening data. The full list and the code to
@@ -148,11 +148,42 @@ Done, Archived and Trash expand in the desktop column or below the days on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
+## Closing a thread
+
+The chevron, Close and Command-Right leave the thread in its list and return
+to the topic. The browser remembers that no thread is selected across
+refreshes, arrivals and Back. A message link always opens its own thread.
+When the opening reports threads closed with Keep on the original page,
+Clew reads the inclusive active list with `topic_open_dossiers`.
+
+Shift-Command-Right marks a thread done. Control-Command-Right archives it.
+Only a matching committed receipt closes the selected thread. Undo lasts
+eight seconds and checks the revision before returning to the reading
+position. A change to another thread leaves this one open. A popup returns
+its filing notice to the opener. Repeating the shortcut on a filed thread
+offers Reopen or Bring back without sending another filing command.
+
+When filing removes a focused row, the next shortcut acts on the following
+row, then the previous row if needed, then focus moves to New thread.
+Rows loaded by More may have only preview data. Before filing, Clew reads
+the missing root once with `topic_messages` and checks the receipt against
+the row's observed sequence.
+
+With no active threads the page offers New thread and ten rows each of
+Done and Archived, with More for each list. All three lists follow the rail’s
+saved order. A reply you wrote can change the latest message without moving a
+thread, so loading the next page keeps the first ten in place.
+Only active rows show activity times on the topic page. Done and Archived
+give the title the full row unless the thread is open in another window.
+Run `check-topic-page.mjs`
+with the same fixture and scratch arguments as `check-outcomes.mjs`.
+Set `CLEW_PICTURES` to capture the three topic states at each width.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
 field resumes a draft in the open thread or addresses its newest public
-message. A thread with no public message is read-only. An empty topic uses its topic draft. Tap the compact field
+message. A thread with no public message is read-only. Choosing New thread in an empty topic opens its topic draft. Tap the compact field
 to expand it. Text wraps and grows from two lines, including restored text.
 Enter inserts a line break and Command-Enter sends. Paste images or pick files.
 Pictures appear above their names while uploading and when a draft reopens.
@@ -283,6 +314,7 @@ node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 

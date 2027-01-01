@@ -98,7 +98,7 @@
   background: transparent;
 }
 #all-threads #new-thread { margin-inline-end: -8px; }
-#clew[data-new-thread] #close-thread { display: none; }
+#clew[data-new-thread] :is(#close-thread, #topic-list) { display: none; }
 #new-thread:enabled:hover { color: white; }
 #writing-thread {
   flex: none;
