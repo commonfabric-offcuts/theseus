@@ -3,6 +3,7 @@ import { editMark, messageDetails } from './message-details.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
 import { drawPassages, formatWords } from '../../web/message-format.mjs';
+import { attachmentMenu } from './pin-targets.mjs';
 import { bindPicture, decodedPicture, showPicture, sizeFrame } from './picture.mjs';
 
 // Preserve the formatter’s mapped text nodes. The original paragraph
@@ -85,7 +86,12 @@ function paint(host, item, session, showChanges) {
       }
     }, { rootMargin: '300px' });
     observer.observe(frame);
-    return frame;
+    const menu = attachmentMenu(doc, item, file);
+    if (!menu) return frame;
+    const piece = doc.createElement('span');
+    piece.className = 'message-picture-piece';
+    piece.append(frame, menu);
+    return piece;
   }
   const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,

@@ -1,5 +1,6 @@
 import { isPictureAttachment } from '../../web/api.mjs';
 import { fileOpenActions } from '../../web/attachment-open.mjs';
+import { attachmentMenu } from './pin-targets.mjs';
 import { fileGlyph, fileKind, fileSize } from '../../web/file-tile.mjs';
 
 // Keep the timestamp and its link separate from the change control. Core
@@ -38,7 +39,13 @@ function fileRow(host, item, attachment, { api, bootstrap }) {
   const kind = fileKind(attachment) === 'PDF' ? 'PDF' : ext || 'File';
   details.textContent = [kind, fileSize(attachment.size_bytes)].filter(Boolean).join(', ');
   row.append(fileGlyph(doc), name, details);
-  host.append(row);
+  const menu = !missing && attachmentMenu(doc, item, attachment);
+  if (menu) {
+    const wrapper = doc.createElement('span');
+    wrapper.className = 'message-file-piece';
+    wrapper.append(row, menu);
+    host.append(wrapper);
+  } else host.append(row);
   if (missing) {
     details.append(attachment.removal ? ' · Removed' : ' · Unavailable');
     return;

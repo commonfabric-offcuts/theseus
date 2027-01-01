@@ -1,4 +1,4 @@
-import { offerPins } from './pins-load.mjs';
+import { clearPinSummaries, offerPins, restorePinSummary } from './pins-load.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
@@ -295,6 +295,7 @@ function leave() {
 
 function unavailable() {
   leave();
+  if (session) clearPinSummaries(page, session);
   outline?.clear();
   page.hidden = true;
   searchButton.hidden = true;
@@ -323,6 +324,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   }
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
+  if (topicId) restorePinSummary(page, session, topicId);
   const topicOnly = !!topicId && !messageId && history.state?.clewTopic === topicId;
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
@@ -379,7 +381,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (topicOnly) selection.id = null;
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
-    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
+    topicId, refresh, navigate, dismissMenus: menus.dismiss, pinMenu: menus.pinMenu, mountPhoneNav, cancelPendingSearch,
   });
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
@@ -658,6 +660,11 @@ function connectionNote(note) {
 }
 const notice = connectionNote(get('connection-note'));
 connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+  authorityChanged() {
+    if (!session) return;
+    clearPinSummaries(page, session);
+    pins?.authorityChanged();
+  },
   reconnecting: notice.reconnecting,
   signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     // The first paint or a live arrival can land while People is checking
