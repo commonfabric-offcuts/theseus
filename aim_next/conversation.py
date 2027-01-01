@@ -1126,8 +1126,8 @@ class Conversation:
                 original = parent["reply_to"]
                 marker = checking_records(db, parent["author_id"], {original}).get(original)
                 if marker and marker["question_id"] == parent["id"]:
-                    source = db.execute("SELECT * FROM messages WHERE id=? AND author_id=? AND private_to IS NULL",
-                                        (original, actor)).fetchone()
+                    source = db.execute("SELECT id,topic_id,author_id,private_to FROM messages "
+                                        "WHERE id=? AND author_id=? AND private_to IS NULL", (original, actor)).fetchone()
                     if source is not None:
                         self._question_changed(db, actor, source, version)
         for member in dict.fromkeys(waited + ([actor] if covered else [])):
@@ -1831,9 +1831,23 @@ class Conversation:
             rows = db.execute("SELECT " + columns + " FROM messages m" + parent + " WHERE m.topic_id=:topic AND m.seq" + relation + ":cursor AND "
                               + whispers.VISIBLE + open_items_clause() + " ORDER BY m.seq " + order + " LIMIT :limit", values).fetchall()
         elif args.get("audience", "all") == "reader":
-            unaddressed = db.execute("SELECT " + columns + " FROM messages m" + parent + " WHERE m.topic_id=:topic AND m.addressees='[]' AND m.seq" + relation + ":cursor AND " + whispers.VISIBLE + " ORDER BY m.seq " + order + " LIMIT :limit", values).fetchall()
-            addressed = db.execute("SELECT " + columns + " FROM message_addressees a JOIN messages m ON m.seq=a.seq" + parent + " WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq" + relation + ":cursor AND " + whispers.VISIBLE + " ORDER BY a.seq " + order + " LIMIT :limit", values).fetchall()
-            rows = sorted(unaddressed + addressed, key=lambda row: row["seq"], reverse=backwards)[:limit + 1]
+            # Merge the two visible index windows before reading bodies, edits,
+            # parent excerpts and subjects. The extra row only proves continuity.
+            unaddressed = db.execute(
+                "SELECT m.seq,m.id FROM messages m WHERE m.topic_id=:topic AND m.addressees='[]' AND m.seq"
+                + relation + ":cursor AND " + whispers.VISIBLE + " ORDER BY m.seq " + order + " LIMIT :limit", values).fetchall()
+            addressed = db.execute(
+                "SELECT m.seq,m.id FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
+                "WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq" + relation + ":cursor AND "
+                + whispers.VISIBLE + " ORDER BY a.seq " + order + " LIMIT :limit", values).fetchall()
+            window = sorted(unaddressed + addressed, key=lambda row: row["seq"], reverse=backwards)[:limit + 1]
+            rows = []
+            if window:
+                rows = db.execute(
+                    "WITH page AS (SELECT key,value FROM json_each(:seqs)) SELECT " + columns +
+                    " FROM page CROSS JOIN messages m ON m.seq=page.value" + parent + " ORDER BY page.key",
+                    {"seqs": _json([row["seq"] for row in window[:limit]]), "actor": actor}).fetchall()
+                rows.extend(window[limit:])
         else:
             rows = db.execute("SELECT " + columns + " FROM messages m" + parent + " WHERE m.topic_id=:topic AND m.seq" + relation + ":cursor AND " + whispers.VISIBLE + " ORDER BY m.seq " + order + " LIMIT :limit", values).fetchall()
         human = self._actor_kind(db, actor) == "human"

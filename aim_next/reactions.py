@@ -334,8 +334,11 @@ class Reactions:
 
     def _settle_reply_ack(self, db, actor, message_id, *, delivery_revision=None):
         """A named agent can acknowledge their wait from an ambiguous reply."""
+        from .blocking import ASK_COLUMNS
+
         message = db.execute(
-            "SELECT m.*, " + revision() + " AS message_revision FROM metadata k CROSS JOIN messages m ON m.id=? "
+            "SELECT " + ASK_COLUMNS + ",m.attachments," + revision() + " AS message_revision "
+            "FROM metadata k CROSS JOIN messages m ON m.id=? "
             "WHERE k.key=? AND m.intent='ask' AND m.private_to IS NULL AND NOT m.go_ahead "
             "AND EXISTS (SELECT 1 FROM actors WHERE id=? AND kind='agent') "
             "AND NOT EXISTS (SELECT 1 FROM message_blocks WHERE message_id=m.id)",

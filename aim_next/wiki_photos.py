@@ -128,9 +128,12 @@ class WikiPhotos:
             (note_id, revision),
         ).fetchone()
         if changed:
-            page_id = note_id[len(NOTES_PREFIX):] if note_id.startswith(NOTES_PREFIX) else None
-            for page in db.execute(CHANGED_NOTE_PAGES, (note_id, page_id, note_id)).fetchall():
-                self._signal_wiki_page(db, page["id"], page["workspace_id"])
+            self._signal_wiki_note_pages(db, note_id)
+
+    def _signal_wiki_note_pages(self, db, note_id):
+        page_id = note_id[len(NOTES_PREFIX):] if note_id.startswith(NOTES_PREFIX) else None
+        for page in db.execute(CHANGED_NOTE_PAGES, (note_id, page_id, note_id)).fetchall():
+            self._signal_wiki_page(db, page["id"], page["workspace_id"])
 
     def _wiki_photo_attachment(self, row):
         attachment = self._media_descriptor(row)

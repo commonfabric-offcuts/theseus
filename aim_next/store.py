@@ -768,6 +768,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         db = None
         fence = None
         hold = WriteHold()
+        authority_checked = False
         try:
             if envelope.get("instance_id") != self.instance_id:
                 raise Refusal("INSTANCE_MISMATCH", "Command belongs to another instance")
@@ -792,6 +793,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             identity = self._actor(db, actor)
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
+            authority_checked = True
             self._outside_command_scope(db, actor, envelope)
             if kind in PEOPLE_COMMANDS:
                 self._require_people_operator(db, actor)
@@ -929,7 +931,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 db.close()
             if fence is not None:
                 fence.close()
-            hold.publish(self.path, 'command')
+            # A stale binding must leave even the new authority’s telemetry untouched.
+            if authority_checked:
+                hold.publish(self.path, 'command')
 
         # Only a fresh commit reaches here. Replays return the saved receipt
         # above, and both the writer connection and its authority fence are closed.
@@ -1781,11 +1785,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
         if move_context is None:
             coming_up.attach(self, db, actor, listed_items, rail.timers)
-        maximum = LIMITS["topic_list_title_chars"]
-        for item in listed_items:
-            if len(item["title"]) > maximum:
-                item["title"] = item["title"][:maximum - 1] + "…"
-                item["title_truncated"] = True
+        self._limit_topic_titles(listed_items)
         if move_context is not None:
             answer.update(move_context)
         first_root = root and after is None
@@ -1802,6 +1802,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         if first_root:
             answer.update(self._folder_tree(db, workspace_id, available))
         return answer
+
+    @staticmethod
+    def _limit_topic_titles(listed_items):
+        maximum = LIMITS["topic_list_title_chars"]
+        for item in listed_items:
+            if len(item["title"]) > maximum:
+                item["title"] = item["title"][:maximum - 1] + "…"
+                item["title_truncated"] = True
 
     def _fit_topic_page(self, answer, room):
         """Keep the title and ordering readable when new placement metadata fills a broker frame."""

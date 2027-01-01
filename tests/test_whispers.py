@@ -1347,7 +1347,7 @@ MESSAGE_READS = {
                                  "The aside lookup groups admitted roots by topic and tests the recent visible window "
                                  "before the full visible member walk. Health admits public rows and the reader's own "
                                  "whispers, then uses the same visible sequences for root and archive walks. "
-                                 "The last sent reply comes only from the reader's own visible dossier members.", 17),
+                                 "Sent previews now come from the visible edit timeline.", 16),
     "aim_next/dossier_order.py": ("position reads use a canonical root already checked by visible(); publication touches only its message readers, and its numeric topic ceiling returns no message identity or words; the explicit migration enumerates readers internally, groups messages under VISIBLE and resolves only visible roots; return detection uses MEMBERS under VISIBLE; frozen48 migration alone additionally reads each reached message parent/topic, admits each parent only in that topic and under its original whisper rule, and reads only the visible canonical root sequence, never words", 14),
     "aim_next/source_item_covers.py": ("Topic and owner metadata follow admitted roots. VISIBLE gates source, subject, "
                                        "release and sequence rows. StackRoots checks ancestry. Refresh queries route "
@@ -1365,7 +1365,8 @@ MESSAGE_READS = {
     "aim_next/conversation.py": ("Backfills, delivery and initial cover writes stay internal. Reply targets pass "
                                  "visible(). Sources, refresh IDs, history and landing roots pass _message_access. "
                                  "Topic and image pages use VISIBLE. Preview and exchange reads use IDs from visible "
-                                 "member walks. Hidden parent details are stripped.", 34),
+                                 "member walks. The merged reader window fetches only sequences already admitted under VISIBLE. "
+                                 "Hidden parent details are stripped.", 35),
     "aim_next/root_posts.py": ("candidate roots in the destination topic under VISIBLE before LIMIT; effective parent existence "
                                "in that same topic checked for visibility (public, author or private recipient) before suppressing a root; "
                                "only readable current root ids, sequences and bounded names are returned, no bodies or hidden counts", 2),
@@ -1426,7 +1427,8 @@ MESSAGE_READS = {
                            "VISIBLE, which keep a dossier above More for them (item 635); and the root of the dossier their star brings "
                            "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate. "
                            "Named position IDs, paged acts and both recent and fallback clock queries apply VISIBLE. "
-                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers", 58),
+                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers. "
+                           "The unfiltered topic maximum can only rule out a later reply. It never leaves Core.", 59),
     "aim_next/message_design.py": ("the opening's reply link, after _editable checks visibility, "
                                      "authorship and an open outcome; private messages are refused before writing", 1),
     "aim_next/message_links.py": ("publication and backfill derive rows internally. The link page and same-URL lookup "
@@ -1481,7 +1483,8 @@ MESSAGE_READS = {
                                       "for the reader's selection state.", 1),
     "aim_next/dossier_wakes.py": ("Only public MEMBERS contribute authors, named recipients and revision deliveries to "
                                   "the audience.", 3),
-    "aim_next/edit_placement.py": ("The edit timeline joins only members admitted by the reader's MEMBERS walk.", 1),
+    "aim_next/edit_placement.py": ("Single and grouped timelines join members admitted by MEMBERS or GROUPED_MEMBERS. "
+                                   "Sent previews look up only the reader's own admitted sent sequence.", 3),
     "aim_next/for_you_checks.py": ("The reader's check identifies the original asker. Only that author's active public "
                                    "reply supplies the confirmation time and sequence.", 2),
     "aim_next/for_you_releases.py": ("Candidate authors and roots are internal. Notice and filed sources must be "
@@ -1526,7 +1529,7 @@ MESSAGE_READS = {
                                      "by the reader's StackRoots for the snoozed message.", 3),
     "aim_next/stale_asks.py": ("Checks and closures follow recorded public Asks and the reader's own check. "
                                "Confirmation excerpts use an unheld public reply by the asker. Keeping an Ask requires "
-                               "_message_access.", 6),
+                               "_message_access. All three use the same question row lookup.", 4),
     "aim_next/team_activity.py": ("Acknowledgement activity counts public, readable messages for the team member's own "
                                   "deliveries.", 1),
     "aim_next/team_calendar.py": ("Timed and legacy post counts require public messages in readable topics. The "

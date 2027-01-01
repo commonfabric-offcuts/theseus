@@ -1134,7 +1134,7 @@ class Team(TeamOutputs):
                 closed = None if confirmed else stale_asks.close_check_question(
                     self, db, topic, actor, marker["question_id"])
                 version = self._touch_topic(db, topic)
-                message = db.execute("SELECT * FROM messages WHERE id=?", (ask_id,)).fetchone()
+                message = db.execute("SELECT " + ASK_COLUMNS + " FROM messages m WHERE id=?", (ask_id,)).fetchone()
                 self._question_changed(db, actor, message, version)
                 if closed is not None:
                     self._question_changed(db, actor, closed, version)

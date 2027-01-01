@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from . import message_edit, snoozes
 from .contract import Refusal, _json
-from .delivery import NAMED_OUTSIDE_LISTS
+from .delivery import INDEXED_SUBSCRIPTION, NAMED_OUTSIDE_LISTS
 from .stacks import StackRoots
 from .topic_reading import ADDRESSED, LISTENING, SUBSCRIBED
 from .unfollow import Routes
@@ -110,7 +110,7 @@ def _pending_replies(db, actor, human, topics, workspaces, excluded):
     if topics == [] or workspaces == []:
         return {}
     subscribed = SUBSCRIBED if human else LISTENING
-    params = {"actor": actor}
+    params = {"actor": actor, "human": human}
     if topics is not None:
         params["scope"] = _json(topics)
         group_index = "sqlite_autoindex_delivery_groups_1"
@@ -127,16 +127,28 @@ def _pending_replies(db, actor, human, topics, workspaces, excluded):
         topics_join = " CROSS JOIN topics t ON t.id=m.topic_id"
         topic_scope = (" AND t.workspace_id IN (SELECT value FROM json_each(:scope))"
                        " AND (CASE WHEN g.kind='direct' THEN " + NAMED_OUTSIDE_LISTS + " ELSE t.archived=0 END)")
+    # A reply to the reader always scores as directed. Use the subscription
+    # index to skip quiet history only while its ancestry is still current.
+    # Unscored, joined and moved topics still take the full pending path.
     candidates = {
         row["id"]: row for row in db.execute(
             "WITH groups AS ("
-            "SELECT g.id,g.kind FROM delivery_groups g INDEXED BY " + group_index + group_topics + " WHERE "
+            "SELECT g.id,g.kind,g.topic_id FROM delivery_groups g INDEXED BY " + group_index + group_topics + " WHERE "
             + subscribed.replace("?", ":actor") + " AND g.pending_count>0" + group_scope
-            + " UNION ALL SELECT g.id,g.kind FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE "
+            + " UNION ALL SELECT g.id,g.kind,g.topic_id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE "
             + ADDRESSED.replace("?", ":actor") + " AND g.pending_count>0)"
-            " SELECT m.id,m.topic_id,m.seq FROM groups g"
-            " CROSS JOIN deliveries d INDEXED BY pending_group_topic_deliveries ON d.group_id=g.id AND d.state='pending'"
-            + delivery_scope + " CROSS JOIN messages m ON m.id=d.message_id"
+            ", routes AS MATERIALIZED ("
+            " SELECT g.id,g.kind,CASE WHEN :human AND g.kind='subscription' THEN " + INDEXED_SUBSCRIPTION +
+            " ELSE 0 END AS scored FROM groups g LEFT JOIN topics t ON t.id=g.topic_id"
+            "), pending AS ("
+            " SELECT d.seq,g.kind FROM routes g"
+            " CROSS JOIN deliveries d INDEXED BY pending_group_topic_deliveries ON d.group_id=g.id"
+            " WHERE NOT g.scored AND d.state='pending'" + delivery_scope +
+            " UNION ALL SELECT d.delivery_seq,g.kind FROM routes g"
+            " CROSS JOIN directed_deliveries d INDEXED BY pending_directed_group_deliveries ON d.group_id=g.id"
+            " WHERE g.scored AND d.state='pending' AND d.unjoined_for_reader=1" + delivery_scope + ")"
+            " SELECT m.id,m.topic_id,m.seq FROM pending g CROSS JOIN deliveries d ON d.seq=g.seq"
+            " CROSS JOIN messages m ON m.id=d.message_id"
             " CROSS JOIN messages parent ON parent.id=m.reply_to" + topics_join +
             " WHERE parent.author_id=:actor AND m.author_id<>:actor" + topic_scope, params)
         if row["id"] not in excluded and not message_edit.withheld(row["id"])

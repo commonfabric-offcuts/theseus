@@ -3,17 +3,20 @@ from __future__ import annotations
 """Caller-written divergence on agent roots (item 760, ruling 9197)."""
 
 from .contract import LIMITS, Refusal
-from .cover_values import STANDS_CHARS
 from .stacks import EMPTY, current_acts
 from .whispers import VISIBLE
+
+
+# A root reason starts the cover but retains its own single-line limit.
+REASON_CHARS = 300
 
 
 def reason(value):
     if value is None:
         return None
-    if (not isinstance(value, str) or not value.strip() or len(value) > STANDS_CHARS
+    if (not isinstance(value, str) or not value.strip() or len(value) > REASON_CHARS
             or any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in '\u2028\u2029' for c in value)):
-        raise Refusal("INVALID_ARGUMENT", "A divergence reason is one nonblank line of at most %d characters" % STANDS_CHARS)
+        raise Refusal("INVALID_ARGUMENT", "A divergence reason is one nonblank line of at most %d characters" % REASON_CHARS)
     return value
 
 
