@@ -38,7 +38,7 @@ async function check(browser, width, { origin, instance, ask }) {
   const picture = async state => {
     if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, state].join('-') + '.png') });
   };
-  let questions, heldPage, heldRefresh;
+  let questions, mixedStart, heldPage, heldRefresh;
   let slow = false, failure = false, empty = false, panel = false;
   const deliveries = Array.from({ length: 60 }, (_, n) => ({
     id: 'delivery-' + n, state: 'pending', recipient_id: 'reader', reasons: ['addressed'],
@@ -83,6 +83,7 @@ async function check(browser, width, { origin, instance, ask }) {
           await gate.release.promise;
         }
       }
+      if (mixedStart != null && name === 'deliveries') value = { items: deliveries.slice(mixedStart, 20) };
       if (!questions && name === 'deliveries') {
         const offset = Number(args.cursor ?? 0);
         requests.push(offset);
@@ -116,6 +117,45 @@ async function check(browser, width, { origin, instance, ask }) {
         sent_ms: 1700000000000 - n * 60000, text: 'Water plot ' + n + '?', revision: 1,
         can_choose: true, options: ['Yes', 'No'] } });
     const asks = overlay.locator('article.for-you-ask');
+    // At the title, allow the newest Ask to appear at the top.
+    questions = Array.from({ length: 6 }, (_, n) => question(n + 1));
+    await press(trigger);
+    await asks.nth(5).waitFor();
+    await idle();
+    const title = overlay.locator('h2');
+    assert(await focus(title));
+    questions.unshift(question(0));
+    await page.evaluate(() => window.changeCount());
+    await overlay.locator('[data-message="ask-0"]').waitFor();
+    await idle();
+    assert(await focus(title));
+    assert.equal(await overlay.evaluate(el => el.scrollTop), 0);
+    assert.equal(await asks.first().getAttribute('data-message'), 'ask-0');
+    await press(overlay.locator('.for-you-close'));
+
+    // Keep the focused delivery still even when an unchanged Ask is
+    // visible above the new arrival.
+    questions = [question(1)];
+    mixedStart = 1;
+    await press(trigger);
+    await rows.nth(18).waitFor();
+    await idle();
+    const firstNew = overlay.locator('[data-message="note-1"] a').first();
+    await firstNew.focus();
+    assert.equal(await overlay.evaluate(el => el.scrollTop), 0);
+    assert.equal(await asks.count(), 1);
+    const firstTop = (await firstNew.boundingBox()).y;
+    mixedStart = 0;
+    await page.evaluate(() => window.changeCount());
+    await overlay.locator('[data-message="note-0"]').waitFor();
+    await idle();
+    assert(await focus(firstNew));
+    const mixedShift = (await firstNew.boundingBox()).y - firstTop;
+    assert(Math.abs(mixedShift) <= 1, 'Mixed sections moved the focused link by ' + mixedShift + ' px');
+    console.log(JSON.stringify({ engine, width, titleAtTop: true, mixedShift }));
+    await press(overlay.locator('.for-you-close'));
+    mixedStart = undefined;
+
     // A live arrival can displace the focused last Ask even before the
     // first press of Show more. Cover both sides of that boundary.
     for (const local of [false, true]) for (const depth of [1, 2]) {

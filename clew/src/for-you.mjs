@@ -518,17 +518,20 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   }
 
   function paint(items, replace) {
-    // Anchor to a visible row that survives the refresh. One of the
-    // rows above it may grow or disappear, even across group boundaries.
+    // Keep the visible focused row still, even if an earlier group
+    // didn't move. Fall back to the first visible row that survives.
     let anchor, before;
     if (replace && (overlay.scrollTop > 0 || pages > 1 || panel.contains(doc.activeElement))) {
       const top = head.getBoundingClientRect().bottom, bottom = overlay.getBoundingClientRect().bottom;
+      const focused = doc.activeElement?.closest('article[data-message]');
       for (const row of items) {
-        const rect = rows.get(key(row))?.node.getBoundingClientRect();
-        if (rect && rect.bottom > top && rect.top < bottom) {
+        const node = rows.get(key(row))?.node;
+        if (!node || (anchor && node !== focused)) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.bottom > top && rect.top < bottom) {
           anchor = key(row);
           before = rect.top;
-          break;
+          if (!focused || node === focused) break;
         }
       }
     }
