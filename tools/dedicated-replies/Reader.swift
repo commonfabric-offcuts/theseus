@@ -86,6 +86,7 @@ private func lease(_ dir: Directory, _ enabled: Bool, _ generation: Int64, _ now
 }
 
 final class Reader {
+    var imageChannel: ImageChannel?
     let paths: Locations
     let clock: () -> Int64
     let validateGroup: () throws -> Void
@@ -277,7 +278,13 @@ final class Reader {
                 }
                 if let event = candidate {
                     try verify(messages)
-                    if try !spool.publish(event, row: id) { break }
+                    let published = try spool.publish(event, row: id) { [imageChannel] file, data in
+                        if let imageChannel {
+                            try messages.stageImages(imageChannel, event, row: id, policy: policy,
+                                                     file: file, data: data, verify: { try verify(messages) })
+                        }
+                    }
+                    if !published { break }
                     #if OFFLINE
                     interruptFixture("after_event")
                     #endif

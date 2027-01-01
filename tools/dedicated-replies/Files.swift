@@ -119,7 +119,8 @@ final class Directory {
 
     // Temporary files remain private until their contents have been synced.
     // RENAME_EXCL makes the complete record visible exactly once, without replacement.
-    func publish(_ name: String, _ data: Data, replaceStatus: Bool = false) throws -> Bool {
+    func publish(_ name: String, _ data: Data, replaceStatus: Bool = false,
+                 beforeRename: ((stat) throws -> Void)? = nil) throws -> Bool {
         try require(owner == geteuid() && !name.contains("/") && (!replaceStatus || name == "status.json"))
         if let existing = try openFile(name) {
             close(existing)
@@ -131,7 +132,8 @@ final class Directory {
         defer { close(file); unlinkat(fd, temp, 0) }
         let count = data.withUnsafeBytes { Darwin.write(file, $0.baseAddress, $0.count) }
         try require(count == data.count && fchmod(file, fileMode) == 0 && fsync(file) == 0, .access)
-        _ = try checkFD(file, owner: owner, group: group, mode: fileMode)
+        let info = try checkFD(file, owner: owner, group: group, mode: fileMode)
+        try beforeRename?(info)
         let result = renameatx_np(fd, temp, fd, name, replaceStatus ? 0 : UInt32(RENAME_EXCL))
         if result != 0 && errno == EEXIST && !replaceStatus { return false }
         try require(result == 0 && fsync(fd) == 0, .access)

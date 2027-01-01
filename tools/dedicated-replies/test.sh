@@ -11,7 +11,7 @@ if SIGN_IDENTITY=- ./build.sh "$temp/unsigned" 2>/dev/null; then exit 1; fi
 app="$temp/build/Theseus Replies.app"
 /usr/bin/codesign --display --verbose=2 "$app" 2>&1 | grep '^Identifier=local.theseus.replies$'
 set -- -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
-    -module-cache-path "$temp/theseus-replies-swift" Files.swift Database.swift Text.swift Messages.swift Spool.swift Reader.swift
+    -module-cache-path "$temp/theseus-replies-swift" Files.swift Database.swift Text.swift Images.swift Messages.swift Spool.swift Reader.swift
 /usr/bin/xcrun swiftc "$@" -typecheck main.swift
 /usr/bin/xcrun swiftc "$@" -DOFFLINE tests/Fixture.swift -o "$temp/fixture"
 /usr/bin/xcrun clang -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declarations -mmacosx-version-min=13.0 \

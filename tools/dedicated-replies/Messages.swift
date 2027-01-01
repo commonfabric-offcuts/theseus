@@ -11,7 +11,7 @@ private func bytes(_ row: OpaquePointer, _ column: Int32, limit: Int) -> Data? {
     return Data(bytes: pointer, count: size)
 }
 
-private func string(_ row: OpaquePointer, _ column: Int32, limit: Int) -> String? {
+func string(_ row: OpaquePointer, _ column: Int32, limit: Int) -> String? {
     guard sqlite3_column_type(row, column) == SQLITE_TEXT,
           let raw = bytes(row, column, limit: limit) else { return nil }
     return String(data: raw, encoding: .utf8)
@@ -287,6 +287,11 @@ final class Messages {
         guard let words = try body(id, placeholder: true) else { return nil }
         return Event(v: sender == nil ? 1 : 2, guid: guid, alias: alias, from: sender,
                      generation: policy.generation, sent_ms: sent, text: words)
+    }
+
+    func stageImages(_ channel: ImageChannel, _ event: Event, row: Int64, policy: Policy,
+                     file: stat, data: Data, verify: () throws -> Void) throws {
+        try channel.stage(event, row, policy, db, dir, file, data, verify: verify)
     }
 
     private var textConditions: String {

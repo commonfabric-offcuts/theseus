@@ -116,7 +116,8 @@ final class Spool {
         }
     }
 
-    func publish(_ event: Event, row: Int64 = 0) throws -> Bool {
+    func publish(_ event: Event, row: Int64 = 0,
+                 stageImages: ((stat, Data) throws -> Void)? = nil) throws -> Bool {
         let data: Data
         do { data = try event.encoded() }
         catch Fault.invalidRecord { report = .invalidRecord; return true }
@@ -167,7 +168,11 @@ final class Spool {
             #endif
             count += 1
         }
-        if try !replies.publish(name, data) {
+        // Never add media to an existing reservation on replay.
+        let staged: (stat) throws -> Void = { info in
+            if old == nil && event.v <= 2 { try stageImages?(info, data) }
+        }
+        if try !replies.publish(name, data, beforeRename: staged) {
             try require(try replies.read(name, limit: recordLimit) == data, .conflict)
         }
         return true
