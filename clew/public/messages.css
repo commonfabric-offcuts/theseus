@@ -542,11 +542,20 @@ html { overflow-anchor: none; }
   color: var(--read);
 }
 @media (width > 760px) {
+  /* Five 32px buttons, two borders and an 8px gap. Only the name
+     yields space at the end of the column, never the edit control. */
+  .message-meta.sharing-actions {
+    padding-right: 170px;
+    min-height: var(--byline-height);
+    flex-wrap: nowrap;
+  }
+  .sharing-actions .message-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sharing-actions :is(.message-edited, .asked-you) { flex: none; }
   /* The track adds no height. Sticky stops at its bottom with the
      bubble, underneath both the topic header and the held title. */
   .message-bar-track {
     position: absolute;
-    inset: -16px 0 0 auto;
+    inset: -16px var(--bar-outset, 0px) 0 auto;
     width: max-content;
     z-index: 2;
     pointer-events: none;

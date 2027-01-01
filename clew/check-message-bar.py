@@ -27,6 +27,10 @@ def prepare(board, topic, title, heading):
         board.command("message.edit", {"body": "Updated readings\n\n" + body},
                       {"message_id": edited}, {"message_revision": 1}, actor="reader")
         data["edited"] = edited
+        other = board.post(topic, "Early tide", thread, actor="visitor")
+        board.command("message.edit", {"body": "Another reading\n\n" + body},
+                      {"message_id": other}, {"message_revision": 1}, actor="visitor")
+        data["other"] = other
     return data
 
 

@@ -233,6 +233,56 @@ async function check(browser, origin, width, data) {
       if (CLEW_PICTURES) await page.screenshot({
         path: join(CLEW_PICTURES, engine + '-1280-edited-scrolled.png') });
     }
+    if (width === 1280 && data.other) {
+      await page.goto(origin + '/clew/?topic=' + data.topic + '&message=' + data.other);
+      await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+      const card = page.locator('.message-card[data-id="' + data.other + '"]');
+      const bubble = card.locator('.message-bubble'), bar = card.locator('.message-bar');
+      const name = card.locator('.message-name'), edited = card.locator('.message-edited');
+      await edited.waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await bubble.evaluate(el => { el.style.width = '340px'; });
+      const place = await expand(card, bubble);
+      for (const [state, title] of [['peer', 'Engineering Coordinator'],
+        ['limit', 'Engineering Coordinator for the entire northern shoreline survey team']]) {
+        await page.mouse.move(1, 1);
+        await name.evaluate((el, title) => { el.textContent = title; }, title);
+        await place(410);
+        const before = await bounds(bubble);
+        await page.mouse.move(before.left + 20, before.top + 40);
+        await bar.waitFor();
+        await frames();
+        const box = await bounds(bar), mark = await bounds(edited);
+        if (CLEW_PICTURES) await page.screenshot({
+          path: join(CLEW_PICTURES, engine + '-1280-edited-' + state + '.png') });
+        fit(box.left, mark.right + 8, 'peer edit clearance');
+        fit(box.bottom, before.top - 6, 'peer focus ring');
+        assert(box.right <= (await bounds(card)).right + .1);
+        assert.deepEqual(await bounds(bubble), before);
+        assert(await edited.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.right - 4, r.bottom - 4));
+        }), 'actions obscure Edited');
+        if (state === 'limit') {
+          assert(await name.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
+          fit(box.right, (await bounds(card)).right, 'column edge');
+          // Crossing the threshold while the bar is open must free the name
+          // and then reserve the space again without another pointer event.
+          await bubble.evaluate(el => { el.style.width = '339px'; });
+          await frames();
+          fit((await bounds(bar)).left, (await bounds(bubble)).right + 6, 'beside');
+          assert.equal(await name.evaluate(el => getComputedStyle(el).textOverflow), 'clip');
+          await bubble.evaluate(el => { el.style.width = '340px'; });
+          await frames();
+          fit((await bounds(bar)).left, box.left, 'back above the message');
+        }
+        await place(-before.height / 2);
+        fit((await bounds(bar)).left, box.left, 'peer sticky side');
+        await page.mouse.move(1, 1);
+        await bar.waitFor({ state: 'detached' });
+        assert.equal(await name.evaluate(el => getComputedStyle(el).textOverflow), 'clip');
+      }
+    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine, width, topic: data.topic, lines, authors: 2, phone }));
   } finally { await page.close(); }

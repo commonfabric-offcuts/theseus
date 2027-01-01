@@ -136,6 +136,13 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
       const bubble = track.parentElement;
       if (!bubble) return;
       const box = bubble.getBoundingClientRect(), beside = box.width < 340;
+      const { meta } = target;
+      if (meta && !meta.hidden && meta.classList.contains('sharing-actions') === beside) {
+        // Preserve the original height even when a wrapped name is shortened.
+        if (beside) meta.style.removeProperty('--byline-height');
+        else meta.style.setProperty('--byline-height', meta.getBoundingClientRect().height + 'px');
+        meta.classList.toggle('sharing-actions', !beside);
+      }
       // Credits and edit marks on your own messages end at the right.
       // Use the opposite corner even when the byline is too full to share.
       const own = target.card.classList.contains('own');
@@ -146,11 +153,11 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
       const needed = bar.offsetWidth + 8;
       track.classList.toggle('beside', beside);
       track.classList.toggle('left', named && own);
-      track.classList.toggle('above', named && room >= needed);
-      // A long Edited label can fill the line even at 340px. Let the
-      // overlap extend into the same gutter used by narrow bubbles.
-      const offset = named && own ? Math.min(needed, Math.max(0, needed - room)) : 0;
-      track.style.setProperty('--bar-outset', -offset + 'px');
+      track.classList.toggle('above', named && (!own || room >= needed));
+      // Borrow the gutter on the same side as the actions. Only a
+      // crowded credit on the reader's own message uses the overlap.
+      const offset = named ? Math.max(0, needed - room) : 0;
+      track.style.setProperty('--bar-outset', -(own ? Math.min(offset, needed) : offset) + 'px');
       for (const entry of entries) {
         if (entry.target === heldLine) {
           track.style.setProperty('--held-height', entry.borderBoxSize[0].blockSize + 'px');
@@ -176,11 +183,16 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     bar.addEventListener('pointerdown', () => { pressed = target; });
     bar.addEventListener('click', activate);
   }
+  function detach() {
+    resize.disconnect();
+    target.meta?.classList.remove('sharing-actions');
+    target.meta?.style.removeProperty('--byline-height');
+    track.remove();
+  }
   function hide() {
     if (picker()) openEmojiPicker(buttons.react, {}); // same anchor toggles the shared picker closed
     if (target) {
-      resize.disconnect();
-      track.remove();
+      detach();
       doc.body.removeAttribute('data-message-bar');
       target = null;
     }
@@ -191,10 +203,11 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     if (!item || !bubble) return hide();
     if (!bar) build();
     if (card !== target?.card || !valid(target)) {
-      target = { card, id: item.id, revision: item.revision };
+      if (target) detach();
+      const meta = card.classList.contains('own') ? null : card.querySelector('.message-meta');
+      target = { card, id: item.id, revision: item.revision, meta };
       // Observe only the active message and the wrapping title.
       // CSS keeps the bar between them as the reader scrolls.
-      resize.disconnect();
       bubble.prepend(track);
       resize.observe(bubble);
       for (const label of card.querySelectorAll(byline)) resize.observe(label);
