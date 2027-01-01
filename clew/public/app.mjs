@@ -2967,6 +2967,10 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         await expand(read, next, row.id);
       }
     }
+    function missingHome(next, id) {
+      return id && next?.names.size && next.home?.topic_id !== id &&
+        ![...next.levels.values()].some(level => level.rows.has(id));
+    }
     async function update(read, signal) {
       if (!workspace) {
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
@@ -3024,6 +3028,14 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
           const page = next.levels.get(more);
           if (page?.next) next.levels.set(more, await pages(read, more, page));
         }
+      }
+      // Search, Back and direct links can select a topic in an unopened
+      // folder without changing outcomes. Keep the loaded pages and cursors.
+      const id = selected?.();
+      if (missingHome(next, id)) {
+        const { selected_home: home } = await read('workspace_topics', { workspace_id: workspace,
+          limit: 1, order_scope: 'level', scope: 'root', selected_topic_id: id });
+        if (selected() === id && home?.topic_id === id) next = { ...next, home };
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
@@ -3166,6 +3178,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
       ancestors,
+      get locating() { return !!missingHome(snapshot, selected?.()); },
       path(id) {
         if (!snapshot) return '';
         return [snapshot.title, ...ancestors(id).reverse().map(row => row.name)].join(' / ');
@@ -3207,11 +3220,15 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
   return {
     clear() { recent.clear(); retire(); },
     show(workspace) {
-      if (current && (!workspace || current.id === workspace)) return;
+      if (current && (!workspace || current.id === workspace)) {
+        if (current.locating) return current.refresh();
+        return;
+      }
       if (current) retire();
       current = start(workspace);
       return current.refresh();
     },
+    get locating() { return current?.locating; },
     ancestors: id => current?.ancestors(id) ?? [],
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
@@ -3463,7 +3480,9 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary, loading;
+  let menus, choices = [], summary, loading, returnAfterHome;
+  // Leaving and returning to the same card still cancels a pending Left.
+  const cancelReturn = () => { returnAfterHome = null; };
   function paintMore(button) {
     const id = button.dataset.more ?? null;
     const paging = loading?.some(action => action.more === id) ?? false;
@@ -3606,6 +3625,11 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (!pointing) order(items);
       mark(current);
       if (replacement) links.get(key(replacement)).focus();
+      if (returnAfterHome && !list.locating) {
+        const resume = returnAfterHome;
+        returnAfterHome = null;
+        resume();
+      }
       if (!current && !get$1('clew').dataset.summary) {
         text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
         get$1('messages').removeAttribute('aria-busy');
@@ -3623,6 +3647,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       retry.setAttribute('aria-disabled', String(active && !retryable));
     },
     failed(error) {
+      if (error) returnAfterHome = null;
       if (error && expired(error)) return;
       listFailed(Boolean(error));
       if (!current) get$1('messages').removeAttribute('aria-busy');
@@ -3644,6 +3669,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
     select(id, summary) {
+      returnAfterHome = null;
       creation.dismiss();
       close();
       current = id;
@@ -3666,6 +3692,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       }
     },
     clear() {
+      returnAfterHome = null;
       close();
       choices = [];
       menus?.topics(choices);
@@ -3675,7 +3702,15 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       listFailed(false);
     },
     close, reveal,
-    topicFolder() {
+    topicFolder(resume) {
+      // A Search result can open before its containing folder is known.
+      // Defer this Left instead of sending it to the first unrelated row.
+      if (list.locating) {
+        returnAfterHome = resume;
+        document.addEventListener('blur', cancelReturn, { capture: true, once: true, signal });
+        document.addEventListener('focusin', cancelReturn, { capture: true, once: true, signal });
+        return false;
+      }
       for (const folder of list.ancestors(current)) {
         const button = links.get('f:' + folder.id);
         if (button?.getAttribute('aria-expanded') === 'false') return button;
@@ -16918,8 +16953,11 @@ function mountKeys(page, signal, actions) {
     actions?.reveal?.(page.querySelector(selector));
     const rows = Array.from(page.querySelectorAll(selector));
     if (selector === outline$1) {
+      const from = doc.activeElement;
       return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ??
-        actions?.topicFolder?.() ?? rows.find(shown);
+        actions?.topicFolder?.(() => {
+          if (!signal.aborted && doc.activeElement === from && move(enter(outline$1))) remember(from);
+        }) ?? rows.find(shown);
     }
     if (selector === threads) {
       return rows.find(row => row.dataset.threadId === lastThread && shown(row)) ?? rows.find(shown);
@@ -17002,6 +17040,7 @@ function mountKeys(page, signal, actions) {
       } else next = step(Array.from(page.querySelectorAll(selector)), row, action);
       if (onPage && !next) next = enter(outline$1);
     }
+    if (next === false) return event.preventDefault(); // waiting for the selected home
     if (!next || !move(next)) return;
     event.preventDefault();
     remember(row);

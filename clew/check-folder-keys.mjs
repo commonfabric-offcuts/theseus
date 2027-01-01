@@ -101,26 +101,40 @@ async function exercise(browser, { origin, garden, nested }, post) {
     });
     // Search reuses the outcome. Its first page describes harbor, and
     // Garden has never been opened. Left can precede the placement read.
-    await page.goto(origin + '/clew/?topic=harbor');
-    await page.locator(topic('harbor') + '[aria-current=page]').waitFor();
-    await page.locator(folder(garden) + '[aria-expanded=false]').waitFor();
-    await page.evaluate(() => { window.folderCheck.holdHome = true; });
-    await page.locator('#clew-search').click();
-    const search = page.getByRole('dialog', { name: 'Search' });
-    await search.getByRole('combobox').fill('trail');
-    await search.locator('[data-key="topic:trail"]').click();
-    await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
-    await page.locator(topic('harbor')).focus();
-    await press('ArrowRight', cards);
-    await press('ArrowLeft', cards);
-    await page.locator('html[data-home-held]').waitFor({ state: 'attached' });
-    await release();
-    await page.locator(folder(garden) + ':focus').waitFor();
-    await focused(folder(garden) + '[aria-expanded=false]');
-    assert.equal(await count(), 0);
-    await press('ArrowRight', folder(garden));
-    await page.locator(topic('trail') + '[aria-current=page]').waitFor();
-    await press('ArrowLeft', folder(garden) + '[aria-expanded=false]');
+    for (const refocus of [false, true]) {
+      await page.goto(origin + '/clew/?topic=harbor');
+      await page.locator(topic('harbor') + '[aria-current=page]').waitFor();
+      await page.locator(folder(garden) + '[aria-expanded=false]').waitFor();
+      await page.evaluate(() => { window.folderCheck.holdHome = true; });
+      await page.locator('#clew-search').click();
+      const search = page.getByRole('dialog', { name: 'Search' });
+      await search.getByRole('combobox').fill('trail');
+      await search.locator('[data-key="topic:trail"]').click();
+      await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+      await page.locator(topic('harbor')).focus();
+      await press('ArrowRight', cards);
+      await press('ArrowLeft', cards);
+      await page.locator('html[data-home-held]').waitFor({ state: 'attached' });
+      const card = await page.locator(cards + ':focus').elementHandle();
+      if (refocus) {
+        await page.locator('#inline-writing-body').focus();
+        await focused('#inline-writing-body');
+        await card.focus();
+        await focused(cards);
+      }
+      await release();
+      if (refocus) {
+        await page.locator('#topic-path').filter({ hasText: 'Garden' }).waitFor({ state: 'attached' });
+        assert(await card.evaluate(node => document.activeElement === node));
+        await press('ArrowLeft', folder(garden));
+      }
+      await page.locator(folder(garden) + ':focus').waitFor();
+      await focused(folder(garden) + '[aria-expanded=false]');
+      assert.equal(await count(), 0);
+      await press('ArrowRight', folder(garden));
+      await page.locator(topic('trail') + '[aria-current=page]').waitFor();
+      await press('ArrowLeft', folder(garden) + '[aria-expanded=false]');
+    }
     await page.goto(origin + '/clew/?topic=notes');
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
     await page.locator(more).waitFor();

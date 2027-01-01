@@ -243,6 +243,8 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
   let menus, choices = [], summary, loading, returnAfterHome;
+  // Leaving and returning to the same card still cancels a pending Left.
+  const cancelReturn = () => { returnAfterHome = null; };
   function paintMore(button) {
     const id = button.dataset.more ?? null;
     const paging = loading?.some(action => action.more === id) ?? false;
@@ -467,6 +469,8 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       // Defer this Left instead of sending it to the first unrelated row.
       if (list.locating) {
         returnAfterHome = resume;
+        document.addEventListener('blur', cancelReturn, { capture: true, once: true, signal });
+        document.addEventListener('focusin', cancelReturn, { capture: true, once: true, signal });
         return false;
       }
       for (const folder of list.ancestors(current)) {
