@@ -160,10 +160,17 @@ class ReadAdmission:
             raise ConnectionResetError("Queued read disconnected")
         raise RequestError(503, "SERVER_BUSY", "This read could not enter its bounded lane.")
 
-    def _advance(self, lane):
+    def _advance(self, lane, polling=None):
         # Expiry, withdrawal and grants share this lock. No timed-out waiter can
         # be granted later, and a granted waiter cannot lose ownership on waking.
-        for ticket in list(lane["queue"]):
+        # Arrivals and releases sweep the entire queue. While the slot is
+        # occupied, each background timer need only check its own connection
+        # and deadline, avoiding 16 full scans under the shared lock per tick.
+        if polling is not None and polling.read_class == "background" and lane["active"] is not None:
+            candidates = (polling,)
+        else:
+            candidates = list(lane["queue"])
+        for ticket in candidates:
             state = ("withdrawn" if ticket.disconnected() else
                      "expired" if self.clock() >= ticket.deadline else None)
             if state:
@@ -208,7 +215,7 @@ class ReadAdmission:
                     return ticket
                 if ticket.state != "waiting":
                     self._refuse(ticket)
-                self._advance(lane)
+                self._advance(lane, polling=ticket)
                 if ticket.state == "granted":
                     return ticket
                 if ticket.state != "waiting":

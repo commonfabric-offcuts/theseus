@@ -629,6 +629,35 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
         third_ticket = third.result(timeout=0.2)
         self.admission.release(third_ticket)
 
+    def test_background_waiter_polls_only_its_own_socket(self):
+        held = self.acquire()
+        disconnect = threading.Event()
+        other_probes = []
+        first_worker = None
+
+        def wait_first():
+            nonlocal first_worker
+            first_worker = threading.current_thread()
+            return self.acquire(disconnected=lambda: disconnect.is_set() and
+                                threading.current_thread() is first_worker)
+
+        def second_disconnected():
+            other_probes.append(threading.current_thread())
+            return False
+
+        first = self.pool.submit(wait_first)
+        self.queued(1)
+        second = self.pool.submit(self.acquire, disconnected=second_disconnected)
+        self.queued(2)
+        # Without another arrival or release the first waiter must observe
+        # its own disconnect, without checking the second waiter's socket.
+        disconnect.set()
+        with self.assertRaises(ConnectionResetError):
+            first.result(timeout=1)
+        self.assertNotIn(first_worker, other_probes)
+        self.admission.release(held)
+        self.admission.release(second.result(timeout=1))
+
     def test_observed_withdrawal_never_receives_a_grant(self):
         first = self.acquire()
         disconnected = threading.Event()
