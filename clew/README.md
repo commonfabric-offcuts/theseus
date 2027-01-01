@@ -605,6 +605,27 @@ The driver changes reader preferences and records in a fresh instance per
 width and engine. Set `CLEW_PICTURES` to an existing directory to capture
 the bar, reactions, rows and menus. The optional checkout serves the base to the same driver.
 
+## Pinned pieces
+
+Pinned shares the topic tabs with Feed, Team and Knowledge. It keeps the
+reader and its draft mounted while the reading column shows the saved pieces.
+Escape, Feed or Back returns to the same place. The page has its own phone
+navigation bar. The topic and thread lists stay available on desktop.
+
+Every topic visit reads the pin summary after first paint, including the
+topic home and threads without a public reply target. The side list uses
+only the name and a source timestamp when available. It reserves no space
+for old results. Opening Pinned rechecks the summary before loading
+bodies. The most recently selected row gets focus, including on Forward.
+For an edited message the heading shows the last edit and the caption gives
+the original send time. The caption reveals changes when available.
+Keep beside the chat still opens the full piece beside the reader.
+
+Run `node clew/check-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` using the
+loopback helper and browser settings below. The check exercises both
+browsers at 390, 1280 and 1728 px. Set `CLEW_CONTROL=1` with the previous
+checkout to reproduce the modal and missing home and read-only summaries.
+
 ## Team list
 
 Feed and Team share one tab row beneath the title. It scrolls away

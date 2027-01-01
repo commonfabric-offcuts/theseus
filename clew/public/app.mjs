@@ -92,99 +92,6 @@ function afterPaint(win, read) {
   };
 }
 
-// The form belongs to the selected outcome, which can differ from the
-// conversation in the reader. Only a confirmed topic goes through navigate.
-function mountNewTopic(session, signal, openTopic, refresh) {
-  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
-  const field = document.getElementById('topic-name'), choices = form.elements.kind;
-  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
-  const pending = new Map();
-  let workspace, active;
-
-  function dismiss(restore = false) {
-    active = null;
-    form.hidden = true;
-    button.setAttribute('aria-expanded', 'false');
-    form.reset();
-    if (restore) button.focus({ preventScroll: true });
-  }
-  function paint() {
-    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
-    field.setAttribute('aria-label', field.placeholder);
-    // An uncertain request may have committed. Confirm it before accepting
-    // a different name, even after switching outcomes and coming back.
-    field.readOnly = Boolean(active?.busy || active?.send);
-    for (const radio of choices) radio.disabled = field.readOnly;
-    submit.disabled = Boolean(active?.busy) || !field.value.trim();
-    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
-    note.textContent = active?.error || '';
-  }
-  button.addEventListener('click', () => {
-    if (!form.hidden) return dismiss(true);
-    active = pending.get(workspace);
-    field.value = active?.name ?? '';
-    choices.value = active?.folder ? 'folder' : 'topic';
-    paint();
-    form.hidden = false;
-    button.setAttribute('aria-expanded', 'true');
-    field.focus({ preventScroll: true });
-  }, { signal });
-  form.addEventListener('input', () => {
-    if (!field.readOnly) active = null;
-    paint();
-  }, { signal });
-  form.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dismiss(true);
-    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
-  }, { signal });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const name = field.value.trim();
-    if (!workspace || form.hidden || active?.busy || !name) return;
-    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
-    pending.set(workspace, attempt);
-    attempt.busy = true;
-    attempt.error = '';
-    paint();
-    let id;
-    try {
-      if (!attempt.send) {
-        const { creation } = await import('./create.mjs');
-        attempt.send = creation(session, signal, attempt);
-      }
-      id = await attempt.send();
-    } catch (error) {
-      if (signal.aborted) return;
-      attempt.busy = false;
-      if (error.refused || !attempt.send) {
-        pending.delete(attempt.workspace);
-        attempt.send = null;
-        attempt.error = 'Couldn’t create it. Check the name and try again.';
-      } else attempt.error = 'Creation not confirmed. Retry to check.';
-      if (active === attempt) paint();
-      return;
-    }
-    pending.delete(attempt.workspace);
-    if (signal.aborted || workspace !== attempt.workspace) return;
-    void refresh();
-    if (active !== attempt) return;
-    dismiss(attempt.folder);
-    if (!attempt.folder) openTopic(id);
-  }, { signal });
-  return {
-    dismiss,
-    workspace(id) {
-      if (id === workspace) return;
-      dismiss();
-      workspace = id;
-      button.hidden = !id;
-    },
-  };
-}
-
 // Diagnostic labels only. Refresh keys can contain private IDs after the colon.
 // Keep the wire vocabulary in sync with aim_next/request_trace.py.
 const resources = new Set([
@@ -2160,6 +2067,426 @@ class RevisionTargets {
   }
 }
 
+// Every time the page shows, in one form (docs/times.md), by the viewer's own
+// calendar day: today's as the time ("4:40 AM"), yesterday's as
+// "Yesterday 9:12 PM", and anything earlier dated ("7:41 AM Thu Nov 5"). A
+// time element stores its timestamp and ISO date.
+
+// The page's clock. A check fixes now, so no result depends on the day it runs.
+const clock$1 = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
+
+const hours$1 = when => when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+// The local midnight that begins the day holding ms, and the one that ends
+// it. Both are built from the calendar date, so a day of 23 or 25 hours ends
+// at its own midnight.
+function dayStart(ms) {
+  const when = new Date(ms);
+  return new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime();
+}
+function nextDayStart(ms) {
+  const when = new Date(ms);
+  return new Date(when.getFullYear(), when.getMonth(), when.getDate() + 1).getTime();
+}
+
+// "7:41 AM Thu Nov 5", in the reader's own time zone, whatever the day.
+function datedTime(ms) {
+  const when = new Date(ms);
+  const day = when.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '');
+  return `${hours$1(when)} ${day}`;
+}
+
+// The time as shown on the page: "4:40 AM" today, "Yesterday 9:12 PM", and
+// the dated form for any other day, a later one included.
+function shownTime(ms, now = clock$1.now(), relativeYesterday = true) {
+  const today = dayStart(now);
+  if (dayStart(ms) === today) return hours$1(new Date(ms));
+  if (relativeYesterday && nextDayStart(ms) === today) return `Yesterday ${hours$1(new Date(ms))}`;
+  return datedTime(ms);
+}
+
+// A label can need different space once the time includes a date. Update
+// that choice with the text, even when midnight doesn't redraw the card.
+const dayLabels = new WeakMap();
+function paintDayLabel(label, ms, now) {
+  label.dataset.timeDay = dayStart(ms) === dayStart(now) ? 'today' : 'dated';
+}
+
+// A shown time as a <time> element: its words follow the day (repaintTimes).
+function timeNode(ms, doc, { dateYesterday = false, dayLabel } = {}) {
+  const node = doc.createElement('time');
+  node.dataset.ms = String(ms);
+  if (dateYesterday) node.dataset.dateYesterday = '';
+  node.dateTime = new Date(ms).toISOString();
+  const now = clock$1.now();
+  node.textContent = shownTime(ms, now, !dateYesterday);
+  if (dayLabel) {
+    dayLabels.set(node, dayLabel);
+    paintDayLabel(dayLabel, ms, now);
+  }
+  return node;
+}
+
+function shownTimeRange(from, to) {
+  if (dayStart(from) !== dayStart(to)) return `${shownTime(from)} – ${shownTime(to)}`;
+  const start = hours$1(new Date(from)), end = hours$1(new Date(to));
+  if (start === end) return shownTime(to);
+  const suffix = end.slice(-3);
+  const first = start.endsWith(suffix) ? start.slice(0, -3) : start;
+  return shownTime(to).replace(end, `${first}–${end}`);
+}
+
+// Every shown time on the page, in the words for the day it now is.
+function repaintTimes(doc) {
+  for (const node of doc.querySelectorAll('time[data-ms]')) {
+    // A time said out loud keeps its form (spokenNode).
+    const ms = Number(node.dataset.ms), now = clock$1.now();
+    const words = node.dataset.untilMs ? shownTimeRange(ms, Number(node.dataset.untilMs))
+      : node.dataset.form ? spokenTime(ms, node.dataset.form)
+        : shownTime(ms, now, node.dataset.dateYesterday === undefined);
+    if (node.textContent !== words) node.textContent = words;
+    const label = dayLabels.get(node);
+    if (label) paintDayLabel(label, ms, now);
+  }
+}
+
+// Calls repaint when the viewer's day changes while the page is open. One
+// timer is set for the next local midnight, the instant the words change,
+// and set again when it fires; nothing checks in between. A machine asleep
+// at midnight runs that timer late, and the clock or the zone can change
+// under it, so the page also looks again when it comes back into view or
+// focus. Returns what stops it.
+function watchDays({ doc, win, repaint = () => repaintTimes(doc), timers = clock$1 }) {
+  let day = dayStart(timers.now()), timer = null;
+  const check = () => {
+    const now = timers.now();
+    if (dayStart(now) !== day) { day = dayStart(now); repaint(); }
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = timers.setTimeout(check, nextDayStart(now) - now);
+  };
+  const shown = () => { if (doc.visibilityState === 'visible') check(); };
+  doc.addEventListener('visibilitychange', shown);
+  win.addEventListener('focus', check);
+  win.addEventListener('pageshow', check);
+  check();
+  return () => {
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
+    doc.removeEventListener('visibilitychange', shown);
+    win.removeEventListener('focus', check);
+    win.removeEventListener('pageshow', check);
+  };
+}
+
+// A time said out loud, as the outcome light says it (item 86), by the
+// reader's calendar day, on the same day boundaries and 12-hour clock as
+// shownTime. Forms:
+//   at     after a verb:    "at 6:45 AM", "yesterday at 9:40 PM", "Tuesday at 4:10 PM", "on Nov 3 at 4:10 PM"
+//   since  after "since":   "1:48 AM", "yesterday at 3:15 PM", "Tuesday at 4:10 PM", "Nov 3 at 4:10 PM"
+//   short  in a rail row:   "6:40 AM", "yesterday 3:15 PM", "Tue 4:10 PM", "Nov 3 4:10 PM"
+//   day                     "5:10 AM", "yesterday", "Tuesday", "Nov 3"
+//   dayShort                "5:10 AM", "yesterday", "Tue", "Nov 3"
+//   editDay                 "today", "yesterday", "Tue", "Nov 3", "Nov 3, 2025"
+//   chatBreak               "Today 9:41 AM", "Yesterday 4:10 PM", "Dec 27, 4:10 PM"
+//   part   talk in the hour "this morning", "this afternoon", "this evening", "yesterday", else as day
+//   commaSince, dayAt       as since and day, but today's time with "at"
+// A year other than this one is added ("Nov 3, 2025").
+function spokenTime(ms, form, now = clock$1.now()) {
+  const when = new Date(ms), clockWords = hours$1(when);
+  const days = Math.round((dayStart(now) - dayStart(ms)) / 86400000);
+  const sameYear = when.getFullYear() === new Date(now).getFullYear();
+  const date = when.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  if (form === 'chatBreak') {
+    const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${date},`;
+    return `${day} ${clockWords}`;
+  }
+  const weekday = when.toLocaleDateString('en-US', { weekday: 'long' }), weekdayShort = when.toLocaleDateString('en-US', { weekday: 'short' });
+  const kind = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? 'week' : 'older';
+  if (form === 'editDay') {
+    if (!sameYear) return date;
+    return { today: 'today', yesterday: 'yesterday', week: weekdayShort, older: date }[kind];
+  }
+  if (form === 'part' && kind === 'today') {
+    const hour = when.getHours();
+    return hour < 12 ? 'this morning' : hour < 18 ? 'this afternoon' : 'this evening';
+  }
+  const words = {
+    at: { today: `at ${clockWords}`, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `on ${date} at ${clockWords}` },
+    since: { today: clockWords, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `${date} at ${clockWords}` },
+    short: { today: clockWords, yesterday: `yesterday ${clockWords}`, week: `${weekdayShort} ${clockWords}`, older: `${date} ${clockWords}` },
+    day: { today: clockWords, yesterday: 'yesterday', week: weekday, older: date },
+    dayShort: { today: clockWords, yesterday: 'yesterday', week: weekdayShort, older: date },
+  };
+  // After a sentence or a comma: today's time with "at", any other day as since says it.
+  words.commaSince = { ...words.since, today: words.at.today };
+  // "reached yesterday", or today "reached at 5:10 AM".
+  words.dayAt = { ...words.day, today: words.at.today };
+  return (words[form] ?? words.day)[kind];
+}
+
+// A time said out loud as a <time> element: its words follow the day
+// (repaintTimes keeps its form).
+function spokenNode(ms, form, doc, options) {
+  const node = timeNode(ms, doc, options);
+  node.dataset.form = form;
+  node.textContent = spokenTime(ms, form);
+  return node;
+}
+
+const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
+
+function pinTime(pin, doc) {
+  const stamp = pin.edited_ms ?? (pin.kind === 'message' ? pin.sent_ms : null);
+  if (!Number.isSafeInteger(stamp)) return null;
+  const time = spokenNode(stamp, 'short', doc);
+  time.title = (pin.edited_ms == null ? 'Sent ' : 'Edited ') + new Date(stamp).toLocaleString();
+  return time;
+}
+
+// The rail needs only the summary. Keep body readers and media out of the
+// first visit, even when the desktop has room to show every saved pin.
+function offerPins(page, signal, session, actions) {
+  const { topicId, dismissMenus, cancelPendingSearch } = actions;
+  const { api, bootstrap } = session, doc = page.ownerDocument;
+  const get = id => doc.getElementById(id);
+  const rail = get('pins-rail'), list = get('pins-list'), entry = get('open-pins');
+  const small = rail.querySelector('[data-pins=small]'), large = rail.querySelector('[data-pins=large]');
+  const tabs = page.querySelector('#topic-views .topic-tabs'), feed = tabs.querySelector('.open-feed');
+  rail.hidden = entry.hidden = list.hidden = false;
+  small.setAttribute('aria-expanded', 'true');
+  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
+  let summary, reading, owner, selected, view, afterClose;
+
+  function paint(pieces) {
+    summary = pieces;
+    entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
+    list.replaceChildren(...pieces.map(pin => {
+      const row = doc.createElement('button'), name = doc.createElement('span');
+      row.type = 'button';
+      row.className = 'pin-row';
+      row.dataset.pin = pinKey(pin);
+      name.textContent = pin.title || (pin.gone ? 'Link removed' : 'Pinned piece');
+      row.append(name);
+      const time = pinTime(pin, doc);
+      if (time) row.append(time);
+      return row;
+    }));
+    rail.dispatchEvent(new Event('pins-layout'));
+    view?.update(pieces);
+  }
+  function readSummary(fresh = false) {
+    if (reading && !fresh) return reading;
+    const pending = api.view('topic_pins', { topic_id: topicId },
+      { signal, readClass: owner ? undefined : 'background', whileBusy: current }).then(answer => {
+      if (!current() || reading !== pending) return;
+      const result = checkedView(answer, bootstrap.instance_id);
+      if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
+      paint(result.pins);
+    }).finally(() => { if (reading === pending) reading = null; });
+    return reading = pending;
+  }
+
+  function hide() {
+    if (!owner) return;
+    owner.abort();
+    owner = null;
+    cancelPendingSearch();
+    view?.hide();
+    entry.removeAttribute('aria-busy');
+    const resume = afterClose;
+    afterClose = null;
+    if (!signal.aborted) {
+      entry.focus({ preventScroll: true });
+      resume?.();
+    }
+  }
+  function close(then) {
+    if (!owner || afterClose) return;
+    afterClose = then ?? (() => {});
+    if (history.state?.clewPins) history.back();
+    else hide();
+  }
+  async function open(key, restore = false) {
+    if (!current()) return;
+    if (owner) {
+      if (!key || afterClose) return;
+      selected = key;
+      if (history.state?.clewPins) {
+        try { history.replaceState({ ...history.state, clewPins: { key } }, ''); }
+        catch { /* The current page still honors the selection. */ }
+      }
+      view?.focus(key);
+      return;
+    }
+    selected = key;
+    const visit = owner = new AbortController();
+    cancelPendingSearch();
+    dismissMenus();
+    if (!restore) {
+      try { history.pushState({ ...history.state, clewPins: { key } }, ''); }
+      catch { /* Feed and Escape still work without a history entry. */ }
+    }
+    entry.setAttribute('aria-busy', 'true');
+    try {
+      if (!view) {
+        const module = await import('./pinned-pieces.mjs');
+        await module.loadStyle(doc);
+        if (owner !== visit) return;
+        if (!current()) return close();
+        view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
+          load: () => readSummary(true), searchSignal: () => owner.signal });
+      }
+      view.show();
+      // The rail may have been painted long before the reader opened Pinned.
+      await readSummary();
+      if (owner === visit && selected) view.focus(selected);
+    } catch {
+      if (owner === visit) close(() => { get('reader-status').textContent = 'Couldn’t open pinned pieces. Try again.'; });
+    } finally {
+      if (owner === visit) entry.removeAttribute('aria-busy');
+    }
+  }
+
+  for (const button of [entry, large]) button.addEventListener('click', () => void open(), { signal });
+  list.addEventListener('click', event => {
+    const row = event.target.closest('.pin-row');
+    if (row) void open(row.dataset.pin);
+  }, { signal });
+  small.addEventListener('click', () => {
+    list.hidden = !list.hidden;
+    small.setAttribute('aria-expanded', String(!list.hidden));
+    if (!list.hidden && !summary) void readSummary().catch(() => {});
+    rail.dispatchEvent(new Event('pins-layout'));
+  }, { signal });
+  feed.addEventListener('click', () => { if (owner) close(); }, { signal });
+  page.addEventListener('click', event => {
+    if (!owner || event.defaultPrevented) return;
+    const button = event.target.closest('#thread-heading button, button.open-team, button[data-knowledge]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => button.click());
+  }, { capture: true, signal });
+  doc.addEventListener('keydown', event => {
+    if (!owner || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
+    event.preventDefault();
+    close();
+  }, { signal });
+  window.addEventListener('clew:pins', event => {
+    if (event.detail === topicId) void readSummary(true).catch(() => {});
+  }, { signal });
+  const cancel = afterPaint(window, () => {
+    if (current() && !summary) void readSummary().catch(() => {});
+  });
+  signal.addEventListener('abort', () => {
+    cancel();
+    hide();
+    rail.hidden = entry.hidden = true;
+    entry.textContent = 'Pinned';
+    list.replaceChildren();
+  }, { once: true });
+  return { updateTopic: () => view?.updateTopic(), restoreEntry() {
+    if (history.state?.clewPins) void open(history.state.clewPins.key, true);
+    else if (owner) hide();
+    else return false;
+    return true;
+  } };
+}
+
+// The form belongs to the selected outcome, which can differ from the
+// conversation in the reader. Only a confirmed topic goes through navigate.
+function mountNewTopic(session, signal, openTopic, refresh) {
+  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
+  const field = document.getElementById('topic-name'), choices = form.elements.kind;
+  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
+  const pending = new Map();
+  let workspace, active;
+
+  function dismiss(restore = false) {
+    active = null;
+    form.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    form.reset();
+    if (restore) button.focus({ preventScroll: true });
+  }
+  function paint() {
+    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
+    field.setAttribute('aria-label', field.placeholder);
+    // An uncertain request may have committed. Confirm it before accepting
+    // a different name, even after switching outcomes and coming back.
+    field.readOnly = Boolean(active?.busy || active?.send);
+    for (const radio of choices) radio.disabled = field.readOnly;
+    submit.disabled = Boolean(active?.busy) || !field.value.trim();
+    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
+    note.textContent = active?.error || '';
+  }
+  button.addEventListener('click', () => {
+    if (!form.hidden) return dismiss(true);
+    active = pending.get(workspace);
+    field.value = active?.name ?? '';
+    choices.value = active?.folder ? 'folder' : 'topic';
+    paint();
+    form.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    field.focus({ preventScroll: true });
+  }, { signal });
+  form.addEventListener('input', () => {
+    if (!field.readOnly) active = null;
+    paint();
+  }, { signal });
+  form.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss(true);
+    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  }, { signal });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const name = field.value.trim();
+    if (!workspace || form.hidden || active?.busy || !name) return;
+    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
+    pending.set(workspace, attempt);
+    attempt.busy = true;
+    attempt.error = '';
+    paint();
+    let id;
+    try {
+      if (!attempt.send) {
+        const { creation } = await import('./create.mjs');
+        attempt.send = creation(session, signal, attempt);
+      }
+      id = await attempt.send();
+    } catch (error) {
+      if (signal.aborted) return;
+      attempt.busy = false;
+      if (error.refused || !attempt.send) {
+        pending.delete(attempt.workspace);
+        attempt.send = null;
+        attempt.error = 'Couldn’t create it. Check the name and try again.';
+      } else attempt.error = 'Creation not confirmed. Retry to check.';
+      if (active === attempt) paint();
+      return;
+    }
+    pending.delete(attempt.workspace);
+    if (signal.aborted || workspace !== attempt.workspace) return;
+    void refresh();
+    if (active !== attempt) return;
+    dismiss(attempt.folder);
+    if (!attempt.folder) openTopic(id);
+  }, { signal });
+  return {
+    dismiss,
+    workspace(id) {
+      if (id === workspace) return;
+      dismiss();
+      workspace = id;
+      button.hidden = !id;
+    },
+  };
+}
+
 // The order a person keeps their outcomes in, and each outcome's topics
 // (docs/outline-order.md). Core keeps it for them alone (outline.order_set)
 // and hands it back on every outcome list and topic list (`order`). What the
@@ -3109,7 +3436,7 @@ function connector(rail, signal) {
   function topicPath() {
     const summary = current === get$1('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
+    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? get$1('pins-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
@@ -3157,7 +3484,7 @@ function connector(rail, signal) {
   size.observe(get$1('topic-form'));
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
-  for (const surface of [get$1('team-list'), get$1('knowledge')]) {
+  for (const surface of [get$1('team-list'), get$1('knowledge'), get$1('pins-gallery')]) {
     size.observe(surface);
     surface.addEventListener('scroll', schedule, { signal, passive: true });
     words.observe(surface, { childList: true, characterData: true, subtree: true });
@@ -3623,163 +3950,6 @@ function glyph(name, doc = globalThis.document, size = 18) {
   if (!Object.hasOwn(TYPED, name)) for (const [key, value] of Object.entries({ width: String(size), height: String(size), focusable: 'false' })) node.setAttribute(key, value);
   for (const [key, value] of Object.entries({ 'aria-hidden': 'true', class: 'glyph', 'data-glyph': name })) node.setAttribute(key, value);
   return node;
-}
-
-// Every time the page shows, in one form (docs/times.md), by the viewer's own
-// calendar day: today's as the time ("4:40 AM"), yesterday's as
-// "Yesterday 9:12 PM", and anything earlier dated ("7:41 AM Thu Nov 5"). A
-// time element stores its timestamp and ISO date.
-
-// The page's clock. A check fixes now, so no result depends on the day it runs.
-const clock$1 = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
-
-const hours$1 = when => when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-
-// The local midnight that begins the day holding ms, and the one that ends
-// it. Both are built from the calendar date, so a day of 23 or 25 hours ends
-// at its own midnight.
-function dayStart(ms) {
-  const when = new Date(ms);
-  return new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime();
-}
-function nextDayStart(ms) {
-  const when = new Date(ms);
-  return new Date(when.getFullYear(), when.getMonth(), when.getDate() + 1).getTime();
-}
-
-// "7:41 AM Thu Nov 5", in the reader's own time zone, whatever the day.
-function datedTime(ms) {
-  const when = new Date(ms);
-  const day = when.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '');
-  return `${hours$1(when)} ${day}`;
-}
-
-// The time as shown on the page: "4:40 AM" today, "Yesterday 9:12 PM", and
-// the dated form for any other day, a later one included.
-function shownTime(ms, now = clock$1.now(), relativeYesterday = true) {
-  const today = dayStart(now);
-  if (dayStart(ms) === today) return hours$1(new Date(ms));
-  if (relativeYesterday && nextDayStart(ms) === today) return `Yesterday ${hours$1(new Date(ms))}`;
-  return datedTime(ms);
-}
-
-// A label can need different space once the time includes a date. Update
-// that choice with the text, even when midnight doesn't redraw the card.
-const dayLabels = new WeakMap();
-function paintDayLabel(label, ms, now) {
-  label.dataset.timeDay = dayStart(ms) === dayStart(now) ? 'today' : 'dated';
-}
-
-// A shown time as a <time> element: its words follow the day (repaintTimes).
-function timeNode(ms, doc, { dateYesterday = false, dayLabel } = {}) {
-  const node = doc.createElement('time');
-  node.dataset.ms = String(ms);
-  if (dateYesterday) node.dataset.dateYesterday = '';
-  node.dateTime = new Date(ms).toISOString();
-  const now = clock$1.now();
-  node.textContent = shownTime(ms, now, !dateYesterday);
-  if (dayLabel) {
-    dayLabels.set(node, dayLabel);
-    paintDayLabel(dayLabel, ms, now);
-  }
-  return node;
-}
-
-function shownTimeRange(from, to) {
-  if (dayStart(from) !== dayStart(to)) return `${shownTime(from)} – ${shownTime(to)}`;
-  const start = hours$1(new Date(from)), end = hours$1(new Date(to));
-  if (start === end) return shownTime(to);
-  const suffix = end.slice(-3);
-  const first = start.endsWith(suffix) ? start.slice(0, -3) : start;
-  return shownTime(to).replace(end, `${first}–${end}`);
-}
-
-// Every shown time on the page, in the words for the day it now is.
-function repaintTimes(doc) {
-  for (const node of doc.querySelectorAll('time[data-ms]')) {
-    // A time said out loud keeps its form (spokenNode).
-    const ms = Number(node.dataset.ms), now = clock$1.now();
-    const words = node.dataset.untilMs ? shownTimeRange(ms, Number(node.dataset.untilMs))
-      : node.dataset.form ? spokenTime(ms, node.dataset.form)
-        : shownTime(ms, now, node.dataset.dateYesterday === undefined);
-    if (node.textContent !== words) node.textContent = words;
-    const label = dayLabels.get(node);
-    if (label) paintDayLabel(label, ms, now);
-  }
-}
-
-// Calls repaint when the viewer's day changes while the page is open. One
-// timer is set for the next local midnight, the instant the words change,
-// and set again when it fires; nothing checks in between. A machine asleep
-// at midnight runs that timer late, and the clock or the zone can change
-// under it, so the page also looks again when it comes back into view or
-// focus. Returns what stops it.
-function watchDays({ doc, win, repaint = () => repaintTimes(doc), timers = clock$1 }) {
-  let day = dayStart(timers.now()), timer = null;
-  const check = () => {
-    const now = timers.now();
-    if (dayStart(now) !== day) { day = dayStart(now); repaint(); }
-    if (timer !== null) timers.clearTimeout(timer);
-    timer = timers.setTimeout(check, nextDayStart(now) - now);
-  };
-  const shown = () => { if (doc.visibilityState === 'visible') check(); };
-  doc.addEventListener('visibilitychange', shown);
-  win.addEventListener('focus', check);
-  win.addEventListener('pageshow', check);
-  check();
-  return () => {
-    if (timer !== null) timers.clearTimeout(timer);
-    timer = null;
-    doc.removeEventListener('visibilitychange', shown);
-    win.removeEventListener('focus', check);
-    win.removeEventListener('pageshow', check);
-  };
-}
-
-// A time said out loud, as the outcome light says it (item 86), by the
-// reader's calendar day, on the same day boundaries and 12-hour clock as
-// shownTime. Forms:
-//   at     after a verb:    "at 6:45 AM", "yesterday at 9:40 PM", "Tuesday at 4:10 PM", "on Nov 3 at 4:10 PM"
-//   since  after "since":   "1:48 AM", "yesterday at 3:15 PM", "Tuesday at 4:10 PM", "Nov 3 at 4:10 PM"
-//   short  in a rail row:   "6:40 AM", "yesterday 3:15 PM", "Tue 4:10 PM", "Nov 3 4:10 PM"
-//   day                     "5:10 AM", "yesterday", "Tuesday", "Nov 3"
-//   dayShort                "5:10 AM", "yesterday", "Tue", "Nov 3"
-//   editDay                 "today", "yesterday", "Tue", "Nov 3", "Nov 3, 2025"
-//   chatBreak               "Today 9:41 AM", "Yesterday 4:10 PM", "Dec 27, 4:10 PM"
-//   part   talk in the hour "this morning", "this afternoon", "this evening", "yesterday", else as day
-//   commaSince, dayAt       as since and day, but today's time with "at"
-// A year other than this one is added ("Nov 3, 2025").
-function spokenTime(ms, form, now = clock$1.now()) {
-  const when = new Date(ms), clockWords = hours$1(when);
-  const days = Math.round((dayStart(now) - dayStart(ms)) / 86400000);
-  const sameYear = when.getFullYear() === new Date(now).getFullYear();
-  const date = when.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
-  if (form === 'chatBreak') {
-    const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${date},`;
-    return `${day} ${clockWords}`;
-  }
-  const weekday = when.toLocaleDateString('en-US', { weekday: 'long' }), weekdayShort = when.toLocaleDateString('en-US', { weekday: 'short' });
-  const kind = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? 'week' : 'older';
-  if (form === 'editDay') {
-    if (!sameYear) return date;
-    return { today: 'today', yesterday: 'yesterday', week: weekdayShort, older: date }[kind];
-  }
-  if (form === 'part' && kind === 'today') {
-    const hour = when.getHours();
-    return hour < 12 ? 'this morning' : hour < 18 ? 'this afternoon' : 'this evening';
-  }
-  const words = {
-    at: { today: `at ${clockWords}`, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `on ${date} at ${clockWords}` },
-    since: { today: clockWords, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `${date} at ${clockWords}` },
-    short: { today: clockWords, yesterday: `yesterday ${clockWords}`, week: `${weekdayShort} ${clockWords}`, older: `${date} ${clockWords}` },
-    day: { today: clockWords, yesterday: 'yesterday', week: weekday, older: date },
-    dayShort: { today: clockWords, yesterday: 'yesterday', week: weekdayShort, older: date },
-  };
-  // After a sentence or a comma: today's time with "at", any other day as since says it.
-  words.commaSince = { ...words.since, today: words.at.today };
-  // "reached yesterday", or today "reached at 5:10 AM".
-  words.dayAt = { ...words.day, today: words.at.today };
-  return (words[form] ?? words.day)[kind];
 }
 
 // Shared fence boundaries for rendering and Notebook card/stack splitting.
@@ -5569,7 +5739,7 @@ function settingsPage(page, signal, session, outline, dismiss, restoreTab, cance
   button.addEventListener('click', () => active ? close() : show(true), { signal });
   page.addEventListener('click', event => {
     if (!active) return;
-    const control = event.target.closest('#thread-heading button, #phone-nav [aria-controls=all-threads]');
+    const control = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, #phone-nav [aria-controls=all-threads]');
     if (!control) return;
     event.preventDefault();
     event.stopPropagation();
@@ -10934,7 +11104,7 @@ function overview(doc, signal, paint) {
     else show(false);
   }
   function open(trigger) {
-    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge')) return;
+    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge, .show-pins')) return;
     if (!list.hidden) return dismiss();
     restore = trigger;
     try { history.pushState({ ...history.state, clewThreads: true }, ''); }
@@ -10943,8 +11113,8 @@ function overview(doc, signal, paint) {
   }
   for (const button of controls) button.addEventListener('click', () => open(button), { signal });
   // Let the next page claim history after the list has given it back.
-  list.addEventListener('click', event => {
-    const button = event.target.closest('.topic-tabs button:enabled');
+  page.addEventListener('click', event => {
+    const button = event.target.closest('.topic-tabs button:enabled, #pins-rail .pin-row, #pins-rail [data-pins=large]');
     if (!button || list.hidden) return;
     event.preventDefault();
     event.stopPropagation();
@@ -10966,7 +11136,7 @@ function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge') && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge, #pins-gallery') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });
@@ -15304,15 +15474,15 @@ async function openAttachment(control, { name, size, read, current, notice, down
 
 // Keep the timestamp and its link separate from the change control. Core
 // only supplies a comparison when this reader actually saw an older text.
-function editMark(after, item, redraw) {
+function editMark(after, item, redraw, caption = 'Edited') {
   if (!after || !(item.edited_ms || item.struck || item.revision > 1)) return;
   const mark = after.ownerDocument.createElement(item.struck ? 'button' : 'span');
   mark.className = 'message-edited';
-  mark.textContent = 'Edited';
+  mark.textContent = caption;
   if (item.struck) {
     mark.type = 'button';
     const label = shown => {
-      mark.setAttribute('aria-label', shown ? 'Edited, hide changes' : 'Edited, show changes');
+      mark.setAttribute('aria-label', caption + (shown ? ', hide changes' : ', show changes'));
       mark.setAttribute('aria-expanded', String(shown));
     };
     label(false);
@@ -15679,6 +15849,7 @@ function drawWords(host, item, session, onExpanded, stamp) {
 
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date$1 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+let shortDate;
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
@@ -15704,6 +15875,22 @@ function calendarDay(sent, now) {
   if (nextDayStart(sent) === today) return 'Yesterday';
   const year = new Date(sent).getFullYear();
   return dayFormat.format(sent).replace(',', '') + (year === new Date(now).getFullYear() ? '' : ' ' + year);
+}
+
+function editTime(ms, columnTime) {
+  const time = hours.format(ms);
+  if (dayStart(ms) === dayStart(columnTime)) return time;
+  shortDate ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+  const format = new Date(ms).getFullYear() === new Date(columnTime).getFullYear() ? shortDate : date$1;
+  return format.format(ms) + ', ' + time;
+}
+
+function editCaption(item, placement) {
+  const columnTime = placement?.at_ms ?? item.sent_ms;
+  const latest = item.edited_ms;
+  let label = latest && latest !== placement?.at_ms ? 'Edited ' + editTime(latest, columnTime) : 'Edited';
+  if (placement) label += ', first sent ' + editTime(item.sent_ms, columnTime);
+  return label;
 }
 
 function bylineDetail(item, nameOf) {
@@ -16538,7 +16725,7 @@ function mountMenus(page, signal, session, actions) {
     if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
         page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
-        doc.documentElement.matches('.show-team, .show-knowledge, .show-threads') ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
     const source = event.target.closest('a[data-thread-id]');
     const id = source?.dataset.threadId || selected();
@@ -17458,7 +17645,7 @@ function knowledgePage(page, signal, session, actions) {
   // A column action must retire this history entry before creating another.
   page.addEventListener('click', event => {
     if (!pending || event.defaultPrevented) return;
-    const button = event.target.closest('#thread-heading button, button.open-team, #open-pins');
+    const button = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, button.open-team');
     if (!button) return;
     event.preventDefault();
     event.stopPropagation();
@@ -17556,7 +17743,7 @@ function teamPage(page, signal, session, actions) {
   page.addEventListener('click', event => {
     // Settings may already have claimed this click to close its own entry.
     if (!pending || event.defaultPrevented) return;
-    const button = event.target.closest('#thread-heading button');
+    const button = event.target.closest('[data-pins=large], .pin-row, #thread-heading button');
     if (!button) return;
     event.preventDefault();
     event.stopPropagation();
@@ -19181,7 +19368,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
-        document.documentElement.matches('.show-team, .show-knowledge') ||
+        document.documentElement.matches('.show-team, .show-knowledge, .show-pins') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -19478,7 +19665,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let pins, knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -19702,106 +19889,12 @@ function mountPhoneNav(host, close, signal, searchOwner) {
   return nav;
 }
 
-const pinLayouts = new Map();
-
-function offerPins(signal, { topicId, workspaceId, place }) {
-  const rail = get('pins-rail'), entry = get('open-pins');
-  page.querySelector('.topic-tabs [data-more]')?.after(entry);
-  const saved = pinLayouts.get(topicId);
-  if (saved) rail.style.minHeight = saved.height + 'px';
-  rail.hidden = entry.hidden = false;
-  const { api, bootstrap } = session;
-  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
-  const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
-  const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
-  let pins, opening, summary, version = 0;
-  const showCount = pieces => {
-    entry.textContent = 'Pinned' + (pieces.length ? ' ' + pieces.length : '');
-  };
-  async function readSummary() {
-    const stamp = ++version;
-    const result = checkedView(await api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: 'background', whileBusy: current }), bootstrap.instance_id);
-    if (!current() || stamp !== version) return;
-    if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
-    summary = result.pins;
-    showCount(summary);
-    pins?.update(summary);
-  }
-  signal.addEventListener('abort', () => {
-    rail.hidden = entry.hidden = true;
-    rail.style.minHeight = '';
-    entry.textContent = 'Pinned';
-    busy(false);
-  }, { once: true });
-  async function open(button) {
-    if (opening || !current()) return;
-    if (button?.dataset.pins === 'large') cancelPendingSearch();
-    try {
-      if (!pins) {
-        busy(true);
-        opening = import('./pinned-pieces.mjs');
-        const module = await opening;
-        signal.throwIfAborted();
-        pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
-          initialPins: summary, compactOpen: saved?.compact ?? false, mountPhoneNav, cancelPendingSearch,
-          onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
-          remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
-          navigate: (topic, message) => {
-            const destination = new URL('/clew/', location.href);
-            destination.searchParams.set('topic', topic);
-            if (message) destination.searchParams.set('message', message);
-            return navigate(destination.href);
-          } });
-      }
-      if (button) await pins.toggle(button);
-    } catch {
-      if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
-    } finally {
-      opening = null;
-      if (!signal.aborted) busy(false);
-    }
-  }
-  for (const button of buttons) button.addEventListener('click', () => {
-    const team = button.closest('#team-list');
-    if (!team) { void open(button); return; }
-    // Team moves the shared tab row and owns a history entry. Leave it
-    // through its Feed action before opening the pinned gallery.
-    const closed = new MutationObserver(() => {
-      if (!team.hidden) return;
-      closed.disconnect();
-      void open(button);
-    });
-    closed.observe(team, { attributes: true, attributeFilter: ['hidden'] });
-    signal.addEventListener('abort', () => closed.disconnect(), { once: true });
-    team.querySelector('.open-feed').click();
-  }, { signal });
-  window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary().catch(() => {});
-  }, { signal });
-  // Wait for both the writer and a painted frame, including after a
-  // failed draft open. A reader can still use the plain button meanwhile.
-  const ready = new MutationObserver(() => {
-    if (reply.dataset.journal !== 'ready') return;
-    ready.disconnect();
-    const cancel = afterPaint(window, () => {
-      if (!current() || version || opening || pins) return;
-      void readSummary().then(() => {
-        if (current() && saved && rail.getBoundingClientRect().width) return open();
-      }).catch(() => {}); // The plain button can retry on demand.
-    });
-    signal.addEventListener('abort', cancel, { once: true });
-  });
-  ready.observe(reply, { attributeFilter: ['data-journal'] });
-  signal.addEventListener('abort', () => ready.disconnect(), { once: true });
-}
-
 function leave() {
   closeSearch();
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
+  pins = knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -19883,7 +19976,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry();
+  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry() || pins?.restoreEntry();
   settings = settingsPage(page, signal, session, outline, dismissMenus, restoreTab, cancelPendingSearch);
   if (history.state?.clewSettings) settings();
   if (!topicId) {
@@ -19945,8 +20038,17 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     get('topic-views').querySelector('.topic-summary').textContent =
       activity > 0 ? 'Last ' + shownTime(activity) : '';
     knowledge?.topic(views.topic);
+    pins?.updateTopic();
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
+    if (initial && !session.windowView) pins = offerPins(page, signal, session, {
+      topicId, workspaceId: views.topic.workspace_id, place, mountPhoneNav, cancelPendingSearch, dismissMenus,
+      navigate(topic, message) {
+        const destination = new URL('/clew/', location.href);
+        destination.searchParams.set('topic', topic);
+        if (message) destination.searchParams.set('message', message);
+        return navigate(destination.href);
+      },
+    });
     room.views = views;
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
@@ -20234,7 +20336,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
-    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry())) return;
+    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry() || pins?.restoreEntry())) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
@@ -20291,4 +20393,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { sourcePosition as $, orderOf as A, arrangeItems as B, moved as C, toSave as D, same$1 as E, rememberReturn as F, openWindow as G, pendingReturn as H, threadId as I, rails as J, menuRouteHash as K, dossierMenuRoute as L, dayStart as M, nextDayStart as N, spokenTime as O, imageTypes as P, fileAttachmentType as Q, fileDigest as R, shownTime as S, writtenLink as T, actorName as U, mountMentions as V, messagePreview as W, watchDays as X, initials as Y, faceTone as Z, actorChoice as _, mountAsk as a, rangeOf as a0, drawWords as a1, mountReply as a2, fenceOpen as a3, fenceEnd as a4, opaquePersonId as a5, paintActorChoice as a6, appendOutside as a7, markSeatEnded as a8, sourceSpan as a9, pngPicture as aA, shownSize as aB, fileSize as aC, fileGlyph as aD, afterPaint as aE, RuntimeAuthority as aF, actorId as aG, nameForId as aH, atomicLinkSpan as aa, inlineSpanAt as ab, listIndentColumns as ac, hasBlockMarker as ad, parseBlocks as ae, caretRangeOf as af, cells as ag, paintEdges as ah, inheritSourceSpan as ai, markSourceDecoration as aj, drawnText as ak, caretPosition as al, rejectedPaste as am, WRITING_FIELDS as an, RecoveryJournal as ao, imageBarrier as ap, editorKey as aq, restoreEditor as ar, Editor as as, EditorSession as at, Uploads as au, WaitingWrites as av, isBusy as aw, SharedReadTiming as ax, unconfirmed as ay, timingCall as az, listLineParts as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, mayAskForUpdate as g, formatNodes as h, inlineWords as i, literalHTMLNodes as j, inlineNodes as k, laterMenu as l, messageDetails as m, checkedView as n, reloader as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, glyph as s, timeNode as t, attemptOf as u, mayReact as v, reactionChips as w, label as x, reactionsOf as y, thumbed as z };
+export { faceTone as $, reactionsOf as A, thumbed as B, orderOf as C, arrangeItems as D, moved as E, toSave as F, same$1 as G, rememberReturn as H, openWindow as I, pendingReturn as J, threadId as K, rails as L, menuRouteHash as M, dossierMenuRoute as N, dayStart as O, nextDayStart as P, spokenTime as Q, imageTypes as R, fileAttachmentType as S, fileDigest as T, shownTime as U, writtenLink as V, actorName as W, mountMentions as X, messagePreview as Y, watchDays as Z, initials as _, mountAsk as a, actorChoice as a0, sourcePosition as a1, rangeOf as a2, drawWords as a3, mountReply as a4, fenceOpen as a5, fenceEnd as a6, opaquePersonId as a7, paintActorChoice as a8, appendOutside as a9, unconfirmed as aA, timingCall as aB, pngPicture as aC, shownSize as aD, fileSize as aE, fileGlyph as aF, afterPaint as aG, RuntimeAuthority as aH, actorId as aI, nameForId as aJ, markSeatEnded as aa, sourceSpan as ab, atomicLinkSpan as ac, inlineSpanAt as ad, listIndentColumns as ae, hasBlockMarker as af, parseBlocks as ag, caretRangeOf as ah, cells as ai, paintEdges as aj, inheritSourceSpan as ak, markSourceDecoration as al, drawnText as am, caretPosition as an, rejectedPaste as ao, WRITING_FIELDS as ap, RecoveryJournal as aq, imageBarrier as ar, editorKey as as, restoreEditor as at, Editor as au, EditorSession as av, Uploads as aw, WaitingWrites as ax, isBusy as ay, SharedReadTiming as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, formatNodes as n, literalHTMLNodes as o, pinKey as p, quoteLinePrefix as q, reloader as r, pinTime as s, timeNode as t, pinUpdateButton as u, glyph as v, attemptOf as w, mayReact as x, reactionChips as y, label as z };
