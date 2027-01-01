@@ -12540,14 +12540,17 @@ function node(doc, tag, className, text = '') {
 function askWords(body, prompt, reader) {
   const address = /^@([\p{L}\p{N}_.-]+)[,:]?(?:\s+|$)/u;
   const clean = text => (text || '').trim().replace(address, (full, name) => name === reader ? '' : full);
-  const words = clean(body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, ''));
-  const question = clean(prompt);
+  const unquote = text => text?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, '');
+  const words = clean(unquote(body));
+  const question = clean(unquote(prompt));
   if (!words) return { question, description: '' };
 
   const lines = words.split(/\r?\n/u);
   function headline(start, end) {
-    const original = lines.splice(start, end - start).join('\n');
-    return { question: clean(original) || question, description: lines.join('\n').trim().replace(/\n{3,}/gu, '\n\n') };
+    const original = lines.slice(start, end).join('\n');
+    const before = lines.slice(0, start).join('\n').trimEnd();
+    const after = lines.slice(end).join('\n').trimStart();
+    return { question: clean(original) || question, description: [before, after].filter(Boolean).join('\n\n') };
   }
   const boundary = line => !line.trim() || line.trimStart().startsWith('>');
   const firstBreak = lines.findIndex(boundary);

@@ -80,3 +80,14 @@ test('a cutoff inside emphasis still recovers the original markup', () => {
   assert.deepEqual(askWords(description + '\n\n' + question, question.slice(0, 200) + '…'), { question, description });
   assert.deepEqual(askWords(question + '\n\n' + description, question.slice(0, 300)), { question, description });
 });
+
+test('extracting a middle question preserves blank lines inside a code block', () => {
+  const code = '~~~text\nline one\n\n\n\nline two\n~~~';
+  assert.deepEqual(askWords('Intro.\n\nRun it?\n\n' + code, 'Run it?'),
+    { question: 'Run it?', description: 'Intro.\n\n' + code });
+});
+
+test('an opening quote in a topic wait is omitted from the matching prompt as well as the body', () => {
+  const body = '> Earlier\n> passage\n\nPlease review the plan.\n\nIt changes the hall.';
+  assert.deepEqual(askWords(body, body), { question: 'Please review the plan.', description: 'It changes the hall.' });
+});
