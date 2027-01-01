@@ -225,7 +225,8 @@
   padding: 6px 10px;
   font-size: 14.5px;
 }
-#current-thread:empty, #threads strong:empty, #topic-list strong:empty { display: none; }
+#current-thread:empty, #current-thread .thread-flags strong:empty,
+#threads strong:empty, #topic-list strong:empty { display: none; }
 #threads strong, #topic-list strong {
   grid-column: 1;
   font-size: 13px;
@@ -426,6 +427,25 @@
 #all-threads span { grid-row: 1; }
 #all-threads strong { grid-column: 3; grid-row: 1; font-size: 13px; font-weight: 600; }
 #all-threads strong:empty { display: none; }
+.thread-flags {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 18px;
+}
+#all-threads .thread-flags { grid-column-start: 2; }
+.thread-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--read);
+  font-size: 13.5px;
+  font-weight: 400;
+  font-style: normal;
+  white-space: nowrap;
+}
 #all-threads p { margin: 0 0 5px; grid-column-end: -1; font-size: 15px; }
 #all-threads .fresh span, #all-threads [aria-current] span, #all-threads strong { color: var(--ink); font-weight: 650; }
 #all-threads .rail-more { margin-block: 16px; min-height: 44px; color: var(--read); }

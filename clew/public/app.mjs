@@ -2286,6 +2286,27 @@ function offerPins(page, signal, session, actions) {
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   let summary, reading, owner, selected, view, afterClose;
 
+  // Both the pin rail above the threads and the marks inside them can
+  // move a pressed row. Let the click land before applying a late read.
+  let press, release, releaseTimer;
+  function endPress() {
+    clearTimeout(releaseTimer);
+    release?.();
+    press = release = null;
+  }
+  page.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) return;
+    clearTimeout(releaseTimer);
+    if (!event.target.closest('#current-thread, a[data-thread-id]')) return endPress();
+    press ??= new Promise(resolve => { release = resolve; });
+  }, { signal, capture: true });
+  for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, event => {
+    if (press && event.isPrimary) releaseTimer = setTimeout(endPress, 0);
+  }, { signal, capture: true });
+  window.addEventListener('blur', endPress, { signal });
+  signal.addEventListener('abort', endPress, { once: true });
+
+  const markThreads = pieces => rail.dispatchEvent(new CustomEvent('thread-pins', { detail: pieces }));
   const dirty = new Set(), notebookIds = new Set();
   let timer;
   function refresh(hits) {
@@ -2322,6 +2343,7 @@ function offerPins(page, signal, session, actions) {
     // under its saved identity. Remember only IDs, for this visit.
     for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
     summary = pieces;
+    markThreads(pieces);
     if (layout) rail.dispatchEvent(new Event('pins-layout'));
     view?.update(pieces, dirty);
   }
@@ -2330,7 +2352,7 @@ function offerPins(page, signal, session, actions) {
     clearTimeout(timer);
     timer = null;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(answer => {
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).finally(() => press).then(answer => {
       if (!current()) return;
       if (reading !== pending) return reading;
       const result = checkedView(answer, bootstrap.instance_id);
@@ -2340,7 +2362,10 @@ function offerPins(page, signal, session, actions) {
     }).catch(error => {
       // The first opening may be waiting on a rail request superseded
       // by a live refresh. Only the current request can fail that open.
-      if (reading === pending) throw error;
+      if (reading === pending) {
+        if (current()) markThreads([]);
+        throw error;
+      }
       return reading;
     }).finally(() => { if (reading === pending) reading = null; });
     return reading = pending;
@@ -11505,6 +11530,44 @@ function calendarHeadings(now) {
   };
 }
 
+function threadPinCounts(pieces) {
+  const counts = new Map();
+  for (const pin of pieces) {
+    if (!pin.root_id || pin.gone || pin.moved || pin.trashed) continue;
+    counts.set(pin.root_id, (counts.get(pin.root_id) || 0) + 1);
+  }
+  return counts;
+}
+
+// Keep the existing Ask or unread node in place. The overview's optional
+// preview remains the fourth child, including while a pin is added or lost.
+function markThread(node, count) {
+  const slot = node.children[2];
+  const marked = slot.tagName !== 'STRONG';
+  if (!count) {
+    if (marked) slot.replaceWith(slot.firstElementChild);
+    return;
+  }
+  const label = count === 1 ? 'Pinned' : count + ' pinned';
+  if (marked) {
+    const words = slot.lastElementChild.lastChild;
+    if (words.data !== label) words.data = label;
+    return;
+  }
+  const doc = node.ownerDocument;
+  const flags = doc.createElement('div'), pin = doc.createElement('i');
+  flags.className = 'thread-flags';
+  pin.className = 'thread-pin';
+  pin.append(glyph('pin', doc, 16), label);
+  slot.replaceWith(flags);
+  flags.append(slot, pin);
+}
+
+function badge(node) {
+  const slot = node.children[2];
+  return slot.tagName === 'STRONG' ? slot : slot.firstElementChild;
+}
+
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date$2 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 const text$2 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
@@ -11542,6 +11605,21 @@ function threadList(doc, signal, session, preview) {
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
   let views, items, active, counts, more;
+  let pins = new Map();
+  // Late summaries update only the affected marks, never the row order,
+  // keyboard focus or paging cursors. Newly opened folds use the same map.
+  doc.getElementById('pins-rail').addEventListener('thread-pins', event => {
+    const before = pins;
+    pins = threadPinCounts(event.detail);
+    if (!pins.size && !before.size) return;
+    function patch(node, id) {
+      if (pins.get(id) !== before.get(id)) markThread(node, pins.get(id));
+    }
+    if (current.firstChild) patch(current, session.threadRows.get(current)?.id);
+    for (const [key, node] of nodes) {
+      if (node.dataset.threadId && !key.includes('Trash:')) patch(node, node.dataset.threadId);
+    }
+  }, { signal });
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
@@ -11567,8 +11645,10 @@ function threadList(doc, signal, session, preview) {
     }
     node.toggleAttribute('data-away', Boolean(away));
     text$2(node.children[1], away ? 'in its own window' : when);
-    node.children[2].classList.toggle('ask', Boolean(row.waiting));
-    text$2(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    const status = badge(node);
+    status.classList.toggle('ask', Boolean(row.waiting));
+    text$2(status, row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    if (pins.size || status !== node.children[2]) markThread(node, key !== 'Trash' && pins.get(row.id));
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -11785,7 +11865,7 @@ function threadList(doc, signal, session, preview) {
     return count => {
       if (rows !== items || !row || row.waiting) return;
       row.arrivals = count + ' new';
-      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(current.children[2], row.arrivals);
+      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(badge(current), row.arrivals);
     };
   };
 }

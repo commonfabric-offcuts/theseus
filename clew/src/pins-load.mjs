@@ -52,6 +52,27 @@ export function offerPins(page, signal, session, actions) {
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   let summary, reading, owner, selected, view, afterClose;
 
+  // Both the pin rail above the threads and the marks inside them can
+  // move a pressed row. Let the click land before applying a late read.
+  let press, release, releaseTimer;
+  function endPress() {
+    clearTimeout(releaseTimer);
+    release?.();
+    press = release = null;
+  }
+  page.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) return;
+    clearTimeout(releaseTimer);
+    if (!event.target.closest('#current-thread, a[data-thread-id]')) return endPress();
+    press ??= new Promise(resolve => { release = resolve; });
+  }, { signal, capture: true });
+  for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, event => {
+    if (press && event.isPrimary) releaseTimer = setTimeout(endPress, 0);
+  }, { signal, capture: true });
+  window.addEventListener('blur', endPress, { signal });
+  signal.addEventListener('abort', endPress, { once: true });
+
+  const markThreads = pieces => rail.dispatchEvent(new CustomEvent('thread-pins', { detail: pieces }));
   const dirty = new Set(), notebookIds = new Set();
   let timer;
   function refresh(hits) {
@@ -88,6 +109,7 @@ export function offerPins(page, signal, session, actions) {
     // under its saved identity. Remember only IDs, for this visit.
     for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
     summary = pieces;
+    markThreads(pieces);
     if (layout) rail.dispatchEvent(new Event('pins-layout'));
     view?.update(pieces, dirty);
   }
@@ -96,7 +118,7 @@ export function offerPins(page, signal, session, actions) {
     clearTimeout(timer);
     timer = null;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(answer => {
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).finally(() => press).then(answer => {
       if (!current()) return;
       if (reading !== pending) return reading;
       const result = checkedView(answer, bootstrap.instance_id);
@@ -106,7 +128,10 @@ export function offerPins(page, signal, session, actions) {
     }).catch(error => {
       // The first opening may be waiting on a rail request superseded
       // by a live refresh. Only the current request can fail that open.
-      if (reading === pending) throw error;
+      if (reading === pending) {
+        if (current()) markThreads([]);
+        throw error;
+      }
       return reading;
     }).finally(() => { if (reading === pending) reading = null; });
     return reading = pending;

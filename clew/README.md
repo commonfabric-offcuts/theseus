@@ -668,6 +668,12 @@ keep the same controls.
 Collapsing during an edit keeps the latest confirmed title and time.
 Leaving the topic releases the cache.
 
+Run `node clew/check-thread-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"`
+to check pin marks in the side rail, topic home, full list, Done and Archived
+in Chromium and WebKit at 390 and 1280 px. The check counts summary reads,
+changes pins on a disposable board, holds a row through a late update,
+and checks recovery after a failed read. Set `CLEW_PICTURES` to save pictures.
+
 Run `node clew/check-live-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"`
 to check remote edits, focus and scroll, Add, cached reopening, failed
 refreshes, simultaneous changes, unpinning and retraction in Chromium

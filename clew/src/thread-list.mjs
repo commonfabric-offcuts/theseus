@@ -2,6 +2,45 @@ import { loadOverview, overview } from './overview-load.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
 import { watchDays } from '../../web/times.mjs';
+import { glyph } from '../../web/glyphs.mjs';
+
+export function threadPinCounts(pieces) {
+  const counts = new Map();
+  for (const pin of pieces) {
+    if (!pin.root_id || pin.gone || pin.moved || pin.trashed) continue;
+    counts.set(pin.root_id, (counts.get(pin.root_id) || 0) + 1);
+  }
+  return counts;
+}
+
+// Keep the existing Ask or unread node in place. The overview's optional
+// preview remains the fourth child, including while a pin is added or lost.
+function markThread(node, count) {
+  const slot = node.children[2];
+  const marked = slot.tagName !== 'STRONG';
+  if (!count) {
+    if (marked) slot.replaceWith(slot.firstElementChild);
+    return;
+  }
+  const label = count === 1 ? 'Pinned' : count + ' pinned';
+  if (marked) {
+    const words = slot.lastElementChild.lastChild;
+    if (words.data !== label) words.data = label;
+    return;
+  }
+  const doc = node.ownerDocument;
+  const flags = doc.createElement('div'), pin = doc.createElement('i');
+  flags.className = 'thread-flags';
+  pin.className = 'thread-pin';
+  pin.append(glyph('pin', doc, 16), label);
+  slot.replaceWith(flags);
+  flags.append(slot, pin);
+}
+
+function badge(node) {
+  const slot = node.children[2];
+  return slot.tagName === 'STRONG' ? slot : slot.firstElementChild;
+}
 
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
@@ -40,6 +79,21 @@ export function threadList(doc, signal, session, preview) {
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
   let views, items, active, counts, more;
+  let pins = new Map();
+  // Late summaries update only the affected marks, never the row order,
+  // keyboard focus or paging cursors. Newly opened folds use the same map.
+  doc.getElementById('pins-rail').addEventListener('thread-pins', event => {
+    const before = pins;
+    pins = threadPinCounts(event.detail);
+    if (!pins.size && !before.size) return;
+    function patch(node, id) {
+      if (pins.get(id) !== before.get(id)) markThread(node, pins.get(id));
+    }
+    if (current.firstChild) patch(current, session.threadRows.get(current)?.id);
+    for (const [key, node] of nodes) {
+      if (node.dataset.threadId && !key.includes('Trash:')) patch(node, node.dataset.threadId);
+    }
+  }, { signal });
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
@@ -65,8 +119,10 @@ export function threadList(doc, signal, session, preview) {
     }
     node.toggleAttribute('data-away', Boolean(away));
     text(node.children[1], away ? 'in its own window' : when);
-    node.children[2].classList.toggle('ask', Boolean(row.waiting));
-    text(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    const status = badge(node);
+    status.classList.toggle('ask', Boolean(row.waiting));
+    text(status, row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    if (pins.size || status !== node.children[2]) markThread(node, key !== 'Trash' && pins.get(row.id));
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -283,7 +339,7 @@ export function threadList(doc, signal, session, preview) {
     return count => {
       if (rows !== items || !row || row.waiting) return;
       row.arrivals = count + ' new';
-      if (current.parentNode && !page.hasAttribute('data-new-thread')) text(current.children[2], row.arrivals);
+      if (current.parentNode && !page.hasAttribute('data-new-thread')) text(badge(current), row.arrivals);
     };
   };
 }
