@@ -24,3 +24,18 @@ def pack_positions(answer, args):
             row["acts"]["cover_ref"] = root
         rows.append(row)
     return dict(answer, items=rows, position_format=FORMAT, positions=positions)
+
+
+def position_of(page, item):
+    # A sparse page may fit more rows inline, even when packing was requested.
+    if "positions" in page:
+        return page["positions"][item["stack_position_ref"]]
+    return item["stack_position"]
+
+
+def remove_preview_items(page, ids):
+    page["items"] = [item for item in page["items"] if item["id"] not in ids]
+    if "positions" in page:
+        positions = page["positions"]
+        page["positions"] = {item["stack_position_ref"]: positions[item["stack_position_ref"]]
+                             for item in page["items"]}

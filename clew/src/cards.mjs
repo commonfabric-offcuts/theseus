@@ -10,6 +10,7 @@ import { dayStart, nextDayStart, watchDays } from '../../web/times.mjs';
 
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+let shortDate;
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
@@ -35,6 +36,22 @@ function calendarDay(sent, now) {
   if (nextDayStart(sent) === today) return 'Yesterday';
   const year = new Date(sent).getFullYear();
   return dayFormat.format(sent).replace(',', '') + (year === new Date(now).getFullYear() ? '' : ' ' + year);
+}
+
+function editTime(ms, columnTime) {
+  const time = hours.format(ms);
+  if (dayStart(ms) === dayStart(columnTime)) return time;
+  shortDate ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+  const format = new Date(ms).getFullYear() === new Date(columnTime).getFullYear() ? shortDate : date;
+  return format.format(ms) + ', ' + time;
+}
+
+function editCaption(item, placement) {
+  const columnTime = placement?.at_ms ?? item.sent_ms;
+  const latest = item.edited_ms;
+  let label = latest && latest !== placement?.at_ms ? 'Edited ' + editTime(latest, columnTime) : 'Edited';
+  if (placement) label += ', first sent ' + editTime(item.sent_ms, columnTime);
+  return label;
 }
 
 export function bylineDetail(item, nameOf) {
@@ -185,7 +202,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
     entry.retire = drawWords(entry.words, item, session, onExpanded, name);
-    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
+    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, item, ask, session, handlers);
   }
 }
 
@@ -275,3 +292,5 @@ export function mountCards(host, signal, session, onRead, handlers) {
     return thread;
   };
 }
+
+export { editCaption };

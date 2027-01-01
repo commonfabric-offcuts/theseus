@@ -1,4 +1,5 @@
 // All IDs, words, dates and counts below belong to this isolated browser.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { dotBytes, dotPicture } from './check-words.mjs';
@@ -94,6 +95,7 @@ export async function checkFolds(browser, origin) {
         }
         if (name !== 'topic_opening') return route.continue();
         const response = await route.fetch(), json = await response.json();
+        json.feed = expandPositions(json.feed);
         const feed = json.feed, first = feed.items[0];
         destination ??= feed.items.reduce((a, b) => a.seq > b.seq ? a : b).id;
         instance = feed.instance_id;
@@ -367,7 +369,7 @@ export async function checkFolds(browser, origin) {
         await frames();
         const rect = await wide.boundingBox(), corner = await wide.locator('.message-bar').boundingBox();
         assert.equal(rect.width, 340);
-        assert.equal(corner.y, rect.y - 16);
+        assert.equal(corner.y + corner.height, rect.y - 6);
         assert.equal(corner.x + corner.width, rect.x + rect.width);
         await wide.evaluate(node => { node.style.width = ''; });
         await frames();
@@ -486,6 +488,7 @@ async function checkDisclosure(browser, origin, width) {
       if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
       const response = await route.fetch(), json = await response.json();
       instance = json.instance_id;
+      json.feed = expandPositions(json.feed);
       const feed = json.feed, [peer, own, last, short, brief] = [...feed.items].sort((a, b) => a.seq - b.seq);
       const notes = ['The first six are secure.', 'Two shackles were worn.', 'I replaced both.',
         'I wrote down the sizes.', 'Three moorings still need chain.', 'Twelve metres each.',
@@ -630,6 +633,7 @@ async function checkBlocks(browser, origin, width) {
       const { name, args } = route.request().postDataJSON();
       if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
       const response = await route.fetch(), json = await response.json();
+      json.feed = expandPositions(json.feed);
       const { feed } = json;
       feed.items = feed.items.sort((a, b) => a.seq - b.seq).slice(0, samples.length);
       const root = feed.items[0].id;

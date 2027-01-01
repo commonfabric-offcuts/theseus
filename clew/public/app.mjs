@@ -92,99 +92,6 @@ function afterPaint(win, read) {
   };
 }
 
-// The form belongs to the selected outcome, which can differ from the
-// conversation in the reader. Only a confirmed topic goes through navigate.
-function mountNewTopic(session, signal, openTopic, refresh) {
-  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
-  const field = document.getElementById('topic-name'), choices = form.elements.kind;
-  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
-  const pending = new Map();
-  let workspace, active;
-
-  function dismiss(restore = false) {
-    active = null;
-    form.hidden = true;
-    button.setAttribute('aria-expanded', 'false');
-    form.reset();
-    if (restore) button.focus({ preventScroll: true });
-  }
-  function paint() {
-    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
-    field.setAttribute('aria-label', field.placeholder);
-    // An uncertain request may have committed. Confirm it before accepting
-    // a different name, even after switching outcomes and coming back.
-    field.readOnly = Boolean(active?.busy || active?.send);
-    for (const radio of choices) radio.disabled = field.readOnly;
-    submit.disabled = Boolean(active?.busy) || !field.value.trim();
-    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
-    note.textContent = active?.error || '';
-  }
-  button.addEventListener('click', () => {
-    if (!form.hidden) return dismiss(true);
-    active = pending.get(workspace);
-    field.value = active?.name ?? '';
-    choices.value = active?.folder ? 'folder' : 'topic';
-    paint();
-    form.hidden = false;
-    button.setAttribute('aria-expanded', 'true');
-    field.focus({ preventScroll: true });
-  }, { signal });
-  form.addEventListener('input', () => {
-    if (!field.readOnly) active = null;
-    paint();
-  }, { signal });
-  form.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dismiss(true);
-    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
-  }, { signal });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const name = field.value.trim();
-    if (!workspace || form.hidden || active?.busy || !name) return;
-    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
-    pending.set(workspace, attempt);
-    attempt.busy = true;
-    attempt.error = '';
-    paint();
-    let id;
-    try {
-      if (!attempt.send) {
-        const { creation } = await import('./create.mjs');
-        attempt.send = creation(session, signal, attempt);
-      }
-      id = await attempt.send();
-    } catch (error) {
-      if (signal.aborted) return;
-      attempt.busy = false;
-      if (error.refused || !attempt.send) {
-        pending.delete(attempt.workspace);
-        attempt.send = null;
-        attempt.error = 'Couldn’t create it. Check the name and try again.';
-      } else attempt.error = 'Creation not confirmed. Retry to check.';
-      if (active === attempt) paint();
-      return;
-    }
-    pending.delete(attempt.workspace);
-    if (signal.aborted || workspace !== attempt.workspace) return;
-    void refresh();
-    if (active !== attempt) return;
-    dismiss(attempt.folder);
-    if (!attempt.folder) openTopic(id);
-  }, { signal });
-  return {
-    dismiss,
-    workspace(id) {
-      if (id === workspace) return;
-      dismiss();
-      workspace = id;
-      button.hidden = !id;
-    },
-  };
-}
-
 // Diagnostic labels only. Refresh keys can contain private IDs after the colon.
 // Keep the wire vocabulary in sync with aim_next/request_trace.py.
 const resources = new Set([
@@ -711,7 +618,9 @@ const POSITION_FORMAT = 'root-table-v1';
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const copy$4 = value => JSON.parse(JSON.stringify(value));
-const refused = () => { throw Error('The dossier positions could not be confirmed.'); };
+const refused = () => {
+  throw Object.assign(Error('The dossier positions could not be confirmed.'), { code: 'INVALID_DOSSIER_POSITIONS' });
+};
 const offeredPositionFormat = answer =>
   Array.isArray(answer?.read_formats?.dossier_positions) &&
   answer.read_formats.dossier_positions.includes(POSITION_FORMAT) ? POSITION_FORMAT : null;
@@ -720,7 +629,8 @@ function expandPositions(answer) {
   if (!object(answer) || answer.error) return answer;
   if (!own(answer, 'position_format')) {
     // A complete legacy answer is a valid fallback, never a partial reference.
-    if (own(answer, 'positions') || answer.items?.some(row => own(row, 'stack_position_ref') || own(row?.acts ?? {}, 'cover_ref'))) refused();
+    if (own(answer, 'positions') || answer.items != null && (!Array.isArray(answer.items) ||
+        answer.items.some(row => !object(row) || own(row, 'stack_position_ref') || own(row.acts ?? {}, 'cover_ref')))) refused();
     return answer;
   }
   if (answer.position_format !== POSITION_FORMAT || !object(answer.positions) || !Array.isArray(answer.items)) refused();
@@ -2160,6 +2070,509 @@ class RevisionTargets {
   }
 }
 
+// Every time the page shows, in one form (docs/times.md), by the viewer's own
+// calendar day: today's as the time ("4:40 AM"), yesterday's as
+// "Yesterday 9:12 PM", and anything earlier dated ("7:41 AM Thu Nov 5"). A
+// time element stores its timestamp and ISO date.
+
+// The page's clock. A check fixes now, so no result depends on the day it runs.
+const clock$1 = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
+
+const hours$1 = when => when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+// The local midnight that begins the day holding ms, and the one that ends
+// it. Both are built from the calendar date, so a day of 23 or 25 hours ends
+// at its own midnight.
+function dayStart(ms) {
+  const when = new Date(ms);
+  return new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime();
+}
+function nextDayStart(ms) {
+  const when = new Date(ms);
+  return new Date(when.getFullYear(), when.getMonth(), when.getDate() + 1).getTime();
+}
+
+// "7:41 AM Thu Nov 5", in the reader's own time zone, whatever the day.
+function datedTime(ms) {
+  const when = new Date(ms);
+  const day = when.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '');
+  return `${hours$1(when)} ${day}`;
+}
+
+// The time as shown on the page: "4:40 AM" today, "Yesterday 9:12 PM", and
+// the dated form for any other day, a later one included.
+function shownTime(ms, now = clock$1.now(), relativeYesterday = true) {
+  const today = dayStart(now);
+  if (dayStart(ms) === today) return hours$1(new Date(ms));
+  if (relativeYesterday && nextDayStart(ms) === today) return `Yesterday ${hours$1(new Date(ms))}`;
+  return datedTime(ms);
+}
+
+// A label can need different space once the time includes a date. Update
+// that choice with the text, even when midnight doesn't redraw the card.
+const dayLabels = new WeakMap();
+function paintDayLabel(label, ms, now) {
+  label.dataset.timeDay = dayStart(ms) === dayStart(now) ? 'today' : 'dated';
+}
+
+// A shown time as a <time> element: its words follow the day (repaintTimes).
+function timeNode(ms, doc, { dateYesterday = false, dayLabel } = {}) {
+  const node = doc.createElement('time');
+  node.dataset.ms = String(ms);
+  if (dateYesterday) node.dataset.dateYesterday = '';
+  node.dateTime = new Date(ms).toISOString();
+  const now = clock$1.now();
+  node.textContent = shownTime(ms, now, !dateYesterday);
+  if (dayLabel) {
+    dayLabels.set(node, dayLabel);
+    paintDayLabel(dayLabel, ms, now);
+  }
+  return node;
+}
+
+function shownTimeRange(from, to) {
+  if (dayStart(from) !== dayStart(to)) return `${shownTime(from)} – ${shownTime(to)}`;
+  const start = hours$1(new Date(from)), end = hours$1(new Date(to));
+  if (start === end) return shownTime(to);
+  const suffix = end.slice(-3);
+  const first = start.endsWith(suffix) ? start.slice(0, -3) : start;
+  return shownTime(to).replace(end, `${first}–${end}`);
+}
+
+// Every shown time on the page, in the words for the day it now is.
+function repaintTimes(doc) {
+  for (const node of doc.querySelectorAll('time[data-ms]')) {
+    // A time said out loud keeps its form (spokenNode).
+    const ms = Number(node.dataset.ms), now = clock$1.now();
+    const words = node.dataset.untilMs ? shownTimeRange(ms, Number(node.dataset.untilMs))
+      : node.dataset.form ? spokenTime(ms, node.dataset.form)
+        : shownTime(ms, now, node.dataset.dateYesterday === undefined);
+    if (node.textContent !== words) node.textContent = words;
+    const label = dayLabels.get(node);
+    if (label) paintDayLabel(label, ms, now);
+  }
+}
+
+// Calls repaint when the viewer's day changes while the page is open. One
+// timer is set for the next local midnight, the instant the words change,
+// and set again when it fires; nothing checks in between. A machine asleep
+// at midnight runs that timer late, and the clock or the zone can change
+// under it, so the page also looks again when it comes back into view or
+// focus. Returns what stops it.
+function watchDays({ doc, win, repaint = () => repaintTimes(doc), timers = clock$1 }) {
+  let day = dayStart(timers.now()), timer = null;
+  const check = () => {
+    const now = timers.now();
+    if (dayStart(now) !== day) { day = dayStart(now); repaint(); }
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = timers.setTimeout(check, nextDayStart(now) - now);
+  };
+  const shown = () => { if (doc.visibilityState === 'visible') check(); };
+  doc.addEventListener('visibilitychange', shown);
+  win.addEventListener('focus', check);
+  win.addEventListener('pageshow', check);
+  check();
+  return () => {
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
+    doc.removeEventListener('visibilitychange', shown);
+    win.removeEventListener('focus', check);
+    win.removeEventListener('pageshow', check);
+  };
+}
+
+// A time said out loud, as the outcome light says it (item 86), by the
+// reader's calendar day, on the same day boundaries and 12-hour clock as
+// shownTime. Forms:
+//   at     after a verb:    "at 6:45 AM", "yesterday at 9:40 PM", "Tuesday at 4:10 PM", "on Nov 3 at 4:10 PM"
+//   since  after "since":   "1:48 AM", "yesterday at 3:15 PM", "Tuesday at 4:10 PM", "Nov 3 at 4:10 PM"
+//   short  in a rail row:   "6:40 AM", "yesterday 3:15 PM", "Tue 4:10 PM", "Nov 3 4:10 PM"
+//   day                     "5:10 AM", "yesterday", "Tuesday", "Nov 3"
+//   dayShort                "5:10 AM", "yesterday", "Tue", "Nov 3"
+//   editDay                 "today", "yesterday", "Tue", "Nov 3", "Nov 3, 2025"
+//   chatBreak               "Today 9:41 AM", "Yesterday 4:10 PM", "Dec 27, 4:10 PM"
+//   part   talk in the hour "this morning", "this afternoon", "this evening", "yesterday", else as day
+//   commaSince, dayAt       as since and day, but today's time with "at"
+// A year other than this one is added ("Nov 3, 2025").
+function spokenTime(ms, form, now = clock$1.now()) {
+  const when = new Date(ms), clockWords = hours$1(when);
+  const days = Math.round((dayStart(now) - dayStart(ms)) / 86400000);
+  const sameYear = when.getFullYear() === new Date(now).getFullYear();
+  const date = when.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  if (form === 'chatBreak') {
+    const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${date},`;
+    return `${day} ${clockWords}`;
+  }
+  const weekday = when.toLocaleDateString('en-US', { weekday: 'long' }), weekdayShort = when.toLocaleDateString('en-US', { weekday: 'short' });
+  const kind = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? 'week' : 'older';
+  if (form === 'editDay') {
+    if (!sameYear) return date;
+    return { today: 'today', yesterday: 'yesterday', week: weekdayShort, older: date }[kind];
+  }
+  if (form === 'part' && kind === 'today') {
+    const hour = when.getHours();
+    return hour < 12 ? 'this morning' : hour < 18 ? 'this afternoon' : 'this evening';
+  }
+  const words = {
+    at: { today: `at ${clockWords}`, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `on ${date} at ${clockWords}` },
+    since: { today: clockWords, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `${date} at ${clockWords}` },
+    short: { today: clockWords, yesterday: `yesterday ${clockWords}`, week: `${weekdayShort} ${clockWords}`, older: `${date} ${clockWords}` },
+    day: { today: clockWords, yesterday: 'yesterday', week: weekday, older: date },
+    dayShort: { today: clockWords, yesterday: 'yesterday', week: weekdayShort, older: date },
+  };
+  // After a sentence or a comma: today's time with "at", any other day as since says it.
+  words.commaSince = { ...words.since, today: words.at.today };
+  // "reached yesterday", or today "reached at 5:10 AM".
+  words.dayAt = { ...words.day, today: words.at.today };
+  return (words[form] ?? words.day)[kind];
+}
+
+// A time said out loud as a <time> element: its words follow the day
+// (repaintTimes keeps its form).
+function spokenNode(ms, form, doc, options) {
+  const node = timeNode(ms, doc, options);
+  node.dataset.form = form;
+  node.textContent = spokenTime(ms, form);
+  return node;
+}
+
+const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
+
+function pinTime(pin, doc) {
+  const stamp = pin.edited_ms ?? (pin.kind === 'message' ? pin.sent_ms : null);
+  if (!Number.isSafeInteger(stamp)) return null;
+  const time = spokenNode(stamp, 'short', doc);
+  time.title = (pin.edited_ms == null ? 'Sent ' : 'Edited ') + new Date(stamp).toLocaleString();
+  return time;
+}
+
+// Delete retired keys first. Removing one pin must not detach the next
+// button (and its focus), or move a retained iframe through the document.
+function syncPins(parent, pieces, patch) {
+  const rows = new Map([...parent.children].map(row => [row.dataset.pin, row]));
+  const keys = new Set(pieces.map(pinKey));
+  for (const [key, row] of rows) if (!keys.has(key)) row.remove();
+  let next = parent.firstElementChild;
+  for (const pin of pieces) {
+    const key = pinKey(pin), row = patch(pin, rows.get(key));
+    if (row !== next) {
+      row.dataset.pin = key;
+      parent.insertBefore(row, next);
+    }
+    next = row.nextElementSibling;
+  }
+}
+
+function pinHeading(row, name, pin) {
+  const title = pin.title || (pin.gone ? 'Link removed' : 'Pinned piece');
+  if (name.textContent !== title) name.textContent = title;
+  const old = row.querySelector('time'), time = pinTime(pin, row.ownerDocument);
+  if (!time) old?.remove();
+  else if (!old) row.append(time);
+  else if (old.dateTime !== time.dateTime || old.title !== time.title) old.replaceWith(time);
+}
+
+// The rail needs only the summary. Keep body readers and media out of the
+// first visit, even when the desktop has room to show every saved pin.
+function offerPins(page, signal, session, actions) {
+  const { topicId, dismissMenus, cancelPendingSearch } = actions;
+  const { api, bootstrap } = session, doc = page.ownerDocument;
+  const get = id => doc.getElementById(id);
+  const rail = get('pins-rail'), list = get('pins-list'), entry = get('open-pins');
+  const small = rail.querySelector('[data-pins=small]'), large = rail.querySelector('[data-pins=large]');
+  const tabs = page.querySelector('#topic-views .topic-tabs'), feed = tabs.querySelector('.open-feed');
+  rail.hidden = entry.hidden = list.hidden = false;
+  small.setAttribute('aria-expanded', 'true');
+  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
+  let summary, reading, owner, selected, view, afterClose;
+
+  const dirty = new Set(), notebookIds = new Set();
+  let timer;
+  function refresh(hits) {
+    if (!current()) return;
+    for (const kind of hits) dirty.add(kind);
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (current()) void readSummary(true, true).catch(() => {});
+    }, 100);
+  }
+
+  function paint(pieces) {
+    const countChanged = summary?.length !== pieces.length;
+    if (countChanged) entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
+    const previous = new Map(summary?.map(pin => [pinKey(pin), pin]));
+    let layout = countChanged;
+    syncPins(list, pieces, (pin, row) => {
+      if (!row) {
+        row = doc.createElement('button');
+        row.type = 'button';
+        row.className = 'pin-row';
+        row.append(doc.createElement('span'));
+      }
+      const old = previous.get(pinKey(pin));
+      if (!old || old.title !== pin.title || old.gone !== pin.gone ||
+          old.sent_ms !== pin.sent_ms || old.edited_ms !== pin.edited_ms) {
+        pinHeading(row, row.firstElementChild, pin);
+        layout = true;
+      }
+      return row;
+    });
+    // A deleted page is absent from the summary but can be restored
+    // under its saved identity. Remember only IDs, for this visit.
+    for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
+    summary = pieces;
+    if (layout) rail.dispatchEvent(new Event('pins-layout'));
+    view?.update(pieces, dirty);
+  }
+  function readSummary(fresh = false, background = false) {
+    if (reading && !fresh) return reading;
+    clearTimeout(timer);
+    timer = null;
+    const pending = api.view('topic_pins', { topic_id: topicId },
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(answer => {
+      if (!current()) return;
+      if (reading !== pending) return reading;
+      const result = checkedView(answer, bootstrap.instance_id);
+      if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
+      paint(result.pins);
+      if (!timer) dirty.clear();
+    }).catch(error => {
+      // The first opening may be waiting on a rail request superseded
+      // by a live refresh. Only the current request can fail that open.
+      if (reading === pending) throw error;
+      return reading;
+    }).finally(() => { if (reading === pending) reading = null; });
+    return reading = pending;
+  }
+
+  function hide() {
+    if (!owner) return;
+    owner.abort();
+    owner = null;
+    cancelPendingSearch();
+    view?.hide();
+    entry.removeAttribute('aria-busy');
+    const resume = afterClose;
+    afterClose = null;
+    if (!signal.aborted) {
+      entry.focus({ preventScroll: true });
+      resume?.();
+    }
+  }
+  function close(then) {
+    if (!owner || afterClose) return;
+    afterClose = then ?? (() => {});
+    if (history.state?.clewPins) history.back();
+    else hide();
+  }
+  async function open(key, restore = false) {
+    if (!current()) return;
+    if (owner) {
+      if (!key || afterClose) return;
+      selected = key;
+      if (history.state?.clewPins) {
+        try { history.replaceState({ ...history.state, clewPins: { key } }, ''); }
+        catch { /* The current page still honors the selection. */ }
+      }
+      view?.focus(key);
+      return;
+    }
+    selected = key;
+    const visit = owner = new AbortController();
+    cancelPendingSearch();
+    dismissMenus();
+    if (!restore) {
+      try { history.pushState({ ...history.state, clewPins: { key } }, ''); }
+      catch { /* Feed and Escape still work without a history entry. */ }
+    }
+    entry.setAttribute('aria-busy', 'true');
+    try {
+      if (!view) {
+        const module = await import('./pinned-pieces.mjs');
+        await module.loadStyle(doc);
+        if (owner !== visit) return;
+        if (!current()) return close();
+        view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
+          load: () => readSummary(true), searchSignal: () => owner.signal });
+      }
+      view.show(summary);
+      if (summary) {
+        if (selected) view.focus(selected);
+        // Never let a late refresh move focus or close the cached page.
+        void readSummary(false, true).catch(() => {});
+      } else {
+        await readSummary();
+        if (owner !== visit) return;
+        if (!summary) throw Error('Couldn’t confirm pinned pieces.');
+        if (selected) view.focus(selected);
+      }
+    } catch {
+      if (owner === visit) close(() => { get('reader-status').textContent = 'Couldn’t open pinned pieces. Try again.'; });
+    } finally {
+      if (owner === visit) entry.removeAttribute('aria-busy');
+    }
+  }
+
+  for (const button of [entry, large]) button.addEventListener('click', () => void open(), { signal });
+  list.addEventListener('click', event => {
+    const row = event.target.closest('.pin-row');
+    if (row) void open(row.dataset.pin);
+  }, { signal });
+  small.addEventListener('click', () => {
+    list.hidden = !list.hidden;
+    small.setAttribute('aria-expanded', String(!list.hidden));
+    if (!list.hidden && !summary) void readSummary().catch(() => {});
+    rail.dispatchEvent(new Event('pins-layout'));
+  }, { signal });
+  feed.addEventListener('click', () => { if (owner) close(); }, { signal });
+  page.addEventListener('click', event => {
+    if (!owner || event.defaultPrevented) return;
+    const button = event.target.closest('#thread-heading button, button.open-team, button[data-knowledge]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => button.click());
+  }, { capture: true, signal });
+  doc.addEventListener('keydown', event => {
+    if (!owner || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
+    event.preventDefault();
+    close();
+  }, { signal });
+  window.addEventListener('clew:pins', event => {
+    if (event.detail === topicId) void readSummary(true).catch(() => {});
+  }, { signal });
+  const cancel = afterPaint(window, () => {
+    if (current() && !summary) void readSummary().catch(() => {});
+  });
+  signal.addEventListener('abort', () => {
+    cancel();
+    clearTimeout(timer);
+    hide();
+    rail.hidden = entry.hidden = true;
+    entry.textContent = 'Pinned';
+    list.replaceChildren();
+  }, { once: true });
+  // Topic Notebook changes name the page. A linked wiki fact can
+  // identify only its workspace, even on the private change cursor.
+  function watches(item) {
+    const { resource_kind: kind, resource_id: id } = item;
+    if (!['memory', 'knowledge_page', 'linked_knowledge'].includes(kind)) return false;
+    if (!summary && reading) {
+      // The opening snapshot might predate this page change. Check its
+      // identity once we know which pages the reader actually pinned.
+      void reading.then(() => {
+        if (summary && current() && watches(item)) refresh([kind]);
+      }).catch(() => {});
+      return false;
+    }
+    if (kind === 'memory') return notebookIds.has(id);
+    if (kind === 'knowledge_page') return summary?.some(pin => pin.kind === 'wiki_page' && pin.id === id);
+    if (kind === 'linked_knowledge' && id === actions.workspaceId) return summary?.some(pin => pin.kind === 'wiki_page');
+    return false;
+  }
+  return { refresh, watches, updateTopic: () => view?.updateTopic(), restoreEntry() {
+    if (history.state?.clewPins) void open(history.state.clewPins.key, true);
+    else if (owner) hide();
+    else return false;
+    return true;
+  } };
+}
+
+// The form belongs to the selected outcome, which can differ from the
+// conversation in the reader. Only a confirmed topic goes through navigate.
+function mountNewTopic(session, signal, openTopic, refresh) {
+  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
+  const field = document.getElementById('topic-name'), choices = form.elements.kind;
+  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
+  const pending = new Map();
+  let workspace, active;
+
+  function dismiss(restore = false) {
+    active = null;
+    form.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    form.reset();
+    if (restore) button.focus({ preventScroll: true });
+  }
+  function paint() {
+    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
+    field.setAttribute('aria-label', field.placeholder);
+    // An uncertain request may have committed. Confirm it before accepting
+    // a different name, even after switching outcomes and coming back.
+    field.readOnly = Boolean(active?.busy || active?.send);
+    for (const radio of choices) radio.disabled = field.readOnly;
+    submit.disabled = Boolean(active?.busy) || !field.value.trim();
+    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
+    note.textContent = active?.error || '';
+  }
+  button.addEventListener('click', () => {
+    if (!form.hidden) return dismiss(true);
+    active = pending.get(workspace);
+    field.value = active?.name ?? '';
+    choices.value = active?.folder ? 'folder' : 'topic';
+    paint();
+    form.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    field.focus({ preventScroll: true });
+  }, { signal });
+  form.addEventListener('input', () => {
+    if (!field.readOnly) active = null;
+    paint();
+  }, { signal });
+  form.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss(true);
+    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  }, { signal });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const name = field.value.trim();
+    if (!workspace || form.hidden || active?.busy || !name) return;
+    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
+    pending.set(workspace, attempt);
+    attempt.busy = true;
+    attempt.error = '';
+    paint();
+    let id;
+    try {
+      if (!attempt.send) {
+        const { creation } = await import('./create.mjs');
+        attempt.send = creation(session, signal, attempt);
+      }
+      id = await attempt.send();
+    } catch (error) {
+      if (signal.aborted) return;
+      attempt.busy = false;
+      if (error.refused || !attempt.send) {
+        pending.delete(attempt.workspace);
+        attempt.send = null;
+        attempt.error = 'Couldn’t create it. Check the name and try again.';
+      } else attempt.error = 'Creation not confirmed. Retry to check.';
+      if (active === attempt) paint();
+      return;
+    }
+    pending.delete(attempt.workspace);
+    if (signal.aborted || workspace !== attempt.workspace) return;
+    void refresh();
+    if (active !== attempt) return;
+    dismiss(attempt.folder);
+    if (!attempt.folder) openTopic(id);
+  }, { signal });
+  return {
+    dismiss,
+    workspace(id) {
+      if (id === workspace) return;
+      dismiss();
+      workspace = id;
+      button.hidden = !id;
+    },
+  };
+}
+
 // The order a person keeps their outcomes in, and each outcome's topics
 // (docs/outline-order.md). Core keeps it for them alone (outline.order_set)
 // and hands it back on every outcome list and topic list (`order`). What the
@@ -2489,7 +2902,7 @@ function reloader(load) {
 const text$4 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 const get$2 = id => document.getElementById(id);
 const initials$1 = name => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
-const waiting = row => row.wait_counts ? row.wait_counts.questions + row.wait_counts.to_accept :
+const waiting$1 = row => row.wait_counts ? row.wait_counts.questions + row.wait_counts.to_accept :
   row.rail_badges?.asks ?? 0;
 
 // The directory belongs to the signed-in session. Only the topic column
@@ -2524,7 +2937,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         button.append(document.createElement('span'), document.createElement('small'));
         buttons.set(row.id, button);
       }
-      const number = waiting(row);
+      const number = waiting$1(row);
       text$4(button.firstChild, initials$1(row.title));
       text$4(button.lastChild, number > 0 ? String(number) : '');
       button.title = row.title;
@@ -2675,6 +3088,98 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   };
 }
 
+// One backoff for the painted topic and outline in this tab. Each owner
+// still checks its own cursors and folds arrivals into one follow-up pass.
+// Rotate after a refusal so neither owner can starve the other.
+function refreshQueue(api) {
+  const pending = new Set();
+  let running, sleeping = false;
+  async function drain() {
+    sleeping = false;
+    for (const turn of pending) {
+      let answer, failed = false;
+      try { answer = await turn.dispatch(); }
+      catch (error) { answer = error; failed = true; }
+      if (!pending.delete(turn)) continue; // navigation during dispatch
+      if (isBusy(answer)) {
+        pending.add(turn);
+        turn.refused(answer);
+        sleeping = true;
+        return answer;
+      }
+      turn.finish(failed, answer);
+    }
+  }
+  async function run() {
+    if (running || !pending.size) return;
+    running = new AbortController();
+    const { signal } = running;
+    try {
+      await api.retryBusy(drain, signal, null, { read: true, current: () => pending.size > 0 });
+    } catch (error) {
+      if (!signal.aborted) {
+        for (const turn of pending) turn.finish(true, error);
+        pending.clear();
+      }
+    } finally {
+      running = null;
+      if (pending.size) void run();
+    }
+  }
+  function enqueue(dispatch, signal, refused) {
+    return new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      const turn = { dispatch, signal, refused, finish(failed, value) {
+        signal.removeEventListener('abort', cancel);
+        if (failed) reject(value);
+        else resolve(value);
+      } };
+      function cancel() {
+        pending.delete(turn);
+        turn.finish(true, signal.reason);
+        if (!pending.size) running?.abort();
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+      pending.add(turn);
+      void run();
+    });
+  }
+  return {
+    owner(signal, warn) {
+      // One deadline spans all the reads needed to confirm this refresh,
+      // including continuations, a fresh opening and held messages.
+      let timer;
+      function refused(answer) {
+        timer ??= setTimeout(() => warn(answer), 30000);
+      }
+      function finish() {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      signal.addEventListener('abort', finish, { once: true });
+      // Only the shared loop owns the delay. Dispatch still goes through
+      // the API's session check, background admission and transport bound.
+      // A folder press can preempt transport without confirming the
+      // outstanding list cursors. Keep the deadline with the owner.
+      const forPass = pass => ({ signal: pass, readClass: 'background', quietBusy: true, retryBusy: false,
+        whileBusy: () => !pass.aborted, readTurn: dispatch => enqueue(dispatch, pass, refused) });
+      return { options: forPass(signal), forPass, finish };
+    },
+    retry(signal) {
+      const turn = [...pending].find(row => row.signal === signal);
+      if (!turn) return false;
+      if (sleeping) {
+        // Wake the same work, without cancelling any active transport.
+        for (const other of [...pending]) {
+          if (other !== turn) { pending.delete(other); pending.add(other); }
+        }
+        running.abort();
+      }
+      return true;
+    },
+  };
+}
+
 // Same tab, reader, key and schema as Opened in web/outline-rail.mjs.
 // A failed storage write still changes the open folders in this tab.
 function folderState(bootstrap, tab) {
@@ -2743,8 +3248,8 @@ function outlineRows(tree, levels, state) {
 }
 
 // One projection for the authenticated reader's current outcome. Visits can
-// come and go while this read is in flight. Only changing outcomes, losing
-// access or ending the session can retire it.
+// come and go while a check is in flight. Manual page reads can interrupt
+// a passive check without advancing either of its cursors.
 
 const valid = (row, workspace) => row?.workspace_id === workspace &&
   typeof row.id === 'string' && row.id && typeof row.title === 'string';
@@ -2799,7 +3304,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
+function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -2807,20 +3312,21 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
   const recent = new Map();
   let current;
   function start(workspace) {
-    const controller = new AbortController(), { signal } = controller;
-    const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background' });
-      signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
-    };
+    let pass, reload, behind = false, warning = null;
+    const lifetime = new AbortController(), loading = new Map(), missed = new Map();
+    const owner = refreshes.owner(lifetime.signal, error => {
+      warning = error;
+      busy(true, !loading.size, actions());
+      failed(error);
+    });
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let disclosure = 0, painted = false;
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
     }
-    const info = async () => {
+    const info = async (read, signal) => {
       // The directory already loads outcome names and conversation IDs.
       // Reuse it on opening so the pinned row costs no extra request.
       const listed = !checkpoints && await lookup?.(workspace);
@@ -2838,7 +3344,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       }
       return { title: found.title, conversation };
     };
-    const pages = async (id, previous) => {
+    const pages = async (read, id, previous) => {
       const rows = new Map(previous?.rows);
       let next = previous?.next, order, last, root = previous?.root, loaded = previous?.loaded ?? 0;
       const count = requested.get(id) ?? 1;
@@ -2851,28 +3357,30 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         last = part.rows.at(-1)?.list_position;
         loaded++;
       } while (next && loaded < count);
-      requested.set(id, loaded);
       return { rows, next, order, last, loaded, root };
     };
-    async function roots() {
-      const page = await pages(null);
+    async function roots(read) {
+      const page = await pages(read, null);
       const { folders: rows = [], selected: home } = page.root;
       return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
         levels: new Map([[null, page]]) };
     }
-    async function initial() {
-      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+    async function initial(read, signal) {
+      // Once painted, keep one outstanding turn for this list even
+      // when a projection needs rebuilding. Keep first load parallel.
+      const [{ title, conversation }, loaded] = painted ? [await info(read, signal), await roots(read)] :
+        await Promise.all([info(read, signal), roots(read)]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       return { ...loaded, title };
     }
-    async function expand(next, id = null) {
+    async function expand(read, next, id = null) {
       for (const row of next.tree.get(id)) {
         if (!folders.open(row.id)) continue;
-        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(row.id));
-        await expand(next, row.id);
+        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(read, row.id));
+        await expand(read, next, row.id);
       }
     }
-    async function update() {
+    async function update(read, signal) {
       if (!workspace) {
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
         signal.throwIfAborted();
@@ -2889,7 +3397,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         const answer = await read('changes', { windows, limit });
         const baseline = windows.map(({ scope }, i) =>
           scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        next = await initial();
+        next = await initial(read, signal);
         saved = baseline;
       } else {
         let cursors = checkpoints;
@@ -2917,55 +3425,150 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
           renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
           if (next) next = patch(next, answer, keys);
         }
-        if (!next || renamed) next = await initial();
+        if (!next || renamed) next = await initial(read, signal);
         saved = finished;
       }
-      const requestedMore = more;
       const revision = disclosure;
-      const page = next.levels.get(requestedMore);
-      if (page?.next || next.disclosure !== revision) {
+      if (missed.size || next.disclosure !== revision) {
         next = { ...next, disclosure: revision, levels: new Map(next.levels) };
-        if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
-        await expand(next);
+        await expand(read, next);
+        for (const { more } of missed.values()) {
+          if (more === undefined) continue;
+          const page = next.levels.get(more);
+          if (page?.next) next.levels.set(more, await pages(read, more, page));
+        }
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
       changes?.(observed);
       checkpoints = saved;
-      if (more === requestedMore) more = undefined;
+      missed.clear();
+      save(next);
+    }
+    function save(next) {
+      if (snapshot !== next) {
+        for (const [id, page] of next.levels) requested.set(id, page.loaded);
+      }
       recent.delete(workspace);
       recent.set(workspace, { snapshot: next, checkpoints });
       if (recent.size > 4) recent.delete(recent.keys().next().value);
       if (!painted || next !== snapshot) {
         painted = true;
         snapshot = next;
-        const items = outlineRows(next.tree, next.levels, folders);
-        const conversation = items.find(row => row.kind === 'conversation');
-        if (conversation) {
-          items.splice(items.indexOf(conversation), 1);
-          items.unshift({ ...conversation, title: 'Conversation' });
-        }
-        paint(items, next.title, !!next.levels.get(null).next);
+        draw();
       }
     }
-    const refresh = reloader(async () => {
-      if (signal.aborted) return;
-      busy(true);
-      try {
-        try { await update(); }
-        catch (error) {
-          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
-          checkpoints = null;
-          await update();
-        }
-        if (!signal.aborted) failed(null);
-      } catch (error) {
-        if (!signal.aborted) failed(error);
-      } finally {
-        if (!signal.aborted) busy(false);
+    function draw() {
+      const items = outlineRows(snapshot.tree, snapshot.levels, folders);
+      const conversation = items.find(row => row.kind === 'conversation');
+      if (conversation) {
+        items.splice(items.indexOf(conversation), 1);
+        items.unshift({ ...conversation, title: 'Conversation' });
       }
-    });
-    return { controller, refresh, get id() { return workspace; },
+      paint(items, snapshot.title, !!snapshot.levels.get(null).next);
+    }
+    const reader = options => async (name, args) => {
+      options.signal.throwIfAborted();
+      const answer = await api.view(name, args, options);
+      options.signal.throwIfAborted();
+      return checkedView(answer, bootstrap.instance_id);
+    };
+    function replace() {
+      pass?.abort();
+      pass = new AbortController();
+      const { signal } = pass;
+      const background = owner.forPass(signal);
+      reload = reloader(async () => {
+        if (signal.aborted) return;
+        behind = true;
+        const read = reader(painted ? background : { signal, readClass: 'background' });
+        let exhausted = false;
+        busy(true, !!warning || !!missed.size);
+        try {
+          try { await update(read, signal); }
+          catch (error) {
+            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            checkpoints = null;
+            await update(read, signal);
+          }
+          if (!signal.aborted) {
+            behind = false;
+            warning = null;
+            failed(null);
+          }
+        } catch (error) {
+          exhausted = !painted && isBusy(error);
+          if (!signal.aborted) failed(error);
+        } finally {
+          if (!signal.aborted) {
+            owner.finish();
+            // A receipt queued before the first paint must not restart an
+            // exhausted opening. Retry will read a fresh baseline. A
+            // successful opening still processes every queued change.
+            if (exhausted) replace();
+            busy(false);
+          }
+        }
+      });
+    }
+    function refresh() {
+      // Record arrivals even when the foreground page we are waiting
+      // for is subsequently closed. Both original cursors still apply.
+      behind = true;
+      if (!loading.size) return reload();
+    }
+    const actions = () => loading.size ? [...loading.values()].map(row => row.action) : null;
+    function settled() {
+      busy(!!loading.size, !!missed.size, actions());
+      if (!missed.size) failed(warning);
+      if (!loading.size && behind) {
+        const resume = reload;
+        queueMicrotask(() => { if (resume === reload) void resume(); });
+      }
+    }
+    // A press takes only its own level. Independent pages can finish in
+    // either order. Apply each to the latest paint without confirming
+    // either changes cursor. Only passive reads share the retry schedule.
+    async function press(action) {
+      const id = action.folder ?? action.more;
+      if (loading.has(id)) return;
+      if (!loading.size) replace();
+      const controller = new AbortController(), { signal } = controller;
+      const read = reader({ signal, readClass: 'foreground' });
+      loading.set(id, { controller, action });
+      missed.delete(id);
+      busy(true, !!missed.size, actions());
+      try {
+        const previous = snapshot.levels.get(id);
+        const levels = new Map(snapshot.levels);
+        if (action.folder) {
+          if (!previous) levels.set(id, await pages(read, id));
+          await expand(read, { tree: snapshot.tree, levels }, id);
+        } else if (previous?.next) levels.set(id, await pages(read, id, previous));
+        signal.throwIfAborted();
+        const merged = new Map(snapshot.levels);
+        for (const [key, level] of levels) {
+          if (key === id || !merged.has(key)) merged.set(key, level);
+        }
+        save({ ...snapshot, levels: merged, disclosure });
+      } catch (error) {
+        if (signal.aborted) return;
+        missed.set(id, action);
+        failed(error);
+      } finally {
+        if (!signal.aborted) {
+          loading.delete(id);
+          settled();
+        }
+      }
+    }
+    replace();
+    return { retire() {
+        pass.abort();
+        lifetime.abort();
+        for (const { controller } of loading.values()) controller.abort();
+      }, refresh, get id() { return workspace; },
+      retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -2981,16 +3584,37 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
         return [snapshot.title, ...path].join(' / ');
       },
-      more(id) { more = id; return refresh(); },
+      more(id) { return press({ more: id }); },
       toggle(id) {
-        if (!snapshot?.tree.has(id)) return;
-        folders.set(id, !folders.open(id));
-        disclosure++;
-        return refresh();
+        if (!painted || !snapshot.names.has(id)) return;
+        const opening = !folders.open(id);
+        folders.set(id, opening);
+        draw();
+        if (opening) {
+          disclosure++;
+          return press({ folder: id });
+        }
+        // A close is entirely local. A late response for this branch
+        // must not repopulate its rows or leave a spurious Retry.
+        let cancelled = false;
+        for (const key of [...loading.keys(), ...missed.keys()]) {
+          let target = key;
+          while (target && target !== id) target = snapshot.names.get(target)?.parent_id;
+          if (target !== id) continue;
+          loading.get(key)?.controller.abort();
+          loading.delete(key);
+          missed.delete(key);
+          cancelled = true;
+        }
+        if (cancelled) {
+          if (!loading.size) replace();
+          settled();
+        }
       } };
   }
   function retire() {
-    current?.controller.abort();
+    current?.retire();
+    failed(null);
     current = null;
     paint([], '', false);
   }
@@ -3004,6 +3628,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
+    retry: () => current?.retry(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
@@ -3109,7 +3734,7 @@ function connector(rail, signal) {
   function topicPath() {
     const summary = current === get$1('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
+    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? get$1('pins-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
@@ -3157,7 +3782,7 @@ function connector(rail, signal) {
   size.observe(get$1('topic-form'));
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
-  for (const surface of [get$1('team-list'), get$1('knowledge')]) {
+  for (const surface of [get$1('team-list'), get$1('knowledge'), get$1('pins-gallery')]) {
     size.observe(surface);
     surface.addEventListener('scroll', schedule, { signal, passive: true });
     words.observe(surface, { childList: true, characterData: true, subtree: true });
@@ -3252,12 +3877,21 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary;
+  let menus, choices = [], summary, loading;
+  function paintMore(button) {
+    const id = button.dataset.more ?? null;
+    const paging = loading?.some(action => action.more === id) ?? false;
+    button.disabled = paging;
+    text$3(button, paging ? 'Loading…' : 'More topics');
+  }
   function paintCounts() {
     const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
     for (const button of rail.querySelectorAll('button[data-folder]')) {
       const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
-      text$3(button.lastChild, count ? String(count) : '');
+      const opening = loading?.some(action => action.folder === button.dataset.folder);
+      if (opening) button.setAttribute('aria-busy', 'true');
+      else button.removeAttribute('aria-busy');
+      text$3(button.lastChild, opening ? 'Loading…' : count ? String(count) : '');
       button.classList.toggle('fresh', !!count);
     }
   }
@@ -3314,7 +3948,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     pointing = false;
     pending = null;
     if (button.dataset.folder) void list.toggle(button.dataset.folder);
-    if (button.dataset.more) void list.more(button.dataset.more);
+    if (button.dataset.more && !button.disabled) void list.more(button.dataset.more);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
@@ -3351,7 +3985,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
           text$3(link.firstChild, item.folder.name);
         } else if (item.more) {
           link.dataset.more = item.more;
-          text$3(link, 'More topics');
+          paintMore(link);
         } else describe(link, item);
       }
       if (name) {
@@ -3370,10 +4004,16 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
         get$1('messages').removeAttribute('aria-busy');
       }
     },
-    busy(active) {
+    busy(active, retryable = false, actions = null) {
+      // A sleeping background check must never disable manual paging.
+      if (loading !== actions) {
+        loading = actions;
+        paintCounts();
+        paintMore(more);
+        for (const button of rail.querySelectorAll('button[data-more]')) paintMore(button);
+      }
       // Native disabled blurs Retry in Chromium, so the next Enter misses it.
-      more.disabled = active;
-      retry.setAttribute('aria-disabled', String(active));
+      retry.setAttribute('aria-disabled', String(active && !retryable));
     },
     failed(error) {
       if (error && expired(error)) return;
@@ -3382,7 +4022,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
   });
   retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
@@ -3623,163 +4263,6 @@ function glyph(name, doc = globalThis.document, size = 18) {
   if (!Object.hasOwn(TYPED, name)) for (const [key, value] of Object.entries({ width: String(size), height: String(size), focusable: 'false' })) node.setAttribute(key, value);
   for (const [key, value] of Object.entries({ 'aria-hidden': 'true', class: 'glyph', 'data-glyph': name })) node.setAttribute(key, value);
   return node;
-}
-
-// Every time the page shows, in one form (docs/times.md), by the viewer's own
-// calendar day: today's as the time ("4:40 AM"), yesterday's as
-// "Yesterday 9:12 PM", and anything earlier dated ("7:41 AM Thu Nov 5"). A
-// time element stores its timestamp and ISO date.
-
-// The page's clock. A check fixes now, so no result depends on the day it runs.
-const clock$1 = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
-
-const hours$1 = when => when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-
-// The local midnight that begins the day holding ms, and the one that ends
-// it. Both are built from the calendar date, so a day of 23 or 25 hours ends
-// at its own midnight.
-function dayStart(ms) {
-  const when = new Date(ms);
-  return new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime();
-}
-function nextDayStart(ms) {
-  const when = new Date(ms);
-  return new Date(when.getFullYear(), when.getMonth(), when.getDate() + 1).getTime();
-}
-
-// "7:41 AM Thu Nov 5", in the reader's own time zone, whatever the day.
-function datedTime(ms) {
-  const when = new Date(ms);
-  const day = when.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '');
-  return `${hours$1(when)} ${day}`;
-}
-
-// The time as shown on the page: "4:40 AM" today, "Yesterday 9:12 PM", and
-// the dated form for any other day, a later one included.
-function shownTime(ms, now = clock$1.now(), relativeYesterday = true) {
-  const today = dayStart(now);
-  if (dayStart(ms) === today) return hours$1(new Date(ms));
-  if (relativeYesterday && nextDayStart(ms) === today) return `Yesterday ${hours$1(new Date(ms))}`;
-  return datedTime(ms);
-}
-
-// A label can need different space once the time includes a date. Update
-// that choice with the text, even when midnight doesn't redraw the card.
-const dayLabels = new WeakMap();
-function paintDayLabel(label, ms, now) {
-  label.dataset.timeDay = dayStart(ms) === dayStart(now) ? 'today' : 'dated';
-}
-
-// A shown time as a <time> element: its words follow the day (repaintTimes).
-function timeNode(ms, doc, { dateYesterday = false, dayLabel } = {}) {
-  const node = doc.createElement('time');
-  node.dataset.ms = String(ms);
-  if (dateYesterday) node.dataset.dateYesterday = '';
-  node.dateTime = new Date(ms).toISOString();
-  const now = clock$1.now();
-  node.textContent = shownTime(ms, now, !dateYesterday);
-  if (dayLabel) {
-    dayLabels.set(node, dayLabel);
-    paintDayLabel(dayLabel, ms, now);
-  }
-  return node;
-}
-
-function shownTimeRange(from, to) {
-  if (dayStart(from) !== dayStart(to)) return `${shownTime(from)} – ${shownTime(to)}`;
-  const start = hours$1(new Date(from)), end = hours$1(new Date(to));
-  if (start === end) return shownTime(to);
-  const suffix = end.slice(-3);
-  const first = start.endsWith(suffix) ? start.slice(0, -3) : start;
-  return shownTime(to).replace(end, `${first}–${end}`);
-}
-
-// Every shown time on the page, in the words for the day it now is.
-function repaintTimes(doc) {
-  for (const node of doc.querySelectorAll('time[data-ms]')) {
-    // A time said out loud keeps its form (spokenNode).
-    const ms = Number(node.dataset.ms), now = clock$1.now();
-    const words = node.dataset.untilMs ? shownTimeRange(ms, Number(node.dataset.untilMs))
-      : node.dataset.form ? spokenTime(ms, node.dataset.form)
-        : shownTime(ms, now, node.dataset.dateYesterday === undefined);
-    if (node.textContent !== words) node.textContent = words;
-    const label = dayLabels.get(node);
-    if (label) paintDayLabel(label, ms, now);
-  }
-}
-
-// Calls repaint when the viewer's day changes while the page is open. One
-// timer is set for the next local midnight, the instant the words change,
-// and set again when it fires; nothing checks in between. A machine asleep
-// at midnight runs that timer late, and the clock or the zone can change
-// under it, so the page also looks again when it comes back into view or
-// focus. Returns what stops it.
-function watchDays({ doc, win, repaint = () => repaintTimes(doc), timers = clock$1 }) {
-  let day = dayStart(timers.now()), timer = null;
-  const check = () => {
-    const now = timers.now();
-    if (dayStart(now) !== day) { day = dayStart(now); repaint(); }
-    if (timer !== null) timers.clearTimeout(timer);
-    timer = timers.setTimeout(check, nextDayStart(now) - now);
-  };
-  const shown = () => { if (doc.visibilityState === 'visible') check(); };
-  doc.addEventListener('visibilitychange', shown);
-  win.addEventListener('focus', check);
-  win.addEventListener('pageshow', check);
-  check();
-  return () => {
-    if (timer !== null) timers.clearTimeout(timer);
-    timer = null;
-    doc.removeEventListener('visibilitychange', shown);
-    win.removeEventListener('focus', check);
-    win.removeEventListener('pageshow', check);
-  };
-}
-
-// A time said out loud, as the outcome light says it (item 86), by the
-// reader's calendar day, on the same day boundaries and 12-hour clock as
-// shownTime. Forms:
-//   at     after a verb:    "at 6:45 AM", "yesterday at 9:40 PM", "Tuesday at 4:10 PM", "on Nov 3 at 4:10 PM"
-//   since  after "since":   "1:48 AM", "yesterday at 3:15 PM", "Tuesday at 4:10 PM", "Nov 3 at 4:10 PM"
-//   short  in a rail row:   "6:40 AM", "yesterday 3:15 PM", "Tue 4:10 PM", "Nov 3 4:10 PM"
-//   day                     "5:10 AM", "yesterday", "Tuesday", "Nov 3"
-//   dayShort                "5:10 AM", "yesterday", "Tue", "Nov 3"
-//   editDay                 "today", "yesterday", "Tue", "Nov 3", "Nov 3, 2025"
-//   chatBreak               "Today 9:41 AM", "Yesterday 4:10 PM", "Dec 27, 4:10 PM"
-//   part   talk in the hour "this morning", "this afternoon", "this evening", "yesterday", else as day
-//   commaSince, dayAt       as since and day, but today's time with "at"
-// A year other than this one is added ("Nov 3, 2025").
-function spokenTime(ms, form, now = clock$1.now()) {
-  const when = new Date(ms), clockWords = hours$1(when);
-  const days = Math.round((dayStart(now) - dayStart(ms)) / 86400000);
-  const sameYear = when.getFullYear() === new Date(now).getFullYear();
-  const date = when.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
-  if (form === 'chatBreak') {
-    const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${date},`;
-    return `${day} ${clockWords}`;
-  }
-  const weekday = when.toLocaleDateString('en-US', { weekday: 'long' }), weekdayShort = when.toLocaleDateString('en-US', { weekday: 'short' });
-  const kind = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? 'week' : 'older';
-  if (form === 'editDay') {
-    if (!sameYear) return date;
-    return { today: 'today', yesterday: 'yesterday', week: weekdayShort, older: date }[kind];
-  }
-  if (form === 'part' && kind === 'today') {
-    const hour = when.getHours();
-    return hour < 12 ? 'this morning' : hour < 18 ? 'this afternoon' : 'this evening';
-  }
-  const words = {
-    at: { today: `at ${clockWords}`, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `on ${date} at ${clockWords}` },
-    since: { today: clockWords, yesterday: `yesterday at ${clockWords}`, week: `${weekday} at ${clockWords}`, older: `${date} at ${clockWords}` },
-    short: { today: clockWords, yesterday: `yesterday ${clockWords}`, week: `${weekdayShort} ${clockWords}`, older: `${date} ${clockWords}` },
-    day: { today: clockWords, yesterday: 'yesterday', week: weekday, older: date },
-    dayShort: { today: clockWords, yesterday: 'yesterday', week: weekdayShort, older: date },
-  };
-  // After a sentence or a comma: today's time with "at", any other day as since says it.
-  words.commaSince = { ...words.since, today: words.at.today };
-  // "reached yesterday", or today "reached at 5:10 AM".
-  words.dayAt = { ...words.day, today: words.at.today };
-  return (words[form] ?? words.day)[kind];
 }
 
 // Shared fence boundaries for rendering and Notebook card/stack splitting.
@@ -4837,7 +5320,15 @@ async function readTopicOpening(api, bootstrap, topicId, options, dismissals, me
     const args = { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) };
     if (messageId !== null) args.message_id = messageId;
     answer = checkedView(await displayView(api, 'topic_opening', args, options), bootstrap.instance_id);
+    // A reader with its own recovery policy must see refusals before
+    // confirmation turns an unusable snapshot into a plain null.
+    if (options?.propagateOpeningErrors) {
+      for (const part of [answer.header, answer.feed, answer.topic_changes, answer.actor_changes, answer.landing]) {
+        if (part?.error) checkedView(part, bootstrap.instance_id);
+      }
+    }
   } catch (error) {
+    if (options?.propagateOpeningErrors) throw error;
     // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.
     const code = error.details?.error?.code ?? error.code;
@@ -4906,7 +5397,7 @@ function confirmTopicOpening(answer, bootstrap, topicId, messageId = null) {
     if (editor !== null && (editor?.instance_id !== bootstrap.instance_id || editor.source_ref?.kind !== 'topic' ||
         editor.source_ref.id !== topicId || editor.destination?.topic_id !== topicId)) return null;
     return { header, feed, landing: messageId === null ? null : landing, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint,
-      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor,
+      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor, replyEditor: answer.reply_editor,
       marks: answer.marks, // Marks validates this page just like a standalone read.
       pipelineRow: openingPipeline(answer.pipeline_row, bootstrap.instance_id, header.topic.workspace_id) };
   } catch {
@@ -5569,7 +6060,7 @@ function settingsPage(page, signal, session, outline, dismiss, restoreTab, cance
   button.addEventListener('click', () => active ? close() : show(true), { signal });
   page.addEventListener('click', event => {
     if (!active) return;
-    const control = event.target.closest('#thread-heading button, #phone-nav [aria-controls=all-threads]');
+    const control = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, #phone-nav [aria-controls=all-threads]');
     if (!control) return;
     event.preventDefault();
     event.stopPropagation();
@@ -5729,12 +6220,42 @@ function isPeopleSessionChange(event) {
   return event.key === null || event.key === notice$1 || Boolean(event.key?.startsWith(pendingPrefix));
 }
 
+// Older servers offer position tables on message reads alone. Follow the
+// separate feed offer on every authenticated bootstrap, including renewals.
+class ClewApi extends Api {
+  adoptReadFormats(answer) {
+    super.adoptReadFormats(answer);
+    const formats = answer?.read_formats?.topic_feed_positions;
+    this.packFeeds = Boolean(answer?.instance_id && answer.actor && !answer.error &&
+      Array.isArray(formats) && formats.includes(POSITION_FORMAT));
+  }
+
+  // A queued or replayed read can outlive its session. Choose the wire
+  // format alongside the bearer on every attempt, leaving shared args alone.
+  attempt(path, data, options, observation) {
+    if (path === '/api/view' && this.packFeeds &&
+        (data.name === 'topic_opening' || data.name === 'topic_dossiers') &&
+        !Object.hasOwn(data.args, 'position_format')) {
+      data = { ...data, args: { ...data.args, position_format: POSITION_FORMAT } };
+    }
+    return super.attempt(path, data, options, observation);
+  }
+
+  view(name, args, options) {
+    const read = super.view(name, args, options);
+    if (name !== 'topic_opening' && name !== 'topic_dossiers') return read;
+    if (name === 'topic_dossiers') return read.then(expandPositions);
+    return read.then(answer => answer?.feed && !answer.error
+      ? { ...answer, feed: expandPositions(answer.feed) } : answer);
+  }
+}
+
 // Only the authenticated listener can establish a reader. Never carry the
 // old reader's DOM, live connection or writer across a change of identity.
 async function connect({ token, signal, refresh, reading, expired, cover, reconnecting, timing }) {
   if (!token) throw Error('Missing session.');
   const marker = readPeopleSessionMarker(window);
-  const makeApi = token => new Api(token, (url, options) => {
+  const makeApi = token => new ClewApi(token, (url, options) => {
     if (!options.headers?.['X-AIM-Read-Cause']) return fetch(url, options);
     return fetch(url, { ...options, headers: { ...options.headers, 'X-AIM-Page': 'clew' } });
   });
@@ -5755,6 +6276,7 @@ async function connect({ token, signal, refresh, reading, expired, cover, reconn
   class ClewRenewal extends SessionRenewal {
     confirm(answer, token, change) {
       const result = super.confirm(answer, token, change);
+      if (result === 'current') api.adoptReadFormats(answer);
       if (result) confirmed = answer.clew_build;
       return result;
     }
@@ -5864,6 +6386,59 @@ async function connect({ token, signal, refresh, reading, expired, cover, reconn
   follow(live);
   live?.start();
   return { api, bootstrap, live, confirm, confirmedBuild: () => confirmed };
+}
+
+// The panel can report a global count only in Everywhere. An answer in
+// either scope needs a fresh global snapshot, even if Live got there first.
+function waitingCount(signal, read, paint) {
+  let revision = 0, pending;
+
+  function show(count) {
+    if (signal.aborted || !Number.isSafeInteger(count) || count < 0) return;
+    paint(count);
+  }
+
+  async function refresh(readClass = 'background') {
+    const foreground = readClass === 'foreground';
+    if (signal.aborted) return;
+    if (!foreground && pending?.foreground) {
+      pending.again = true;
+      return;
+    }
+    if (foreground) revision++;
+    pending?.controller.abort();
+    const controller = new AbortController();
+    const current = pending = { controller, foreground };
+    const request = AbortSignal.any([signal, controller.signal]);
+    try {
+      // A busy foreground count must eventually yield to healthy Live reads.
+      const count = await read({ signal: request, readClass,
+        ...(!foreground && { whileBusy: () => !request.aborted }) });
+      if (!request.aborted) show(count);
+    } catch {
+      // Keep the last confirmed count. Give a refused answer one passive retry.
+      if (foreground && !request.aborted) current.again = true;
+    } finally {
+      if (pending === current) {
+        pending = null;
+        if (current.again) void refresh();
+      }
+    }
+  }
+
+  function panelRead() {
+    const started = revision;
+    return count => {
+      if (started !== revision) return;
+      if (pending?.foreground) {
+        pending.again = true;
+        return;
+      }
+      pending?.controller.abort();
+      show(count);
+    };
+  }
+  return { refresh, panelRead };
 }
 
 // The red New line in a topic ("New above"): just below the oldest message
@@ -10254,20 +10829,60 @@ class TopicViews {
   }
 }
 
+// A busy server, broken connection or access refusal is not evidence
+// that the combined view is unusable. Keep the original retry/guard path.
+function unusable(error) {
+  if (!error || error.status >= 500 || [401, 403, 404, 429].includes(error.status) || error.renewal) return false;
+  return ['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW',
+    'INVALID_DOSSIER_POSITIONS'].includes(readFailure(error).code) ||
+    error.status === 200 && error.cause instanceof SyntaxError;
+}
+
+// These reads do not share a transaction. Start BOTH windows before
+// asking for content. The next Live or polling pass replays from here,
+// including private deliveries between the feed read and its arrival.
+async function ordinaryOpening(api, bootstrap, topicId, options) {
+  const read = async (name, args) => checkedView(await api.view(name, args, options), bootstrap.instance_id);
+  const baseline = async scope => scopedChangesPage(await read('changes', { scope, limit: 50 }), bootstrap, scope);
+  const [topic, actor] = await Promise.all([
+    baseline({ kind: 'topic', id: topicId }), baseline({ kind: 'actor', id: bootstrap.actor }),
+  ]);
+  options.signal.throwIfAborted();
+  const header = await read('topic', { topic_id: topicId });
+  if (header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||
+      typeof header.topic.workspace_id !== 'string' || !Number.isSafeInteger(header.topic.version) ||
+      header.summary?.topic_id !== topicId ||
+      !Array.isArray(header.participants)) throw invalidOpening('Invalid topic header.');
+  options.signal.throwIfAborted();
+  const feed = await read('topic_dossiers', { topic_id: topicId, limit: 8 });
+  if (!Number.isSafeInteger(feed.commit_seq) || feed.commit_seq < 0 ||
+      feed.relevant_versions?.topic !== header.topic.version || !Array.isArray(feed.dossiers) ||
+      feed.dossiers.length > 8 || !Array.isArray(feed.items) || feed.items.length > bootstrap.limits.page_max ||
+      feed.items.some(item => item?.topic_id !== topicId) ||
+      feed.next_cursor != null && (!Array.isArray(feed.next_cursor) || !feed.dossiers.length) ||
+      feed.dossiers.some(row => !row?.root_id || typeof row.root_id !== 'string' ||
+        row.message_cursor != null && (!Number.isSafeInteger(row.message_cursor) || row.message_cursor < 1))) {
+    throw invalidOpening('Invalid topic feed.');
+  }
+  return { header, feed, commit: feed.commit_seq, checkpoint: topic.checkpoint, actorCheckpoint: actor.checkpoint };
+}
+
+const invalidOpening = message => Object.assign(Error(message), { code: 'INVALID_FRESHNESS_VIEW' });
+
 // A topic opening is a sparse set of dossier previews. Its dossier cursor
 // cannot be used as a cursor for a contiguous topic_messages read.
 function admitOpening(bootstrap, topicId, opening) {
   const page = opening?.feed;
   if (!page || opening.header.topic.id !== topicId || page.topic_id !== topicId ||
       !Number.isSafeInteger(page.newest_seq) || page.newest_seq < 0 ||
-      page.items.some(item => item.seq > page.newest_seq)) throw Error('Invalid topic opening.');
+      page.items.some(item => item.seq > page.newest_seq)) throw invalidOpening('Invalid topic opening.');
   // The opening can already contain more than eight separate runs
   // (opener, six attention previews and two recent replies). Use the
   // same 300-record ceiling as subsequent sparse thread pages.
   const views = new TopicViews({ instanceId: bootstrap.instance_id, reader: bootstrap.actor,
     topicId, window: () => ({ maxRuns: TOPIC_RECORD_BUDGET }) });
   if (!views.messagesPage({ ...page, next_cursor: null }, { initial: true, sparse: true, draw: false })) {
-    throw Error('Could not admit this topic.');
+    throw invalidOpening('Could not admit this topic.');
   }
   // A sparse preview can prove a lower bound without reading old replies.
   views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
@@ -10290,26 +10905,33 @@ function workingSet(views, count) {
 // through the reader's private scope without moving the topic version.
 // Advance the pair only after both windows finish. On a relevant change,
 // the next confirmed opening itself supplies both new checkpoints.
-function followOpening(api, bootstrap, live, topicId, signal) {
-  const read = args => api.view('changes', args, { readClass: 'background', signal });
+function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource) {
+  const { signal } = options;
+  const windowFor = cursor => ({ scope: cursor.scope, cursor,
+    ...(pinsChanged && cursor.scope.kind === 'actor' && { pin_topic: topicId }) });
+  const read = args => api.view('changes', args, options);
   const batch = live && changeWindows(live, bootstrap, read);
   return async ({ cursors, version, ids }) => {
-    const next = [];
+    const next = [], hits = new Set();
     try {
-      const pages = await batch?.(cursors.map(cursor => ({ scope: cursor.scope, cursor })));
+      const pages = await batch?.(cursors.map(windowFor));
       for (let cursor of cursors) {
         const { scope } = cursor;
         for (;;) {
           signal.throwIfAborted();
           const page = pages?.(cursor) ?? scopedChangesPage(
-            await read({ scope, cursor, limit: 50 }), bootstrap, scope, cursor);
+            await read({ ...windowFor(cursor), limit: 50 }), bootstrap, scope, cursor);
+          for (const item of page.items) {
+            if (item.pin_hit === true || pinnedSource?.(item)) hits.add(item.resource_kind);
+            if (item.resource_kind === 'pin_workspace' && item.resource_id === topicId) hits.add('pin_workspace');
+          }
           if (scope.kind === 'topic') {
             if (page.items.some(item => ['topic', 'workspace'].includes(item.resource_kind)) ||
                 !page.has_more && page.covered_versions.topic !== version) return null;
           } else if (page.items.some(({ resource_id: id, resource_kind: kind }) =>
             // The editor owns draft receipts. Clew displays no note or
             // saved-reply marker ("yours") in its feed or thread lists.
-            !['draft', 'dossier_draft', 'yours'].includes(kind) &&
+            !['draft', 'dossier_draft', 'yours', 'pin_workspace'].includes(kind) &&
             (id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/')))) return null;
           if (!page.has_more) {
             next.push(page.checkpoint);
@@ -10318,6 +10940,7 @@ function followOpening(api, bootstrap, live, topicId, signal) {
           cursor = page.continuation;
         }
       }
+      if (hits.size && !signal.aborted) pinsChanged?.(hits);
       return next;
     } catch (error) {
       if (readFailure(error).kind === 'resync') return null;
@@ -10326,16 +10949,21 @@ function followOpening(api, bootstrap, live, topicId, signal) {
   };
 }
 
-// One owner per visit. A commit while a read is outstanding schedules one
-// more pass. Neither an old response nor its error can paint a later visit.
-function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
-  const follow = followOpening(api, bootstrap, live, topicId, signal);
+// Each save or Retry starts a new set of reads for this visit. Keep the
+// last confirmed snapshot, but retire the old reads and their queued pass.
+function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
+  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
   let state;
-  async function update() {
+  async function update(owner, direct) {
+    const { signal, passiveOwner } = owner;
     if (signal.aborted) return;
+    if (owner.refusal) throw owner.refusal;
+    owner.recovering = false;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    if (state) {
+    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveOwner.options;
+    if (state && !direct) {
+      const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
       if (signal.aborted) return;
       if (cursors) {
@@ -10343,47 +10971,105 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
         return;
       }
     }
-    const opening = await read(api, bootstrap, topicId, {
-      signal, retryBusy: 'opening', whileBusy: () => !signal.aborted,
-      readClass: initial ? 'foreground' : 'background',
-    }, undefined, messageId);
+    let opening, views;
+    try {
+      opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
+        ...(initial || direct ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
+      }, undefined, messageId);
+    } catch (error) {
+      if (!unusable(error)) throw error;
+    }
     if (signal.aborted) return;
-    if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
-    if (state && opening.commit <= state.commit) return;
-    const views = admitOpening(bootstrap, topicId, opening);
+    if (Number.isSafeInteger(opening?.commit) && opening.commit >= 0) {
+      try { views = admitOpening(bootstrap, topicId, opening); }
+      catch { /* The sparse preview did not pass message admission. */ }
+    }
+    const fallback = !views;
+    if (fallback) {
+      owner.recovering = true;
+      opening = await ordinaryOpening(api, bootstrap, topicId, options);
+      if (signal.aborted) return;
+      views = admitOpening(bootstrap, topicId, opening);
+    }
+    // A reload can skip the entire private window, or advance past its
+    // right edge. Invalidate after the new snapshot, even on a resync.
+    if (!initial) pinsChanged?.(new Set(['reload']));
+    if (state && opening.commit < state.commit) return;
+    if (state && opening.commit === state.commit) {
+      // An ordinary read's baselines can predate a delivery already
+      // reflected in its feed. Retire them even when no repaint is due.
+      state.cursors = [opening.checkpoint, opening.actorCheckpoint];
+      return;
+    }
     // The current visit can show a confirmed contiguous arrival while we
     // re-read held cards. Neither checkpoint moves until the full update.
-    if (!initial && preview && !api.signedOut && !api.peopleChecking && account === api.peopleCheckVersion) {
+    if (!fallback && !initial && preview && !api.signedOut && !api.peopleChecking && account === api.peopleCheckVersion) {
       preview(views, opening);
     }
     // A selected reply stays in the sparse set, even when it has aged
     // out of the preview. Only the initial deep link moves the viewport.
     const pinned = messageId || (!initial || views.threadCounts?.open !== 0) && selection?.id;
-    if (pinned && !views.messages.has(pinned)) {
+    // The ordinary feed has no landing proof. Confirm the link even
+    // when a preview happens to contain a card with the requested ID.
+    if (pinned && ((fallback && messageId) || !views.messages.has(pinned))) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
-        { signal }), bootstrap.instance_id);
+        options), bootstrap.instance_id);
       if (signal.aborted) return;
       if (!messageId && page.items?.length === 0) {
         selection.remember(null);
-      } else if (page.items?.length !== 1 || page.items[0].id !== pinned ||
-          !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
-          !views.messages.has(pinned)) throw Error('This message is unavailable.');
+      } else if (page.items?.length !== 1 || page.items[0]?.id !== pinned ||
+          page.items[0].topic_id !== topicId ||
+          !views.messages.has(pinned) && !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
+          !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
-    if (prepare) await prepare(views, initial);
-    if (signal.aborted) return;
+    if (prepare) await prepare(views, initial, options);
+    if (signal.aborted || state && opening.commit <= state.commit) return;
     changed({ views, opening, initial });
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
-  return reloader(async () => {
-    try { await update(); }
-    catch (error) {
-      // Opening and background reads return a refused session to their
-      // owner. Only retry once, after the same reader has been confirmed.
-      if (!error.renewal || !await error.renewal || signal.aborted) throw error;
-      await update();
-    }
-  });
+
+  async function load(owner, direct) {
+    const { signal } = owner;
+    try {
+      try { await update(owner, direct); }
+      catch (error) {
+        // Only retry once, after the same reader has been confirmed.
+        if (signal.aborted || owner.recovering || !error.renewal || !await error.renewal) throw error;
+        await update(owner, direct);
+      }
+      if (!signal.aborted) confirmed?.();
+    } catch (error) {
+      // A refused recovery must not restart on every Live echo.
+      // Explicit Retry creates a new owner with fresh reads.
+      const { kind, code } = readFailure(error);
+      const denied = ['authority', 'forbidden', 'reconnect'].includes(kind) || code === 'NOT_FOUND' || error?.status === 404;
+      if (owner.recovering && unusable(error) || (!state || owner.recovering) && denied) owner.refusal = error;
+      if (!signal.aborted) throw error;
+    } finally { owner.passiveOwner.finish(); }
+  }
+
+  function start() {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([visit, controller.signal]);
+    const owner = { controller, signal, passiveOwner: refreshes.owner(signal, warn) };
+    owner.passive = reloader(async () => {
+      // A later arrival follows the new opening's checkpoints. The person
+      // waiting for their receipt never waits for that background pass.
+      if (owner.direct) await owner.direct.catch(() => {});
+      if (!signal.aborted) await load(owner, false);
+    });
+    return owner;
+  }
+  let current = start();
+  const refresh = () => current.passive();
+  refresh.foreground = () => {
+    current.controller.abort();
+    current = start();
+    current.direct = load(current, true);
+    return current.direct;
+  };
+  return refresh;
 }
 
 // The shared code-copy formatter listens for document events and drops
@@ -10401,923 +11087,43 @@ function leaveFormattedText() {
   for (const observer of observers) observer.begin();
 }
 
-// A public Ask on a single Clew card. The visit owns the confirmed Ask,
-// authority and reply writer. This component needs no opening or history read.
-const minute = 60_000;
-const day$1 = 24 * 60 * minute;
-const staleAsk = new Set(['QUESTION_CHANGED', 'QUESTION_WITHDRAWN', 'QUESTION_CLOSED', 'CHOICE_REVISION_STALE',
-  'QUESTION_NOT_WAITING', 'NOT_WAITING', 'REVISION_CONFLICT', 'AUTHORITY_CHANGED', 'AUTHORITY_MISMATCH']);
-const mounted = new WeakMap();
+const legacyReplyHeading = 'Reply without a quote:\n\n';
 
-function node(doc, tag, className, text = '') {
-  const el = doc.createElement(tag);
-  if (className) el.className = className;
-  el.textContent = text;
-  if (tag === 'button') el.type = 'button';
-  return el;
+// Only a message's explicit reason, or the exact historical agent-reply prefix.
+// Generic formatting (Notebook prose included) does not opt into this rule.
+function replyBasisPresentation(body, { replyBasis, agentReply = false } = {}) {
+  body = String(body ?? '');
+  const reason = typeof replyBasis?.reason === 'string' ? replyBasis.reason : null;
+  const legacy = agentReply && !replyBasis?.excerpt && body.startsWith(legacyReplyHeading) &&
+    body.slice(legacyReplyHeading.length).startsWith('> ');
+  if (reason === null && !legacy) return null;
+  const quoted = legacy ? body.slice(legacyReplyHeading.length).split('\n\n', 1)[0] : '';
+  const words = reason ?? quoted.split('\n').map(line => line.startsWith('> ') ? line.slice(2) : line).join('\n');
+  return { headingEnd: legacy ? legacyReplyHeading.length : 0, label: `Reply without a quote: ${words}` };
 }
 
-function askRequest({ instanceId, authority, ask }, action, operationId) {
-  const expected = { authority: {
-    authority_id: authority.authority_id, authority_epoch: authority.authority_epoch,
-  } };
-  const { kind, args } = action;
-  if (kind === 'message.choose' || kind === 'message.answer') {
-    expected.message_revision = ask.revision;
+// The stored reply starts with Core’s quoted passage or its reason. Neither
+// counts as the reply's own words when an attachment is all it adds.
+function replyWords(body, basis, agentReply) {
+  if (!agentReply) return body;
+  const quoted = basis?.reason ?? basis?.excerpt;
+  if (typeof quoted === 'string') {
+    const heading = typeof basis.reason === 'string' && basis.reason_format !== 2 ? legacyReplyHeading : '';
+    const prefix = heading + quoted.split('\n').map(line => '> ' + line).join('\n') + '\n\n';
+    if (body.startsWith(prefix)) return body.slice(prefix.length);
+    if (prefix.startsWith(body)) return '';
   }
-  if (kind === 'message.answer') expected.answer_revision = ask.answerRevision ?? 0;
-  return { v: 1, instance_id: instanceId, operation_id: operationId, kind,
-    target: { message_id: ask.id }, expected, args };
+  // Older or withheld sources may not carry the basis in this view.
+  const words = body.startsWith(legacyReplyHeading) ? body.slice(legacyReplyHeading.length) : body;
+  return words.replace(/^(?:> [^\n]*(?:\n|$))+\n?/, '');
 }
 
-function askResult(receipt, request, ask, firstAttempt = false) {
-  if (!receipt || receipt.instance_id !== request.instance_id ||
-      receipt.operation_id !== request.operation_id || receipt.kind !== request.kind) return null;
-  if (receipt.status === 'rejected' && staleAsk.has(receipt.error?.code) &&
-      (receipt.recorded === true || firstAttempt)) return { state: 'stale' };
-  if (receipt.recorded !== true) return null;
-  if (receipt.status === 'rejected') return { state: 'refused' };
-  const result = receipt.result;
-  if (receipt.status !== 'committed' || receipt.error || result?.message_id !== ask.id) return null;
-  const { args } = request;
-  switch (request.kind) {
-    case 'message.choose':
-      if (result.choice?.ordinal !== args.ordinal || result.choice.option !== ask.options[args.ordinal] ||
-          typeof result.choice.reply_id !== 'string' || !result.choice.reply_id) return null;
-      break;
-    case 'message.answer': {
-      const revision = request.expected.answer_revision;
-      if (result.answer !== args.answer || !Number.isSafeInteger(result.answer_revision)) return null;
-      if (result.changed === false) {
-        if (result.answer_revision !== revision || Object.hasOwn(result, 'reply_id')) return null;
-      } else if (result.changed !== true || result.answer_revision !== revision + 1 ||
-          typeof result.reply_id !== 'string' || !result.reply_id) return null;
-      break;
-    }
-    case 'ask.snooze':
-      if (result.until_ms !== args.until_ms) return null;
-      break;
-    default:
-      return null;
-  }
-  return { state: 'saved', result };
-}
-
-function dayAt(now, offset, hour) {
-  const date = new Date(now);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset, hour).getTime();
-}
-
-function snoozeTime(until, weekday = true) {
-  return new Intl.DateTimeFormat('en-US', {
-    ...(weekday && { weekday: 'short' }),
-    hour: 'numeric', minute: '2-digit',
-  }).format(until).replace(',', '');
-}
-
-function localTimeValue(date) {
-  const pad = number => String(number).padStart(2, '0');
-  return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-') +
-    'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
-}
-
-function snoozeDeadline(value, now) {
-  const date = new Date(value);
-  const until = date.getTime();
-  return Number.isFinite(until) && localTimeValue(date) === value && until > now && until <= now + 365 * day$1
-    ? until : null;
-}
-
-function laterMenu(opener, now, select, signal) {
-  const doc = opener.ownerDocument;
-  const button = (label, run, time = null) => {
-    const el = node(doc, 'button', 'clew-ask-link', label);
-    if (time) {
-      el.classList.add('clew-ask-preset');
-      el.append(' ', node(doc, 'span', 'clew-ask-preset-time', time));
-    }
-    el.addEventListener('click', run, { signal });
-    return el;
-  };
-  const dialog = node(doc, 'dialog', 'clew-ask-later');
-  dialog.setAttribute('aria-label', 'Snooze until');
-  const pick = node(doc, 'input');
-  pick.type = 'datetime-local';
-  pick.value = localTimeValue(new Date(dayAt(now, 1, 9)));
-  const label = node(doc, 'label', '', 'Pick a time');
-  label.append(pick);
-  const notice = node(doc, 'p', 'clew-ask-status');
-  notice.setAttribute('role', 'status');
-  const choose = until => {
-    dialog.close();
-    select(until);
-  };
-  const today = new Date(now);
-  const evening = today.getHours() < 17;
-  const weekday = today.getDay();
-  const monday = (8 - weekday) % 7 || 7;
-  const presets = [
-    ['In 1 hour', now + 60 * minute, false],
-    [evening ? 'This evening' : 'Tomorrow evening', dayAt(now, evening ? 0 : 1, 18), !evening],
-    ['Tomorrow', dayAt(now, 1, 9), true],
-    [weekday >= 5 || !weekday ? 'Monday' : 'Next Monday', dayAt(now, monday, 9), true],
-  ];
-  dialog.append(
-    node(doc, 'h3', '', 'Snooze until'),
-    ...presets.map(([label, until, withDay]) => button(label, () => choose(until), snoozeTime(until, withDay))),
-    label,
-    button('Snooze', () => {
-      const until = snoozeDeadline(pick.value, Date.now());
-      if (until !== null) choose(until);
-      else notice.textContent = 'Choose a valid time within the next 365 days.';
-    }),
-    notice,
-    button('Cancel', () => dialog.close()),
-  );
-  const dispose = () => {
-    dialog.remove();
-    opener.setAttribute('aria-expanded', 'false');
-  };
-  signal.addEventListener('abort', dispose, { once: true });
-  dialog.addEventListener('close', () => {
-    signal.removeEventListener('abort', dispose);
-    const restore = doc.activeElement === doc.body || dialog.contains(doc.activeElement);
-    dispose();
-    if (restore && opener.isConnected) opener.focus({ preventScroll: true });
-  }, { once: true });
-  doc.body.append(dialog);
-  opener.setAttribute('aria-expanded', 'true');
-  dialog.showModal();
-}
-
-function mountAsk(host, { ask: item, api, instanceId, authority, signal: visit, openReply, settled, refreshAsk, showReceipt }) {
-  visit.throwIfAborted();
-  mounted.get(host)?.abort();
-  const life = new AbortController();
-  mounted.set(host, life);
-  const signal = AbortSignal.any([visit, life.signal]);
-  const doc = host.ownerDocument, win = doc.defaultView;
-  const ask = { ...item, options: [...(item.options ?? [])], goAhead: item.goAhead && { ...item.goAhead } };
-  const { authority_id, authority_epoch } = authority();
-  const pinned = { authority_id, authority_epoch };
-  const alive = () => {
-    if (signal.aborted || card.parentNode !== host) return false;
-    const active = authority();
-    return active.authority_id === pinned.authority_id && active.authority_epoch === pinned.authority_epoch;
-  };
-  const card = node(doc, 'article', 'clew-ask');
-  card.setAttribute('aria-label', 'Ask from ' + ask.author);
-  const choices = node(doc, 'div', 'clew-ask-options');
-  const links = node(doc, 'div', 'clew-ask-links');
-  const status = node(doc, 'p', 'clew-ask-status');
-  status.setAttribute('role', 'status');
-  status.tabIndex = -1;
-  const footer = node(doc, 'div', 'clew-ask-feedback');
-  footer.append(status);
-  const optionButtons = [];
-  let pending, busy = false, finished = false;
-
-  function button(parent, label, className, act) {
-    const el = node(doc, 'button', className, label);
-    el.addEventListener('click', () => {
-      if (alive() && el.getAttribute('aria-disabled') !== 'true') act(el);
-    }, { signal });
-    parent.append(el);
-    return el;
-  }
-
-  const retry = button(footer, 'Check and retry', 'clew-ask-link', () => void submit(true));
-  retry.hidden = true;
-  function paintControls() {
-    for (const el of card.querySelectorAll('button')) {
-      const blocked = busy || (el === retry ? !pending : finished || Boolean(pending));
-      el.setAttribute('aria-disabled', String(blocked));
-    }
-    card.setAttribute('aria-busy', String(busy));
-  }
-  function start(kind, args, pressed) {
-    const request = askRequest({ instanceId, authority: pinned, ask }, { kind, args }, win.crypto.randomUUID());
-    pending = { request, pressed };
-    pressed.classList.add('clew-ask-pressed');
-    if (optionButtons.includes(pressed)) pressed.setAttribute('aria-pressed', 'true');
-    void submit(false);
-  }
-
-  function finish(result, label, until) {
-    if (!alive()) return;
-    const ownsFocus = card.contains(doc.activeElement);
-    const bottom = host.getBoundingClientRect().bottom;
-    const above = bottom <= (win.visualViewport?.offsetTop ?? 0);
-    function receipt() {
-      status.className = 'clew-ask-result';
-      if (label) {
-        status.replaceChildren('You chose ', node(doc, 'span', '', label));
-      } else {
-        status.textContent = until === undefined ? 'You answered' : 'Snoozed until ' + snoozeTime(until);
-      }
-      status.title = status.textContent;
-      return status;
-    }
-    let focus;
-    if (showReceipt) focus = showReceipt(receipt);
-    else host.replaceChildren(receipt());
-    settled?.(result);
-    // A change above the viewport must move scroll by the same delta as
-    // the following text. If native anchoring already did that, delta is 0.
-    if (above && host.isConnected) {
-      const delta = host.getBoundingClientRect().bottom - bottom;
-      if (delta) {
-        const desired = win.scrollY + delta;
-        const scroll = Math.max(0, Math.ceil(desired));
-        const fraction = scroll - desired;
-        // Browsers round viewport scrolling to whole CSS pixels. Leave
-        // the fractional part in the saved row's block end.
-        if (fraction > 0 && fraction < 1) status.style.paddingBlockEnd = fraction + 'px';
-        win.scrollTo({ top: scroll, behavior: 'instant' });
-      }
-    }
-    if (ownsFocus && status.isConnected) (focus || status).focus({ preventScroll: true });
-  }
-
-  // A lost response keeps the exact request. Check its receipt before
-  // attempting the same operation again, including after a failed check.
-  async function submit(rechecking) {
-    if (!alive() || busy || !pending) return;
-    const { request, pressed } = pending;
-    busy = true;
-    if (!rechecking) status.textContent = '';
-    paintControls();
-    const lookup = async () => {
-      try {
-        const receipt = await api.view('operation', { operation_id: request.operation_id }, {
-          signal, readClass: 'foreground',
-        });
-        return askResult(receipt, request, ask);
-      } catch {
-        return null;
-      }
-    };
-    let outcome = rechecking ? await lookup() : null;
-    if (!outcome && alive()) {
-      try {
-        const receipt = await api.command(request, { signal, beforeCommand() {
-          if (!alive()) throw new DOMException('The Ask was closed.', 'AbortError');
-        } });
-        outcome = askResult(receipt, request, ask, !rechecking);
-      } catch (error) {
-        // Api may wrap an HTTP refusal in an AttemptError.
-        outcome = askResult(error?.details, request, ask, !rechecking);
-      }
-      if (!outcome && alive()) outcome = await lookup();
-    }
-    if (!alive()) return;
-    const ownsFocus = card.contains(doc.activeElement);
-    busy = false;
-    if (!outcome) {
-      status.textContent = 'Couldn’t confirm this update.';
-      retry.hidden = false;
-      paintControls();
-      if (ownsFocus) retry.focus({ preventScroll: true });
-      return;
-    }
-    pending = null;
-    if (outcome.state !== 'saved') retry.hidden = true;
-    pressed.classList.remove('clew-ask-pressed');
-    if (optionButtons.includes(pressed)) pressed.setAttribute('aria-pressed', 'false');
-    if (outcome.state === 'stale') {
-      finished = true;
-      status.textContent = 'This Ask changed. Open it again to review it.';
-      paintControls();
-      if (ownsFocus) status.focus({ preventScroll: true });
-      refreshAsk?.(ask.id);
-      return;
-    }
-    if (outcome.state === 'refused') {
-      status.textContent = request.kind === 'ask.snooze' ? 'Couldn’t snooze this Ask. Try again.'
-        : 'Couldn’t save your answer. Try again.';
-      paintControls();
-      if (ownsFocus) pressed.focus({ preventScroll: true });
-      return;
-    }
-    const until = request.kind === 'ask.snooze' ? outcome.result.until_ms : undefined;
-    paintControls();
-    finish(outcome.result, until === undefined ? pressed.textContent : null, until);
-  }
-
-  card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'),
-    node(doc, 'h2', 'clew-ask-question', ask.question));
-  if (ask.description) card.append(node(doc, 'p', 'clew-ask-description', ask.description));
-  if (ask.canChoose) {
-    if (ask.goAhead) {
-      choices.classList.add('clew-ask-permission');
-      for (const [answer, label] of [['yes', ask.goAhead.yes || 'Go ahead'], ['no', ask.goAhead.no || 'Skip']]) {
-        optionButtons.push(button(choices, label, answer === 'yes' ? 'clew-ask-choice' : 'clew-ask-link',
-          el => start('message.answer', { answer }, el)));
-      }
-    } else {
-      ask.options.forEach((label, ordinal) => optionButtons.push(button(choices, label, 'clew-ask-choice',
-        el => start('message.choose', { ordinal }, el))));
-    }
-  }
-  for (const option of optionButtons) option.setAttribute('aria-pressed', 'false');
-  if (optionButtons.length) card.append(choices);
-  const preferred = ask.options.indexOf(ask.compactDefault);
-  if (!ask.goAhead && optionButtons.length > 1 && preferred >= 0) {
-    const alternatives = optionButtons.filter((_, index) => index !== preferred);
-    for (const el of alternatives) el.hidden = true;
-    const other = button(choices, 'Not this, try another', 'clew-ask-link clew-ask-alternatives', () => {
-      for (const el of alternatives) el.hidden = false;
-      other.hidden = true;
-      alternatives[0].focus({ preventScroll: true });
-    });
-  }
-  if (ask.canWrite) {
-    button(links, 'Answer in your own words', 'clew-ask-link', async el => {
-      busy = true;
-      status.textContent = '';
-      paintControls();
-      try {
-        await openReply(ask.id, result => {
-          // The writer calls back only after Core confirms the exact reply.
-          if (result?.answered_ask?.id === ask.id) finish(result);
-        });
-      } catch {
-        if (alive()) status.textContent = 'Couldn’t open your reply. Try again.';
-      }
-      if (alive()) {
-        busy = false;
-        paintControls();
-        if (status.textContent && card.contains(doc.activeElement)) el.focus({ preventScroll: true });
-      }
-    });
-  }
-  if (ask.canSnooze && (optionButtons.length || ask.snoozeWithoutChoices)) {
-    const later = button(links, 'Later', 'clew-ask-link', el => laterMenu(el, Date.now(),
-      until => { if (alive()) start('ask.snooze', { until_ms: until }, el); }, signal));
-    later.setAttribute('aria-haspopup', 'dialog');
-    later.setAttribute('aria-expanded', 'false');
-  }
-  if (links.childElementCount) card.append(links);
-  if (ask.otherwise) card.append(node(doc, 'p', 'clew-ask-otherwise', ask.otherwise));
-  card.append(footer);
-  signal.addEventListener('abort', () => {
-    card.remove();
-    status.remove();
-    if (mounted.get(host) === life) mounted.delete(host);
-  }, { once: true });
-  host.replaceChildren(card);
-}
-
-// Only this reader's current, public, addressed question is interactive.
-// Older cards and withdrawn, closed or archived questions keep their text.
-function askFor(item, reader, author) {
-  const q = item.question;
-  if (item.whisper || item.removal || item.withheld || item.withdrawal || q?.archived ||
-      q?.state !== 'waiting' || !q.waiting_on?.includes(reader)) return;
-  const matches = row => row.actor_id === reader && row.ask_id === item.id && row.revision === item.revision;
-  const row = q.choice_rows?.find(matches);
-  const wait = item.acts?.cover?.waiting?.find(matches);
-  const goAhead = item.go_ahead === true;
-  const options = row?.can_choose ? row.options : [];
-  const canWrite = q.can_answer_by_reply === true && !goAhead;
-  if (!canWrite && !goAhead && !options?.length) return;
-  return {
-    id: item.id, revision: item.revision, author,
-    question: row?.text || wait?.text || item.body, options, canWrite,
-    goAhead: goAhead ? { yes: 'Go ahead', no: 'Skip' } : null,
-    answerRevision: item.reactions?.answer_revision ?? wait?.answer_revision ?? 0,
-    canChoose: goAhead || Boolean(options?.length), canSnooze: true,
-    snoozed: q.snoozed?.find(value => value.actor_id === reader)?.until_ms,
-  };
-}
-
-function showAsk(entry, ask, session, handlers) {
-  const { bootstrap, api } = session;
-  const life = new AbortController();
-  const host = entry.words.ownerDocument.createElement('div');
-  if (ask.snoozed && ask.snoozed > Date.now()) {
-    host.className = 'clew-ask-result';
-    host.textContent = 'Snoozed until ' + new Date(ask.snoozed).toLocaleString();
-    entry.card.append(host);
-    return () => host.remove();
-  }
-  const jump = host.ownerDocument.createElement('button');
-  jump.type = 'button';
-  jump.className = 'asked-you';
-  jump.textContent = 'asked you';
-  host.tabIndex = -1;
-  host.id = 'ask-' + ask.id;
-  jump.setAttribute('aria-controls', host.id);
-  jump.onclick = () => {
-    const pane = host.closest('#cover-side') || (host.closest('#cover-drop') && host.closest('#cover-content'));
-    if (pane) pane.scrollTop += host.getBoundingClientRect().top - pane.getBoundingClientRect().top;
-    else host.scrollIntoView({ block: 'start', behavior: 'instant' });
-    host.focus({ preventScroll: true });
-  };
-  entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
-  entry.askHost = host;
-  mountAsk(host, {
-    ask, api, signal: AbortSignal.any([handlers.signal, life.signal]),
-    instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
-    refreshAsk: handlers.refresh,
-    openReply(id, done) {
-      host.closest('#cover-drop')?.querySelector('[data-dismiss]').click();
-      return handlers.openReply(id, done);
-    },
-    showReceipt(receipt) {
-      // The card and its receipt occupy different places. Keep the reading
-      // line when the question leaves above it, including after a lost reply.
-      const held = host.ownerDocument.getElementById('held');
-      const top = held.hidden ? 0 : held.firstElementChild.getBoundingClientRect().bottom;
-      const pane = host.closest('#cover-drop, #cover-side');
-      const above = pane || host.getBoundingClientRect().bottom <= top;
-      handlers.place.paint(() => {
-        entry.askHost = null;
-        host.remove();
-        jump.remove();
-        entry.card.append(receipt());
-      }, false, null, above ? undefined : null);
-      // The receipt belongs to the message. Keep focus in the panel
-      // while another question or the cover remains open.
-      return pane?.querySelector('#thread-asks > div, #thread-cover:not([hidden])') ?? (pane && held.querySelector('.held-title'));
-    },
-    settled(result) {
-      entry.answered = { revision: ask.revision, until: result.until_ms };
-      handlers.refresh();
-    },
-  });
-  return () => {
-    entry.askHost = null;
-    life.abort();
-    jump.remove();
-    host.remove();
-  };
-}
-
-// Share one request, including a close and reopen before the first response.
-let loading;
-function loadOverview() {
-  return loading ??= import('./thread-overview.mjs').catch(error => {
-    loading = undefined;
-    throw error;
-  });
-}
-
-// The full list covers the reading column without replacing the reader.
-// Keeping its layout lets the reading anchor and journal keep tracking
-// arrivals while the list scrolls independently.
-function overview(doc, signal, paint) {
-  const win = doc.defaultView, page = doc.getElementById('clew');
-  const list = doc.getElementById('all-threads'), back = doc.getElementById('back-to-thread');
-  const close = doc.getElementById('close-thread'), history = win.history;
-  const startButton = doc.getElementById('new-thread'), heading = doc.getElementById('thread-heading');
-  const controls = [...doc.querySelectorAll('[aria-controls=all-threads]')];
-  const views = doc.getElementById('topic-views'), space = doc.createElement('div');
-  let behind;
-  const total = doc.getElementById('thread-total');
-  let restore, available = false, render, pending;
-  function draw() {
-    if (render) return paint();
-    const request = pending = {};
-    const opening = loadOverview();
-    list.setAttribute('aria-busy', 'true');
-    total.textContent = 'Loading threads…';
-    opening.then(module => {
-      if (pending !== request || signal.aborted || list.hidden) return;
-      render = module.renderOverview;
-      pending = null;
-      paint();
-      list.removeAttribute('aria-busy');
-      list.dispatchEvent(new Event('threads-ready'));
-    }, () => {
-      if (pending !== request || signal.aborted || list.hidden) return;
-      pending = null;
-      list.removeAttribute('aria-busy');
-      total.textContent = 'Couldn’t load threads. Reload the page to try again.';
-    });
-  }
-  function show(open) {
-    if (open === !list.hidden) return;
-    list.hidden = !open;
-    doc.documentElement.classList.toggle('show-threads', open);
-    for (const button of controls) button.setAttribute('aria-expanded', String(open));
-    if (open) {
-      // Keep the original tabs and reserve their place in the feed.
-      space.style.height = views.getBoundingClientRect().height + 'px';
-      space.style.marginBottom = win.getComputedStyle(views).marginBottom;
-      views.replaceWith(space);
-      views.querySelector('.open-feed').disabled = false;
-      doc.getElementById('overview-title').after(views);
-      behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== list &&
-        node.id !== 'for-you' && !node.inert);
-      for (const node of behind) node.inert = true;
-      total.after(startButton);
-      draw();
-      list.scrollTop = 0;
-      back.focus({ preventScroll: true });
-    } else {
-      pending = null;
-      list.removeAttribute('aria-busy');
-      for (const node of behind) node.inert = false;
-      views.querySelector('.open-feed').disabled = true;
-      space.replaceWith(views);
-      heading.append(startButton);
-      doc.getElementById('day-list').replaceChildren();
-      doc.getElementById('past-list').replaceChildren();
-      restore?.focus({ preventScroll: true });
-      restore = null;
-    }
-    list.dispatchEvent(new Event('toggle'));
-  }
-  function dismiss() {
-    if (history.state?.clewThreads) history.back();
-    else show(false);
-  }
-  function open(trigger) {
-    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge')) return;
-    if (!list.hidden) return dismiss();
-    restore = trigger;
-    try { history.pushState({ ...history.state, clewThreads: true }, ''); }
-    catch { /* Back button and Escape still work if history is full. */ }
-    show(true);
-  }
-  for (const button of controls) button.addEventListener('click', () => open(button), { signal });
-  // Let the next page claim history after the list has given it back.
-  list.addEventListener('click', event => {
-    const button = event.target.closest('.topic-tabs button:enabled');
-    if (!button || list.hidden) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (button.classList.contains('open-feed')) return dismiss();
-    list.addEventListener('toggle', () => { if (!signal.aborted) button.click(); }, { once: true, signal });
-    dismiss();
-  }, { capture: true, signal });
-  back.addEventListener('click', dismiss, { signal });
-  list.addEventListener('dismiss', dismiss, { signal });
-  list.addEventListener('restore', () => {
-    if (available) show(Boolean(history.state?.clewThreads));
-  }, { signal });
-  doc.addEventListener('keydown', event => {
-    if (list.hidden || event.defaultPrevented || event.isComposing || event.key !== 'Escape' || page.dataset.panel || event.target.closest('dialog[open]')) return;
-    event.preventDefault();
-    dismiss();
-  }, { signal });
-  const narrow = win.matchMedia('(max-width: 1199px)');
-  let start;
-  page.addEventListener('touchstart', event => {
-    const point = event.touches[0];
-    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge') && !page.dataset.panel && event.touches.length === 1 &&
-      !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
-      point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
-  }, { signal, passive: true });
-  page.addEventListener('touchcancel', () => { start = null; }, { signal, passive: true });
-  page.addEventListener('touchend', event => {
-    const origin = start;
-    start = null;
-    if (!origin || event.touches.length || event.defaultPrevented || !list.hidden ||
-        !narrow.matches || page.dataset.panel || !doc.getSelection()?.isCollapsed) return;
-    const point = event.changedTouches[0];
-    if (origin.clientX - point.clientX > 70 && Math.abs(point.clientY - origin.clientY) < 36)
-      open(controls[0]);
-  }, { signal, passive: true });
-  signal.addEventListener('abort', () => {
-    restore = null;
-    show(false);
-    close.hidden = true;
-    for (const id of ['day-list','past-list','thread-total','overview-title','overview-path'])
-      doc.getElementById(id).replaceChildren();
-  }, { once: true });
-  function sync(active) {
-    close.hidden = !active;
-    if (!available) {
-      available = true;
-      if (history.state?.clewThreads && !history.state?.clewSettings) show(true);
-    }
-  }
-  return { sync, draw: (model, ui) => {
-    if (!list.hidden && render) render(doc, model, ui);
-  } };
-}
-
-const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long' });
-const monthName = new Intl.DateTimeFormat('en-US', { month: 'long' });
-const monthAndYear = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' });
-
-// Build the local boundaries once per paint. For you already has a ranked,
-// scoped list and needs only the heading, not a second sort or time labels.
-function calendarHeadings(now) {
-  const today = new Date(dayStart(now));
-  const atDay = offset => new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset).getTime();
-  const tomorrow = nextDayStart(+today);
-  const yesterday = atDay(-1);
-  const sinceMonday = (today.getDay() + 6) % 7;
-  const week = atDay(-sinceMonday);
-  const lastWeek = atDay(-sinceMonday - 7);
-  const month = new Date(today.getFullYear(), today.getMonth(), 1).getTime();
-
-  return ms => {
-    if (!Number.isSafeInteger(ms) || ms < 0 || ms > 8.64e15)
-      return { group: 'Date unavailable' };
-    const when = new Date(ms);
-    let group, showTime = true;
-    if (ms >= tomorrow) group = day.format(ms);
-    else if (ms >= +today) group = 'Today';
-    else if (ms >= yesterday) group = 'Yesterday';
-    else if (ms >= week) group = weekday.format(ms);
-    else {
-      showTime = false;
-      if (ms >= lastWeek) group = 'Last week';
-      else if (ms >= month) group = 'Earlier in ' + monthName.format(ms);
-      else group = (when.getFullYear() === today.getFullYear() ? monthName : monthAndYear).format(ms);
-    }
-    return { group, ms, showTime };
-  };
-}
-
-const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
-const date$2 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const text$2 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
-const sections$2 = ['Done', 'Archived', 'Trash'];
-
-function shelfTotals(counts) {
-  // Core's archived count includes the Done fold.
-  const { done = 0, archived = 0, trashed = 0 } = counts ?? {};
-  return { Done: done, Archived: Math.max(0, archived - done), Trash: trashed };
-}
-
-function byDay(threads, now) {
-  const heading = calendarHeadings(now), days = new Map();
-  for (const row of threads) {
-    const { group, showTime, ms } = heading(row.ms);
-    if (!days.has(group)) days.set(group, { group, ms: ms ?? -1, items: [] });
-    // Rank day headings by time. Within a day keep the reader's order,
-    // including when a reply arrives in a thread lower down the list.
-    days.get(group).items.push({ ...row, date: showTime || ms == null ? '' : date$2.format(ms) });
-  }
-  return [...days.values()].sort((a, b) => b.ms - a.ms);
-}
-
-// Additional lists belong to one visit. An arrival can replace the opening
-// while a fold is loading. Never append a page to a different snapshot.
-function threadList(doc, signal, session, preview) {
-  const full = doc.getElementById('all-threads'), days = doc.getElementById('day-list');
-  const past = doc.getElementById('past-list');
-  const topic = doc.getElementById('topic-list'), openRows = doc.getElementById('topic-active');
-  const finished = doc.getElementById('topic-finished'), newThread = doc.getElementById('topic-new');
-  const pastRows = doc.getElementById('topic-past');
-  let focusPending = true, includeKept;
-  const overviewPage = overview(doc, signal, paint);
-  const page = doc.getElementById('clew');
-  const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
-  const opened = new Map(), pages = new Map(), nodes = new Map();
-  let views, items, active, counts, more;
-  function element(key, tag) {
-    if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
-    return nodes.get(key);
-  }
-  function link(row, key, wide = false) {
-    // While composing a new thread the previous selection is a normal link.
-    const away = session.away?.(views.topic.id, row.id);
-    const selected = !away && row.id === active && !page.hasAttribute('data-new-thread');
-    const node = selected && key === 'Open' && !wide ? current : element((wide === 'topic' ? 'topic:' : wide ? 'full:' : '') + key + ':' + row.id, 'a');
-    if (key === 'Open') session.threadRows.set(node, row);
-    if (node === current) node.tabIndex = -1;
-    if (node !== current) {
-      node.dataset.threadId = row.id;
-      node.setAttribute('aria-keyshortcuts', 'Shift+F10');
-      node.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
-    }
-    if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
-    text$2(node.firstChild, row.title);
-    let when = row.date || row.time || '';
-    if (!when && Number.isSafeInteger(row.ms)) {
-      const { group, showTime } = calendarHeadings(Date.now())(row.ms);
-      when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
-    }
-    node.toggleAttribute('data-away', Boolean(away));
-    text$2(node.children[1], away ? 'in its own window' : when);
-    node.children[2].classList.toggle('ask', Boolean(row.waiting));
-    text$2(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
-    if (wide) {
-      if (selected) node.setAttribute('aria-current', 'page');
-      else node.removeAttribute('aria-current');
-    }
-    node.classList.toggle('fresh', row.count > 0);
-    return node;
-  }
-  function heading(label, count, expanded, wide = false) {
-    const button = element((wide ? 'full-heading:' : 'heading:') + label, 'button');
-    if (!button.firstChild) {
-      button.type = 'button';
-      button.className = 'rail-heading';
-      button.dataset.group = label;
-      button.append(doc.createTextNode(label), doc.createElement('small'));
-    }
-    text$2(button.lastChild, String(count));
-    button.setAttribute('aria-expanded', String(expanded));
-    return button;
-  }
-  function pager(group, wide = false) {
-    const button = element((wide === 'topic' ? 'topic-more:' : wide ? 'full-more:' : 'more:') + group, 'button');
-    button.type = 'button';
-    button.className = 'rail-more';
-    button.dataset.more = group;
-    const page = pages.get(group);
-    button.disabled = !!page?.loading;
-    text$2(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : wide === 'topic' ? 'More' : 'More threads');
-    return button;
-  }
-  function showTopic(all, hasMore, totals) {
-    topic.hidden = !!active;
-    if (active) return;
-    // Use the same saved order as the page cursors for all three lists.
-    // A self-reply can advance latest without raising the thread.
-    const rows = [...all.values()].map(row => link(row, 'Open', 'topic'));
-    const empty = !rows.length && !hasMore;
-    if (hasMore) rows.push(pager('Open', 'topic'));
-    finished.hidden = !empty || !(totals.Done || totals.Archived);
-    newThread.hidden = !empty || doc.getElementById('new-thread').hidden;
-    reconcile(openRows, rows);
-    const past = [];
-    if (empty) for (const group of ['Done', 'Archived']) {
-      if (!totals[group]) continue;
-      const title = element('topic-heading:' + group, 'h2');
-      text$2(title, group);
-      past.push(title);
-      if (!pages.has(group)) void load(group, true);
-      const shelf = pages.get(group);
-      for (const row of shelf.rows) past.push(link(row, group, 'topic'));
-      if (shelf.next != null || shelf.loading || shelf.error) past.push(pager(group, 'topic'));
-    }
-    reconcile(pastRows, past);
-    if (focusPending && !pages.get('Open')?.loading) {
-      const prior = session.closed?.focus;
-      const target = prior && [...topic.querySelectorAll('a')].find(node => node.dataset.threadId === prior);
-      if (!target && prior && [...pages.values()].some(page => page.loading)) return;
-      focusPending = false;
-      if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
-        (target || rows[0] || newThread).focus({ preventScroll: true });
-    }
-  }
-  function paint() {
-    if (!views || signal.aborted) return;
-    const visible = [], shelves = [], expanded = pages.get('Open');
-    const all = new Map((includeKept && expanded?.rows.length ? [] : expanded?.opening ?? items).map(item => [item.id, item]));
-    for (const row of expanded?.rows ?? []) {
-      const old = all.get(row.id);
-      if (!old) all.set(row.id, row);
-      else all.set(row.id, { ...old, count: row.count, arrivals: '' });
-    }
-    const groups = byDay(all.values(), Date.now());
-    for (const { group, items: rows } of groups) {
-      const show = opened.get(group) ?? (group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
-      visible.push(heading(group, rows.length, show));
-      if (show) for (const row of rows) visible.push(link(row, 'Open'));
-    }
-    const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
-    if (hasMore) visible.push(pager('Open'));
-    const totals = shelfTotals(counts);
-    showTopic(all, hasMore, totals);
-    let first = true;
-    for (const group of sections$2) {
-      if (!totals[group]) continue;
-      const show = !!opened.get(group);
-      const button = heading(group, totals[group], show);
-      button.classList.toggle('first-past', first);
-      first = false;
-      visible.push(button);
-      const page = pages.get(group), rows = page?.rows ?? [];
-      const more = page?.next != null || page?.loading || page?.error;
-      if (!full.hidden) shelves.push({ group, count: totals[group], show, rows, more });
-      if (!show) continue;
-      for (const row of rows) visible.push(link(row, group));
-      if (more) visible.push(pager(group));
-    }
-    reconcile(nav, visible);
-    if (!full.hidden) overviewPage.draw({
-      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
-    }, { element, text: text$2, link, pager, heading, reconcile });
-    // A long visit can see many more rows than are still in the feed.
-    for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
-  }
-  function reconcile(nav, visible) {
-    // Keep focused controls and the selected line's measurement node stable.
-    const keep = new Set(visible), focus = doc.activeElement;
-    // A filing receipt can remove the focused link before its command
-    // callback runs. Pick its surviving neighbour in the same list.
-    let replacement;
-    if (focus?.parentNode === nav && !keep.has(focus) && session.threadRows.has(focus)) {
-      const prior = [...nav.children], index = prior.indexOf(focus);
-      const survives = node => keep.has(node) && session.threadRows.has(node);
-      replacement = prior.slice(index + 1).find(survives) || prior.slice(0, index).reverse().find(survives) ||
-        visible.find(node => session.threadRows.has(node)) || (!newThread.hidden && !topic.hidden ? newThread : doc.getElementById('new-thread'));
-    }
-    for (const node of [...nav.children]) if (!keep.has(node)) node.remove();
-    let before = nav.firstElementChild;
-    for (const node of visible) {
-      if (before !== node) nav.insertBefore(node, before);
-      before = node.nextElementSibling;
-    }
-    if (replacement) replacement.focus();
-    else if (focus?.isConnected && nav.contains(focus) && focus !== doc.activeElement) focus.focus({ preventScroll: true });
-  }
-  // A refresh starts from the new cursor, but keeps the entire visible
-  // snapshot until all previously requested pages can be swapped together.
-  // In particular, a focused row may cross the first page boundary.
-  async function load(group, refresh = false, opening) {
-    const last = pages.get(group);
-    if (last?.loading && !refresh) return;
-    const replace = refresh || last?.replace;
-    const depth = last?.depth ?? 0;
-    const page = { rows: last?.rows ?? [], next: last?.next, loading: true, depth,
-      replace, opening: last?.opening ?? opening };
-    pages.set(group, page);
-    if (!refresh) paint();
-    try {
-      const { listPage } = await loadOverview();
-      if (signal.aborted || pages.get(group) !== page) return;
-      const read = async (name, args) => checkedView(await session.api.view(name, args,
-        { signal, readClass: 'background' }), session.bootstrap.instance_id);
-      const rows = replace ? [] : [...page.rows];
-      let next = !replace && page.next != null ? page.next : group === 'Open' && !includeKept ? views.threadCursor : null;
-      let loaded = replace ? 0 : depth;
-      do {
-        const result = await listPage(read, views.topic.id, group, next, data => preview(data, session.bootstrap.actor),
-          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept);
-        if (signal.aborted || pages.get(group) !== page) return;
-        rows.push(...result.rows);
-        next = result.next;
-        loaded++;
-      } while (next != null && loaded < depth);
-      pages.set(group, { rows, next, depth: loaded });
-    } catch {
-      if (signal.aborted || pages.get(group) !== page) return;
-      page.error = true;
-      page.loading = false;
-    }
-    paint();
-  }
-  function toggle(event) {
-    const button = event.target.closest('button');
-    if (!button) return;
-    const { group, more } = button.dataset;
-    if (more) return void load(more);
-    if (!group) return;
-    const show = button.getAttribute('aria-expanded') !== 'true';
-    opened.set(group, show);
-    if (show && sections$2.includes(group) && !pages.has(group)) void load(group);
-    else paint();
-  }
-  full.addEventListener('toggle', () => {
-    if (full.hidden) for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
-  }, { signal });
-  for (const host of [nav, days, past, topic]) host.addEventListener('click', toggle, { signal });
-  doc.addEventListener('clew-windows', paint, { signal });
-  const composing = new MutationObserver(paint);
-  composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
-  const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });
-  signal.addEventListener('abort', () => {
-    composing.disconnect();
-    stop();
-    topic.hidden = true;
-    openRows.replaceChildren();
-    pastRows.replaceChildren();
-    nav.replaceChildren();
-    nav.before(current);
-    current.replaceChildren();
-    current.removeAttribute('title');
-  }, { once: true });
-  return (next, rows, id) => {
-    const changed = views !== next, previous = items;
-    views = next;
-    active = id;
-    items = rows;
-    counts = views.threadCounts;
-    const kept = counts?.open_dossiers > counts?.open;
-    if (kept !== includeKept) pages.delete('Open');
-    includeKept = kept;
-    more = views.threadCursor != null;
-    overviewPage.sync(active);
-    if (changed) {
-      const totals = shelfTotals(counts);
-      for (const group of pages.keys()) {
-        if (group === 'Open' ? more || includeKept : (opened.get(group) || !active) && totals[group])
-          void load(group, true, group === 'Open' ? previous : undefined);
-        else pages.delete(group);
-      }
-      if (includeKept && !pages.has('Open')) void load('Open', true);
-    }
-    paint();
-    // The selected row and the divider describe the same open visit.
-    // A count can arrive after paint, without a new list or a new card.
-    const row = rows.find(item => item.id === id);
-    return count => {
-      if (rows !== items || !row || row.waiting) return;
-      row.arrivals = count + ' new';
-      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(current.children[2], row.arrivals);
-    };
-  };
+function replyBasisMark(presentation, doc) {
+  const mark = doc.createElement('span');
+  mark.className = 'reply-basis-mark'; mark.setAttribute('aria-description', presentation.label);
+  mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', presentation.label);
+  mark.append(glyph('reply', doc, 14));
+  return mark;
 }
 
 // A feed card is a native button. Its Copy buttons live outside it and point
@@ -11563,45 +11369,6 @@ function applyTextDisplayRules(blocks, enabled = []) {
     blocks = result;
   }
   return blocks;
-}
-
-const legacyReplyHeading = 'Reply without a quote:\n\n';
-
-// Only a message's explicit reason, or the exact historical agent-reply prefix.
-// Generic formatting (Notebook prose included) does not opt into this rule.
-function replyBasisPresentation(body, { replyBasis, agentReply = false } = {}) {
-  body = String(body ?? '');
-  const reason = typeof replyBasis?.reason === 'string' ? replyBasis.reason : null;
-  const legacy = agentReply && !replyBasis?.excerpt && body.startsWith(legacyReplyHeading) &&
-    body.slice(legacyReplyHeading.length).startsWith('> ');
-  if (reason === null && !legacy) return null;
-  const quoted = legacy ? body.slice(legacyReplyHeading.length).split('\n\n', 1)[0] : '';
-  const words = reason ?? quoted.split('\n').map(line => line.startsWith('> ') ? line.slice(2) : line).join('\n');
-  return { headingEnd: legacy ? legacyReplyHeading.length : 0, label: `Reply without a quote: ${words}` };
-}
-
-// The stored reply starts with Core’s quoted passage or its reason. Neither
-// counts as the reply's own words when an attachment is all it adds.
-function replyWords(body, basis, agentReply) {
-  if (!agentReply) return body;
-  const quoted = basis?.reason ?? basis?.excerpt;
-  if (typeof quoted === 'string') {
-    const heading = typeof basis.reason === 'string' && basis.reason_format !== 2 ? legacyReplyHeading : '';
-    const prefix = heading + quoted.split('\n').map(line => '> ' + line).join('\n') + '\n\n';
-    if (body.startsWith(prefix)) return body.slice(prefix.length);
-    if (prefix.startsWith(body)) return '';
-  }
-  // Older or withheld sources may not carry the basis in this view.
-  const words = body.startsWith(legacyReplyHeading) ? body.slice(legacyReplyHeading.length) : body;
-  return words.replace(/^(?:> [^\n]*(?:\n|$))+\n?/, '');
-}
-
-function replyBasisMark(presentation, doc) {
-  const mark = doc.createElement('span');
-  mark.className = 'reply-basis-mark'; mark.setAttribute('aria-description', presentation.label);
-  mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', presentation.label);
-  mark.append(glyph('reply', doc, 14));
-  return mark;
 }
 
 // A1178 reference keeps its authored words and path title. Feedback lives in
@@ -13089,6 +12856,22 @@ function inlineNodes(input, options = {}) {
 // decision to omit a redundant choice heading. Offsets include reply context.
 const leadingAddresses = /^\s*(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u;
 
+// The reply classifier keeps links verbatim. A card's accessible question
+// can use the labels of accepted links. Code stays literal in either case.
+function withoutInlineEmphasis(text, { linkLabels = false } = {}) {
+  if (!/[*_]/u.test(text) && !(linkLabels && text?.includes(']('))) return text;
+  const source = Mapped.of(text);
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true, linkLabels);
+  // Tilde fences may contain literal emphasis delimiters. Leave the entire
+  // fenced region intact so the title and its Copy control agree.
+  let at = 0, result = '';
+  for (const block of parseBlocks(source.text)) if (block.fenced) {
+    result += stripInlineMarks(source.slice(at, block.start), true, linkLabels) + source.text.slice(block.start, block.end);
+    at = block.end;
+  }
+  return result + stripInlineMarks(source.slice(at), true, linkLabels);
+}
+
 // Drop paired delimiters, never the literal marks inside code or bare URLs.
 // Work from the same spans as the renderer without building interactive nodes.
 function inlineWords(input) {
@@ -13098,7 +12881,7 @@ function inlineWords(input) {
 function inlineMarks(source, spans, emphasisOnly, linkLabels = false) {
   const marks = new Uint8Array(source.text.length);
   for (const span of spans) {
-    if (!span || (emphasisOnly)) continue;
+    if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong' && !(linkLabels && span.inner && span.link?.href))) continue;
     if (span.kind === 'escape') marks[span.start] = 1;
     if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
@@ -13778,6 +13561,1043 @@ function offsetAt(node, at, end, position) {
   }
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (position(node, mid, true) <= at) lo = mid; else hi = mid - 1; }
   return lo;
+}
+
+// A public Ask on a single Clew card. The visit owns the confirmed Ask,
+// authority and reply writer. This component needs no opening or history read.
+
+const minute = 60_000;
+const day$1 = 24 * 60 * minute;
+const staleAsk = new Set(['QUESTION_CHANGED', 'QUESTION_WITHDRAWN', 'QUESTION_CLOSED', 'CHOICE_REVISION_STALE',
+  'QUESTION_NOT_WAITING', 'NOT_WAITING', 'REVISION_CONFLICT', 'AUTHORITY_CHANGED', 'AUTHORITY_MISMATCH']);
+const mounted = new WeakMap();
+
+function node(doc, tag, className, text = '') {
+  const el = doc.createElement(tag);
+  if (className) el.className = className;
+  el.textContent = text;
+  if (tag === 'button') el.type = 'button';
+  return el;
+}
+
+// The stored prompt is the question the choices answer. Recover its original
+// markup where possible, leaving the other paragraphs in authored order.
+function askWords(body, prompt, reader) {
+  const address = /^@([\p{L}\p{N}_.-]+)[,:]?(?:\s+|$)/u;
+  const clean = text => (text || '').trim().replace(address, (full, name) => name === reader ? '' : full);
+  const unquote = text => text?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, '');
+  const words = clean(unquote(body));
+  const question = clean(unquote(prompt));
+  if (!words) return { question, description: '' };
+
+  const lines = words.split(/\r?\n/u);
+  function headline(start, end) {
+    const original = lines.slice(start, end).join('\n');
+    const before = lines.slice(0, start).join('\n').trimEnd();
+    const after = lines.slice(end).join('\n').trimStart();
+    return { question: clean(original) || question, description: [before, after].filter(Boolean).join('\n\n') };
+  }
+  const boundary = line => !line.trim() || line.trimStart().startsWith('>');
+  const firstBreak = lines.findIndex(boundary);
+  const firstEnd = firstBreak < 0 ? lines.length : firstBreak;
+  if (!question) return headline(0, firstEnd);
+
+  const fold = text => text.trim().replace(/\s+/gu, ' ');
+  const linkLabels = !question.includes('](');
+  const plain = text => withoutInlineEmphasis(text, { linkLabels });
+  const wanted = fold(question), label = plain(wanted);
+  function same(text, prompt) {
+    return text === prompt || (prompt.length > 1 &&
+      (prompt.endsWith('…') && text.startsWith(prompt.slice(0, -1)) ||
+       prompt.startsWith('…') && text.endsWith(prompt.slice(1))));
+  }
+  function matches(text) {
+    const folded = fold(text);
+    // Compare the original first. A cutoff can split a pair of bold marks.
+    return same(folded, wanted) || same(plain(folded), label);
+  }
+  // The CLI selects the last matching paragraph. It omits initial names
+  // from each line, but only the reader's plain address may be hidden.
+  const unaddressed = line => line.trim().replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u, '');
+  for (let end = lines.length; end > 0;) {
+    if (boundary(lines[end - 1])) { end--; continue; }
+    let start = end - 1;
+    while (start && !boundary(lines[start - 1])) start--;
+    const paragraph = lines.slice(start, end);
+    if (matches(paragraph.join(' '))) return headline(start, end);
+    if (paragraph.some(line => line.trimStart().startsWith('@')) && matches(paragraph.map(unaddressed).join(' ')))
+      return headline(start, end);
+    end = start;
+  }
+  // Without a question mark the CLI can store just the first line. A
+  // topic wait instead stores a body prefix, sometimes across paragraphs.
+  if (matches(lines[0]) || matches(unaddressed(lines[0]))) return headline(0, 1);
+  const full = fold(words);
+  // Team caps the prompt at 280 characters and topic waits at 300.
+  const clipped = [280, 300].includes(Array.from(prompt).length);
+  if (full === wanted || (clipped && full.startsWith(wanted)) || plain(full) === label) return headline(0, firstEnd);
+  return { question, description: words };
+}
+
+function paintAskWords(host, { question, description }) {
+  const doc = host.ownerDocument;
+  for (const [name, text] of [['question', question], ['description', description]]) {
+    if (!text) continue;
+    const block = node(doc, name === 'question' ? 'h2' : 'div', 'clew-ask-' + name);
+    block.append(...formatNodes(text, { doc }));
+    for (const marker of block.querySelectorAll('.md-marker')) {
+      if (marker.textContent === '•') marker.classList.add('md-bullet');
+    }
+    // Keep the current Ask and any unsent reply mounted for local links too.
+    for (const link of block.querySelectorAll('a[href]')) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    host.append(block);
+  }
+}
+
+// Keep the original button identities, ordinals and handlers in both
+// renderers. Expanding the choices is entirely local.
+function showSuggested(buttons, preferred) {
+  if (buttons.length <= 3 || !buttons[preferred]) return;
+  const alternatives = buttons.filter((_, index) => index !== preferred);
+  const group = buttons[0].parentElement;
+  buttons[0].before(buttons[preferred]);
+  for (const el of alternatives) el.hidden = true;
+  const more = node(buttons[0].ownerDocument, 'button', 'clew-ask-link clew-ask-alternatives',
+    'Show ' + alternatives.length + ' more options');
+  more.onclick = event => {
+    if (more.getAttribute('aria-disabled') === 'true') return;
+    // The first alternative takes the place of the disclosure. A second
+    // click at that point can target a different button and reset detail to 1.
+    if (event.detail) group.addEventListener('click', next => {
+      if (next.detail && next.timeStamp - event.timeStamp < 600 &&
+          Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) <= 8) {
+        next.preventDefault();
+        next.stopImmediatePropagation();
+        // WebKit blurs the focused choice on the second mouse down.
+        alternatives[0].focus({ preventScroll: true });
+      }
+    }, { capture: true, once: true });
+    for (const el of alternatives) el.hidden = false;
+    more.remove();
+    alternatives[0].focus();
+  };
+  alternatives.at(-1).after(more);
+}
+
+function askRequest({ instanceId, authority, ask }, action, operationId) {
+  const expected = { authority: {
+    authority_id: authority.authority_id, authority_epoch: authority.authority_epoch,
+  } };
+  const { kind, args } = action;
+  if (kind === 'message.choose' || kind === 'message.answer') {
+    expected.message_revision = ask.revision;
+  }
+  if (kind === 'message.answer') expected.answer_revision = ask.answerRevision ?? 0;
+  return { v: 1, instance_id: instanceId, operation_id: operationId, kind,
+    target: { message_id: ask.id }, expected, args };
+}
+
+function askResult(receipt, request, ask, firstAttempt = false) {
+  if (!receipt || receipt.instance_id !== request.instance_id ||
+      receipt.operation_id !== request.operation_id || receipt.kind !== request.kind) return null;
+  if (receipt.status === 'rejected' && staleAsk.has(receipt.error?.code) &&
+      (receipt.recorded === true || firstAttempt)) return { state: 'stale' };
+  if (receipt.recorded !== true) return null;
+  if (receipt.status === 'rejected') return { state: 'refused' };
+  const result = receipt.result;
+  if (receipt.status !== 'committed' || receipt.error || result?.message_id !== ask.id) return null;
+  const { args } = request;
+  switch (request.kind) {
+    case 'message.choose':
+      if (result.choice?.ordinal !== args.ordinal || result.choice.option !== ask.options[args.ordinal] ||
+          typeof result.choice.reply_id !== 'string' || !result.choice.reply_id) return null;
+      break;
+    case 'message.answer': {
+      const revision = request.expected.answer_revision;
+      if (result.answer !== args.answer || !Number.isSafeInteger(result.answer_revision)) return null;
+      if (result.changed === false) {
+        if (result.answer_revision !== revision || Object.hasOwn(result, 'reply_id')) return null;
+      } else if (result.changed !== true || result.answer_revision !== revision + 1 ||
+          typeof result.reply_id !== 'string' || !result.reply_id) return null;
+      break;
+    }
+    case 'ask.snooze':
+      if (result.until_ms !== args.until_ms) return null;
+      break;
+    default:
+      return null;
+  }
+  return { state: 'saved', result };
+}
+
+function dayAt(now, offset, hour) {
+  const date = new Date(now);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset, hour).getTime();
+}
+
+function snoozeTime(until, weekday = true) {
+  return new Intl.DateTimeFormat('en-US', {
+    ...(weekday && { weekday: 'short' }),
+    hour: 'numeric', minute: '2-digit',
+  }).format(until).replace(',', '');
+}
+
+function localTimeValue(date) {
+  const pad = number => String(number).padStart(2, '0');
+  return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-') +
+    'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+}
+
+function snoozeDeadline(value, now) {
+  const date = new Date(value);
+  const until = date.getTime();
+  return Number.isFinite(until) && localTimeValue(date) === value && until > now && until <= now + 365 * day$1
+    ? until : null;
+}
+
+function laterMenu(opener, now, select, signal) {
+  const doc = opener.ownerDocument;
+  const button = (label, run, time = null) => {
+    const el = node(doc, 'button', 'clew-ask-link', label);
+    if (time) {
+      el.classList.add('clew-ask-preset');
+      el.append(' ', node(doc, 'span', 'clew-ask-preset-time', time));
+    }
+    el.addEventListener('click', run, { signal });
+    return el;
+  };
+  const dialog = node(doc, 'dialog', 'clew-ask-later');
+  dialog.setAttribute('aria-label', 'Snooze until');
+  const pick = node(doc, 'input');
+  pick.type = 'datetime-local';
+  pick.value = localTimeValue(new Date(dayAt(now, 1, 9)));
+  const label = node(doc, 'label', '', 'Pick a time');
+  label.append(pick);
+  const notice = node(doc, 'p', 'clew-ask-status');
+  notice.setAttribute('role', 'status');
+  const choose = until => {
+    dialog.close();
+    select(until);
+  };
+  const today = new Date(now);
+  const evening = today.getHours() < 17;
+  const weekday = today.getDay();
+  const monday = (8 - weekday) % 7 || 7;
+  const presets = [
+    ['In 1 hour', now + 60 * minute, false],
+    [evening ? 'This evening' : 'Tomorrow evening', dayAt(now, evening ? 0 : 1, 18), !evening],
+    ['Tomorrow', dayAt(now, 1, 9), true],
+    [weekday >= 5 || !weekday ? 'Monday' : 'Next Monday', dayAt(now, monday, 9), true],
+  ];
+  dialog.append(
+    node(doc, 'h3', '', 'Snooze until'),
+    ...presets.map(([label, until, withDay]) => button(label, () => choose(until), snoozeTime(until, withDay))),
+    label,
+    button('Snooze', () => {
+      const until = snoozeDeadline(pick.value, Date.now());
+      if (until !== null) choose(until);
+      else notice.textContent = 'Choose a valid time within the next 365 days.';
+    }),
+    notice,
+    button('Cancel', () => dialog.close()),
+  );
+  const dispose = () => {
+    dialog.remove();
+    opener.setAttribute('aria-expanded', 'false');
+  };
+  signal.addEventListener('abort', dispose, { once: true });
+  dialog.addEventListener('close', () => {
+    signal.removeEventListener('abort', dispose);
+    const restore = doc.activeElement === doc.body || dialog.contains(doc.activeElement);
+    dispose();
+    if (restore && opener.isConnected) opener.focus({ preventScroll: true });
+  }, { once: true });
+  doc.body.append(dialog);
+  opener.setAttribute('aria-expanded', 'true');
+  dialog.showModal();
+}
+
+function mountAsk(host, { ask: item, api, instanceId, authority, signal: visit, openReply, settled, refreshAsk, showReceipt }) {
+  visit.throwIfAborted();
+  mounted.get(host)?.abort();
+  const life = new AbortController();
+  mounted.set(host, life);
+  const signal = AbortSignal.any([visit, life.signal]);
+  const doc = host.ownerDocument, win = doc.defaultView;
+  const ask = { ...item, options: [...(item.options ?? [])], goAhead: item.goAhead && { ...item.goAhead } };
+  const { authority_id, authority_epoch } = authority();
+  const pinned = { authority_id, authority_epoch };
+  const alive = () => {
+    if (signal.aborted || card.parentNode !== host) return false;
+    const active = authority();
+    return active.authority_id === pinned.authority_id && active.authority_epoch === pinned.authority_epoch;
+  };
+  const card = node(doc, 'article', 'clew-ask');
+  card.setAttribute('aria-label', 'Ask from ' + ask.author);
+  const choices = node(doc, 'div', 'clew-ask-options');
+  const links = node(doc, 'div', 'clew-ask-links');
+  const status = node(doc, 'p', 'clew-ask-status');
+  status.setAttribute('role', 'status');
+  status.tabIndex = -1;
+  const footer = node(doc, 'div', 'clew-ask-feedback');
+  footer.append(status);
+  const optionButtons = [];
+  let pending, busy = false, finished = false;
+
+  function button(parent, label, className, act) {
+    const el = node(doc, 'button', className, label);
+    el.addEventListener('click', () => {
+      if (alive() && el.getAttribute('aria-disabled') !== 'true') act(el);
+    }, { signal });
+    parent.append(el);
+    return el;
+  }
+
+  const retry = button(footer, 'Check and retry', 'clew-ask-link', () => void submit(true));
+  retry.hidden = true;
+  function paintControls() {
+    for (const el of card.querySelectorAll('button')) {
+      const blocked = busy || (el === retry ? !pending : finished || Boolean(pending));
+      el.setAttribute('aria-disabled', String(blocked));
+    }
+    card.setAttribute('aria-busy', String(busy));
+  }
+  function start(kind, args, pressed) {
+    const request = askRequest({ instanceId, authority: pinned, ask }, { kind, args }, win.crypto.randomUUID());
+    pending = { request, pressed };
+    pressed.classList.add('clew-ask-pressed');
+    if (optionButtons.includes(pressed)) pressed.setAttribute('aria-pressed', 'true');
+    void submit(false);
+  }
+
+  function finish(result, label, until) {
+    if (!alive()) return;
+    const ownsFocus = card.contains(doc.activeElement);
+    const bottom = host.getBoundingClientRect().bottom;
+    const above = bottom <= (win.visualViewport?.offsetTop ?? 0);
+    function receipt() {
+      status.className = 'clew-ask-result';
+      if (label) {
+        status.replaceChildren('You chose ', node(doc, 'span', '', label));
+      } else {
+        status.textContent = until === undefined ? 'You answered' : 'Snoozed until ' + snoozeTime(until);
+      }
+      status.title = status.textContent;
+      return status;
+    }
+    let focus;
+    if (showReceipt) focus = showReceipt(receipt);
+    else host.replaceChildren(receipt());
+    settled?.(result);
+    // A change above the viewport must move scroll by the same delta as
+    // the following text. If native anchoring already did that, delta is 0.
+    if (above && host.isConnected) {
+      const delta = host.getBoundingClientRect().bottom - bottom;
+      if (delta) {
+        const desired = win.scrollY + delta;
+        const scroll = Math.max(0, Math.ceil(desired));
+        const fraction = scroll - desired;
+        // Browsers round viewport scrolling to whole CSS pixels. Leave
+        // the fractional part in the saved row's block end.
+        if (fraction > 0 && fraction < 1) status.style.paddingBlockEnd = fraction + 'px';
+        win.scrollTo({ top: scroll, behavior: 'instant' });
+      }
+    }
+    if (ownsFocus && status.isConnected) (focus || status).focus({ preventScroll: true });
+  }
+
+  // A lost response keeps the exact request. Check its receipt before
+  // attempting the same operation again, including after a failed check.
+  async function submit(rechecking) {
+    if (!alive() || busy || !pending) return;
+    const { request, pressed } = pending;
+    busy = true;
+    if (!rechecking) status.textContent = '';
+    paintControls();
+    const lookup = async () => {
+      try {
+        const receipt = await api.view('operation', { operation_id: request.operation_id }, {
+          signal, readClass: 'foreground',
+        });
+        return askResult(receipt, request, ask);
+      } catch {
+        return null;
+      }
+    };
+    let outcome = rechecking ? await lookup() : null;
+    if (!outcome && alive()) {
+      try {
+        const receipt = await api.command(request, { signal, beforeCommand() {
+          if (!alive()) throw new DOMException('The Ask was closed.', 'AbortError');
+        } });
+        outcome = askResult(receipt, request, ask, !rechecking);
+      } catch (error) {
+        // Api may wrap an HTTP refusal in an AttemptError.
+        outcome = askResult(error?.details, request, ask, !rechecking);
+      }
+      if (!outcome && alive()) outcome = await lookup();
+    }
+    if (!alive()) return;
+    const ownsFocus = card.contains(doc.activeElement);
+    busy = false;
+    if (!outcome) {
+      status.textContent = 'Couldn’t confirm this update.';
+      retry.hidden = false;
+      paintControls();
+      if (ownsFocus) retry.focus({ preventScroll: true });
+      return;
+    }
+    pending = null;
+    if (outcome.state !== 'saved') retry.hidden = true;
+    pressed.classList.remove('clew-ask-pressed');
+    if (optionButtons.includes(pressed)) pressed.setAttribute('aria-pressed', 'false');
+    if (outcome.state === 'stale') {
+      finished = true;
+      status.textContent = 'This Ask changed. Open it again to review it.';
+      paintControls();
+      if (ownsFocus) status.focus({ preventScroll: true });
+      refreshAsk?.(ask.id);
+      return;
+    }
+    if (outcome.state === 'refused') {
+      status.textContent = request.kind === 'ask.snooze' ? 'Couldn’t snooze this Ask. Try again.'
+        : 'Couldn’t save your answer. Try again.';
+      paintControls();
+      if (ownsFocus) pressed.focus({ preventScroll: true });
+      return;
+    }
+    const until = request.kind === 'ask.snooze' ? outcome.result.until_ms : undefined;
+    paintControls();
+    finish(outcome.result, until === undefined ? pressed.textContent : null, until);
+  }
+
+  card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'));
+  paintAskWords(card, ask);
+  if (ask.canChoose) {
+    if (ask.goAhead) {
+      choices.classList.add('clew-ask-permission');
+      for (const [answer, label] of [['yes', ask.goAhead.yes || 'Go ahead'], ['no', ask.goAhead.no || 'Skip']]) {
+        optionButtons.push(button(choices, label, answer === 'yes' ? 'clew-ask-choice' : 'clew-ask-link',
+          el => start('message.answer', { answer }, el)));
+      }
+    } else {
+      ask.options.forEach((label, ordinal) => optionButtons.push(button(choices, label, 'clew-ask-choice',
+        el => start('message.choose', { ordinal }, el))));
+    }
+  }
+  for (const option of optionButtons) option.setAttribute('aria-pressed', 'false');
+  if (optionButtons.length) card.append(choices);
+  if (!ask.goAhead) showSuggested(optionButtons, ask.options.indexOf(ask.compactDefault));
+  if (ask.canWrite) {
+    button(links, 'Answer in your own words', 'clew-ask-link', async el => {
+      busy = true;
+      status.textContent = '';
+      paintControls();
+      try {
+        await openReply(ask.id, result => {
+          // The writer calls back only after Core confirms the exact reply.
+          if (result?.answered_ask?.id === ask.id) finish(result);
+        });
+      } catch {
+        if (alive()) status.textContent = 'Couldn’t open your reply. Try again.';
+      }
+      if (alive()) {
+        busy = false;
+        paintControls();
+        if (status.textContent && card.contains(doc.activeElement)) el.focus({ preventScroll: true });
+      }
+    });
+  }
+  if (ask.canSnooze && (optionButtons.length || ask.snoozeWithoutChoices)) {
+    const later = button(links, 'Later', 'clew-ask-link', el => laterMenu(el, Date.now(),
+      until => { if (alive()) start('ask.snooze', { until_ms: until }, el); }, signal));
+    later.setAttribute('aria-haspopup', 'dialog');
+    later.setAttribute('aria-expanded', 'false');
+  }
+  if (links.childElementCount) card.append(links);
+  if (ask.otherwise) card.append(node(doc, 'p', 'clew-ask-otherwise', ask.otherwise));
+  card.append(footer);
+  signal.addEventListener('abort', () => {
+    card.remove();
+    status.remove();
+    if (mounted.get(host) === life) mounted.delete(host);
+  }, { once: true });
+  host.replaceChildren(card);
+}
+
+// Only this reader's current, public, addressed question is interactive.
+// Older cards and withdrawn, closed or archived questions keep their text.
+function askFor(item, reader, author) {
+  const q = item.question;
+  if (item.whisper || item.removal || item.withheld || item.withdrawal || q?.archived ||
+      q?.state !== 'waiting' || !q.waiting_on?.includes(reader)) return;
+  const matches = row => row.actor_id === reader && row.ask_id === item.id && row.revision === item.revision;
+  const row = q.choice_rows?.find(matches);
+  const wait = item.acts?.cover?.waiting?.find(matches);
+  const goAhead = item.go_ahead === true;
+  const options = row?.can_choose ? row.options : [];
+  const canWrite = q.can_answer_by_reply === true && !goAhead;
+  if (!canWrite && !goAhead && !options?.length) return;
+  return {
+    id: item.id, revision: item.revision, author,
+    question: row?.text || wait?.text,
+    options, compactDefault: row?.default ?? wait?.default, canWrite,
+    goAhead: goAhead ? { yes: 'Go ahead', no: 'Skip' } : null,
+    answerRevision: item.reactions?.answer_revision ?? wait?.answer_revision ?? 0,
+    canChoose: goAhead || Boolean(options?.length), canSnooze: true,
+    snoozed: q.snoozed?.find(value => value.actor_id === reader)?.until_ms,
+  };
+}
+
+// Only split and format the body for a card being drawn. Thread badges
+// also check askFor while scanning the reader's messages.
+function messageAskWords(item, fallback, reader) {
+  const body = item && !item.preview ? replyWords(item.body, item.reply_basis, item.author_kind === 'agent') : '';
+  return askWords(body, fallback || (item?.preview ? item.body : ''), reader);
+}
+
+// Team supplies only a prompt. Reuse the full body solely for a matching,
+// still-actionable revision already in this visit.
+function teamAskWords({ topic_id, message_id, wait }, messages, topicId, reader) {
+  const item = messages.get(message_id);
+  const match = item && topic_id === topicId && item.id === wait.ask_id && item.revision === wait.revision &&
+    wait.actor_id === reader && askFor(item, reader);
+  return messageAskWords(match && item, match?.question || wait.text, reader);
+}
+
+function showAsk(entry, item, ask, session, handlers) {
+  const { bootstrap, api } = session;
+  const life = new AbortController();
+  const host = entry.words.ownerDocument.createElement('div');
+  if (ask.snoozed && ask.snoozed > Date.now()) {
+    host.className = 'clew-ask-result';
+    host.textContent = 'Snoozed until ' + new Date(ask.snoozed).toLocaleString();
+    entry.card.append(host);
+    return () => host.remove();
+  }
+  const jump = host.ownerDocument.createElement('button');
+  jump.type = 'button';
+  jump.className = 'asked-you';
+  jump.textContent = 'asked you';
+  host.tabIndex = -1;
+  host.id = 'ask-' + ask.id;
+  jump.setAttribute('aria-controls', host.id);
+  jump.onclick = () => {
+    const pane = host.closest('#cover-side') || (host.closest('#cover-drop') && host.closest('#cover-content'));
+    if (pane) pane.scrollTop += host.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    else host.scrollIntoView({ block: 'start', behavior: 'instant' });
+    host.focus({ preventScroll: true });
+  };
+  entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
+  entry.askHost = host;
+  mountAsk(host, {
+    ask: { ...ask, ...messageAskWords(item, ask.question, bootstrap.actor) },
+    api, signal: AbortSignal.any([handlers.signal, life.signal]),
+    instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
+    refreshAsk: handlers.refresh,
+    openReply(id, done) {
+      host.closest('#cover-drop')?.querySelector('[data-dismiss]').click();
+      return handlers.openReply(id, done);
+    },
+    showReceipt(receipt) {
+      // The card and its receipt occupy different places. Keep the reading
+      // line when the question leaves above it, including after a lost reply.
+      const held = host.ownerDocument.getElementById('held');
+      const top = held.hidden ? 0 : held.firstElementChild.getBoundingClientRect().bottom;
+      const pane = host.closest('#cover-drop, #cover-side');
+      const above = pane || host.getBoundingClientRect().bottom <= top;
+      handlers.place.paint(() => {
+        entry.askHost = null;
+        host.remove();
+        jump.remove();
+        entry.card.append(receipt());
+      }, false, null, above ? undefined : null);
+      // The receipt belongs to the message. Keep focus in the panel
+      // while another question or the cover remains open.
+      return pane?.querySelector('#thread-asks > div, #thread-cover:not([hidden])') ?? (pane && held.querySelector('.held-title'));
+    },
+    settled(result) {
+      entry.answered = { revision: ask.revision, until: result.until_ms };
+      // Written answers already refresh through the writer's receipt.
+      if (result.until_ms !== undefined) handlers.refresh();
+      else if (!result.answered_ask) handlers.refreshSaved();
+    },
+  });
+  return () => {
+    entry.askHost = null;
+    life.abort();
+    jump.remove();
+    host.remove();
+  };
+}
+
+// Share one request, including a close and reopen before the first response.
+let loading;
+function loadOverview() {
+  return loading ??= import('./thread-overview.mjs').catch(error => {
+    loading = undefined;
+    throw error;
+  });
+}
+
+// The full list covers the reading column without replacing the reader.
+// Keeping its layout lets the reading anchor and journal keep tracking
+// arrivals while the list scrolls independently.
+function overview(doc, signal, paint) {
+  const win = doc.defaultView, page = doc.getElementById('clew');
+  const list = doc.getElementById('all-threads'), back = doc.getElementById('back-to-thread');
+  const close = doc.getElementById('close-thread'), history = win.history;
+  const startButton = doc.getElementById('new-thread'), heading = doc.getElementById('thread-heading');
+  const controls = [...doc.querySelectorAll('[aria-controls=all-threads]')];
+  const views = doc.getElementById('topic-views'), space = doc.createElement('div');
+  let behind;
+  const total = doc.getElementById('thread-total');
+  let restore, available = false, render, pending;
+  function draw() {
+    if (render) return paint();
+    const request = pending = {};
+    const opening = loadOverview();
+    list.setAttribute('aria-busy', 'true');
+    total.textContent = 'Loading threads…';
+    opening.then(module => {
+      if (pending !== request || signal.aborted || list.hidden) return;
+      render = module.renderOverview;
+      pending = null;
+      paint();
+      list.removeAttribute('aria-busy');
+      list.dispatchEvent(new Event('threads-ready'));
+    }, () => {
+      if (pending !== request || signal.aborted || list.hidden) return;
+      pending = null;
+      list.removeAttribute('aria-busy');
+      total.textContent = 'Couldn’t load threads. Reload the page to try again.';
+    });
+  }
+  function show(open) {
+    if (open === !list.hidden) return;
+    list.hidden = !open;
+    doc.documentElement.classList.toggle('show-threads', open);
+    for (const button of controls) button.setAttribute('aria-expanded', String(open));
+    if (open) {
+      // Keep the original tabs and reserve their place in the feed.
+      space.style.height = views.getBoundingClientRect().height + 'px';
+      space.style.marginBottom = win.getComputedStyle(views).marginBottom;
+      views.replaceWith(space);
+      views.querySelector('.open-feed').disabled = false;
+      doc.getElementById('overview-title').after(views);
+      behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== list &&
+        node.id !== 'for-you' && !node.inert);
+      for (const node of behind) node.inert = true;
+      total.after(startButton);
+      draw();
+      list.scrollTop = 0;
+      back.focus({ preventScroll: true });
+    } else {
+      pending = null;
+      list.removeAttribute('aria-busy');
+      for (const node of behind) node.inert = false;
+      views.querySelector('.open-feed').disabled = true;
+      space.replaceWith(views);
+      heading.append(startButton);
+      doc.getElementById('day-list').replaceChildren();
+      doc.getElementById('past-list').replaceChildren();
+      restore?.focus({ preventScroll: true });
+      restore = null;
+    }
+    list.dispatchEvent(new Event('toggle'));
+  }
+  function dismiss() {
+    if (history.state?.clewThreads) history.back();
+    else show(false);
+  }
+  function open(trigger) {
+    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge, .show-pins')) return;
+    if (!list.hidden) return dismiss();
+    restore = trigger;
+    try { history.pushState({ ...history.state, clewThreads: true }, ''); }
+    catch { /* Back button and Escape still work if history is full. */ }
+    show(true);
+  }
+  for (const button of controls) button.addEventListener('click', () => open(button), { signal });
+  // Let the next page claim history after the list has given it back.
+  page.addEventListener('click', event => {
+    const button = event.target.closest('.topic-tabs button:enabled, #pins-rail .pin-row, #pins-rail [data-pins=large]');
+    if (!button || list.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (button.classList.contains('open-feed')) return dismiss();
+    list.addEventListener('toggle', () => { if (!signal.aborted) button.click(); }, { once: true, signal });
+    dismiss();
+  }, { capture: true, signal });
+  back.addEventListener('click', dismiss, { signal });
+  list.addEventListener('dismiss', dismiss, { signal });
+  list.addEventListener('restore', () => {
+    if (available) show(Boolean(history.state?.clewThreads));
+  }, { signal });
+  doc.addEventListener('keydown', event => {
+    if (list.hidden || event.defaultPrevented || event.isComposing || event.key !== 'Escape' || page.dataset.panel || event.target.closest('dialog[open]')) return;
+    event.preventDefault();
+    dismiss();
+  }, { signal });
+  const narrow = win.matchMedia('(max-width: 1199px)');
+  let start;
+  page.addEventListener('touchstart', event => {
+    const point = event.touches[0];
+    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge, #pins-gallery') && !page.dataset.panel && event.touches.length === 1 &&
+      !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
+      point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
+  }, { signal, passive: true });
+  page.addEventListener('touchcancel', () => { start = null; }, { signal, passive: true });
+  page.addEventListener('touchend', event => {
+    const origin = start;
+    start = null;
+    if (!origin || event.touches.length || event.defaultPrevented || !list.hidden ||
+        !narrow.matches || page.dataset.panel || !doc.getSelection()?.isCollapsed) return;
+    const point = event.changedTouches[0];
+    if (origin.clientX - point.clientX > 70 && Math.abs(point.clientY - origin.clientY) < 36)
+      open(controls[0]);
+  }, { signal, passive: true });
+  signal.addEventListener('abort', () => {
+    restore = null;
+    show(false);
+    close.hidden = true;
+    for (const id of ['day-list','past-list','thread-total','overview-title','overview-path'])
+      doc.getElementById(id).replaceChildren();
+  }, { once: true });
+  function sync(active) {
+    close.hidden = !active;
+    if (!available) {
+      available = true;
+      if (history.state?.clewThreads && !history.state?.clewSettings) show(true);
+    }
+  }
+  return { sync, draw: (model, ui) => {
+    if (!list.hidden && render) render(doc, model, ui);
+  } };
+}
+
+const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long' });
+const monthName = new Intl.DateTimeFormat('en-US', { month: 'long' });
+const monthAndYear = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' });
+
+// Build the local boundaries once per paint. For you already has a ranked,
+// scoped list and needs only the heading, not a second sort or time labels.
+function calendarHeadings(now) {
+  const today = new Date(dayStart(now));
+  const atDay = offset => new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset).getTime();
+  const tomorrow = nextDayStart(+today);
+  const yesterday = atDay(-1);
+  const sinceMonday = (today.getDay() + 6) % 7;
+  const week = atDay(-sinceMonday);
+  const lastWeek = atDay(-sinceMonday - 7);
+  const month = new Date(today.getFullYear(), today.getMonth(), 1).getTime();
+
+  return ms => {
+    if (!Number.isSafeInteger(ms) || ms < 0 || ms > 8.64e15)
+      return { group: 'Date unavailable' };
+    const when = new Date(ms);
+    let group, showTime = true;
+    if (ms >= tomorrow) group = day.format(ms);
+    else if (ms >= +today) group = 'Today';
+    else if (ms >= yesterday) group = 'Yesterday';
+    else if (ms >= week) group = weekday.format(ms);
+    else {
+      showTime = false;
+      if (ms >= lastWeek) group = 'Last week';
+      else if (ms >= month) group = 'Earlier in ' + monthName.format(ms);
+      else group = (when.getFullYear() === today.getFullYear() ? monthName : monthAndYear).format(ms);
+    }
+    return { group, ms, showTime };
+  };
+}
+
+const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const date$2 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const text$2 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+const sections$2 = ['Done', 'Archived', 'Trash'];
+
+function shelfTotals(counts) {
+  // Core's archived count includes the Done fold.
+  const { done = 0, archived = 0, trashed = 0 } = counts ?? {};
+  return { Done: done, Archived: Math.max(0, archived - done), Trash: trashed };
+}
+
+function byDay(threads, now) {
+  const heading = calendarHeadings(now), days = new Map();
+  for (const row of threads) {
+    const { group, showTime, ms } = heading(row.ms);
+    if (!days.has(group)) days.set(group, { group, ms: ms ?? -1, items: [] });
+    // Rank day headings by time. Within a day keep the reader's order,
+    // including when a reply arrives in a thread lower down the list.
+    days.get(group).items.push({ ...row, date: showTime || ms == null ? '' : date$2.format(ms) });
+  }
+  return [...days.values()].sort((a, b) => b.ms - a.ms);
+}
+
+// Additional lists belong to one visit. An arrival can replace the opening
+// while a fold is loading. Never append a page to a different snapshot.
+function threadList(doc, signal, session, preview) {
+  const full = doc.getElementById('all-threads'), days = doc.getElementById('day-list');
+  const past = doc.getElementById('past-list');
+  const topic = doc.getElementById('topic-list'), openRows = doc.getElementById('topic-active');
+  const finished = doc.getElementById('topic-finished'), newThread = doc.getElementById('topic-new');
+  const pastRows = doc.getElementById('topic-past');
+  let focusPending = true, includeKept;
+  const overviewPage = overview(doc, signal, paint);
+  const page = doc.getElementById('clew');
+  const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
+  const opened = new Map(), pages = new Map(), nodes = new Map();
+  let views, items, active, counts, more;
+  function element(key, tag) {
+    if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
+    return nodes.get(key);
+  }
+  function link(row, key, wide = false) {
+    // While composing a new thread the previous selection is a normal link.
+    const away = session.away?.(views.topic.id, row.id);
+    const selected = !away && row.id === active && !page.hasAttribute('data-new-thread');
+    const node = selected && key === 'Open' && !wide ? current : element((wide === 'topic' ? 'topic:' : wide ? 'full:' : '') + key + ':' + row.id, 'a');
+    if (key === 'Open') session.threadRows.set(node, row);
+    if (node === current) node.tabIndex = -1;
+    if (node !== current) {
+      node.dataset.threadId = row.id;
+      node.setAttribute('aria-keyshortcuts', 'Shift+F10');
+      node.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
+    }
+    if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
+    text$2(node.firstChild, row.title);
+    let when = row.date || row.time || '';
+    if (!when && Number.isSafeInteger(row.ms)) {
+      const { group, showTime } = calendarHeadings(Date.now())(row.ms);
+      when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
+    }
+    node.toggleAttribute('data-away', Boolean(away));
+    text$2(node.children[1], away ? 'in its own window' : when);
+    node.children[2].classList.toggle('ask', Boolean(row.waiting));
+    text$2(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    if (wide) {
+      if (selected) node.setAttribute('aria-current', 'page');
+      else node.removeAttribute('aria-current');
+    }
+    node.classList.toggle('fresh', row.count > 0);
+    return node;
+  }
+  function heading(label, count, expanded, wide = false) {
+    const button = element((wide ? 'full-heading:' : 'heading:') + label, 'button');
+    if (!button.firstChild) {
+      button.type = 'button';
+      button.className = 'rail-heading';
+      button.dataset.group = label;
+      button.append(doc.createTextNode(label), doc.createElement('small'));
+    }
+    text$2(button.lastChild, String(count));
+    button.setAttribute('aria-expanded', String(expanded));
+    return button;
+  }
+  function pager(group, wide = false) {
+    const button = element((wide === 'topic' ? 'topic-more:' : wide ? 'full-more:' : 'more:') + group, 'button');
+    button.type = 'button';
+    button.className = 'rail-more';
+    button.dataset.more = group;
+    const page = pages.get(group);
+    button.disabled = !!page?.loading;
+    text$2(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : wide === 'topic' ? 'More' : 'More threads');
+    return button;
+  }
+  function showTopic(all, hasMore, totals) {
+    topic.hidden = !!active;
+    if (active) return;
+    // Use the same saved order as the page cursors for all three lists.
+    // A self-reply can advance latest without raising the thread.
+    const rows = [...all.values()].map(row => link(row, 'Open', 'topic'));
+    const empty = !rows.length && !hasMore;
+    if (hasMore) rows.push(pager('Open', 'topic'));
+    finished.hidden = !empty || !(totals.Done || totals.Archived);
+    newThread.hidden = !empty || doc.getElementById('new-thread').hidden;
+    reconcile(openRows, rows);
+    const past = [];
+    if (empty) for (const group of ['Done', 'Archived']) {
+      if (!totals[group]) continue;
+      const title = element('topic-heading:' + group, 'h2');
+      text$2(title, group);
+      past.push(title);
+      if (!pages.has(group)) void load(group, true);
+      const shelf = pages.get(group);
+      for (const row of shelf.rows) past.push(link(row, group, 'topic'));
+      if (shelf.next != null || shelf.loading || shelf.error) past.push(pager(group, 'topic'));
+    }
+    reconcile(pastRows, past);
+    if (focusPending && !pages.get('Open')?.loading) {
+      const prior = session.closed?.focus;
+      const target = prior && [...topic.querySelectorAll('a')].find(node => node.dataset.threadId === prior);
+      if (!target && prior && [...pages.values()].some(page => page.loading)) return;
+      focusPending = false;
+      if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
+        (target || rows[0] || newThread).focus({ preventScroll: true });
+    }
+  }
+  function paint() {
+    if (!views || signal.aborted) return;
+    const visible = [], shelves = [], expanded = pages.get('Open');
+    const all = new Map((includeKept && expanded?.rows.length ? [] : expanded?.opening ?? items).map(item => [item.id, item]));
+    for (const row of expanded?.rows ?? []) {
+      const old = all.get(row.id);
+      if (!old) all.set(row.id, row);
+      else all.set(row.id, { ...old, count: row.count, arrivals: '' });
+    }
+    const groups = byDay(all.values(), Date.now());
+    for (const { group, items: rows } of groups) {
+      const show = opened.get(group) ?? (group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
+      visible.push(heading(group, rows.length, show));
+      if (show) for (const row of rows) visible.push(link(row, 'Open'));
+    }
+    const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
+    if (hasMore) visible.push(pager('Open'));
+    const totals = shelfTotals(counts);
+    showTopic(all, hasMore, totals);
+    let first = true;
+    for (const group of sections$2) {
+      if (!totals[group]) continue;
+      const show = !!opened.get(group);
+      const button = heading(group, totals[group], show);
+      button.classList.toggle('first-past', first);
+      first = false;
+      visible.push(button);
+      const page = pages.get(group), rows = page?.rows ?? [];
+      const more = page?.next != null || page?.loading || page?.error;
+      if (!full.hidden) shelves.push({ group, count: totals[group], show, rows, more });
+      if (!show) continue;
+      for (const row of rows) visible.push(link(row, group));
+      if (more) visible.push(pager(group));
+    }
+    reconcile(nav, visible);
+    if (!full.hidden) overviewPage.draw({
+      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
+    }, { element, text: text$2, link, pager, heading, reconcile });
+    // A long visit can see many more rows than are still in the feed.
+    for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
+  }
+  function reconcile(nav, visible) {
+    // Keep focused controls and the selected line's measurement node stable.
+    const keep = new Set(visible), focus = doc.activeElement;
+    // A filing receipt can remove the focused link before its command
+    // callback runs. Pick its surviving neighbour in the same list.
+    let replacement;
+    if (focus?.parentNode === nav && !keep.has(focus) && session.threadRows.has(focus)) {
+      const prior = [...nav.children], index = prior.indexOf(focus);
+      const survives = node => keep.has(node) && session.threadRows.has(node);
+      replacement = prior.slice(index + 1).find(survives) || prior.slice(0, index).reverse().find(survives) ||
+        visible.find(node => session.threadRows.has(node)) || (!newThread.hidden && !topic.hidden ? newThread : doc.getElementById('new-thread'));
+    }
+    for (const node of [...nav.children]) if (!keep.has(node)) node.remove();
+    let before = nav.firstElementChild;
+    for (const node of visible) {
+      if (before !== node) nav.insertBefore(node, before);
+      before = node.nextElementSibling;
+    }
+    if (replacement) replacement.focus();
+    else if (focus?.isConnected && nav.contains(focus) && focus !== doc.activeElement) focus.focus({ preventScroll: true });
+  }
+  // A refresh starts from the new cursor, but keeps the entire visible
+  // snapshot until all previously requested pages can be swapped together.
+  // In particular, a focused row may cross the first page boundary.
+  async function load(group, refresh = false, opening) {
+    const last = pages.get(group);
+    if (last?.loading && !refresh) return;
+    const replace = refresh || last?.replace;
+    const depth = last?.depth ?? 0;
+    const page = { rows: last?.rows ?? [], next: last?.next, loading: true, depth,
+      replace, opening: last?.opening ?? opening };
+    pages.set(group, page);
+    if (!refresh) paint();
+    try {
+      const { listPage } = await loadOverview();
+      if (signal.aborted || pages.get(group) !== page) return;
+      const read = async (name, args) => checkedView(await session.api.view(name, args,
+        { signal, readClass: 'background' }), session.bootstrap.instance_id);
+      const rows = replace ? [] : [...page.rows];
+      let next = !replace && page.next != null ? page.next : group === 'Open' && !includeKept ? views.threadCursor : null;
+      let loaded = replace ? 0 : depth;
+      do {
+        const result = await listPage(read, views.topic.id, group, next, data => preview(data, session.bootstrap.actor),
+          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept);
+        if (signal.aborted || pages.get(group) !== page) return;
+        rows.push(...result.rows);
+        next = result.next;
+        loaded++;
+      } while (next != null && loaded < depth);
+      pages.set(group, { rows, next, depth: loaded });
+    } catch {
+      if (signal.aborted || pages.get(group) !== page) return;
+      page.error = true;
+      page.loading = false;
+    }
+    paint();
+  }
+  function toggle(event) {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const { group, more } = button.dataset;
+    if (more) return void load(more);
+    if (!group) return;
+    const show = button.getAttribute('aria-expanded') !== 'true';
+    opened.set(group, show);
+    if (show && sections$2.includes(group) && !pages.has(group)) void load(group);
+    else paint();
+  }
+  full.addEventListener('toggle', () => {
+    if (full.hidden) for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
+  }, { signal });
+  for (const host of [nav, days, past, topic]) host.addEventListener('click', toggle, { signal });
+  doc.addEventListener('clew-windows', paint, { signal });
+  const composing = new MutationObserver(paint);
+  composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
+  const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });
+  signal.addEventListener('abort', () => {
+    composing.disconnect();
+    stop();
+    topic.hidden = true;
+    openRows.replaceChildren();
+    pastRows.replaceChildren();
+    nav.replaceChildren();
+    nav.before(current);
+    current.replaceChildren();
+    current.removeAttribute('title');
+  }, { once: true });
+  return (next, rows, id) => {
+    const changed = views !== next, previous = items;
+    views = next;
+    active = id;
+    items = rows;
+    counts = views.threadCounts;
+    const kept = counts?.open_dossiers > counts?.open;
+    if (kept !== includeKept) pages.delete('Open');
+    includeKept = kept;
+    more = views.threadCursor != null;
+    overviewPage.sync(active);
+    if (changed) {
+      const totals = shelfTotals(counts);
+      for (const group of pages.keys()) {
+        if (group === 'Open' ? more || includeKept : (opened.get(group) || !active) && totals[group])
+          void load(group, true, group === 'Open' ? previous : undefined);
+        else pages.delete(group);
+      }
+      if (includeKept && !pages.has('Open')) void load('Open', true);
+    }
+    paint();
+    // The selected row and the divider describe the same open visit.
+    // A count can arrive after paint, without a new list or a new card.
+    const row = rows.find(item => item.id === id);
+    return count => {
+      if (rows !== items || !row || row.waiting) return;
+      row.arrivals = count + ' new';
+      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(current.children[2], row.arrivals);
+    };
+  };
 }
 
 const LIMIT = 200;
@@ -14688,7 +15508,7 @@ const coverTarget = cover => ({ type: 'cover', first: !writtenCover(cover), id: 
 function pinUpdateButton(doc, target, isCover, existing, current) {
   const request = refreshRequest(doc, isCover ? coverTarget(target) : messageTarget(target));
   if (!request) return null;
-  const button = doc.createElement('button');
+  const button = existing ?? doc.createElement('button');
   button.type = 'button';
   button.className = 'topic-pin-update';
   button.dataset.coverRefresh = request.key;
@@ -15304,15 +16124,15 @@ async function openAttachment(control, { name, size, read, current, notice, down
 
 // Keep the timestamp and its link separate from the change control. Core
 // only supplies a comparison when this reader actually saw an older text.
-function editMark(after, item, redraw) {
+function editMark(after, item, redraw, caption = 'Edited') {
   if (!after || !(item.edited_ms || item.struck || item.revision > 1)) return;
   const mark = after.ownerDocument.createElement(item.struck ? 'button' : 'span');
   mark.className = 'message-edited';
-  mark.textContent = 'Edited';
+  mark.textContent = caption;
   if (item.struck) {
     mark.type = 'button';
     const label = shown => {
-      mark.setAttribute('aria-label', shown ? 'Edited, hide changes' : 'Edited, show changes');
+      mark.setAttribute('aria-label', caption + (shown ? ', hide changes' : ', show changes'));
       mark.setAttribute('aria-expanded', String(shown));
     };
     label(false);
@@ -15679,6 +16499,7 @@ function drawWords(host, item, session, onExpanded, stamp) {
 
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date$1 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+let shortDate;
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
@@ -15704,6 +16525,22 @@ function calendarDay(sent, now) {
   if (nextDayStart(sent) === today) return 'Yesterday';
   const year = new Date(sent).getFullYear();
   return dayFormat.format(sent).replace(',', '') + (year === new Date(now).getFullYear() ? '' : ' ' + year);
+}
+
+function editTime(ms, columnTime) {
+  const time = hours.format(ms);
+  if (dayStart(ms) === dayStart(columnTime)) return time;
+  shortDate ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+  const format = new Date(ms).getFullYear() === new Date(columnTime).getFullYear() ? shortDate : date$1;
+  return format.format(ms) + ', ' + time;
+}
+
+function editCaption(item, placement) {
+  const columnTime = placement?.at_ms ?? item.sent_ms;
+  const latest = item.edited_ms;
+  let label = latest && latest !== placement?.at_ms ? 'Edited ' + editTime(latest, columnTime) : 'Edited';
+  if (placement) label += ', first sent ' + editTime(item.sent_ms, columnTime);
+  return label;
 }
 
 function bylineDetail(item, nameOf) {
@@ -15854,7 +16691,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
     entry.retire = drawWords(entry.words, item, session, onExpanded, name);
-    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
+    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, item, ask, session, handlers);
   }
 }
 
@@ -16145,17 +16982,26 @@ function showArrival(button, retry) {
   }
 }
 
-function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host, paint, failed }) {
+function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host, paint, failed,
+  refreshes = refreshQueue(api) }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
-  let arrival, retry = false, lastCursor, membership;
+  let arrival, retry = false, delayed = false, lastCursor, membership;
+  // A burst can leave a hole after the topic itself has refreshed. Keep
+  // one deadline through all its pages and wake only that hole on Retry.
+  const arrivalSignal = AbortSignal.any([signal]);
+  const arrivals = refreshes.owner(arrivalSignal, () => {
+    delayed = true;
+    place.paint(() => layout(paint(current)));
+  });
   const win = doc.defaultView;
-  const read = async (args, readClass = 'foreground') => {
+  const read = async (args, options) => {
+    options.signal.throwIfAborted();
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
-      { signal, readClass }), bootstrap.instance_id);
-    signal.throwIfAborted();
+      options), bootstrap.instance_id);
+    options.signal.throwIfAborted();
     return page;
   };
   const pins = () => {
@@ -16165,14 +17011,14 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     return { maxRuns: TOPIC_RECORD_BUDGET, anchor, pins: [anchor, selected, focused,
       reply.dataset.replyTarget, root, messageId, loading?.left, loading?.right].filter(Boolean) };
   };
-  async function addNamed(views, ids, readClass) {
+  async function addNamed(views, ids, options) {
     const missing = [...new Set(ids.filter(id => id && !views.messages.has(id)))];
     let limit = 50;
     while (missing.length) {
       const batch = missing.splice(0, limit);
       let page;
       try {
-        page = await read({ message_ids: batch }, readClass);
+        page = await read({ message_ids: batch }, options);
       } catch (error) {
         // Named reads can refuse a byte-heavy batch as a whole.
         if (batch.length < 2 || readFailure(error).code !== 'VIEW_TOO_LARGE') throw error;
@@ -16189,14 +17035,14 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       if (page.items.length < batch.length) missing.unshift(...batch.filter(id => !page.items.some(item => item.id === id)));
     }
   }
-  async function prepare(views, initial) {
+  async function prepare(views, initial, options = { signal, readClass: initial ? 'foreground' : 'background' }) {
     views.windowOptions = pins;
     // No thread is being read. Don't fetch the archived tail or carry a
     // prior reply back into the sparse set on this or a later refresh.
     if (topicOnly || !initial && !root || initial && !messageId && views.threadCounts?.open === 0) return;
     if (initial && !messageId && !place.resume && views.newest &&
         ![...views.messages.values()].some(item => item.seq === views.newest)) {
-      const page = await read({ direction: 'before', limit: 1 });
+      const page = await read({ direction: 'before', limit: 1 }, options);
       if (page.items.length !== 1 || page.items[0].seq !== views.newest ||
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) {
         throw Error('The newest message changed.');
@@ -16213,10 +17059,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
-    await addNamed(views, ids, initial ? 'foreground' : 'background');
+    await addNamed(views, ids, options);
     const requested = views.messages.get(target || messageId);
     const opener = requested?.stack_position?.root_id;
-    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
+    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
   }
   function touchesNew({ left, right }) {
     return [left, right].some(id => {
@@ -16238,6 +17084,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     if (latest && !arrival && !retry) {
       if (lastCursor != null && latest.cursor >= lastCursor) retry = true;
       else void catchUp(latest);
+    }
+    if (!latest || retry) {
+      arrivals.finish();
+      delayed = false;
     }
     if (!latest && !fill && breaks.length && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
         (restart || breaks.some(touchesNew))) {
@@ -16265,10 +17115,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       }
       button.id = index ? '' : 'earlier';
       button.dataset.after = gap.left;
-      button.disabled = !!loading || gap === latest && !retry;
+      button.disabled = !!loading || gap === latest && !retry && !delayed;
       if (gap === latest) {
         button.setAttribute('aria-live', 'polite');
-        showArrival(button, retry);
+        showArrival(button, retry || delayed);
       } else {
         button.removeAttribute('aria-live');
         button.textContent = 'Load more messages';
@@ -16329,8 +17179,8 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       return thread;
     }, initial, target);
   }
-  const pageAt = (cursor, readClass) => read({ dossier_id: root, cursor,
-    limit: Math.min(40, bootstrap.limits.page_max) }, readClass);
+  const pageAt = (cursor, options) => read({ dossier_id: root, cursor,
+    limit: Math.min(40, bootstrap.limits.page_max) }, options);
   function admit(page, cursor) {
     const next = admitHistory(current, page, root, cursor);
     gaps.loaded(cursor, page.items, next != null);
@@ -16339,7 +17189,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     const before = epoch;
     arrival = gap;
     try {
-      const page = await pageAt(gap.cursor, 'background');
+      const page = await pageAt(gap.cursor, { ...arrivals.options, whileBusy: () => before === epoch && !signal.aborted });
       if (before !== epoch || signal.aborted) return;
       admit(page, gap.cursor);
       lastCursor = gap.cursor;
@@ -16358,8 +17208,12 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
   async function fillUnread(before, cursor) {
     const active = () => !signal.aborted && before === epoch && fill === 'pending';
     if (!active()) return;
+    // This optional preview uses the same backoff. At the deadline give
+    // control back to the ordinary Load more button, as on other failures.
+    const fillRequest = new AbortController();
+    const owner = refreshes.owner(AbortSignal.any([signal, fillRequest.signal]), () => fillRequest.abort());
     try {
-      const page = await pageAt(cursor, 'background');
+      const page = await pageAt(cursor, { ...owner.options, whileBusy: active });
       if (!active()) return;
       admit(page, cursor);
       fill = 'loaded';
@@ -16367,12 +17221,15 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       if (!active()) return;
       fill = 'failed';
       failed(error);
-    }
+    } finally { fillRequest.abort(); }
     if (!signal.aborted) place.paint(() => layout(paint(current)));
   }
   async function earlier(gap, fromFold = false) {
     if (loading || signal.aborted) return;
-    if (arrival && gap === holes.at(-1)) return;
+    if (arrival && gap === holes.at(-1)) {
+      if (delayed) refreshes.retry(arrivalSignal);
+      return;
+    }
     if (retry && gap === holes.at(-1)) {
       retry = false;
       lastCursor = undefined;
@@ -16388,7 +17245,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     for (const node of buttons.values()) node.disabled = true;
     button.textContent = 'Loading messages…';
     try {
-      const page = await pageAt(gap.cursor, 'foreground');
+      const page = await pageAt(gap.cursor, { signal, readClass: 'foreground' });
       // A new opening supplies fresh gap locations and its own controls.
       if (before !== epoch) return;
       admit(page, gap.cursor);
@@ -16401,7 +17258,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     } finally {
       loading = null;
       if (!signal.aborted) for (const node of buttons.values()) {
-        node.disabled = !retry && node.hasAttribute('aria-live');
+        node.disabled = !retry && !delayed && node.hasAttribute('aria-live');
       }
     }
   }
@@ -16538,7 +17395,7 @@ function mountMenus(page, signal, session, actions) {
     if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
         page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
-        doc.documentElement.matches('.show-team, .show-knowledge, .show-threads') ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
     const source = event.target.closest('a[data-thread-id]');
     const id = source?.dataset.threadId || selected();
@@ -16831,7 +17688,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
   doc.getElementById('clew').append(note);
-  let items, target, reading, lit, hovered, click, noteTimer, touch;
+  let items, target, targetToggled, reading, lit, hovered, click, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
@@ -16937,13 +17794,17 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     });
   }
   function apply(card, item, allowFold, pending) {
-    if (item.acts?.starred || item.id === target || item.id === revealed) return display(card);
-    const manual = single.get(item.id), open = isOpen(manual);
-    const automatic = manual === undefined && !item.acts?.folded;
+    const replying = item.id === target;
+    if (item.acts?.starred || (!replying && item.id === revealed)) return display(card);
+    // Open once for a new reply without overwriting the tab's saved choice.
+    // After a manual toggle, refreshes must respect it even on a new card.
+    const manual = single.get(item.id);
+    const open = isOpen(manual) || (replying && (!targetToggled || manual === undefined));
+    const automatic = !replying && manual === undefined && !item.acts?.folded;
     if (automatic && (doc.documentElement.hasAttribute('data-expanded') ||
         protectedMessage(item, bootstrap.actor) || item.author_id === bootstrap.actor)) return display(card);
     // Leave newly read or unpinned words in place until off screen.
-    if (card.hidden || (!open && !allowFold && !card.dataset.foldLines)) return;
+    if (card.hidden || (!replying && !open && !allowFold && !card.dataset.foldLines)) return;
     const words = wordsOf(card), previous = old.get(card);
     const intro = automatic || manual === 'intro' || manual === 'open-intro';
     if (previous && previous.layout === layout && previous.first === words.firstChild &&
@@ -16966,7 +17827,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
       // An opened one-line message loses its Fold button at a wider
       // width. Its saved choice still matters when it wraps again.
       const cards = Array.from(host.querySelectorAll('.message-card:not([hidden])'))
-        .filter(card => old.get(card) || isOpen(single.get(card.dataset.id)));
+        .filter(card => card.dataset.id === target || old.get(card) || isOpen(single.get(card.dataset.id)));
       // reading-place already watches card sizes. Starting a new paint
       // here would replace its saved line with a transient resize position.
       const pending = [];
@@ -16988,7 +17849,6 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     const item = items.get(card.dataset.id);
     if (!item || !card.isConnected || card.hidden || item.removal || item.withheld) return;
     if (item.acts?.starred) return tell('A starred message stays open');
-    if (item.id === target) return tell('Close the reply before folding this message');
     if (item.id === revealed) revealed = null;
     const words = wordsOf(card), folding = !card.dataset.foldLines;
     const top = words.getBoundingClientRect().top;
@@ -17007,6 +17867,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
         card.focus({ preventScroll: true });
       }
     }
+    if (item.id === target) targetToggled = true;
     single.set(item.id, fold.intro ? (folding ? 'intro' : 'open-intro') : folding);
     pin(card, fold, top);
   }
@@ -17123,6 +17984,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     update(messages, active, cards, inView, batch) {
       items = messages;
       menus.messages(messages, { toggle, openReader, tell });
+      if (active !== target) targetToggled = false;
       target = active;
       if (reading && (!reading.card.isConnected || reading.card.hidden)) {
         reading.stop(false);
@@ -17349,7 +18211,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
       state.button.remove();
       state.thread = state.cards = state.shown = null;
     }
-    if (!groups.size) single.update(views.messages, null, []);
+    if (!groups.size) single.update(views.messages, reply.dataset.replyTarget, []);
     // Measure all newly drawn threads in the same layout pass.
     const pending = [];
     const { rows, commit } = opening;
@@ -17458,7 +18320,7 @@ function knowledgePage(page, signal, session, actions) {
   // A column action must retire this history entry before creating another.
   page.addEventListener('click', event => {
     if (!pending || event.defaultPrevented) return;
-    const button = event.target.closest('#thread-heading button, button.open-team, #open-pins');
+    const button = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, button.open-team');
     if (!button) return;
     event.preventDefault();
     event.stopPropagation();
@@ -17556,7 +18418,7 @@ function teamPage(page, signal, session, actions) {
   page.addEventListener('click', event => {
     // Settings may already have claimed this click to close its own entry.
     if (!pending || event.defaultPrevented) return;
-    const button = event.target.closest('#thread-heading button');
+    const button = event.target.closest('[data-pins=large], .pin-row, #thread-heading button');
     if (!button) return;
     event.preventDefault();
     event.stopPropagation();
@@ -18082,12 +18944,23 @@ async function checkReply(session, item, beforeResume = () => true) {
 async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
   signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
-  const state = !target && opening ? opening : await api.view('editor_state', {
-    source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
-  }, { signal });
+  // Another tab can save while the opening or the journal is in flight.
+  // A reading-only update cannot have changed this draft.
+  const superseded = () => target && live?.seq > commit && !live.contentCurrentAt?.(commit);
+  const matches = opening && !target?.withdrawal && same$1(opening.source_ref, context.sourceRef) &&
+    opening.instance_id === context.instanceId && same$1(opening.destination, { topic_id: topicId });
   signal.throwIfAborted();
-  const { editor, snapshot } = await restoreReply(context, state, journal, signal);
+  let restored = matches && !superseded() ? await restoreReply(context, opening, journal, signal) : null;
   signal.throwIfAborted();
+  if (!restored || superseded()) {
+    const state = await api.view('editor_state', {
+      source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
+    }, { signal });
+    signal.throwIfAborted();
+    restored = await restoreReply(context, state, journal, signal);
+    signal.throwIfAborted();
+  }
+  const { editor, snapshot } = restored;
   editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;
@@ -18567,6 +19440,7 @@ async function mountReply(host, options) {
       done.hidden = false;
       done.onclick = () => options.confirmed(item.receipt.result);
       done.focus();
+      void refresh(item.receipt.result);
       return;
     }
     options.confirmed?.(item.receipt.result);
@@ -18574,7 +19448,7 @@ async function mountReply(host, options) {
     if (!copied) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
-    void Promise.resolve(refresh()).then(() => {
+    void Promise.resolve(refresh(item.receipt.result)).then(() => {
       if (!follow || signal.aborted || document.hidden ||
           !host.hasAttribute('data-writing') || host.closest('dialog, [inert], [hidden]') ||
           field.value || (document.activeElement !== document.body && !host.contains(document.activeElement))) return;
@@ -19042,7 +19916,7 @@ async function writingJournal({ bootstrap, windows }, topicId, root, item, signa
 
 // The topic and the selected message have distinct journal keys. Switch
 // between them only after the current writer has kept the last local edit.
-function mountWriting(host, { editor, ...options }, { write, published, resume, remember, closePanels }) {
+function mountWriting(host, { editor, replyEditor, ...options }, { write, published, resume, remember, closePanels }) {
   const { signal, selection, messages, bootstrap, topicId } = options;
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
   let target = selection.id, confirmAnswer;
@@ -19151,7 +20025,6 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
         confirmed(result) {
           if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
         },
-        // The opening's topic draft predates any edits made in this visit.
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
@@ -19181,7 +20054,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
-        document.documentElement.matches('.show-team, .show-knowledge') ||
+        document.documentElement.matches('.show-team, .show-knowledge, .show-pins') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -19192,7 +20065,10 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       shortcut(event);
     }
   }, { signal });
-  const ready = show(write && canStart, { initial: true, openingEditor: editor });
+  // Only this first attempt receives a snapshot. A failed journal open,
+  // a different target or New thread also spends the opportunity.
+  const create = write && canStart;
+  const ready = show(create, { initial: true, openingEditor: create ? editor : replyEditor });
   // Preserve the first failure for opening timing. Reader, For you and
   // Ask need the current writer, which may have recovered through Retry.
   const settled = ready.catch(() => {});
@@ -19478,10 +20354,10 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let pins, knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
-let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed;
 const forYouButton = get('for-you'), retry = get('retry');
 
 function forYouArrivals(counts, sequence) {
@@ -19493,22 +20369,21 @@ function forYouArrivals(counts, sequence) {
   return arrivalsChanged;
 }
 
-function showWaitingCount(count) {
-  if (!Number.isSafeInteger(count) || count < 0) return;
-  countRead?.abort();
+const waiting = waitingCount(life.signal, async options => {
+  const value = await session.api.view('for_you', {}, options);
+  return checkedView(value, session.bootstrap.instance_id).count;
+}, count => {
   forYouButton.toggleAttribute('data-waiting', count > 0);
   get('for-you-waiting').textContent = count > 0 ? ' ' + count : '';
+});
+
+function readWaitingCount(readClass = 'background') {
+  if (countsStarted && !session.api.peopleChecking) void waiting.refresh(readClass);
 }
 
-function readWaitingCount() {
-  if (!countsStarted || session.api.peopleChecking) return;
-  countRead?.abort();
-  const request = countRead = new AbortController();
-  const signal = AbortSignal.any([life.signal, request.signal]);
-  void session.api.view('for_you', {}, { signal, readClass: 'background', whileBusy: () => !signal.aborted })
-    .then(value => {
-      if (!signal.aborted) showWaitingCount(checkedView(value, session.bootstrap.instance_id).count);
-    }).catch(() => {});
+function answeredForYou() {
+  readWaitingCount('foreground');
+  return refreshSaved();
 }
 
 function offerForYou(workspace, signal) {
@@ -19536,7 +20411,8 @@ async function openForYou() {
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
+      panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
+      snoozed: () => readWaitingCount('foreground'),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -19579,7 +20455,8 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
     }
     signal.throwIfAborted();
     const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
-      messages: () => new Map([[target.id, target]]), journal: lease.journal, refresh,
+      messages: () => new Map([[target.id, target]]), journal: lease.journal,
+      refresh: result => result?.answered_ask?.id === target.id ? answeredForYou() : refreshSaved(),
       confirmed: published, close, beforeSubmit, commit: item.commit_seq });
     signal.throwIfAborted();
     signal.addEventListener('abort', release, { once: true });
@@ -19702,106 +20579,12 @@ function mountPhoneNav(host, close, signal, searchOwner) {
   return nav;
 }
 
-const pinLayouts = new Map();
-
-function offerPins(signal, { topicId, workspaceId, place }) {
-  const rail = get('pins-rail'), entry = get('open-pins');
-  page.querySelector('.topic-tabs [data-more]')?.after(entry);
-  const saved = pinLayouts.get(topicId);
-  if (saved) rail.style.minHeight = saved.height + 'px';
-  rail.hidden = entry.hidden = false;
-  const { api, bootstrap } = session;
-  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
-  const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
-  const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
-  let pins, opening, summary, version = 0;
-  const showCount = pieces => {
-    entry.textContent = 'Pinned' + (pieces.length ? ' ' + pieces.length : '');
-  };
-  async function readSummary() {
-    const stamp = ++version;
-    const result = checkedView(await api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: 'background', whileBusy: current }), bootstrap.instance_id);
-    if (!current() || stamp !== version) return;
-    if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
-    summary = result.pins;
-    showCount(summary);
-    pins?.update(summary);
-  }
-  signal.addEventListener('abort', () => {
-    rail.hidden = entry.hidden = true;
-    rail.style.minHeight = '';
-    entry.textContent = 'Pinned';
-    busy(false);
-  }, { once: true });
-  async function open(button) {
-    if (opening || !current()) return;
-    if (button?.dataset.pins === 'large') cancelPendingSearch();
-    try {
-      if (!pins) {
-        busy(true);
-        opening = import('./pinned-pieces.mjs');
-        const module = await opening;
-        signal.throwIfAborted();
-        pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
-          initialPins: summary, compactOpen: saved?.compact ?? false, mountPhoneNav, cancelPendingSearch,
-          onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
-          remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
-          navigate: (topic, message) => {
-            const destination = new URL('/clew/', location.href);
-            destination.searchParams.set('topic', topic);
-            if (message) destination.searchParams.set('message', message);
-            return navigate(destination.href);
-          } });
-      }
-      if (button) await pins.toggle(button);
-    } catch {
-      if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
-    } finally {
-      opening = null;
-      if (!signal.aborted) busy(false);
-    }
-  }
-  for (const button of buttons) button.addEventListener('click', () => {
-    const team = button.closest('#team-list');
-    if (!team) { void open(button); return; }
-    // Team moves the shared tab row and owns a history entry. Leave it
-    // through its Feed action before opening the pinned gallery.
-    const closed = new MutationObserver(() => {
-      if (!team.hidden) return;
-      closed.disconnect();
-      void open(button);
-    });
-    closed.observe(team, { attributes: true, attributeFilter: ['hidden'] });
-    signal.addEventListener('abort', () => closed.disconnect(), { once: true });
-    team.querySelector('.open-feed').click();
-  }, { signal });
-  window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary().catch(() => {});
-  }, { signal });
-  // Wait for both the writer and a painted frame, including after a
-  // failed draft open. A reader can still use the plain button meanwhile.
-  const ready = new MutationObserver(() => {
-    if (reply.dataset.journal !== 'ready') return;
-    ready.disconnect();
-    const cancel = afterPaint(window, () => {
-      if (!current() || version || opening || pins) return;
-      void readSummary().then(() => {
-        if (current() && saved && rail.getBoundingClientRect().width) return open();
-      }).catch(() => {}); // The plain button can retry on demand.
-    });
-    signal.addEventListener('abort', cancel, { once: true });
-  });
-  ready.observe(reply, { attributeFilter: ['data-journal'] });
-  signal.addEventListener('abort', () => ready.disconnect(), { once: true });
-}
-
 function leave() {
   closeSearch();
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
+  pins = knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -19873,7 +20656,10 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
-    notice.failed();
+    notice.failed(error);
+    // A refused first opening has no after-paint callback to start the list.
+    if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
+        readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows,
@@ -19883,7 +20669,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry();
+  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry() || pins?.restoreEntry();
   settings = settingsPage(page, signal, session, outline, dismissMenus, restoreTab, cancelPendingSearch);
   if (history.state?.clewSettings) settings();
   if (!topicId) {
@@ -19914,17 +20700,19 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
-    signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
+    signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
   });
-  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+  const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
-    failed: error => { if (denied(error)) expired(); } });
+    refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
-    selection, signal, changed, preview(views, opening) {
+    pinnedSource: item => pins?.watches(item),
+    pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
+    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -19945,8 +20733,17 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     get('topic-views').querySelector('.topic-summary').textContent =
       activity > 0 ? 'Last ' + shownTime(activity) : '';
     knowledge?.topic(views.topic);
+    pins?.updateTopic();
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
+    if (initial && !session.windowView) pins = offerPins(page, signal, session, {
+      topicId, workspaceId: views.topic.workspace_id, place, mountPhoneNav, cancelPendingSearch, dismissMenus,
+      navigate(topic, message) {
+        const destination = new URL('/clew/', location.href);
+        destination.searchParams.set('topic', topic);
+        if (message) destination.searchParams.set('message', message);
+        return navigate(destination.href);
+      },
+    });
     room.views = views;
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
@@ -19962,7 +20759,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
-      cancelPendingSearch,
+      cancelPendingSearch, paintAskWords, showSuggested,
+      teamAskWords: row => teamAskWords(row, currentMessages, topicId, bootstrap.actor),
       openMessage(topic, message, asReply) {
         const url = new URL('/clew/', location.href);
         url.searchParams.set('topic', topic);
@@ -20006,7 +20804,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     }
     if (!messageId && thread) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, signal, refresh: refreshSaved,
+      editor: opening.editor, replyEditor: opening.replyEditor,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {
@@ -20029,21 +20828,25 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       timing?.report(session, signal, opening);
     }, error => timing?.report(session, signal, null, error));
   }
-  const confirmed = () => {
+  function confirmed() {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || !notice.topicFailed) return;
     notice.clear();
     status.textContent = write && !messages.childElementCount ? 'Nothing here yet' : '';
-  };
-  reload = () => read().then(confirmed, failed);
+  }
+  reload = direct => (direct ? read.foreground() : read()).catch(failed);
   await reload();
 }
 
-function refresh() {
+function refreshSaved() {
+  return refresh(true);
+}
+
+function refresh(direct = false) {
   if (life.signal.aborted) return;
   void outline?.refresh();
   void teamCards?.update();
-  return reload?.();
+  return reload?.(direct === true);
 }
 async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
@@ -20084,7 +20887,9 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
+  let tooLarge = false;
+  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+    tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
@@ -20120,7 +20925,10 @@ function connectionNote(note) {
     retry.hidden = !topicFailed || (floating && waiting);
     topics.hidden = !listFailed || (floating && (waiting || topicFailed));
     if (!floating && topicFailed) status.textContent = failure();
-    if (showing === next) return;
+    if (showing === next) {
+      if (next === retry) note.firstChild.data = failure();
+      return;
+    }
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
@@ -20149,7 +20957,8 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
-    failed() {
+    failed(error) {
+      tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
       render();
     },
@@ -20193,6 +21002,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.refreshes = refreshQueue(session.api);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -20234,12 +21044,12 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
-    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry())) return;
+    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry() || pins?.restoreEntry())) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refresh, { signal });
+  retry.addEventListener('click', refreshSaved, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {
@@ -20291,4 +21101,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { sourcePosition as $, orderOf as A, arrangeItems as B, moved as C, toSave as D, same$1 as E, rememberReturn as F, openWindow as G, pendingReturn as H, threadId as I, rails as J, menuRouteHash as K, dossierMenuRoute as L, dayStart as M, nextDayStart as N, spokenTime as O, imageTypes as P, fileAttachmentType as Q, fileDigest as R, shownTime as S, writtenLink as T, actorName as U, mountMentions as V, messagePreview as W, watchDays as X, initials as Y, faceTone as Z, actorChoice as _, mountAsk as a, rangeOf as a0, drawWords as a1, mountReply as a2, fenceOpen as a3, fenceEnd as a4, opaquePersonId as a5, paintActorChoice as a6, appendOutside as a7, markSeatEnded as a8, sourceSpan as a9, pngPicture as aA, shownSize as aB, fileSize as aC, fileGlyph as aD, afterPaint as aE, RuntimeAuthority as aF, actorId as aG, nameForId as aH, atomicLinkSpan as aa, inlineSpanAt as ab, listIndentColumns as ac, hasBlockMarker as ad, parseBlocks as ae, caretRangeOf as af, cells as ag, paintEdges as ah, inheritSourceSpan as ai, markSourceDecoration as aj, drawnText as ak, caretPosition as al, rejectedPaste as am, WRITING_FIELDS as an, RecoveryJournal as ao, imageBarrier as ap, editorKey as aq, restoreEditor as ar, Editor as as, EditorSession as at, Uploads as au, WaitingWrites as av, isBusy as aw, SharedReadTiming as ax, unconfirmed as ay, timingCall as az, listLineParts as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, mayAskForUpdate as g, formatNodes as h, inlineWords as i, literalHTMLNodes as j, inlineNodes as k, laterMenu as l, messageDetails as m, checkedView as n, reloader as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, glyph as s, timeNode as t, attemptOf as u, mayReact as v, reactionChips as w, label as x, reactionsOf as y, thumbed as z };
+export { watchDays as $, reactionChips as A, label as B, reactionsOf as C, thumbed as D, orderOf as E, arrangeItems as F, moved as G, toSave as H, same$1 as I, rememberReturn as J, openWindow as K, pendingReturn as L, threadId as M, rails as N, menuRouteHash as O, dossierMenuRoute as P, dayStart as Q, nextDayStart as R, spokenTime as S, imageTypes as T, fileAttachmentType as U, fileDigest as V, shownTime as W, writtenLink as X, actorName as Y, mountMentions as Z, messagePreview as _, askWords as a, initials as a0, faceTone as a1, actorChoice as a2, sourcePosition as a3, rangeOf as a4, drawWords as a5, mountReply as a6, fenceOpen as a7, fenceEnd as a8, opaquePersonId as a9, isBusy as aA, SharedReadTiming as aB, unconfirmed as aC, timingCall as aD, pngPicture as aE, shownSize as aF, fileSize as aG, fileGlyph as aH, afterPaint as aI, RuntimeAuthority as aJ, actorId as aK, nameForId as aL, paintActorChoice as aa, appendOutside as ab, markSeatEnded as ac, sourceSpan as ad, atomicLinkSpan as ae, inlineSpanAt as af, listIndentColumns as ag, hasBlockMarker as ah, parseBlocks as ai, caretRangeOf as aj, cells as ak, paintEdges as al, inheritSourceSpan as am, markSourceDecoration as an, drawnText as ao, caretPosition as ap, rejectedPaste as aq, WRITING_FIELDS as ar, RecoveryJournal as as, imageBarrier as at, editorKey as au, restoreEditor as av, Editor as aw, EditorSession as ax, Uploads as ay, WaitingWrites as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, formatNodes as o, literalHTMLNodes as p, quoteLinePrefix as q, reloader as r, pinKey as s, timeNode as t, syncPins as u, pinHeading as v, pinUpdateButton as w, glyph as x, attemptOf as y, mayReact as z };

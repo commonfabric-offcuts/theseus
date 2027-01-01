@@ -2,6 +2,7 @@ import { restoreByline } from './cards.mjs';
 import { dividerCount, historyGaps, unreadBreaks } from './history-gaps.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
+import { refreshQueue } from './refresh.mjs';
 
 // Each dossier page is sparse in topic order. Never advance the topic's
 // own cursor, or classify omitted records as seen.
@@ -51,17 +52,26 @@ function showArrival(button, retry) {
   }
 }
 
-export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host, paint, failed }) {
+export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host, paint, failed,
+  refreshes = refreshQueue(api) }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
-  let arrival, retry = false, lastCursor, membership;
+  let arrival, retry = false, delayed = false, lastCursor, membership;
+  // A burst can leave a hole after the topic itself has refreshed. Keep
+  // one deadline through all its pages and wake only that hole on Retry.
+  const arrivalSignal = AbortSignal.any([signal]);
+  const arrivals = refreshes.owner(arrivalSignal, () => {
+    delayed = true;
+    place.paint(() => layout(paint(current)));
+  });
   const win = doc.defaultView;
-  const read = async (args, readClass = 'foreground') => {
+  const read = async (args, options) => {
+    options.signal.throwIfAborted();
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
-      { signal, readClass }), bootstrap.instance_id);
-    signal.throwIfAborted();
+      options), bootstrap.instance_id);
+    options.signal.throwIfAborted();
     return page;
   };
   const pins = () => {
@@ -71,14 +81,14 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     return { maxRuns: TOPIC_RECORD_BUDGET, anchor, pins: [anchor, selected, focused,
       reply.dataset.replyTarget, root, messageId, loading?.left, loading?.right].filter(Boolean) };
   };
-  async function addNamed(views, ids, readClass) {
+  async function addNamed(views, ids, options) {
     const missing = [...new Set(ids.filter(id => id && !views.messages.has(id)))];
     let limit = 50;
     while (missing.length) {
       const batch = missing.splice(0, limit);
       let page;
       try {
-        page = await read({ message_ids: batch }, readClass);
+        page = await read({ message_ids: batch }, options);
       } catch (error) {
         // Named reads can refuse a byte-heavy batch as a whole.
         if (batch.length < 2 || readFailure(error).code !== 'VIEW_TOO_LARGE') throw error;
@@ -95,14 +105,14 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       if (page.items.length < batch.length) missing.unshift(...batch.filter(id => !page.items.some(item => item.id === id)));
     }
   }
-  async function prepare(views, initial) {
+  async function prepare(views, initial, options = { signal, readClass: initial ? 'foreground' : 'background' }) {
     views.windowOptions = pins;
     // No thread is being read. Don't fetch the archived tail or carry a
     // prior reply back into the sparse set on this or a later refresh.
     if (topicOnly || !initial && !root || initial && !messageId && views.threadCounts?.open === 0) return;
     if (initial && !messageId && !place.resume && views.newest &&
         ![...views.messages.values()].some(item => item.seq === views.newest)) {
-      const page = await read({ direction: 'before', limit: 1 });
+      const page = await read({ direction: 'before', limit: 1 }, options);
       if (page.items.length !== 1 || page.items[0].seq !== views.newest ||
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) {
         throw Error('The newest message changed.');
@@ -119,10 +129,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
-    await addNamed(views, ids, initial ? 'foreground' : 'background');
+    await addNamed(views, ids, options);
     const requested = views.messages.get(target || messageId);
     const opener = requested?.stack_position?.root_id;
-    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
+    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
   }
   function touchesNew({ left, right }) {
     return [left, right].some(id => {
@@ -144,6 +154,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     if (latest && !arrival && !retry) {
       if (lastCursor != null && latest.cursor >= lastCursor) retry = true;
       else void catchUp(latest);
+    }
+    if (!latest || retry) {
+      arrivals.finish();
+      delayed = false;
     }
     if (!latest && !fill && breaks.length && preview?.message_cursor && preview.reply_total !== thread.messages.length - 1 &&
         (restart || breaks.some(touchesNew))) {
@@ -171,10 +185,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       }
       button.id = index ? '' : 'earlier';
       button.dataset.after = gap.left;
-      button.disabled = !!loading || gap === latest && !retry;
+      button.disabled = !!loading || gap === latest && !retry && !delayed;
       if (gap === latest) {
         button.setAttribute('aria-live', 'polite');
-        showArrival(button, retry);
+        showArrival(button, retry || delayed);
       } else {
         button.removeAttribute('aria-live');
         button.textContent = 'Load more messages';
@@ -235,8 +249,8 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       return thread;
     }, initial, target);
   }
-  const pageAt = (cursor, readClass) => read({ dossier_id: root, cursor,
-    limit: Math.min(40, bootstrap.limits.page_max) }, readClass);
+  const pageAt = (cursor, options) => read({ dossier_id: root, cursor,
+    limit: Math.min(40, bootstrap.limits.page_max) }, options);
   function admit(page, cursor) {
     const next = admitHistory(current, page, root, cursor);
     gaps.loaded(cursor, page.items, next != null);
@@ -245,7 +259,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     const before = epoch;
     arrival = gap;
     try {
-      const page = await pageAt(gap.cursor, 'background');
+      const page = await pageAt(gap.cursor, { ...arrivals.options, whileBusy: () => before === epoch && !signal.aborted });
       if (before !== epoch || signal.aborted) return;
       admit(page, gap.cursor);
       lastCursor = gap.cursor;
@@ -264,8 +278,12 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   async function fillUnread(before, cursor) {
     const active = () => !signal.aborted && before === epoch && fill === 'pending';
     if (!active()) return;
+    // This optional preview uses the same backoff. At the deadline give
+    // control back to the ordinary Load more button, as on other failures.
+    const fillRequest = new AbortController();
+    const owner = refreshes.owner(AbortSignal.any([signal, fillRequest.signal]), () => fillRequest.abort());
     try {
-      const page = await pageAt(cursor, 'background');
+      const page = await pageAt(cursor, { ...owner.options, whileBusy: active });
       if (!active()) return;
       admit(page, cursor);
       fill = 'loaded';
@@ -273,12 +291,15 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       if (!active()) return;
       fill = 'failed';
       failed(error);
-    }
+    } finally { fillRequest.abort(); }
     if (!signal.aborted) place.paint(() => layout(paint(current)));
   }
   async function earlier(gap, fromFold = false) {
     if (loading || signal.aborted) return;
-    if (arrival && gap === holes.at(-1)) return;
+    if (arrival && gap === holes.at(-1)) {
+      if (delayed) refreshes.retry(arrivalSignal);
+      return;
+    }
     if (retry && gap === holes.at(-1)) {
       retry = false;
       lastCursor = undefined;
@@ -294,7 +315,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     for (const node of buttons.values()) node.disabled = true;
     button.textContent = 'Loading messages…';
     try {
-      const page = await pageAt(gap.cursor, 'foreground');
+      const page = await pageAt(gap.cursor, { signal, readClass: 'foreground' });
       // A new opening supplies fresh gap locations and its own controls.
       if (before !== epoch) return;
       admit(page, gap.cursor);
@@ -307,7 +328,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     } finally {
       loading = null;
       if (!signal.aborted) for (const node of buttons.values()) {
-        node.disabled = !retry && node.hasAttribute('aria-live');
+        node.disabled = !retry && !delayed && node.hasAttribute('aria-live');
       }
     }
   }
