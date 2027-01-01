@@ -5,6 +5,7 @@ import { readTopicOpening } from '../../web/topic-opening.mjs';
 import { TopicViews } from '../../web/topic-views.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
 import { reloader } from '../../web/live.mjs';
+import { openingReadOptions } from './opening-retry.mjs';
 
 // A busy server, broken connection or access refusal is not evidence
 // that the combined view is unusable. Keep the original retry/guard path.
@@ -129,7 +130,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, confirmed, read = readTopicOpening }) {
+  changed, prepare, preview, pinsChanged, pinnedSource, confirmed, openingRetries, waiting, read = readTopicOpening }) {
   let state;
   async function update(owner, direct) {
     const { signal } = owner;
@@ -138,7 +139,8 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     owner.recovering = false;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveRead(signal);
+    const options = initial || direct ? { signal, readClass: 'foreground',
+      ...(initial && openingRetries && openingReadOptions) } : passiveRead(signal);
     if (state && !direct) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
@@ -151,7 +153,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     let opening, views;
     try {
       opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
-        ...(initial || direct ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
+        ...(!options.singleRead && (initial || direct) ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
       }, undefined, messageId);
     } catch (error) {
       if (!unusable(error)) throw error;
@@ -229,21 +231,28 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
   function start() {
     const controller = new AbortController();
     const signal = AbortSignal.any([visit, controller.signal]);
-    const owner = { controller, signal };
+    const owner = { controller, signal, opening: openingRetries?.(signal, waiting) };
+    owner.load = direct => {
+      if (owner.refusal) throw owner.refusal;
+      if (state || !owner.opening) return load(owner, direct);
+      return owner.opening.read(() => load(owner, direct));
+    };
     owner.passive = reloader(async () => {
       // A later arrival follows the new opening's checkpoints. The person
       // waiting for their receipt never waits for that background pass.
       if (owner.direct) await owner.direct.catch(() => {});
-      if (!signal.aborted) await load(owner, false);
+      if (!signal.aborted) await owner.load(false);
     });
     return owner;
   }
   let current = start();
   const refresh = () => current.passive();
   refresh.foreground = () => {
+    const pending = !state && current.opening?.retry();
+    if (pending) return pending;
     current.controller.abort();
     current = start();
-    current.direct = load(current, true);
+    current.direct = current.load(true);
     return current.direct;
   };
   return refresh;
