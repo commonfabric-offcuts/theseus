@@ -10732,10 +10732,6 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     }
     if (signal.aborted) return;
     if (Number.isSafeInteger(opening?.commit) && opening.commit >= 0) {
-      if (state && opening.commit <= state.commit) {
-        pinsChanged?.(new Set(['reload']));
-        return;
-      }
       try { views = admitOpening(bootstrap, topicId, opening); }
       catch { /* The sparse preview did not pass message admission. */ }
     }
@@ -10751,6 +10747,8 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     if (!initial) pinsChanged?.(new Set(['reload']));
     if (state && opening.commit < state.commit) return;
     if (state && opening.commit === state.commit) {
+      // An ordinary read's baselines can predate a delivery already
+      // reflected in its feed. Retire them even when no repaint is due.
       state.cursors = [opening.checkpoint, opening.actorCheckpoint];
       return;
     }
@@ -10773,7 +10771,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
       } else if (page.items?.length !== 1 || page.items[0]?.id !== pinned ||
           page.items[0].topic_id !== topicId ||
           !views.messages.has(pinned) && !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
-          !views.messages.has(pinned)) throw Error('This message is unavailable.');
+          !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
     if (prepare) await prepare(views, initial, options);
     if (signal.aborted || state && opening.commit <= state.commit) return;
@@ -10795,7 +10793,9 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     } catch (error) {
       // A refused recovery must not restart on every Live echo.
       // Explicit Retry creates a new owner with fresh reads.
-      if (owner.recovering && unusable(error)) owner.refusal = error;
+      const { kind, code } = readFailure(error);
+      const denied = ['authority', 'forbidden', 'reconnect'].includes(kind) || code === 'NOT_FOUND' || error?.status === 404;
+      if (owner.recovering && unusable(error) || (!state || owner.recovering) && denied) owner.refusal = error;
       if (!signal.aborted) throw error;
     }
   }
@@ -20256,6 +20256,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
     notice.failed(error);
+    // A refused first opening has no after-paint callback to start the list.
+    if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
+        readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows,
@@ -20484,7 +20487,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 function connectionNote(note) {
   let tooLarge = false;
   const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
-    tooLarge ? 'This topic is too large to load. Go back or retry.' : 'Couldn’t refresh this topic.';
+    tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {

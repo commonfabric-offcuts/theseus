@@ -94,6 +94,26 @@ test('a whisper after the feed read is seen on the next pass even when the topic
   assert.deepEqual(paints.map(p => p.views.newest), [4, 5]);
 });
 
+test('a delivery already in the feed is retired by a confirmed opening at the same commit', async () => {
+  const seen = [];
+  let openings = 0;
+  const { refresh, paints } = visit({
+    topic_opening: () => ++openings === 1 ? tooLarge : valid(),
+    changes({ scope, cursor }) {
+      if (!cursor) return changes(scope, 12);
+      seen.push([scope.kind, cursor.after_seq]);
+      return changes(scope, 13, false, scope.kind === 'actor' && cursor.after_seq < 13 ?
+        [{ seq: 13, version: 1, resource_kind: 'delivery', resource_id: topic_id }] : []);
+    },
+  });
+  await refresh();
+  await refresh();
+  await refresh();
+  assert.deepEqual(seen, [['topic', 12], ['actor', 12], ['topic', 13], ['actor', 13]]);
+  assert.equal(openings, 2);
+  assert.equal(paints.length, 1);
+});
+
 test('permission, session, temporary and transport failures never trigger ordinary reads', async () => {
   for (const value of [refused('DATABASE_BUSY'), refused('SERVER_BUSY'), refused('FORBIDDEN'),
     refused('SESSION_REQUIRED'), refused('NOT_FOUND'), { ...valid(), landing: refused('FORBIDDEN') },
@@ -109,12 +129,27 @@ test('permission, session, temporary and transport failures never trigger ordina
   }
 });
 
+test('queued refreshes stop on an initial access refusal', async () => {
+  for (const code of ['FORBIDDEN', 'SESSION_REQUIRED', 'NOT_FOUND']) {
+    const { calls, refresh, paints } = visit({ topic_opening: () => refused(code) });
+    const first = refresh();
+    assert.equal(refresh(), first);
+    await assert.rejects(first, error => error.details.error.code === code);
+    assert.deepEqual(calls, ['topic_opening']);
+    assert.deepEqual(paints, []);
+  }
+});
+
 test('a denied link cannot borrow access from a preview, including after an unconfirmed landing', async () => {
   const { refresh, calls, paints } = visit({ topic_opening: valid, topic_messages({ message_ids }) {
     assert.deepEqual(message_ids, ['m1']);
     return refused('FORBIDDEN');
   } }, { messageId: 'm1' });
-  await assert.rejects(refresh(), /FORBIDDEN/);
+  const first = refresh();
+  assert.equal(refresh(), first);
+  await assert.rejects(first, /FORBIDDEN/);
+  assert.equal(calls.filter(n => n === 'topic_dossiers').length, 1);
+  assert.equal(calls.filter(n => n === 'topic_messages').length, 1);
   assert.equal(calls.at(-1), 'topic_messages');
   assert.deepEqual(paints, []);
 });

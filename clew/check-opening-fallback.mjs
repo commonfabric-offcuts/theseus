@@ -48,7 +48,7 @@ async function exercise(browser, { origin, instance, large }, width, post, mode)
     });
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
-      if (args.topic_id !== data.topic && name !== 'changes') return route.continue();
+      if (args.topic_id !== data.topic && !['changes', 'workspaces'].includes(name)) return route.continue();
       reads.push({ name, args });
       const refuse = code => route.fulfill({ status: 200, json: { instance_id: instance, error: { code } } });
       if (name === 'topic_opening' && count(name) === 1) {
@@ -84,7 +84,9 @@ async function exercise(browser, { origin, instance, large }, width, post, mode)
       assert.match(await find('body').innerText(), /Couldn’t refresh this topic/);
     } else if (mode === 'large') {
       await retry.waitFor();
-      assert.match(await find('body').innerText(), /This topic is too large to load/);
+      assert.equal(await find('#reader-status').innerText(), 'This topic is too large to open. Choose another topic, or retry.');
+      const other = find('#outline a[data-topic-id="trail"]');
+      await other.waitFor({ state: 'attached' });
       await picture('refusal');
       await wake();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -98,9 +100,20 @@ async function exercise(browser, { origin, instance, large }, width, post, mode)
       await retry.waitFor();
       assert.equal(count('topic_opening'), 2);
       assert.equal(count('topic_dossiers'), 2);
+      assert.equal(count('workspaces'), 1);
+      if (phone) {
+        await press(find('[aria-controls="topic-panel"]'));
+        await other.waitFor();
+        await picture('topics');
+      }
+      await press(other);
+      await writer.waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('topic'), 'trail');
+      assert.equal(await retry.isVisible(), false);
     } else if (mode === 'denied') {
       await find('#load-error').waitFor();
       assert(injected);
+      assert.equal(count('workspaces'), 0);
       assert.equal(await find('#messages .message-card, #reply textarea').count(), 0);
     } else if (garden) {
       await writer.waitFor();

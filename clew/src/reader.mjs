@@ -158,10 +158,6 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     }
     if (signal.aborted) return;
     if (Number.isSafeInteger(opening?.commit) && opening.commit >= 0) {
-      if (state && opening.commit <= state.commit) {
-        pinsChanged?.(new Set(['reload']));
-        return;
-      }
       try { views = admitOpening(bootstrap, topicId, opening); }
       catch { /* The sparse preview did not pass message admission. */ }
     }
@@ -177,6 +173,8 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     if (!initial) pinsChanged?.(new Set(['reload']));
     if (state && opening.commit < state.commit) return;
     if (state && opening.commit === state.commit) {
+      // An ordinary read's baselines can predate a delivery already
+      // reflected in its feed. Retire them even when no repaint is due.
       state.cursors = [opening.checkpoint, opening.actorCheckpoint];
       return;
     }
@@ -199,7 +197,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
       } else if (page.items?.length !== 1 || page.items[0]?.id !== pinned ||
           page.items[0].topic_id !== topicId ||
           !views.messages.has(pinned) && !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
-          !views.messages.has(pinned)) throw Error('This message is unavailable.');
+          !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
     if (prepare) await prepare(views, initial, options);
     if (signal.aborted || state && opening.commit <= state.commit) return;
@@ -221,7 +219,9 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     } catch (error) {
       // A refused recovery must not restart on every Live echo.
       // Explicit Retry creates a new owner with fresh reads.
-      if (owner.recovering && unusable(error)) owner.refusal = error;
+      const { kind, code } = readFailure(error);
+      const denied = ['authority', 'forbidden', 'reconnect'].includes(kind) || code === 'NOT_FOUND' || error?.status === 404;
+      if (owner.recovering && unusable(error) || (!state || owner.recovering) && denied) owner.refusal = error;
       if (!signal.aborted) throw error;
     }
   }

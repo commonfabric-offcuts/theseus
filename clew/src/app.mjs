@@ -348,6 +348,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
     notice.failed(error);
+    // A refused first opening has no after-paint callback to start the list.
+    if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
+        readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows,
@@ -576,7 +579,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 function connectionNote(note) {
   let tooLarge = false;
   const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
-    tooLarge ? 'This topic is too large to load. Go back or retry.' : 'Couldn’t refresh this topic.';
+    tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
