@@ -38,7 +38,7 @@ def _snooze_through(store, db, reader, topic, root, message, active):
         return None
     groups = _json(unread_groups(db, reader, topic["id"]))
     through = message["seq"]
-    for row in _row_members(db, reader, topic, root, groups, read_stars=False):
+    for row in _row_members(db, reader, topic, [root], groups, read_stars=False):
         if row["seq"] > message["seq"] and (row["pending"] or row["marked"]):
             return None
         through = max(through, row["seq"])

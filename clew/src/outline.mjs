@@ -101,21 +101,22 @@ function connector(rail, signal) {
   function topicPath() {
     const summary = current === get('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get('knowledge-topic-title') ?? get('team-topic-title') ?? (get('all-threads').hidden ? title : get('overview-title'));
+    const target = get('knowledge-topic-title') ?? get('team-topic-title') ?? get('pins-topic-title') ?? (get('all-threads').hidden ? title : get('overview-title'));
     const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
         start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
-    const end = current.firstChild.getBoundingClientRect().right + 9;
+    const label = current.firstChild.getBoundingClientRect();
     const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
     // Turn beyond the row edge so the vertical line clears other rows’ menus.
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + (summary ? -9 : 23)) +
-      ' ' + route(end, y, box.right + 4, top, head.left - 10);
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) +
+      ' ' + route(label.right + 9, y, box.right + 4, top, head.left - 10);
   }
   function threadPath() {
     const box = panel.getBoundingClientRect();
     if (!box.width || !get('all-threads').hidden || get('clew').dataset.summary) return;
     const composing = panel.closest('[data-new-thread]');
+    if (!composing && name.hidden) return;
     const clip = composing ? box : get('threads').getBoundingClientRect();
     const from = firstLine(composing ? draft : held.hidden ? name : heldTitle);
     const to = firstLine(composing ? writing : active.firstElementChild);
@@ -148,7 +149,7 @@ function connector(rail, signal) {
   size.observe(get('topic-form'));
   // A rename can change the first line end without resizing the heading.
   const words = new MutationObserver(schedule);
-  for (const surface of [get('team-list'), get('knowledge')]) {
+  for (const surface of [get('team-list'), get('knowledge'), get('pins-gallery')]) {
     size.observe(surface);
     surface.addEventListener('scroll', schedule, { signal, passive: true });
     words.observe(surface, { childList: true, characterData: true, subtree: true });
@@ -243,12 +244,21 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary;
+  let menus, choices = [], summary, loading;
+  function paintMore(button) {
+    const id = button.dataset.more ?? null;
+    const paging = loading?.some(action => action.more === id) ?? false;
+    button.disabled = paging;
+    text(button, paging ? 'Loading…' : 'More topics');
+  }
   function paintCounts() {
     const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
     for (const button of rail.querySelectorAll('button[data-folder]')) {
       const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
-      text(button.lastChild, count ? String(count) : '');
+      const opening = loading?.some(action => action.folder === button.dataset.folder);
+      if (opening) button.setAttribute('aria-busy', 'true');
+      else button.removeAttribute('aria-busy');
+      text(button.lastChild, opening ? 'Loading…' : count ? String(count) : '');
       button.classList.toggle('fresh', !!count);
     }
   }
@@ -305,7 +315,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     pointing = false;
     pending = null;
     if (button.dataset.folder) void list.toggle(button.dataset.folder);
-    if (button.dataset.more) void list.more(button.dataset.more);
+    if (button.dataset.more && !button.disabled) void list.more(button.dataset.more);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
@@ -324,7 +334,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
           if (item.folder || item.more) {
             link = document.createElement('button');
             link.type = 'button';
-            link.className = 'rail-heading';
+            if (item.more) link.className = 'rail-heading';
           } else link = makeLink(item.id);
           links.set(id, link);
           rail.append(link);
@@ -337,7 +347,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
           text(link.firstChild, item.folder.name);
         } else if (item.more) {
           link.dataset.more = item.more;
-          text(link, 'More topics');
+          paintMore(link);
         } else describe(link, item);
       }
       menus?.topics(choices);
@@ -357,10 +367,16 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         get('messages').removeAttribute('aria-busy');
       }
     },
-    busy(active) {
+    busy(active, retryable = false, actions = null) {
+      // A sleeping background check must never disable manual paging.
+      if (loading !== actions) {
+        loading = actions;
+        paintCounts();
+        paintMore(more);
+        for (const button of rail.querySelectorAll('button[data-more]')) paintMore(button);
+      }
       // Native disabled blurs Retry in Chromium, so the next Enter misses it.
-      more.disabled = active;
-      retry.setAttribute('aria-disabled', String(active));
+      retry.setAttribute('aria-disabled', String(active && !retryable));
     },
     failed(error) {
       if (error && expired(error)) return;
@@ -369,7 +385,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
   });
   retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {

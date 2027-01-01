@@ -1,5 +1,6 @@
 // Native gestures against a private board. The optional checkout runs this
 // same driver on the parent. Only the fault cases intercept a read or asset.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -76,11 +77,12 @@ async function check(browser, board, width, mode, arrive) {
       await page.route(board.origin + '/api/view', async route => {
         if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
         const response = await route.fetch(), json = await response.json();
+        json.feed = expandPositions(json.feed);
         const item = json.feed.items.findLast(row => row.id !== board.message && row.stack_position?.root_id === board.message);
         if (!item) return route.fulfill({ response });
         trashed = item.id;
         item.stack_position.trashed = true;
-        item.acts = { ...item.acts, starred: false };
+        item.acts = { ...item.acts, starred: false, folded: true };
         item.body = 'One line\nTwo lines\nThree lines';
         return route.fulfill({ response, json });
       });
@@ -172,12 +174,14 @@ async function check(browser, board, width, mode, arrive) {
       assert(trashed);
       const card = page.locator('.message-card[data-id="' + trashed + '"]');
       const text = card.locator('.message-words');
-      const before = await card.getAttribute('data-fold-lines');
+      // A first tap opens a folded message even when it has no actions.
+      await card.locator('.message-fold').waitFor();
+      assert(await card.getAttribute('data-fold-lines'));
       await text.tap();
       assert.equal(await card.locator('.message-bar').count(), 0);
-      assert.equal(await card.getAttribute('data-fold-lines'), before);
-      await text.tap();
-      assert.notEqual(await card.getAttribute('data-fold-lines'), before);
+      assert.equal(await card.getAttribute('data-fold-lines'), null);
+      await card.locator('.message-fold').tap();
+      assert(await card.getAttribute('data-fold-lines'));
     } else if (mode === 'resize') {
       await right(topic);
       await page.setViewportSize({ width: 390, height: 844 });

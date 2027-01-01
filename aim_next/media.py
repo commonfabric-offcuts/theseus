@@ -16,6 +16,7 @@ from .delegation import future_id_taken
 from .authority import AuthorityError
 from .contract import LIMITS, READABLE, Refusal, _identifier, _revision
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
+from . import image_dimensions
 from . import mail_delivery
 from . import media_removal
 from .message_edit import held_refusal
@@ -33,7 +34,7 @@ PDF_HEADER = re.compile(rb"%PDF-(?:1\.[0-7]|2\.0)[\r\n]")
 PDF_TRAILER = re.compile(rb"[\r\n]%%EOF[\x00\t\n\f\r ]*\Z")
 
 
-def _png_structure(data):
+def _png_structure(data, dimensions):
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         return False
     offset, header, image = 8, False, False
@@ -55,17 +56,22 @@ def _png_structure(data):
                     or payload[10] != 0 or payload[11] != 0 or payload[12] not in (0, 1)):
                 return False
             header = True
+            canvas = int.from_bytes(payload[:4], 'big'), int.from_bytes(payload[4:8], 'big')
         elif not header:
             return False
+        elif kind == b'eXIf':
+            dimensions.exif(payload)
         elif kind == b'IDAT':
             image = True
+            if size:
+                dimensions.canvas = canvas
         elif kind == b'IEND':
             return size == 0 and end == len(data) and image
         offset = end
     return False  # A complete, CRC-correct non-IEND chunk is not a terminator.
 
 
-def _jpeg_structure(data):
+def _jpeg_structure(data, dimensions):
     if data[:2] != b'\xff\xd8' or data[-2:] != b'\xff\xd9':
         return False
     offset, frame = 2, False
@@ -91,7 +97,12 @@ def _jpeg_structure(data):
             if (len(payload) < 6 or not payload[5] or len(payload) != 6 + 3 * payload[5]
                     or not int.from_bytes(payload[1:3], 'big') or not int.from_bytes(payload[3:5], 'big')):
                 return False
+            if frame:
+                dimensions.valid = False
+            dimensions.canvas = int.from_bytes(payload[3:5], 'big'), int.from_bytes(payload[1:3], 'big')
             frame = True
+        elif marker == 0xe1 and payload[:6] == b'Exif\0\0':
+            dimensions.exif(payload)
         elif marker == 0xda:
             # Later scans, entropy bytes and appended MPF images remain opaque.
             return (frame and len(payload) >= 4 and payload[0] > 0
@@ -124,7 +135,7 @@ def _webp_chunks(data, offset, end):
         raise ValueError('Incomplete WebP chunk header')
 
 
-def _webp_structure(data):
+def _webp_structure(data, dimensions):
     if not (len(data) >= 20 and data[:4] == b'RIFF' and data[8:12] == b'WEBP'
             and int.from_bytes(data[4:8], 'little') + 8 == len(data)
             and data[12:16] in (b'VP8 ', b'VP8L', b'VP8X')):
@@ -135,10 +146,14 @@ def _webp_structure(data):
             if kind in (b'VP8 ', b'VP8L'):
                 if not _webp_image(kind, payload):
                     return False
+                dimensions.webp(kind, payload)
                 image = True
             elif kind == b'VP8X':
                 if offset != 12 or len(payload) != 10:
                     return False
+                dimensions.webp(kind, payload)
+            elif kind == b'EXIF':
+                dimensions.exif(payload)
             elif kind == b'ANMF':
                 # Fixed frame header followed by flat image/alpha subchunks.
                 # No recursion or interpretation of entropy/animation timing.
@@ -151,6 +166,7 @@ def _webp_structure(data):
                     if subkind in (b'VP8 ', b'VP8L'):
                         if not _webp_image(subkind, encoded):
                             return False
+                        dimensions.webp(subkind, encoded, frame=payload)
                         frame_image = True
                 if not frame_image:
                     return False
@@ -160,7 +176,7 @@ def _webp_structure(data):
     return image
 
 
-def _verified_inline(content_type, data):
+def _verified_inline(content_type, data, *, dimensions=None):
     """Publication policy only: bounded structure/header checks, no pixel decode.
 
     PNG/JPEG/WebP encoded details remain opaque; GIF deliberately retains only
@@ -169,14 +185,18 @@ def _verified_inline(content_type, data):
     if content_type not in INLINE_TYPES:
         return False
     data = memoryview(data)
+    if dimensions is None:
+        dimensions = image_dimensions.Header()
     if content_type == 'image/png':
-        valid = _png_structure(data)
+        valid = _png_structure(data, dimensions)
     elif content_type == 'image/jpeg':
-        valid = _jpeg_structure(data)
+        valid = _jpeg_structure(data, dimensions)
     elif content_type == 'image/webp':
-        valid = _webp_structure(data)
+        valid = _webp_structure(data, dimensions)
     else:
         valid = len(data) >= 14 and data[:6] in (b'GIF87a', b'GIF89a') and data[-1:] == b';'
+        if valid:
+            dimensions.canvas = image_dimensions.gif_canvas(data)
     if not valid:
         raise Refusal("MEDIA_INVALID", "The declared image type does not match its bytes", recorded=False)
     return True
@@ -386,11 +406,12 @@ class Media:
                         view = view[written:]
                 if total != row["size_bytes"] or digest.hexdigest() != row["sha256"]:
                     raise Refusal("MEDIA_INVALID", "Media bytes do not match the declared length and digest", recorded=False)
-                inline = _verified_inline(row["content_type"], image)
+                dimensions = image_dimensions.Header()
+                inline = _verified_inline(row["content_type"], image, dimensions=dimensions)
                 os.fsync(fd)
                 os.close(fd)
                 fd = None
-                yield root, root_fd, stage, owned, inline
+                yield root, root_fd, stage, owned, inline, dimensions.fields()
             finally:
                 if fd is not None:
                     os.close(fd)
@@ -405,7 +426,7 @@ class Media:
         if "blob_key" not in prepared:
             return prepared
         try:
-            with self._stage_media_bytes(prepared, byte_stream) as (root, root_fd, stage, owned, inline):
+            with self._stage_media_bytes(prepared, byte_stream) as (root, root_fd, stage, owned, inline, fields):
                 # A completed upload can already have been removed while this retry
                 # was streaming. Recheck its receipt under the removal fence before
                 # linking, and close the SQLite read before touching the filesystem.
@@ -438,14 +459,78 @@ class Media:
             if dict(row) != prepared:
                 raise Refusal("REVISION_CONFLICT", "The media intent changed")
             db.execute("UPDATE media_intents SET revision=2,state='ready',inline=? WHERE id=?", (int(inline), row["id"]))
+            image_dimensions.record(db, row, fields)
             self._change(db, "actor", actor, "media", row["id"], 2)
-            return dict(self._media_descriptor(row), inline=inline, media_revision=2, state="ready"), [{"kind": "media", "id": row["id"], "version": 2}]
+            return dict(self._media_descriptor(row), inline=inline, media_revision=2, state="ready", **fields), [{"kind": "media", "id": row["id"], "version": 2}]
         return self._execute_command(actor, envelope, effect=commit_ready)
 
-    def _media_descriptor(self, row):
-        return {"instance_id": self.instance_id, "media_id": row["id"], "name": row["name"],
-                "content_type": row["content_type"], "size_bytes": row["size_bytes"],
-                "sha256": row["sha256"], "inline": bool(row["inline"])}
+    def backfill_image_dimensions(self, *, after=None, limit=32):
+        """One operator batch. File capture and parsing hold no database transaction."""
+        if self.person_actor is not None:
+            raise Refusal("FORBIDDEN", "This action requires the local operator")
+        if type(limit) is not int or not 1 <= limit <= 64:
+            raise Refusal("INVALID_ARGUMENT", "Use a batch size from 1 to 64")
+        cursor = "" if after is None else _identifier(after, "after")
+
+        def page(db):
+            # Walk the primary key including ineligible records, so even a
+            # board with no photos takes only a bounded number of index steps.
+            return db.execute(
+                "SELECT i.id,i.sha256,i.blob_key,i.size_bytes,i.content_type,"
+                " (i.state='ready' AND i.inline=1 AND m.key IS NULL) AS needed "
+                "FROM media_intents i LEFT JOIN metadata m ON m.key=?||i.sha256||':'||i.id "
+                "WHERE i.id>? ORDER BY i.id LIMIT ?",
+                (image_dimensions.PREFIX, cursor, limit + 1),
+            ).fetchall()
+
+        rows = self._passkey_read(page, noun="image dimensions")
+        # One maximum-size upload per batch. Even the largest allowed file
+        # must fit when it is first on a fresh page.
+        remaining = byte_limit = LIMITS["media_file_bytes"]
+        scanned = unavailable = 0
+        measured = []
+        for row in rows[:limit]:
+            size = row["size_bytes"]
+            if row["needed"] and remaining < size <= byte_limit:
+                break
+            scanned += 1
+            if not row["needed"]:
+                continue
+            fields = {}
+            if 0 < size <= remaining and re.fullmatch(r"[0-9a-f]{32}", row["blob_key"]):
+                remaining -= size
+                header = image_dimensions.Header()
+                try:
+                    with self._media_root() as (_, root_fd):
+                        data = self._capture_media(root_fd, row)
+                    _verified_inline(row["content_type"], data, dimensions=header)
+                    fields = header.fields()
+                except (OSError, Refusal):
+                    # An unavailable file stays eligible for a later repair.
+                    pass
+            if fields:
+                measured.append((row, fields))
+            else:
+                unavailable += 1
+
+        def write(db):
+            # Ready intents are immutable. Concurrent batches can only fill
+            # the same id + digest, and only the first insert counts.
+            return sum(image_dimensions.record(db, row, fields, backfilled=True) for row, fields in measured)
+
+        written = self._operator_write(write, "recorded", "image dimensions") if measured else 0
+        return {"scanned": scanned, "written": written, "unavailable": unavailable,
+                "next_after": rows[scanned - 1]["id"] if scanned < len(rows) else None}
+
+    def _media_descriptor(self, row, *, db=None, publication=False):
+        # Saved snapshots keep their canonical shape. Views project measured
+        # dimensions, here for a single file or in bulk for a page of attachments.
+        result = {"instance_id": self.instance_id, "media_id": row["id"], "name": row["name"],
+                  "content_type": row["content_type"], "size_bytes": row["size_bytes"],
+                  "sha256": row["sha256"], "inline": bool(row["inline"])}
+        if db is not None and row["inline"]:
+            result.update(image_dimensions.lookup(db, row, publication=publication))
+        return result
 
     def _media_access(self, db, actor, args):
         media_id = _identifier(args.get("media_id"), "media_id")
@@ -468,7 +553,7 @@ class Media:
 
     def _view_media(self, db, actor, args):
         row = self._media_access(db, actor, args)
-        result = dict(self._media_descriptor(row), state=row["state"], media_revision=row["revision"])
+        result = dict(self._media_descriptor(row, db=db, publication=True), state=row["state"], media_revision=row["revision"])
         removed = media_removal.details(db, row["id"])
         if removed is not None:
             result.update(state="removed", removal=removed)
@@ -493,8 +578,9 @@ class Media:
                         raise Refusal("MEDIA_REMOVED", "This attachment was removed", recorded=False)
                     if record['state'] != 'ready':
                         raise Refusal("ATTACHMENT_NOT_READY", "Media is still pending", recorded=False)
-                    return dict(self._media_descriptor(record), _record=record)
-                row = self._hand_over(db, fence, actor, kind, args, projected, None, True)['_record']
+                    return dict(self._media_descriptor(record, db=connection), _record=record)
+                descriptor = self._hand_over(db, fence, actor, kind, args, projected, None, True)
+                row = descriptor.pop('_record')
             finally:
                 db.close()
         try:
@@ -502,7 +588,7 @@ class Media:
                 data = self._capture_media(root_fd, row)
         except OSError as error:
             raise Refusal("MEDIA_UNAVAILABLE", "Media bytes are unavailable", recorded=False) from error
-        return VerifiedMedia(self._media_descriptor(row), data)
+        return VerifiedMedia(descriptor, data)
 
     def _edit_images(self, db, actor, refs, existing, workspace_id):
         retained = [item["id"] for item in existing]
@@ -557,6 +643,12 @@ class Media:
             descriptor = self._media_descriptor(row)
             descriptor = {key: value for key, value in descriptor.items() if key not in ("instance_id", "media_id")}
             descriptor["id"] = media_id
+            if "width" in ref or "height" in ref:
+                claimed = {name: ref.get(name) for name in ("width", "height")}
+                if (not all(type(n) is int for n in claimed.values())
+                        or claimed != image_dimensions.lookup(db, row)):
+                    raise Refusal("INVALID_ARGUMENT", "Attachment dimensions cannot override its intent")
+                ref = {k: v for k, v in ref.items() if k not in claimed}
             if ref != {"id": media_id} and ref != descriptor and (
                 removed is None or ref != dict(descriptor, removal=removed)
             ):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+from . import image_dimensions
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .delivery import _now_ms
 from .dossier_tags import _act_version
@@ -145,10 +146,15 @@ class FileTags:
             return dict(file_item(topic_id, message, attachment),
                         cursor=[message["seq"], media])
 
-        result = _bounded_page(answer, rows, limit, project, "cursor")
-        if result["next_cursor"] is None and has_older:
-            result["next_cursor"] = [messages[-1]["seq"], None]
-        return result
+        def pack(page):
+            # Include the window's continuation in the byte budget, even when
+            # all files in the window fit or the window has no files.
+            if page["next_cursor"] is None and has_older:
+                page["next_cursor"] = [messages[-1]["seq"], None]
+            return page
+
+        image_dimensions.project(db, (a for _, a in rows[:limit]))
+        return _bounded_page(answer, rows, limit, project, "cursor", pack=pack)
 
     def _settle_file_tags(self, db, predicate, params, *, removed=False):
         rows = db.execute(

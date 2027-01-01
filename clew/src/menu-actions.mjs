@@ -19,7 +19,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
     return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };
   };
-  async function apply(key, id, prepare, topics = false, intent, topicId) {
+  async function apply(key, id, prepare, topics = false, intent, topicId, restoreKey) {
     const scope = JSON.stringify([instance_id, actor, authority, key, id]);
     if (!current() || flights.has(scope)) return;
     flights.add(scope);
@@ -28,9 +28,11 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       // Only an identical intent can recover an earlier operation.
       const prior = attempts.get(scope);
       if (prior && prior.intent !== intent) attempts.delete(scope);
-      const request = attempts.get(scope)?.request ?? await prepare();
+      const retry = attempts.get(scope);
+      const request = retry?.request ?? await prepare();
+      if (retry) restoreKey = retry.restoreKey;
       if (!request || !current()) return;
-      attempts.set(scope, { request, intent });
+      attempts.set(scope, { request, intent, restoreKey });
       const answer = await api.command(request, { signal, whileBusy: current });
       if (answer?.operation_id !== request.operation_id || answer.instance_id !== instance_id ||
           answer.kind !== request.kind || answer.recorded !== true ||
@@ -40,8 +42,23 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
           (answer.result?.message_id !== request.target.message_id || answer.result.topic_id !== topicId ||
           Object.entries(request.args).some(([k, v]) => k === 'emoji'
             ? emojiKey(answer.result.emoji) !== emojiKey(v) : answer.result[k] !== v))) throw Error('Wrong receipt');
+      if (request.kind === 'stack.aside' && answer.status === 'committed') {
+        const result = answer.result;
+        if (result?.message_id !== id || result.topic_id !== topicId || result.through !== request.args.through ||
+            ('key' in request.args && result.key !== request.args.key) ||
+            result.changed !== true || result.aside_revision !== request.expected.aside_revision + 1 ||
+            (request.args.done ? result.done?.operation_id !== request.operation_id : !!result.done)) throw Error('Wrong thread receipt');
+      }
       attempts.delete(scope);
       if (!current()) return;
+      if (request.kind === 'stack.aside') {
+        if (answer.status === 'committed') {
+          return key === 'aside' && Number.isFinite(restoreKey) ? { ...answer.result, restoreKey } : answer.result;
+        }
+        tell(answer.error.message || 'Couldn’t change this thread. Check the latest version.');
+        void refresh();
+        return;
+      }
       if (answer.status === 'committed' && key === 'archive' && request.args.archived) {
         archived(() => topic({ id, archived: true }, 'archive'));
       } else tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
@@ -64,12 +81,13 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     } catch { tell('Couldn’t copy. Check clipboard access.'); }
   }
   const link = args => location.origin + '/clew/?' + new URLSearchParams(args);
-  function message(item, key, messages, pinned, observed = item.seq) {
+  function message(item, key, messages, pinned, observed) {
     const { id, topic_id, acts, stack_position: position } = item;
     if (key === 'link') return copy(link({ topic: topic_id, message: id }));
     if (key === 'text') return item.preview ? tell('Open the full message before copying.') : copy(item.body);
     const target = { message_id: id };
-    const intent = key === 'star' ? !acts?.starred : key === 'pin' ? !pinned : undefined;
+    const intent = key === 'star' ? !acts?.starred : key === 'pin' ? !pinned :
+      key === 'reopen' ? position?.aside_revision : undefined;
     return apply(key, id, async () => {
       switch (key) {
         case 'star': return command('message.star', target, { starred: !acts.starred }, { star_revision: acts.star_revision });
@@ -82,21 +100,26 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
           return command('message.mark', target, { marked: true }, { mark_revision: page.mark.mark_revision });
         }
         case 'pin': return command('topic_pin.set', { topic_id, message_id: id }, { kind: 'dossier', pinned: !pinned });
+        case 'reopen': {
+          if (position?.root_id !== id || !position.below || position.aside_keep || !Number.isFinite(position.order_key))
+            throw Error('No filed thread');
+          return command('stack.aside', target, { through: null, key: position.order_key },
+            { aside_revision: position.aside_revision, place_revision: position.place_revision });
+        }
         case 'mark-done':
-        case 'aside':
-        case 'keep-dossier': {
-          if (position?.root_id !== id || position.below) throw Error('No active thread');
-          let through = observed;
-          for (const member of messages.values()) {
+        case 'aside': {
+          if (position?.root_id !== id || position.below && !position.aside_keep) throw Error('No active thread');
+          let through = observed ?? item.seq;
+          if (through < item.seq) throw Error('Stale thread');
+          if (observed == null) for (const member of messages.values()) {
             if (member.topic_id === topic_id && member.stack_position?.root_id === id) through = Math.max(through, member.seq);
           }
           if (!revision(through)) throw Error('Missing boundary');
-          const args = key === 'keep-dossier' ? { through, keep: true } :
-            { through, clear_new: true, ...(key === 'mark-done' && { done: true }) };
+          const args = { through, clear_new: true, ...(key === 'mark-done' && { done: true }) };
           return command('stack.aside', target, args, { aside_revision: position.aside_revision });
         }
       }
-    }, false, intent, topic_id);
+    }, false, intent, topic_id, position?.order_key);
   }
   function topic(item, key) {
     const { id, workspace_id } = item;
@@ -151,5 +174,12 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     return apply('pin-message', item.id, () => command('topic_pin.set',
       { topic_id: item.topic_id, message_id: item.id }, { kind: 'message', pinned: value }), false, value, item.topic_id);
   }
-  return { read, message, topic, react, pin };
+  function undoThread({ message_id, topic_id, aside_revision, done, restoreKey }) {
+    // Core restores Done by its operation. Archive needs the original rank explicitly.
+    const restore = done ? { undo_done: done.operation_id } : Number.isFinite(restoreKey) && { key: restoreKey };
+    return apply('undo-thread', message_id, () => command('stack.aside', { message_id },
+      { through: null, ...restore }, { aside_revision }),
+      false, aside_revision, topic_id);
+  }
+  return { read, message, topic, react, pin, undoThread };
 }

@@ -160,6 +160,40 @@ export function mountMenus(page, signal, session, actions) {
     lit = null;
     live?.dismiss();
   }
+  function finish(id, key, source) {
+    if (!id || !current()) return;
+    const row = actions.threadRows.get(source);
+    if (live) return live.finish(id, key, source, row);
+    const prior = messages?.get(id);
+    const focus = selected();
+    request(source ?? doc.getElementById('messages'), () => {
+      if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
+    });
+  }
+  const selected = () => doc.getElementById('messages').dataset.threadId;
+  doc.getElementById('close-thread').addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  // Escape, a different press or a new editing gesture supersedes the request.
+  function supersede(event) {
+    if (!pending && !note) return;
+    if (event.key !== 'Escape' && (note?.contains(event.target) || event.key === 'Tab' && !pending)) return;
+    const back = event.key === 'Escape' && note?.contains(event.target) && returnFocus;
+    if (event.key === 'Escape') event.preventDefault();
+    forget();
+    if (back) back.focus({ preventScroll: true });
+  }
+  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, supersede, { signal, capture: true });
+  doc.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
+        event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
+        page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
+        event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
+    const source = event.target.closest('a[data-thread-id]');
+    const id = source?.dataset.threadId || selected();
+    if (!id) return;
+    event.preventDefault();
+    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread', source);
+  }, { signal, capture: true });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
     if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
@@ -174,16 +208,6 @@ export function mountMenus(page, signal, session, actions) {
     lit = event.target.matches('.message-card') ? event.target : null;
     if (lit && !note) start();
   }, { signal });
-  // Escape, a different press or a new editing gesture supersedes the request.
-  function supersede(event) {
-    if (!pending && !note) return;
-    if (event.key !== 'Escape' && (note?.contains(event.target) || event.key === 'Tab' && !pending)) return;
-    const back = event.key === 'Escape' && note?.contains(event.target) && returnFocus;
-    if (event.key === 'Escape') event.preventDefault();
-    forget();
-    if (back) back.focus({ preventScroll: true });
-  }
-  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, supersede, { signal, capture: true });
   // Ignore momentum events if the anchor is stationary. A delayed menu
   // must never appear at the old pointer position after scrolling away.
   doc.addEventListener('scroll', event => {

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { directArrival } from './src/history.mjs';
+import { setImmediate as settle } from 'node:timers/promises';
+import { Api } from '../web/api.mjs';
+import { directArrival, threadHistory } from './src/history.mjs';
 import { admitOpening, reader, workingSet } from './src/reader.mjs';
 import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
 
@@ -91,8 +93,9 @@ test('load a missing linked message by ID and cancel when leaving during the sec
     const extra = { messageId: 'id-2', api: { view(name, args, { signal }) {
       assert.equal(name, 'topic_messages');
       assert.deepEqual(args, { topic_id: 'a', message_ids: ['id-2'] });
-      assert.equal(signal, controller.signal);
+      assert.equal(signal.aborted, false);
       if (leave) controller.abort();
+      assert.equal(signal.aborted, leave);
       return { ...opening().feed, items: [message(2)], next_cursor: null };
     } } };
     const { refresh, painted, controller } = setup(async () => opening(), extra);
@@ -116,11 +119,12 @@ test('the formatter gets native events and clears held text on navigation', () =
 });
 
 test('ten unrelated commits advance both windows together, then one local reply refreshes', async () => {
-  let reads = 0, seq = 4;
+  let reads = 0, seq = 4, active;
   const api = { view(name, { windows, limit }, { readClass, signal }) {
     assert.equal(name, 'changes');
     assert.equal(readClass, 'background');
-    assert.equal(signal, controller.signal);
+    assert.equal(signal.aborted, false);
+    active = signal;
     assert.equal(limit, 50);
     assert.deepEqual(windows.map(w => w.cursor.after_seq), [seq, seq]);
     assert.equal(windows[1].delivery_topics, true);
@@ -137,6 +141,8 @@ test('ten unrelated commits advance both windows together, then one local reply 
   assert.equal(reads, 1);
   await refresh();
   assert.deepEqual(painted.map(p => p.opening.commit), [4, 15]);
+  controller.abort();
+  assert.ok(active.aborted);
 });
 
 test('editor receipts alone leave the opening intact, even for a draft keyed to the current topic', async () => {
@@ -308,4 +314,271 @@ test('a sparse opening keeps all six attention previews between the root and las
   Object.assign(data.feed, { items, newest_seq: 300 });
   const views = admitOpening(bootstrap, 'a', data);
   assert.deepEqual([...views.messages.keys()], items.map(m => m.id));
+});
+
+test('private pin hits, including unloaded edits and workspace pages, do not reopen the chat', async () => {
+  const hits = [];
+  let seq = 4;
+  const api = { view(name, { windows }) {
+    assert.equal(name, 'changes');
+    const [topic, actor] = windows;
+    assert.equal(topic.pin_topic, undefined);
+    assert.equal(actor.pin_topic, 'a');
+    const keys = [
+      { ...key('edit', 'id-3', ++seq), pin_hit: true },
+      key('pin_workspace', 'a', ++seq),
+      key('pin_workspace', 'other', ++seq),
+      { ...key('delivery', 'unrelated', ++seq), pin_hit: false },
+    ];
+    return { instance_id: 'board', windows: [
+      changes(topic.cursor, [], seq), changes(actor.cursor, keys, seq),
+    ] };
+  } };
+  const { refresh, painted } = setup(async () => opening(seq),
+    { api, live: { connected: true }, pinsChanged: kinds => hits.push([...kinds]) });
+  await refresh();
+  await refresh();
+  assert.equal(painted.length, 1);
+  assert.deepEqual(hits, [['edit', 'pin_workspace']]);
+});
+
+test('a pin hit after a private continuation is observed, unrelated windows cost no pin read', async () => {
+  const hits = [];
+  const api = { view(name, { scope, cursor, pin_topic }) {
+    if (scope.kind === 'topic') {
+      assert.equal(pin_topic, undefined);
+      return changes(cursor, [], cursor.after_seq + 2);
+    }
+    assert.equal(pin_topic, 'a');
+    if (cursor.kind === 'continuation') return changes(cursor, [{ ...key('delivery', 'opaque', 6), pin_hit: true }], 6);
+    if (cursor.after_seq === 6) return changes(cursor, [
+      { ...key('edit', 'id-2', 7), pin_hit: false }, key('pin_workspace', 'other', 8)], 8);
+    return { ...changes(cursor), has_more: true, covered_versions: null, checkpoint: null,
+      continuation: { ...cursor, kind: 'continuation', after_seq: 5, through_seq: 6, covered_versions: {} } };
+  } };
+  const { refresh, painted } = setup(async () => opening(), { api, pinsChanged: kinds => hits.push([...kinds]) });
+  await refresh();
+  await refresh();
+  await refresh();
+  assert.equal(painted.length, 1);
+  assert.deepEqual(hits, [['delivery']]);
+});
+
+test('a reload invalidates pins even if the topic change preempts the private window', async () => {
+  let reads = 0;
+  const hits = [];
+  const api = { view(name, { cursor }) {
+    assert.equal(cursor.scope.kind, 'topic');
+    return changes(cursor, [key('topic', 'a', 5)]);
+  } };
+  const { refresh, painted } = setup(async () => opening(4 + reads++), { api, pinsChanged: kinds => hits.push([...kinds]) });
+  await refresh();
+  await refresh();
+  assert.equal(painted.length, 2);
+  assert.deepEqual(hits, [['reload']]);
+});
+
+test('Notebook and linked wiki signals only refresh a matching pinned source', async () => {
+  const hits = [];
+  const api = { view(name, { cursor }) {
+    return cursor.scope.kind === 'topic'
+      ? changes(cursor, [key('memory', 'my-page', 5), key('memory', 'other-page', 6)], 8)
+      : changes(cursor, [key('linked_knowledge', 'here', 7), key('linked_knowledge', 'elsewhere', 8)], 8);
+  } };
+  const { refresh, painted } = setup(async () => opening(), { api,
+    pinnedSource: item => ['my-page', 'here'].includes(item.resource_id),
+    pinsChanged: kinds => hits.push([...kinds]) });
+  await refresh();
+  await refresh();
+  assert.equal(painted.length, 1);
+  assert.deepEqual(hits, [['memory', 'linked_knowledge']]);
+});
+
+test('a save overtakes a blocked change window and discards the old queued pass, result and error', async () => {
+  for (const fail of [false, true]) {
+    const gate = Promise.withResolvers(), started = Promise.withResolvers();
+    const reads = [], windows = [];
+    let confirmed = 0;
+    const api = { view(name, { cursor }, options) {
+      assert.equal(name, 'changes');
+      windows.push([options.readClass, cursor.after_seq]);
+      if (windows.length > 1) return changes(cursor);
+      started.resolve(options.signal);
+      return gate.promise;
+    } };
+    const { refresh, painted } = setup(async (_api, _b, _t, options) => {
+      reads.push(options.readClass);
+      return opening(reads.length === 1 ? 4 : 6);
+    }, { api, confirmed: () => confirmed++ });
+    await refresh();
+    const passive = refresh();
+    const signal = await started.promise;
+    assert.equal(refresh(), passive);
+    await refresh.foreground();
+    assert.ok(signal.aborted);
+    assert.deepEqual(painted.map(p => p.opening.commit), [4, 6]);
+    if (fail) gate.reject(Error('stale'));
+    else gate.resolve(changes(cursor('topic', 4), [key('topic', 'a', 5)]));
+    await passive;
+    assert.equal(confirmed, 2);
+    assert.deepEqual(reads, ['foreground', 'foreground']);
+    assert.deepEqual(windows, [['background', 4]]);
+    await refresh();
+    assert.deepEqual(windows.slice(1), [['background', 6], ['background', 6]]);
+  }
+});
+
+test('a late background opening cannot preview, prepare or paint after a save', async () => {
+  const gate = Promise.withResolvers(), started = Promise.withResolvers();
+  let commit = 4;
+  const seen = [];
+  const api = { view: (_n, { cursor }) => changes(cursor, [key('topic', 'a', 5)]) };
+  const { refresh, painted } = setup((_api, _b, _t, { readClass }) => {
+    if (readClass === 'foreground') return opening(commit++);
+    started.resolve();
+    return gate.promise;
+  }, { api, preview(_views, value) { seen.push(value.commit); },
+    prepare(_views, _initial, options) { seen.push(options.readClass); } });
+  await refresh();
+  const old = refresh();
+  await started.promise;
+  await refresh.foreground();
+  gate.resolve(opening(9));
+  await old;
+  assert.deepEqual(seen, ['foreground', 5, 'foreground']);
+  assert.deepEqual(painted.map(p => p.opening.commit), [4, 5]);
+});
+
+test('a newer save supersedes pending preparation and later arrivals follow only the new cursors', async () => {
+  const gate = Promise.withResolvers(), preparing = Promise.withResolvers();
+  const reads = [], windows = [];
+  const api = { view(name, { cursor }, { readClass }) {
+    assert.equal(name, 'changes');
+    windows.push([readClass, cursor.after_seq]);
+    return changes(cursor, [key('topic', 'a', cursor.after_seq + 1)]);
+  } };
+  const { refresh, painted } = setup((_api, _b, _t, { readClass }) => {
+    reads.push(readClass);
+    return opening(3 + reads.length);
+  }, { api, async prepare(_views, _initial, { signal }) {
+    if (reads.length === 2) { preparing.resolve(signal); await gate.promise; }
+  } });
+  await refresh();
+  const old = refresh.foreground();
+  const signal = await preparing.promise;
+  const saved = refresh.foreground();
+  const arrival = refresh();
+  await saved;
+  assert.ok(signal.aborted);
+  gate.resolve();
+  await Promise.all([old, arrival]);
+  assert.deepEqual(painted.map(p => p.opening.commit), [4, 6, 7]);
+  assert.deepEqual(windows, [['background', 6]]);
+  assert.deepEqual(reads, ['foreground', 'foreground', 'foreground', 'background']);
+});
+
+// The current Reader deliberately skips window checks unless a thread
+// is open. Commit the first paint before asking it to re-read held cards.
+function heldWindow(api, signal, reply = { dataset: {} }) {
+  return threadHistory({ api, signal, bootstrap, topicId: 'a',
+    host: { querySelectorAll: () => [], ownerDocument: { getElementById: () => reply, getSelection: () => null } },
+    place: { visible: () => ({ id: 'id-3' }), paint: show => show() },
+    paint: views => ({ id: 'id-1', messages: [views.messages.get('id-1')], newest: 1, boundary: { later: new Set() } }),
+    fold() {} });
+}
+function showWindow(history, first) {
+  const { views, opening } = first;
+  history.update(views, { ...opening, feed: { ...opening.feed, dossiers: [{ root_id: 'id-1' }] } }, true);
+}
+
+test('pinned replies, held cards and missing roots are rechecked in the class of their opening', async () => {
+  const named = [], selected = {}, reply = { dataset: {} };
+  const api = { view(name, args, { readClass }) {
+    if (name === 'changes') return changes(args.cursor, [key('topic', 'a', args.cursor.after_seq + 1)]);
+    assert.equal(name, 'topic_messages');
+    named.push([readClass, ...args.message_ids]);
+    const items = args.message_ids.map(id => ({ ...message(Number(id.slice(3))),
+      body: readClass, stack_position: { root_id: 'id-2', at: { acts: 1, messages: 4 } } }));
+    return { ...opening().feed, next_cursor: null, items };
+  } };
+  const signal = new AbortController().signal;
+  const history = heldWindow(api, signal, reply);
+  let commit = 4;
+  const { refresh, painted } = setup(() => opening(commit++), { api, selection: selected, signal, prepare: history.prepare });
+  await refresh();
+  showWindow(history, painted[0]);
+  selected.id = 'id-3';
+  await refresh();
+  await refresh.foreground();
+  selected.id = null;
+  await refresh.foreground();
+  assert.deepEqual(named, ['background', 'foreground', 'foreground'].flatMap(kind =>
+    [[kind, 'id-3'], [kind, 'id-2']]));
+  assert.deepEqual(painted.slice(1).map(p => p.views.messages.get('id-3').body),
+    ['background', 'foreground', 'foreground']);
+});
+
+test('Retry goes directly to the opening even at the same commit and reports current errors', async () => {
+  let attempts = 0, confirmations = 0;
+  const { refresh, painted } = setup(() => {
+    if (++attempts === 2) throw Error('current failure');
+    return opening();
+  }, { confirmed() { confirmations++; } });
+  await refresh();
+  await assert.rejects(refresh.foreground(), /current failure/);
+  await refresh.foreground();
+  assert.equal(painted.length, 1);
+  assert.equal(confirmations, 2);
+});
+
+test('one warning deadline covers changes, reopening and named confirmations of held cards', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const api = new Api('fixture'), calls = [], warnings = [];
+  const signal = new AbortController().signal;
+  const history = heldWindow(api, signal);
+  const busy = { error: { code: 'SERVER_BUSY' } };
+  let blocked = 'changes';
+  api.view = (name, args, options) => {
+    const kind = name === 'topic_messages' ? args.message_ids[0] : name;
+    const answer = () => {
+      calls.push(kind);
+      if (kind === blocked) return busy;
+      if (name === 'changes') return changes(args.cursor, [key('topic', 'a', 5)]);
+      if (name === 'topic_opening') return opening(5);
+      assert.deepEqual(args.message_ids, [kind]);
+      return { ...opening().feed, items: [message(Number(kind.slice(3)))], next_cursor: null };
+    };
+    if (!painted.length) return answer();
+    assert.equal(options.readClass, 'background');
+    assert(options.whileBusy());
+    return options.readTurn(answer);
+  };
+  const { refresh, painted } = setup((_api, _bootstrap, _topic, options) =>
+    painted.length ? api.view('topic_opening', {}, options) : opening(), {
+    signal, api, prepare: history.prepare, selection: { id: 'id-2' }, warn: value => warnings.push(value),
+  });
+  await refresh();
+  showWindow(history, painted[0]);
+  const updated = refresh();
+  await settle();
+  async function advance(ms, refuse) {
+    blocked = refuse;
+    t.mock.timers.tick(ms);
+    await settle();
+    if (refuse) assert.equal(calls.at(-1), refuse);
+  }
+  await advance(25000, 'topic_opening');
+  await advance(250, 'id-3');
+  for (const delay of [250, 750, 1500]) await advance(delay, 'id-3');
+  assert.equal(calls.filter(kind => kind === 'id-3').length, 4);
+  await advance(2249, 'id-3');
+  assert.deepEqual(warnings, []);
+  await advance(1, 'id-3');
+  assert.deepEqual(warnings, [busy]);
+  await advance(4000, null);
+  await updated;
+  assert.deepEqual(painted.map(row => row.opening.commit), [4, 5]);
+  assert(painted[1].views.messages.has('id-3'));
+  await advance(60000, null);
+  assert.equal(warnings.length, 1);
 });
