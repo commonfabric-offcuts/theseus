@@ -72,6 +72,7 @@ async function exercise(browser, { origin, garden, nested }, post) {
     // Keep real cursor and response handling. Only the page size and the
     // moment at which a selected manual request goes out are controlled.
     await page.addInitScript(() => {
+      const paging = new URLSearchParams(location.search).get('topic') === 'notes';
       const send = window.fetch, check = window.folderCheck = { reads: 0, clicks: 0 };
       document.addEventListener('click', event => {
         if (event.target.closest('#outline a')) check.clicks++;
@@ -85,7 +86,7 @@ async function exercise(browser, { origin, garden, nested }, post) {
               document.documentElement.dataset.homeHeld = '';
               await new Promise(resolve => { check.release = resolve; });
             }
-            args.limit = 1;
+            if (paging) args.limit = 1;
             init = { ...init, body: JSON.stringify(body) };
             if (args.folder_id || args.cursor) {
               check.reads++;
@@ -112,7 +113,9 @@ async function exercise(browser, { origin, garden, nested }, post) {
       await search.locator('[data-key="topic:trail"]').click();
       await page.locator('#clew[data-topic=trail] #reply[data-journal=ready]').waitFor({ state: 'attached' });
       await page.locator(topic('harbor')).focus();
-      await press('ArrowRight', cards);
+      await press('ArrowRight');
+      // The first row may be the control for earlier messages.
+      await press('End', cards);
       await press('ArrowLeft', cards);
       await page.locator('html[data-home-held]').waitFor({ state: 'attached' });
       const card = await page.locator(cards + ':focus').elementHandle();
