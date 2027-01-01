@@ -191,6 +191,8 @@ try:
         if 'startup_archive' in SPEC:
             assert KIND == 'ordinary', 'Generated startup archive receipts apply to ordinary carries'
             startup_archive_carry.verify(WT, SPEC['approved_head'], BASE, SOURCE, SPEC['startup_archive'])
+        elif KIND == 'ordinary':
+            startup_archive_carry.require_unsealed_allowed(WT, SPEC['approved_head'], BASE, SOURCE)
     # The node comparison reads execution_changes only after the whole suite; a malformed entry refuses here instead.
     _refusal = execution_compare.entries_problem(SPEC.get('execution_changes') or [])
     assert _refusal is None, _refusal

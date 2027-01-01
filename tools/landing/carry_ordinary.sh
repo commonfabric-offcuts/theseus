@@ -55,6 +55,10 @@ if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIV
    [ -n "$SAVED_TREE" ] && [ "$(git rev-parse --verify "${SAVED}^{tree}" 2>/dev/null)" = "$SAVED_TREE" ] &&
    { { [ "$SAVED" = "$HEAD" ] && git merge-base --is-ancestor "$LIVE" "$SAVED"; } ||
      [ "$(git rev-parse "${SAVED}^@" 2>/dev/null)" = "$HEAD"$'\n'"$LIVE" ]; }; then
+  if [ "$(spec "$F" kind)" = ordinary ]; then
+    /usr/bin/python3 -I "$K/startup_archive_carry.py" check "$HEAD" "$LIVE" "$SAVED" "$F/SPEC.json" ||
+      { echo "STOP: regenerate the saved carry and its receipt before pushing"; exit 3; }
+  fi
   restore_carry "$SAVED"
   REUSED=yes
   echo "Reusing carry $SAVED on the same approved head and live base"
@@ -65,25 +69,34 @@ elif resume_archive; then
 else
   [ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
   cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }
-  git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" merge -q --no-edit -m "Carry $ITEM onto live" "$LIVE" > "$F/carry-merge.out" 2>&1; MERGE=$?
+  # A clean Git merge can leave cross-chunk imports stale. Inspect before committing it.
+  git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" merge -q --no-edit --no-commit -m "Carry $ITEM onto live" "$LIVE" > "$F/carry-merge.out" 2>&1; MERGE=$?
   C=$(git diff --name-only --diff-filter=U --)
   [ "$MERGE" = 0 ] || [ -n "$C" ] || { echo "STOP: merging live into $HEAD failed with no conflict (git exit $MERGE); see $F/carry-merge.out"; exit 3; }
-  if [ -n "$C" ]; then
-    if [ "$C" = web/startup-modules.json.gz ] && [ -z "${RESOLVER:-}" ] && [ "$(spec "$F" kind)" = ordinary ]; then
-      STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" prepare "$HEAD" "$LIVE") ||
-        { git merge --abort; exit 3; }
-      git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" ||
-        { echo "STOP: commit after archive regeneration failed"; git merge --abort; exit 3; }
-      STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" seal "$HEAD" "$LIVE" "$(git rev-parse HEAD)" "$STARTUP_RECEIPT" "$PENDING" "$BR") ||
-        exit 3
-      echo "Regenerated and checked the startup archive on $LIVE"
-    elif [ -n "${RESOLVER:-}" ]; then
+  if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    if [ -n "$C" ] && [ -n "${RESOLVER:-}" ]; then
       for f in $C; do /usr/bin/python3 -I "$RESOLVER" "$f" || { echo "UNRESOLVED $f"; git merge --abort; exit 3; }; git add "$f"; done
-      git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" || { echo "STOP: commit after resolution failed"; git merge --abort; exit 3; }
       echo "resolved: $(echo $C | tr '\n' ' ') with $RESOLVER"
-    else
+    elif [ "$(spec "$F" kind)" = ordinary ]; then
+      STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" prepare "$HEAD" "$LIVE") || {
+        [ -z "$C" ] || echo "CONFLICT: $(echo $C | tr '\n' ' '); resolve with RESOLVER=<script> or by hand, then rerun"
+        git merge --abort; exit 3
+      }
+    elif [ -n "$C" ]; then
       echo "CONFLICT: $(echo $C | tr '\n' ' '); resolve with RESOLVER=<script> or by hand, then rerun"; git merge --abort; exit 3
     fi
+    git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" ||
+      { echo "STOP: carry commit failed"; git merge --abort; exit 3; }
+    if [ -n "$STARTUP_RECEIPT" ]; then
+      STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" seal "$HEAD" "$LIVE" "$(git rev-parse HEAD)" "$STARTUP_RECEIPT" "$PENDING" "$BR") ||
+        exit 3
+      echo "Regenerated and checked the generated files on $LIVE"
+    elif [ -n "$C" ] && [ "$(spec "$F" kind)" = ordinary ]; then
+      /usr/bin/python3 -I "$K/startup_archive_carry.py" check "$HEAD" "$LIVE" "$(git rev-parse HEAD)" ||
+        { echo "STOP: regenerate the carry without RESOLVER before pushing"; exit 3; }
+    fi
+  elif [ "$MERGE" != 0 ]; then
+    echo "STOP: no merge in progress after a failed carry"; exit 3
   fi
 fi
 NEW=$(git rev-parse HEAD); echo "carry $NEW parents $(git log -1 --format=%p)"; git diff --stat "$LIVE" HEAD | tail -1
