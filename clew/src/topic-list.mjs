@@ -69,11 +69,18 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
+    let cursorFailure;
     const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background',
-        ...(!painted && openingRetries && openingReadOptions) });
-      signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
+      try {
+        const answer = await api.view(name, args, { signal, readClass: 'background',
+          ...(!painted && openingRetries && openingReadOptions) });
+        signal.throwIfAborted();
+        return checkedView(answer, bootstrap.instance_id);
+      } catch (error) {
+        if ((args.cursor || args.windows?.some(window => window.cursor)) &&
+            ['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) cursorFailure = error;
+        throw error;
+      }
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
     let more, disclosure = 0, painted = false, stopped = false;
@@ -217,9 +224,10 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       busy(true);
       try {
         async function load() {
+          cursorFailure = null;
           try { await update(); }
           catch (error) {
-            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            if (signal.aborted || !cursorFailure || error !== cursorFailure) throw error;
             checkpoints = null;
             await update();
           }

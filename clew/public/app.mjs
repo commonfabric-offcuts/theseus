@@ -2910,19 +2910,26 @@ const waiting$1 = row => row.wait_counts ? row.wait_counts.questions + row.wait_
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
-function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, choose, moved, expired) {
+function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetries }, signal, choose, moved, expired) {
   const nav = get$2('outcomes'), people = get$2('people'), toggle = get$2('show-people');
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, controller, firstFailure, version = 0;
+  let rows, selected, stamp, controller, opening, firstPass, firstFailure, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
-    if (!controller) controller = new AbortController();
+    if (!controller) {
+      controller = new AbortController();
+      opening = openingRetries?.(controller.signal, status => {
+        retry.hidden = !status;
+        text$4(retry, status === 'offline' ? 'You’re offline. Retry directory' :
+          'Still trying to open the directory… Retry');
+      });
+    }
     return controller.signal;
   };
-  async function read(view, args) {
-    const pending = begin();
+  async function read(view, args, pending) {
+    pending.throwIfAborted();
     const result = await api.view(view, args, { signal: pending, readClass: 'background',
       ...(view === 'workspaces' && !rows && openingReadOptions) });
     pending.throwIfAborted();
@@ -2987,29 +2994,45 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, cho
     if (!entries.length) people.textContent = 'No people to show.';
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
+  async function directoryPage(pending) {
+    const items = [], seen = new Set();
+    const observed = live?.outcomes;
+    let cursor, order;
+    do {
+      const page = await read('workspaces', { limit, ...(cursor && { cursor }) }, pending);
+      order = orderOf(page)?.ids;
+      for (const item of page.items) {
+        if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
+        seen.add(item.id);
+        items.push(item);
+      }
+      const next = page.next_cursor;
+      if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
+        throw Error('Invalid outcome continuation.');
+      cursor = next;
+    } while (cursor);
+    return { items, order, observed };
+  }
   const load = reloader(async () => {
+    if (signal.aborted || !rows && firstFailure && opening) return;
     const current = version;
     const full = !rows || needList;
     const badges = needCounts;
     needList = needCounts = false;
+    let pass;
+    const pending = begin();
     try {
       if (full) {
-        const items = [], seen = new Set();
-        const observed = live?.outcomes;
-        let cursor, order;
-        do {
-          const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
-          order = orderOf(page)?.ids;
-          for (const item of page.items) {
-            if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
-            seen.add(item.id);
-            items.push(item);
+        if (!rows && opening) pass = firstPass = Promise.withResolvers();
+        const { items, order, observed } = pass ? await opening.read(async () => {
+          try {
+            return await directoryPage(pending);
+          } catch (error) {
+            // A named outcome can open from its own view during directory backoff.
+            pass.resolve();
+            throw error;
           }
-          const next = page.next_cursor;
-          if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
-            throw Error('Invalid outcome continuation.');
-          cursor = next;
-        } while (cursor);
+        }) : await directoryPage(pending);
         if (current !== version) return;
         firstFailure = null;
         rows = arrangeItems(items, order);
@@ -3019,7 +3042,7 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, cho
         const updates = new Map();
         for (let i = 0; i < rows.length; i += limit) {
           const ids = rows.slice(i, i + limit).map(row => row.id);
-          const page = await read('workspace_counts', { workspace_ids: ids });
+          const page = await read('workspace_counts', { workspace_ids: ids }, pending);
           if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
             throw Error('Invalid outcome counts.');
           for (const row of page.items) updates.set(row.id, row);
@@ -3030,7 +3053,7 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, cho
       }
       if (!people.hidden && (!members || needPeople)) {
         needPeople = false;
-        const page = await read('people', {});
+        const page = await read('people', {}, pending);
         if (current !== version) return;
         members = page.items;
         showPeople();
@@ -3043,7 +3066,10 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, cho
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
+      text$4(retry, 'Directory unavailable. Retry');
       retry.hidden = false;
+    } finally {
+      pass?.resolve();
     }
   });
   function select(id) {
@@ -3064,11 +3090,15 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, cho
     toggle.setAttribute('aria-expanded', String(!people.hidden));
     if (!people.hidden) void load();
   }, { signal });
-  retry.addEventListener('click', load, { signal });
+  retry.addEventListener('click', () => {
+    if (opening?.retry()) return;
+    firstFailure = null;
+    void load();
+  }, { signal });
   function clear() {
     version++;
     controller?.abort();
-    controller = rows = members = selected = stamp = firstFailure = null;
+    controller = rows = members = selected = stamp = opening = firstPass = firstFailure = null;
     needList = needCounts = needPeople = false;
     retry.hidden = people.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
@@ -3084,7 +3114,10 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, cho
       return rows?.[0];
     },
     async lookup(id) {
-      if (!rows || needList) await load();
+      if (!rows || needList) {
+        const pending = load();
+        await (!rows && firstPass ? firstPass.promise : pending);
+      }
       return rows?.find(row => row.id === id);
     },
     changed(keys) {
@@ -3371,11 +3404,18 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
+    let cursorFailure;
     const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background',
-        ...(!painted && openingRetries && openingReadOptions) });
-      signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
+      try {
+        const answer = await api.view(name, args, { signal, readClass: 'background',
+          ...(!painted && openingRetries && openingReadOptions) });
+        signal.throwIfAborted();
+        return checkedView(answer, bootstrap.instance_id);
+      } catch (error) {
+        if ((args.cursor || args.windows?.some(window => window.cursor)) &&
+            ['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) cursorFailure = error;
+        throw error;
+      }
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
     let more, disclosure = 0, painted = false, stopped = false;
@@ -3519,9 +3559,10 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       busy(true);
       try {
         async function load() {
+          cursorFailure = null;
           try { await update(); }
           catch (error) {
-            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            if (signal.aborted || !cursorFailure || error !== cursorFailure) throw error;
             checkpoints = null;
             await update();
           }
@@ -10792,11 +10833,24 @@ function unusable(error) {
 // asking for content. The next Live or polling pass replays from here,
 // including private deliveries between the feed read and its arrival.
 async function ordinaryOpening(api, bootstrap, topicId, options) {
-  const read = async (name, args) => checkedView(await api.view(name, args, options), bootstrap.instance_id);
-  const baseline = async scope => scopedChangesPage(await read('changes', { scope, limit: 50 }), bootstrap, scope);
-  const [topic, actor] = await Promise.all([
+  const read = async (name, args, readOptions = options) =>
+    checkedView(await api.view(name, args, readOptions), bootstrap.instance_id);
+  const baselines = new AbortController();
+  const baselineOptions = { ...options, signal: AbortSignal.any([options.signal, baselines.signal]) };
+  const baseline = async scope =>
+    scopedChangesPage(await read('changes', { scope, limit: 50 }, baselineOptions), bootstrap, scope);
+  const windows = [
     baseline({ kind: 'topic', id: topicId }), baseline({ kind: 'actor', id: bootstrap.actor }),
-  ]);
+  ];
+  let topic, actor;
+  try {
+    [topic, actor] = await Promise.all(windows);
+  } catch (error) {
+    // Retire the sibling before a retry starts another pair of windows.
+    baselines.abort();
+    await Promise.allSettled(windows);
+    throw error;
+  }
   options.signal.throwIfAborted();
   const header = await read('topic', { topic_id: topicId });
   if (header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||

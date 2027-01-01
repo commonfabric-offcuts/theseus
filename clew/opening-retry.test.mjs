@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Api, AttemptError } from '../web/api.mjs';
-import { openingFailuresKey, openingRetries } from './src/opening-retry.mjs';
+import { openingFailuresKey, openingReadOptions, openingRetries } from './src/opening-retry.mjs';
+import { mountOutcomes } from './src/outcomes.mjs';
 
 function harness(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100000 });
@@ -19,7 +20,7 @@ function harness(t) {
   const owner = (lifetime = controller.signal) => retry(lifetime, value => waiting.push(value));
   t.after(() => controller.abort());
   return {
-    owner, waiting,
+    owner, waiting, document, controller, retry,
     online(value) {
       win.navigator.onLine = value;
       win.dispatchEvent(new Event(value ? 'online' : 'offline'));
@@ -99,6 +100,49 @@ test('retry waits while hidden and spaces other openings even when an earlier re
   assert.equal(starts, 2);
   gate.resolve('first');
   assert.equal(await a, 'first');
+});
+
+test('the empty directory backs off without blocking a named outcome lookup', { timeout: 1000 }, async t => {
+  const h = harness(t), starts = [];
+  const nodes = new Map(['outcomes', 'people', 'show-people', 'retry-outcomes', 'outcome-name']
+    .map(id => [id, Object.assign(new EventTarget(), { hidden: true, setAttribute() {}, replaceChildren() {} })]));
+  const nav = nodes.get('outcomes');
+  nav.insertBefore = button => { nav.firstChild = button; };
+  Object.assign(nodes.get('outcome-name'), { firstChild: {}, dataset: {}, removeAttribute() {} });
+  h.document.getElementById = id => nodes.get(id);
+  h.document.createElement = tag => tag === 'button' ? {
+    dataset: {}, classList: { toggle() {} }, setAttribute() {},
+    append(first, last) { this.firstChild = first; this.lastChild = last; },
+    remove() { nav.firstChild = null; },
+  } : {};
+  const previous = globalThis.document;
+  globalThis.document = h.document;
+  t.after(() => { globalThis.document = previous; });
+  const row = { id: 'w', title: 'Work' };
+  const directory = mountOutcomes({
+    api: { async view(name, args, options) {
+      assert.equal(name, 'workspaces');
+      assert.equal(options.singleRead, true);
+      starts.push(Date.now());
+      if (starts.length < 3) throw busy;
+      return { instance_id: 'board', items: [row] };
+    } },
+    bootstrap: { instance_id: 'board', actor_kind: 'human', limits: { page_max: 50 } },
+    openingReadOptions, openingRetries: h.retry,
+  }, h.controller.signal, () => {}, () => {}, () => false);
+  assert.equal(await directory.lookup('w'), undefined);
+  const ready = directory.first();
+  await h.advance(249);
+  assert.deepEqual(starts, [100000]);
+  await h.advance(1);
+  assert.deepEqual(starts, [100000, 100250]);
+  assert.equal(nodes.get('retry-outcomes').hidden, false);
+  await h.advance(749);
+  assert.equal(starts.length, 2);
+  await h.advance(1);
+  assert.deepEqual(await ready, row);
+  assert.equal(nodes.get('retry-outcomes').hidden, true);
+  assert.deepEqual(h.records(), [100000, 100250].map(at_ms => ({ at_ms, code: 'DATABASE_BUSY' })));
 });
 
 test('retiring a visit cancels its retry and refusals never enter backoff', async t => {

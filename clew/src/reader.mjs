@@ -20,11 +20,24 @@ function unusable(error) {
 // asking for content. The next Live or polling pass replays from here,
 // including private deliveries between the feed read and its arrival.
 async function ordinaryOpening(api, bootstrap, topicId, options) {
-  const read = async (name, args) => checkedView(await api.view(name, args, options), bootstrap.instance_id);
-  const baseline = async scope => scopedChangesPage(await read('changes', { scope, limit: 50 }), bootstrap, scope);
-  const [topic, actor] = await Promise.all([
+  const read = async (name, args, readOptions = options) =>
+    checkedView(await api.view(name, args, readOptions), bootstrap.instance_id);
+  const baselines = new AbortController();
+  const baselineOptions = { ...options, signal: AbortSignal.any([options.signal, baselines.signal]) };
+  const baseline = async scope =>
+    scopedChangesPage(await read('changes', { scope, limit: 50 }, baselineOptions), bootstrap, scope);
+  const windows = [
     baseline({ kind: 'topic', id: topicId }), baseline({ kind: 'actor', id: bootstrap.actor }),
-  ]);
+  ];
+  let topic, actor;
+  try {
+    [topic, actor] = await Promise.all(windows);
+  } catch (error) {
+    // Retire the sibling before a retry starts another pair of windows.
+    baselines.abort();
+    await Promise.allSettled(windows);
+    throw error;
+  }
   options.signal.throwIfAborted();
   const header = await read('topic', { topic_id: topicId });
   if (header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||

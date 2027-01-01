@@ -102,6 +102,23 @@ test('an actor continuation keeps the workspace for projections without advancin
   assert.equal(reads(), 1);
 });
 
+test('a fresh list size refusal does not reissue the same read', async () => {
+  const { list, errors, reads } = setup({ page: () => ({ error: { code: 'VIEW_TOO_LARGE' } }) });
+  await list.show('w');
+  assert.equal(reads(), 1);
+  assert.equal(errors[0].details.error.code, 'VIEW_TOO_LARGE');
+});
+
+test('a size refusal on saved change cursors reopens from a fresh baseline', async () => {
+  const { list, calls, errors, reads } = setup({ changes: () => ({ error: { code: 'VIEW_TOO_LARGE' } }) });
+  await list.show('w');
+  await list.refresh();
+  assert.deepEqual(calls.filter(call => call.name === 'changes').map(call => Boolean(call.args.project)),
+    [false, true, false]);
+  assert.equal(reads(), 2);
+  assert.deepEqual(errors, []);
+});
+
 test('a failed next page leaves both changes and page cursor available for retry', async () => {
   const seen = [];
   let blocked = true;

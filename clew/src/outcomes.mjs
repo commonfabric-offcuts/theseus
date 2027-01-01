@@ -10,19 +10,26 @@ export const waiting = row => row.wait_counts ? row.wait_counts.questions + row.
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
-export function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, choose, moved, expired) {
+export function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetries }, signal, choose, moved, expired) {
   const nav = get('outcomes'), people = get('people'), toggle = get('show-people');
   const retry = get('retry-outcomes'), name = get('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, controller, firstFailure, version = 0;
+  let rows, selected, stamp, controller, opening, firstPass, firstFailure, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
-    if (!controller) controller = new AbortController();
+    if (!controller) {
+      controller = new AbortController();
+      opening = openingRetries?.(controller.signal, status => {
+        retry.hidden = !status;
+        text(retry, status === 'offline' ? 'You’re offline. Retry directory' :
+          'Still trying to open the directory… Retry');
+      });
+    }
     return controller.signal;
   };
-  async function read(view, args) {
-    const pending = begin();
+  async function read(view, args, pending) {
+    pending.throwIfAborted();
     const result = await api.view(view, args, { signal: pending, readClass: 'background',
       ...(view === 'workspaces' && !rows && openingReadOptions) });
     pending.throwIfAborted();
@@ -87,29 +94,45 @@ export function mountOutcomes({ api, bootstrap, live, openingReadOptions }, sign
     if (!entries.length) people.textContent = 'No people to show.';
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
+  async function directoryPage(pending) {
+    const items = [], seen = new Set();
+    const observed = live?.outcomes;
+    let cursor, order;
+    do {
+      const page = await read('workspaces', { limit, ...(cursor && { cursor }) }, pending);
+      order = orderOf(page)?.ids;
+      for (const item of page.items) {
+        if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
+        seen.add(item.id);
+        items.push(item);
+      }
+      const next = page.next_cursor;
+      if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
+        throw Error('Invalid outcome continuation.');
+      cursor = next;
+    } while (cursor);
+    return { items, order, observed };
+  }
   const load = reloader(async () => {
+    if (signal.aborted || !rows && firstFailure && opening) return;
     const current = version;
     const full = !rows || needList;
     const badges = needCounts;
     needList = needCounts = false;
+    let pass;
+    const pending = begin();
     try {
       if (full) {
-        const items = [], seen = new Set();
-        const observed = live?.outcomes;
-        let cursor, order;
-        do {
-          const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
-          order = orderOf(page)?.ids;
-          for (const item of page.items) {
-            if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
-            seen.add(item.id);
-            items.push(item);
+        if (!rows && opening) pass = firstPass = Promise.withResolvers();
+        const { items, order, observed } = pass ? await opening.read(async () => {
+          try {
+            return await directoryPage(pending);
+          } catch (error) {
+            // A named outcome can open from its own view during directory backoff.
+            pass.resolve();
+            throw error;
           }
-          const next = page.next_cursor;
-          if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
-            throw Error('Invalid outcome continuation.');
-          cursor = next;
-        } while (cursor);
+        }) : await directoryPage(pending);
         if (current !== version) return;
         firstFailure = null;
         rows = arrangeItems(items, order);
@@ -119,7 +142,7 @@ export function mountOutcomes({ api, bootstrap, live, openingReadOptions }, sign
         const updates = new Map();
         for (let i = 0; i < rows.length; i += limit) {
           const ids = rows.slice(i, i + limit).map(row => row.id);
-          const page = await read('workspace_counts', { workspace_ids: ids });
+          const page = await read('workspace_counts', { workspace_ids: ids }, pending);
           if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
             throw Error('Invalid outcome counts.');
           for (const row of page.items) updates.set(row.id, row);
@@ -130,7 +153,7 @@ export function mountOutcomes({ api, bootstrap, live, openingReadOptions }, sign
       }
       if (!people.hidden && (!members || needPeople)) {
         needPeople = false;
-        const page = await read('people', {});
+        const page = await read('people', {}, pending);
         if (current !== version) return;
         members = page.items;
         showPeople();
@@ -143,7 +166,10 @@ export function mountOutcomes({ api, bootstrap, live, openingReadOptions }, sign
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
+      text(retry, 'Directory unavailable. Retry');
       retry.hidden = false;
+    } finally {
+      pass?.resolve();
     }
   });
   function select(id) {
@@ -164,11 +190,15 @@ export function mountOutcomes({ api, bootstrap, live, openingReadOptions }, sign
     toggle.setAttribute('aria-expanded', String(!people.hidden));
     if (!people.hidden) void load();
   }, { signal });
-  retry.addEventListener('click', load, { signal });
+  retry.addEventListener('click', () => {
+    if (opening?.retry()) return;
+    firstFailure = null;
+    void load();
+  }, { signal });
   function clear() {
     version++;
     controller?.abort();
-    controller = rows = members = selected = stamp = firstFailure = null;
+    controller = rows = members = selected = stamp = opening = firstPass = firstFailure = null;
     needList = needCounts = needPeople = false;
     retry.hidden = people.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
@@ -184,7 +214,10 @@ export function mountOutcomes({ api, bootstrap, live, openingReadOptions }, sign
       return rows?.[0];
     },
     async lookup(id) {
-      if (!rows || needList) await load();
+      if (!rows || needList) {
+        const pending = load();
+        await (!rows && firstPass ? firstPass.promise : pending);
+      }
       return rows?.find(row => row.id === id);
     },
     changed(keys) {

@@ -16,7 +16,7 @@ const poll = (page, predicate, value) => page.waitForFunction(predicate, value, 
 const ready = page => page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached', timeout: 53_000 });
 
 function requestType({ name, args }) {
-  if (name === 'topic_opening' || name === 'workspace_topics' || name === 'workspace_team') return name;
+  if (['topic_opening', 'workspaces', 'workspace_topics', 'workspace_team'].includes(name)) return name;
   if (name === 'changes' && args.windows?.some(row => row.scope.kind === 'workspace' && !row.cursor))
     return 'workspace_baseline';
   return null;
@@ -102,7 +102,8 @@ async function exercise(browser, { origin, instance }, width) {
     const cards = team.locator('#team-list a').filter({ hasText: /^Cards$/ });
     await cards.waitFor();
     const topics = [[orchard, 'orchard'], [trail, 'trail'], [harbor, 'harbor']];
-    for (const [page] of topics) await intercept(page, ['topic_opening', 'workspace_topics', 'workspace_baseline']);
+    for (const [page] of topics) await intercept(page, ['topic_opening', 'workspace_topics', 'workspace_baseline',
+      ...(page === orchard ? ['workspaces'] : [])]);
     const teamState = await intercept(team, ['workspace_team']);
     until = Date.now() + outageMs;
     await Promise.all([press(cards), ...topics.map(([page, topic]) => open(page, topic))]);
@@ -133,6 +134,8 @@ async function exercise(browser, { origin, instance }, width) {
     }));
     await team.locator('#clew-team-cards .team-agent-card[data-team-actor=worker]')
       .waitFor({ timeout: 53_000 });
+    await orchard.locator('#outcomes button[data-outcome]').first().waitFor({ state: 'attached', timeout: 53_000 });
+    assert(data.get(orchard).counts.get('workspaces:sidebar') >= 3);
     assert(Date.now() >= until, 'the fixture recovered before the 30 s outage');
     assert(teamState.failed.length >= 3);
     for (const page of [orchard, trail, harbor, team]) {
@@ -143,6 +146,24 @@ async function exercise(browser, { origin, instance }, width) {
     }
     console.log(engine + ' ' + width + ': topics, sidebar and Team Cards recovered');
     await Promise.all([orchard, trail, harbor, team].map(page => page.close()));
+
+    const directory = await tab();
+    const directoryState = await intercept(directory, ['workspaces']);
+    until = Infinity;
+    await open(directory, 'orchard');
+    await ready(directory);
+    await directory.locator('#outline a[data-topic-id=orchard]').waitFor({ state: 'attached' });
+    if (phone) await press(directory.locator('#phone-nav [aria-controls=topic-panel]'));
+    const directoryRetry = directory.locator('#retry-outcomes');
+    await directoryRetry.waitFor();
+    await screenshot(directory, 'empty-directory');
+    assert.equal(await directory.locator('#outcomes button[data-outcome]').count(), 0);
+    assert(directoryState.failed.length >= 2);
+    until = 0;
+    await press(directoryRetry);
+    await directory.locator('#outcomes button[data-outcome]').first().waitFor({ state: 'attached' });
+    assert(await directoryRetry.isHidden());
+    await directory.close();
 
     const offline = await tab();
     await open(offline, 'trail');
