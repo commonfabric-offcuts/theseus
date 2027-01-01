@@ -50,8 +50,10 @@ def page_hands(db, actor, topic, sends, unread):
         if mine is None:
             row.update(_state("none"))
             continue
+        # A person can ask the reader too. Only the answer test below
+        # requires a public agent message.
+        ask = next((m for m in members if m["id"] in asks), None) if asks else None
         public = [m for m in members if m["author_kind"] == "agent" and m["private_to"] is None]
-        ask = next((m for m in public if m["id"] in asks), None)
         # Writing a follow-up does not read an earlier reply. Until it has
         # been read, that reply outranks a quiet wait on the newer message.
         first = next(m["seq"] for m in members if m["author_id"] == actor)
@@ -60,8 +62,9 @@ def page_hands(db, actor, topic, sends, unread):
         if ask or fresh or (answers and answers[-1]["seq"] > mine["seq"]):
             source = ask or fresh or answers[-1]
             reason = "ask" if ask else "unread_answer" if fresh else None
+            agent = source["author_id"] if source["author_kind"] == "agent" else None
             row.update(_state("yours" if reason else "answered", source["id"], reason=reason,
-                              who=source["author_id"], count=1, since=source["sent_ms"]))
+                              who=agent, count=int(agent is not None), since=source["sent_ms"]))
             continue
         latest = max((m["sent_ms"] or 0 for m in public if m["part"] and m["seq"] > mine["seq"]),
                      default=mine["sent_ms"])

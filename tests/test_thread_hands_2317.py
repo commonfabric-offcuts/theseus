@@ -155,6 +155,16 @@ class ThreadHands(Hands, test_stacks.StackCase):
 
 
 class PartialAnswer(Hands, test_conversation.ConversationCase):
+    def test_a_persons_ask_outranks_an_agent_delivery_without_claiming_agent_pickup(self):
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": self.versions()[0]}))
+        mine = self.posted("Can you move the launch?")
+        self.posted("I can check.", actor="other-reader", reply_to=mine)
+        self.state(mine, "theirs", None, mine, topic=self.conversation, sign="received")
+        ask = self.posted("@owner which launch?", actor="other-reader", reply_to=mine,
+                          addressees=["owner"], intent="ask")
+        self.state(mine, "yours", "ask", ask, topic=self.conversation, who=None, agent_count=0)
+
     def test_part_is_still_theirs(self):
         mine = self.posted("Please check date and copy")
         self.posted("The date works.", actor="agent-a", reply_to=mine, part=True)

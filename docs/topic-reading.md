@@ -764,7 +764,8 @@ elsewhere in the topic cannot answer a thread.
 | `answered` | null | Newest public agent answer |
 
 An Ask takes precedence over an unread answer, which takes precedence over
-an overdue reply. Reading the answer updates the next read on every device.
+an overdue reply. An Ask from a person carries its message ID with `who`
+null and `agent_count` zero. Reading the answer updates the next read on every device.
 A partial answer in a conversation leaves work with the agent. If the
 reader wrote here and responsibility is unclear, the row stays with the
 reader. Private messages and removed words cannot count as public answers.
