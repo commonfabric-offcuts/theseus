@@ -16,7 +16,7 @@ export function askFor(item, reader, author) {
   if (!canWrite && !goAhead && !options?.length) return;
   return {
     id: item.id, revision: item.revision, author,
-    question: row?.text || wait?.text || item.body,
+    question: row?.text || wait?.text,
     options, compactDefault: row?.default ?? wait?.default, canWrite,
     goAhead: goAhead ? { yes: 'Go ahead', no: 'Skip' } : null,
     answerRevision: item.reactions?.answer_revision ?? wait?.answer_revision ?? 0,
@@ -27,9 +27,9 @@ export function askFor(item, reader, author) {
 
 // Only split and format the body for a card being drawn. Thread badges
 // also check askFor while scanning the reader's messages.
-function messageAskWords(item, fallback) {
+function messageAskWords(item, fallback, reader) {
   const body = item && !item.preview ? replyWords(item.body, item.reply_basis, item.author_kind === 'agent') : '';
-  return askWords(body, fallback);
+  return askWords(body, fallback || (item?.preview ? item.body : ''), reader);
 }
 
 // Team supplies only a prompt. Reuse the full body solely for a matching,
@@ -38,7 +38,7 @@ export function teamAskWords({ topic_id, message_id, wait }, messages, topicId, 
   const item = messages.get(message_id);
   const match = item && topic_id === topicId && item.id === wait.ask_id && item.revision === wait.revision &&
     wait.actor_id === reader && askFor(item, reader);
-  return messageAskWords(match && item, wait.text);
+  return messageAskWords(match && item, match?.question || wait.text, reader);
 }
 
 export function showAsk(entry, item, ask, session, handlers) {
@@ -67,7 +67,7 @@ export function showAsk(entry, item, ask, session, handlers) {
   entry.meta.append(jump);
   entry.askHost = host;
   mountAsk(host, {
-    ask: { ...ask, ...messageAskWords(item, ask.question) },
+    ask: { ...ask, ...messageAskWords(item, ask.question, bootstrap.actor) },
     api, signal: AbortSignal.any([handlers.signal, life.signal]),
     instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
     refreshAsk: handlers.refresh,

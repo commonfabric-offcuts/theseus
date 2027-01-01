@@ -456,10 +456,13 @@ identical retry confirms it. Mounting the card needs no API read and never
 examines topic history.
 
 The thread, For you and Team use the shared message formatter for the question
-and description. Team can reuse the full body from the same open topic and
-revision. Otherwise it displays the prompt supplied with the card. Links open
-separately. Up to three choices appear together. With a longer list and a
-suggestion, revealing the other choices moves focus without posting an answer.
+and description. The stored question leads, with its original markup when the
+paragraph is still present. Other paragraphs keep their order. Only a plain
+opening address to the reader is removed. Team can reuse the full body from
+the same open topic and revision. Otherwise it displays the prompt supplied
+with the card. Links open separately. Up to three choices appear together.
+With a longer list and a suggestion, revealing the other choices moves focus
+without posting an answer.
 
 Run `node clew/check-ask-format.mjs /path/to/clew_fixture.py /path/to/scratch`
 on the disposable board with the browser variables above. Set `CLEW_PICTURES`

@@ -51,9 +51,17 @@ def seed_cards(board):
     for count in (3, 4):
         options = ["Hold the two halves", "Hold the one day", "Wait for confirmation",
                    "Ask the volunteers before changing the time of the afternoon talk"][:count]
-        question = "@reader **Which [seed swap](https://example.com/swap) plan should I hold?**"
-        body = (question + "\n\n- **Two halves** with a break for lunch.\n- **One day** with a later start."
-                "\n\nBoth are at [Mill Lane Hall](https://example.com/hall). I won’t book it.")
+        prompt = "Which [seed swap](https://example.com/swap) plan should I hold?"
+        # One card has the question after the facts, split across lines.
+        # The other stores the question separately from the current body.
+        if count == 3:
+            question = "Which seed swap plan should I hold?"
+            body = "@reader The hall is free on both days.\n\n**" + prompt.replace("plan ", "plan\n") + "**"
+        else:
+            question = "@reader @worker is free. " + prompt
+            body = "@reader The hall has new opening hours."
+        body += ("\n\n- **Two halves** with a break for lunch.\n- **One day** with a later start."
+                 "\n\nBoth are at [Mill Lane Hall](https://example.com/hall). I won’t book it.")
         message = post(board, "orchard", body, intent="ask", addressees=["reader"],
                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [
                            {"actor_id": "reader", "text": question, "options": options,

@@ -1,6 +1,6 @@
 // A public Ask on a single Clew card. The visit owns the confirmed Ask,
 // authority and reply writer. This component needs no opening or history read.
-import { formatNodes } from '../../web/message-format.mjs';
+import { formatNodes, withoutInlineEmphasis } from '../../web/message-format.mjs';
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -16,13 +16,32 @@ function node(doc, tag, className, text = '') {
   return el;
 }
 
-// The quoted passage belongs to the thread. Keep the authored Markdown
-// intact until the shared formatter can see the whole block.
-export function askWords(body, fallback) {
-  const source = body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, '') || fallback?.trim() || '';
-  const words = source.replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u, '') || source;
-  const [question, ...rest] = words.split(/\r?\n[ \t]*\r?\n/u);
-  return { question, description: rest.join('\n\n') };
+// The stored prompt is the question the choices answer. Recover its original
+// markup where possible, leaving the other paragraphs in authored order.
+export function askWords(body, prompt, reader) {
+  const address = /^@([\p{L}\p{N}_.-]+)[,:]?(?:\s+|$)/u;
+  const clean = text => (text || '').trim().replace(address, (full, name) => name === reader ? '' : full);
+  const words = clean(body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, ''));
+  const parts = words ? words.split(/\r?\n(?:[ \t]*\r?\n)+/u) : [];
+  const question = clean(prompt);
+  if (!question) {
+    return { question: parts.shift() || '', description: parts.join('\n\n') };
+  }
+  const linkLabels = !question.includes('](');
+  const plain = text => withoutInlineEmphasis(text.replace(/\s+/gu, ' '), { linkLabels });
+  const wanted = plain(question);
+  const matches = text => text === wanted ||
+    (wanted.length > 1 && (wanted.endsWith('…') && text.startsWith(wanted.slice(0, -1)) ||
+      wanted.startsWith('…') && text.endsWith(wanted.slice(1))));
+  // The CLI can omit several initial names from the prompt. Compare that
+  // spelling too, but only remove the reader's own plain address for display.
+  const index = parts.findLastIndex(part => {
+    const text = plain(part);
+    return matches(text) || matches(text.replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?\s+)+/u, ''));
+  });
+  if (index < 0) return { question, description: words };
+  const [original] = parts.splice(index, 1);
+  return { question: clean(original) || question, description: parts.join('\n\n') };
 }
 
 export function paintAskWords(host, { question, description }) {
@@ -31,6 +50,9 @@ export function paintAskWords(host, { question, description }) {
     if (!text) continue;
     const block = node(doc, name === 'question' ? 'h2' : 'div', 'clew-ask-' + name);
     block.append(...formatNodes(text, { doc }));
+    for (const marker of block.querySelectorAll('.md-marker')) {
+      if (marker.textContent === '•') marker.classList.add('md-bullet');
+    }
     // Keep the current Ask and any unsent reply mounted for local links too.
     for (const link of block.querySelectorAll('a[href]')) {
       link.target = '_blank';
@@ -45,16 +67,27 @@ export function paintAskWords(host, { question, description }) {
 export function showSuggested(buttons, preferred) {
   if (buttons.length <= 3 || !buttons[preferred]) return;
   const alternatives = buttons.filter((_, index) => index !== preferred);
+  const group = buttons[0].parentElement;
+  buttons[0].before(buttons[preferred]);
   for (const el of alternatives) el.hidden = true;
   const more = node(buttons[0].ownerDocument, 'button', 'clew-ask-link clew-ask-alternatives',
     'Show ' + alternatives.length + ' more options');
-  more.onclick = () => {
+  more.onclick = event => {
     if (more.getAttribute('aria-disabled') === 'true') return;
+    // The first alternative takes the place of the disclosure. A second
+    // click at that point can target a different button and reset detail to 1.
+    if (event.detail) group.addEventListener('click', next => {
+      if (next.detail && next.timeStamp - event.timeStamp < 600 &&
+          Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) <= 8) {
+        next.preventDefault();
+        next.stopImmediatePropagation();
+      }
+    }, { capture: true, once: true });
     for (const el of alternatives) el.hidden = false;
     more.remove();
     alternatives[0].focus();
   };
-  buttons.at(-1).after(more);
+  alternatives.at(-1).after(more);
 }
 
 export function askRequest({ instanceId, authority, ask }, action, operationId) {

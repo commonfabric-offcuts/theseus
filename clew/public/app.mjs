@@ -11811,6 +11811,22 @@ function inlineNodes(input, options = {}) {
 // decision to omit a redundant choice heading. Offsets include reply context.
 const leadingAddresses = /^\s*(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u;
 
+// The reply classifier keeps links verbatim. A card's accessible question
+// can use the labels of accepted links. Code stays literal in either case.
+function withoutInlineEmphasis(text, { linkLabels = false } = {}) {
+  if (!/[*_]/u.test(text) && !(linkLabels && text?.includes(']('))) return text;
+  const source = Mapped.of(text);
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true, linkLabels);
+  // Tilde fences may contain literal emphasis delimiters. Leave the entire
+  // fenced region intact so the title and its Copy control agree.
+  let at = 0, result = '';
+  for (const block of parseBlocks(source.text)) if (block.fenced) {
+    result += stripInlineMarks(source.slice(at, block.start), true, linkLabels) + source.text.slice(block.start, block.end);
+    at = block.end;
+  }
+  return result + stripInlineMarks(source.slice(at), true, linkLabels);
+}
+
 // Drop paired delimiters, never the literal marks inside code or bare URLs.
 // Work from the same spans as the renderer without building interactive nodes.
 function inlineWords(input) {
@@ -11820,7 +11836,7 @@ function inlineWords(input) {
 function inlineMarks(source, spans, emphasisOnly, linkLabels = false) {
   const marks = new Uint8Array(source.text.length);
   for (const span of spans) {
-    if (!span || (emphasisOnly)) continue;
+    if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong' && !(linkLabels && span.inner && span.link?.href))) continue;
     if (span.kind === 'escape') marks[span.start] = 1;
     if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
@@ -12519,13 +12535,32 @@ function node(doc, tag, className, text = '') {
   return el;
 }
 
-// The quoted passage belongs to the thread. Keep the authored Markdown
-// intact until the shared formatter can see the whole block.
-function askWords(body, fallback) {
-  const source = body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, '') || fallback?.trim() || '';
-  const words = source.replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u, '') || source;
-  const [question, ...rest] = words.split(/\r?\n[ \t]*\r?\n/u);
-  return { question, description: rest.join('\n\n') };
+// The stored prompt is the question the choices answer. Recover its original
+// markup where possible, leaving the other paragraphs in authored order.
+function askWords(body, prompt, reader) {
+  const address = /^@([\p{L}\p{N}_.-]+)[,:]?(?:\s+|$)/u;
+  const clean = text => (text || '').trim().replace(address, (full, name) => name === reader ? '' : full);
+  const words = clean(body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, ''));
+  const parts = words ? words.split(/\r?\n(?:[ \t]*\r?\n)+/u) : [];
+  const question = clean(prompt);
+  if (!question) {
+    return { question: parts.shift() || '', description: parts.join('\n\n') };
+  }
+  const linkLabels = !question.includes('](');
+  const plain = text => withoutInlineEmphasis(text.replace(/\s+/gu, ' '), { linkLabels });
+  const wanted = plain(question);
+  const matches = text => text === wanted ||
+    (wanted.length > 1 && (wanted.endsWith('…') && text.startsWith(wanted.slice(0, -1)) ||
+      wanted.startsWith('…') && text.endsWith(wanted.slice(1))));
+  // The CLI can omit several initial names from the prompt. Compare that
+  // spelling too, but only remove the reader's own plain address for display.
+  const index = parts.findLastIndex(part => {
+    const text = plain(part);
+    return matches(text) || matches(text.replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?\s+)+/u, ''));
+  });
+  if (index < 0) return { question, description: words };
+  const [original] = parts.splice(index, 1);
+  return { question: clean(original) || question, description: parts.join('\n\n') };
 }
 
 function paintAskWords(host, { question, description }) {
@@ -12534,6 +12569,9 @@ function paintAskWords(host, { question, description }) {
     if (!text) continue;
     const block = node(doc, name === 'question' ? 'h2' : 'div', 'clew-ask-' + name);
     block.append(...formatNodes(text, { doc }));
+    for (const marker of block.querySelectorAll('.md-marker')) {
+      if (marker.textContent === '•') marker.classList.add('md-bullet');
+    }
     // Keep the current Ask and any unsent reply mounted for local links too.
     for (const link of block.querySelectorAll('a[href]')) {
       link.target = '_blank';
@@ -12548,16 +12586,27 @@ function paintAskWords(host, { question, description }) {
 function showSuggested(buttons, preferred) {
   if (buttons.length <= 3 || !buttons[preferred]) return;
   const alternatives = buttons.filter((_, index) => index !== preferred);
+  const group = buttons[0].parentElement;
+  buttons[0].before(buttons[preferred]);
   for (const el of alternatives) el.hidden = true;
   const more = node(buttons[0].ownerDocument, 'button', 'clew-ask-link clew-ask-alternatives',
     'Show ' + alternatives.length + ' more options');
-  more.onclick = () => {
+  more.onclick = event => {
     if (more.getAttribute('aria-disabled') === 'true') return;
+    // The first alternative takes the place of the disclosure. A second
+    // click at that point can target a different button and reset detail to 1.
+    if (event.detail) group.addEventListener('click', next => {
+      if (next.detail && next.timeStamp - event.timeStamp < 600 &&
+          Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) <= 8) {
+        next.preventDefault();
+        next.stopImmediatePropagation();
+      }
+    }, { capture: true, once: true });
     for (const el of alternatives) el.hidden = false;
     more.remove();
     alternatives[0].focus();
   };
-  buttons.at(-1).after(more);
+  alternatives.at(-1).after(more);
 }
 
 function askRequest({ instanceId, authority, ask }, action, operationId) {
@@ -12916,7 +12965,7 @@ function askFor(item, reader, author) {
   if (!canWrite && !goAhead && !options?.length) return;
   return {
     id: item.id, revision: item.revision, author,
-    question: row?.text || wait?.text || item.body,
+    question: row?.text || wait?.text,
     options, compactDefault: row?.default ?? wait?.default, canWrite,
     goAhead: goAhead ? { yes: 'Go ahead', no: 'Skip' } : null,
     answerRevision: item.reactions?.answer_revision ?? wait?.answer_revision ?? 0,
@@ -12927,9 +12976,9 @@ function askFor(item, reader, author) {
 
 // Only split and format the body for a card being drawn. Thread badges
 // also check askFor while scanning the reader's messages.
-function messageAskWords(item, fallback) {
+function messageAskWords(item, fallback, reader) {
   const body = item && !item.preview ? replyWords(item.body, item.reply_basis, item.author_kind === 'agent') : '';
-  return askWords(body, fallback);
+  return askWords(body, fallback || (item?.preview ? item.body : ''), reader);
 }
 
 // Team supplies only a prompt. Reuse the full body solely for a matching,
@@ -12938,7 +12987,7 @@ function teamAskWords({ topic_id, message_id, wait }, messages, topicId, reader)
   const item = messages.get(message_id);
   const match = item && topic_id === topicId && item.id === wait.ask_id && item.revision === wait.revision &&
     wait.actor_id === reader && askFor(item, reader);
-  return messageAskWords(match && item, wait.text);
+  return messageAskWords(match && item, match?.question || wait.text, reader);
 }
 
 function showAsk(entry, item, ask, session, handlers) {
@@ -12967,7 +13016,7 @@ function showAsk(entry, item, ask, session, handlers) {
   entry.meta.append(jump);
   entry.askHost = host;
   mountAsk(host, {
-    ask: { ...ask, ...messageAskWords(item, ask.question) },
+    ask: { ...ask, ...messageAskWords(item, ask.question, bootstrap.actor) },
     api, signal: AbortSignal.any([handlers.signal, life.signal]),
     instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
     refreshAsk: handlers.refresh,

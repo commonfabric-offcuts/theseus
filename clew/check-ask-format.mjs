@@ -36,7 +36,12 @@ async function inspect(browser, width, { origin, instance }, { message, options 
   async function cardCheck(surface, card) {
     await card.waitFor();
     const question = card.locator('.clew-ask-question'), details = card.locator('.clew-ask-description');
-    assert.equal((await question.innerText()).trim(), 'Which seed swap plan should I hold?');
+    const title = (options.length === 4 ? '@worker is free. ' : '') + 'Which seed swap plan should I hold?';
+    assert.equal((await question.innerText()).trim().replace(/\s+/g, ' '), title);
+    const facts = (await details.innerText()).trim();
+    assert(facts.startsWith(options.length === 3 ? 'The hall is free on both days.' : 'The hall has new opening hours.'));
+    assert.doesNotMatch(facts, /Which seed swap/);
+    assert.equal(await details.locator('.md-marker').first().evaluate(el => getComputedStyle(el, '::after').width), '5px');
     assert.deepEqual(await details.locator('.md-item strong').allTextContents(), ['Two halves', 'One day']);
     assert.doesNotMatch(await card.innerText(), /\*\*|https?:|@reader|Not this, try another/);
     const choices = card.locator('button:is(.clew-ask-choice,[data-option]):visible');
@@ -69,11 +74,26 @@ async function inspect(browser, width, { origin, instance }, { message, options 
     }
     if (options.length > 3) {
       const before = [reads.length, commands.length];
-      await press(more);
-      assert.deepEqual(await labels(), options);
+      if (surface === 'team' && width === 1440) {
+        await choices.first().press('ArrowDown');
+        assert(await more.evaluate(el => el === document.activeElement));
+      }
+      if (phone) await more.tap();
+      else if (width === 1280) await more.dblclick();
+      else await more.press('Enter');
+      assert.deepEqual(await labels(), [options[2], options[0], options[1], options[3]]);
       assert.equal(await more.count(), 0);
-      assert(await choices.first().evaluate(el => el === document.activeElement));
+      assert(await choices.nth(1).evaluate(el => el === document.activeElement));
+      if (surface === 'team' && width === 1440) {
+        await page.keyboard.press('ArrowUp');
+        assert(await choices.first().evaluate(el => el === document.activeElement));
+        await page.keyboard.press('ArrowDown');
+        assert(await choices.nth(1).evaluate(el => el === document.activeElement));
+      }
       assert.deepEqual([reads.length, commands.length], before);
+      if (CLEW_PICTURES) await card.screenshot({
+        path: join(CLEW_PICTURES, [engine, width, surface, 'expanded'].join('-') + '.png'),
+      });
     }
     const fits = await choices.evaluateAll(buttons => buttons.every((button, index) => {
       const rect = button.getBoundingClientRect();
@@ -99,7 +119,7 @@ async function inspect(browser, width, { origin, instance }, { message, options 
     await press(page.locator('#for-you'));
     const row = page.locator('#for-you-dialog [data-message="' + message + '"] .clew-ask');
     const choices = await cardCheck('for-you', row);
-    await press(choices.nth(1));
+    await press(choices.nth(options.length === 4 ? 2 : 1));
     await row.waitFor({ state: 'detached' });
     assert.deepEqual(submitted().map(op => [op.kind, op.target.message_id, op.args.ordinal]),
       [['message.choose', message, 1]]);

@@ -25,6 +25,16 @@
 .clew-ask .md-item { display: flex; gap: 8px; }
 .clew-ask .md-item + .md-item { margin-top: 4px; }
 .clew-ask .md-marker { flex: none; }
+.clew-ask .md-bullet { -webkit-text-fill-color: transparent; }
+.clew-ask .md-bullet::after {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
 .clew-ask .md-item-words { min-width: 0; }
 .clew-ask-alternatives { text-decoration: underline; }
 .clew-ask-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 12px; }

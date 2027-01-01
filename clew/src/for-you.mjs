@@ -315,7 +315,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       const goAhead = wait.kind === 'go-ahead';
       const options = wait.can_choose && Array.isArray(wait.options) ? wait.options : [];
       const body = element(node, 'div');
-      const ask = { ...askWords(wait.ask_context?.body, row.words), id: row.id, author: wait.author_id, revision: row.revision,
+      const ask = { ...askWords(wait.ask_context?.body, row.words, bootstrap.actor), id: row.id, author: wait.author_id, revision: row.revision,
         goAhead: goAhead && !wait.go_ahead_changed ? { yes: 'Go ahead', no: 'Skip' } : null,
         answerRevision: wait.answer_revision, options, compactDefault: wait.default,
         canChoose: goAhead && !wait.go_ahead_changed || options.length > 0, canWrite: !goAhead, canSnooze: Boolean(wait.ask_id), snoozeWithoutChoices: true };

@@ -159,6 +159,20 @@ export async function openTeamCards(host, options) {
       group.setAttribute('aria-label', card.querySelector('.clew-ask-question')?.textContent || 'Choices');
       const buttons = [...group.querySelectorAll('button[data-option]')];
       options.showSuggested(buttons, buttons.findIndex(button => button.dataset.option === wait.default));
+      if (group.querySelector('.clew-ask-alternatives')) {
+        // Team's arrow keys otherwise follow the original option order,
+        // including hidden choices, and skip the new disclosure button.
+        group.addEventListener('keydown', event => {
+          const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
+          if (!step) return;
+          const visible = [...group.querySelectorAll('button:not(:disabled, [hidden])')];
+          const index = visible.indexOf(event.target);
+          if (index < 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          visible[(index + step + visible.length) % visible.length].focus();
+        }, { capture: true });
+      }
     }
     return section;
   };
