@@ -1,3 +1,4 @@
+import { markTableCells } from './tables.mjs';
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
@@ -153,7 +154,7 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     return { nodes, update, version: revision };
   }
   const nodes = [], versions = [];
-  let hasFiles = false;
+  let hasFiles = false, fullTitle;
   for (const item of items) {
     const source = item.preview ? await read('source', { kind: 'message', id: item.id }) : item;
     if (!alive()) return null;
@@ -163,8 +164,19 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     words.className = 'pin-words';
     const content = prose(doc, source.body ?? '');
     if (pin.kind === 'message') {
+      // Drop only the reply preface, before removing the repeated title.
+      // A quote following the title belongs to the pinned text.
+      if (content[0]?.classList?.contains('md-quote')) content.shift();
       const first = content.findIndex(node => node.classList?.contains('md-p'));
-      if (first >= 0 && content[first].textContent.trim() === pin.title) content.splice(first, 1);
+      const heading = content[first]?.textContent.trim();
+      // The summary can stop partway through a long first line. Only
+      // expand it from this pin's confirmed, matching message.
+      const clipped = pin.title && [...pin.title].length === 180 &&
+        heading?.startsWith(pin.title) && !heading.includes('\n') && !content[first].querySelector('a');
+      if (heading && (heading === pin.title || clipped)) {
+        if (clipped) fullTitle = heading;
+        content.splice(first, 1);
+      }
     }
     const message = { ...item, ...source, id: item.id };
     const body = doc.createElement('div');
@@ -177,8 +189,11 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
       const stamp = timeNode(item.sent_ms, doc);
       words.append(stamp);
       editMark(stamp, message, show => {
-        if (show) formatWords(body, message.body, { struck: message.struck });
-        else body.replaceChildren(...content);
+        if (show) {
+          formatWords(body, message.body, { struck: message.struck });
+          markTableCells(body);
+          if (pin.kind === 'message') body.querySelector(':scope > .md-quote:first-child')?.remove();
+        } else body.replaceChildren(...content);
       }, caption);
       if (caption) stamp.remove();
     }
@@ -188,6 +203,6 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     versions.push([item.id, item.revision, item.edited_ms, item.struck, message.attachments, message.unavailable_file_ids]);
     nodes.push(words);
   }
-  return { nodes, version: JSON.stringify(versions), hasFiles,
+  return { nodes, version: JSON.stringify(versions), hasFiles, fullTitle,
     update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
 }

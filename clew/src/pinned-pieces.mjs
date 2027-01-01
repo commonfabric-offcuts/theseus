@@ -1,3 +1,4 @@
+import { markTableCells } from './tables.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
@@ -197,6 +198,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       pending = null;
       releaseBody();
       details.replaceChildren();
+      node.classList.remove('with-table');
       details.hidden = true;
       title.setAttribute('aria-expanded', 'false');
       // Collapsing cancels the body, but the new summary is confirmed.
@@ -262,9 +264,11 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
         version = piece.version;
         hasFiles = piece.hasFiles;
         updateHeading();
+        if (piece.fullTitle) title.textContent = piece.fullTitle;
         dispose = piece.dispose;
         const focused = details.contains(doc.activeElement);
         details.replaceChildren(...piece.nodes);
+        node.classList.toggle('with-table', markTableCells(details));
         if (focused) title.focus({ preventScroll: true });
         if (details.querySelector('iframe.html-frame')) {
           details.dataset.loadingFrame = '';

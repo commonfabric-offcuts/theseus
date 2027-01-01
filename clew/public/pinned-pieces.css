@@ -39,8 +39,10 @@
   padding: 8px 10px 8px 0;
   border-block-end: 1px solid var(--hair);
   text-align: start;
-  font-weight: inherit;
+  overflow-wrap: normal;
+  vertical-align: top;
 }
+.pins-details .md-table th { font-weight: 650; color: var(--ink); }
 .pin-words p:first-child { margin-block-start: 0; }
 .pin-words + .pin-words { margin-block-start: 1rem; }
 .pins-actions { justify-content: flex-start; flex-wrap: wrap; font-size: 14px; }
@@ -87,7 +89,8 @@
   margin-block-start: 16px;
 }
 .pins-grid .pins-card { min-width: 0; }
-.pins-grid .pins-piece-name { font-size: 22px; white-space: normal; overflow-wrap: anywhere; }
+.pins-grid .pins-card.with-table { grid-column: 1 / -1; }
+.pins-grid .pins-piece-name { font-size: 22px; white-space: normal; overflow-wrap: anywhere; overflow: visible; }
 .pins-picker { display: grid; gap: 4px; max-height: 35vh; overflow: auto; }
 .pins-picker button { border-bottom: 1px solid var(--hair); }
 

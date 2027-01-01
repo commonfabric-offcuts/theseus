@@ -139,6 +139,28 @@
   padding: 6px 10px;
 }
 .message-words .md-table th { color: var(--ink); font-weight: 650; }
+.message-words .md-table :is(td, th):first-child { padding-inline: 0 20px; }
+@media (width > 760px) {
+  /* The table sets a floor on the bubble’s usual width. Cap that
+     floor at the reply edge, where the table can wrap or scroll. */
+  .message-card.with-table { container-type: inline-size; }
+  .message-card.with-table .message-bubble { min-width: min-content; }
+  .message-card.with-table .message-words > :is(.md-fence, .md-image, .message-picture) {
+    box-sizing: border-box;
+    max-width: calc(min(600px, 100cqi - 108px) - 2 * var(--bubble-inset));
+  }
+  /* Even an intro-only fold should have the open table’s width. */
+  .message-card.with-table[data-fold-lines="intro"] .message-words > .md-table-wrap.after-intro {
+    display: block;
+    visibility: hidden;
+    height: 0;
+    overflow: hidden;
+  }
+  .message-card.with-table .message-words > .md-table-wrap {
+    width: max-content;
+    max-width: calc(100cqi - 2 * var(--bubble-inset));
+  }
+}
 .message-words .md-pre, .message-words .md-code {
   font-family: var(--type);
   font-size: 13.5px;
