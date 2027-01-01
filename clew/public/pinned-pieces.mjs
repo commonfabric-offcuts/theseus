@@ -1549,19 +1549,24 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
   }
 
   // Only the open page and the explicitly chosen side card need bodies.
-  const showVisible = (entries, observer) => {
-    for (const item of entries) if (item.isIntersecting) {
-      observer.unobserve(item.target);
-      item.target.dispatchEvent(new Event('pin-visible'));
+  // Visibility opens a card once. A later side-row selection can reopen
+  // it after a manual collapse, without replacing an existing body.
+  const cards = new Map();
+  const visible = new IntersectionObserver(entries => {
+    for (const { isIntersecting, target } of entries) {
+      const item = cards.get(target.dataset.pin);
+      if (!isIntersecting || item?.node !== target) continue;
+      visible.unobserve(target);
+      void item.open();
     }
-  };
-  const visible = new IntersectionObserver(showVisible, { root: host });
+  }, { root: host });
   function focus(key) {
-    const node = [...grid.children].find(node => node.dataset.pin === key);
-    if (!node) return;
-    node.scrollIntoView({ block: 'center' });
-    node.querySelector('.pins-piece-name').focus({ preventScroll: true });
-    node.dispatchEvent(new Event('pin-visible'));
+    const item = cards.get(key);
+    if (!item) return;
+    visible.unobserve(item.node);
+    void item.open();
+    item.node.scrollIntoView({ block: 'center' });
+    item.node.querySelector('.pins-piece-name').focus({ preventScroll: true });
   }
   function update(pieces) {
     pins = pieces;
@@ -1570,10 +1575,11 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
     tell(pins.length ? '' : 'Nothing pinned here yet.');
     reset(grid);
     visible.disconnect();
+    cards.clear();
     for (const pin of pins) {
       const item = card(pin, 'large');
       grid.append(item.node);
-      item.node.addEventListener('pin-visible', () => void item.open(), { once: true });
+      cards.set(item.node.dataset.pin, item);
       visible.observe(item.node);
     }
   }
@@ -1701,6 +1707,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
     entry.removeAttribute('aria-current');
     entry.setAttribute('aria-expanded', 'false');
     visible.disconnect();
+    cards.clear();
     reset(grid);
     closeAdd();
   }

@@ -153,6 +153,21 @@ async function exercise(engine, browser, width) {
       assert.equal(await page.evaluate(() => history.state.clewPins.key), await rows.nth(1).getAttribute('data-pin'));
       await press(rows.first());
       await cards.first().locator('.pins-piece-name:focus').waitFor();
+      const name = cards.first().locator('.pins-piece-name');
+      const table = cards.first().locator('table');
+      await table.waitFor();
+      for (let n = 0; n < 2; n++) {
+        await press(name);
+        assert.equal(await name.getAttribute('aria-expanded'), 'false');
+        assert.equal(await table.count(), 0);
+        await press(rows.first());
+        assert.equal(await name.getAttribute('aria-expanded'), 'true', 'Selecting a collapsed pin reopens its body');
+        await table.waitFor();
+        const body = await table.elementHandle();
+        await press(rows.first());
+        assert(await focus(name));
+        assert(await body.evaluate(node => node.isConnected), 'Selecting an open pin keeps its existing body');
+      }
       await page.goBack();
       await hidden();
       await page.goForward();
