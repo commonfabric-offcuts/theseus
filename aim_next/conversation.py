@@ -1514,9 +1514,9 @@ class Conversation:
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, ATTENTION_REPLIES, OPENING_CARDS, PAGE_SIZE, REPLIES,
             attention_preview_ids, collect_unread_preview,
-            cursor_key, key, page_roots, recent_members,
+            cursor_key, key, page_roots,
         )
-        from .edit_placement import latest_moved_reply, reply_summaries
+        from .edit_placement import latest_moved_reply, reply_previews
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
@@ -1528,8 +1528,11 @@ class Conversation:
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
             counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
-        members = recent_members(db, actor, topic["id"], roots[:limit])
-        summaries = reply_summaries(db, actor, members, context)
+        page = [row["id"] for row in roots[:limit]]
+        from .stacks import human_reader
+        sends = {root: [] for root in page} if page and human_reader(db, actor, context) else None
+        unread_ids = set() if sends is not None else None
+        members, summaries = reply_previews(db, actor, page, context, REPLIES + 1, sends=sends)
         sent = {root: row for root, row in summaries.items() if row["id"] is not None}
         required = {}
         for root, replies in members.items():
@@ -1546,7 +1549,7 @@ class Conversation:
         ancestry = context.setdefault("roots", StackRoots(db, actor))
         followups = {}
         unread_rows = (collect_unread_preview(db, actor, topic["id"], ancestry, known, preview_unread,
-                                              sent=sent, followups=followups)
+                                              sent=sent, followups=followups, unread_ids=unread_ids)
                        if members else None)
         counts.update(self._topic_agent_attention(db, actor, topic["id"], unread_rows=unread_rows,
                                                   preview_waits=preview_waits))
@@ -1644,6 +1647,13 @@ class Conversation:
                 count, (_, first), _ = followups[root]
                 dossiers[-1]["new_after_sent"] = {"sent_id": sent[root]["id"], "count": count,
                                                    "first_id": first, "through": replies[0]["seq"]}
+        if sends is not None:
+            from .thread_hands import add_hands
+            for dossier in dossiers:
+                root = dossier["root_id"]
+                source = handed[root]
+                sends[root].append((source["seq"], root, source.get("author_id"), source.get("intent")))
+            add_hands(db, actor, topic, dossiers, sends, unread_ids)
         if roots and not dossiers:
             raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,

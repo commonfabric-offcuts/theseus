@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from aim_next import edit_placement
 from aim_next.contract import LIMITS, Refusal, _json
-from aim_next.dossier_feed import _archived, recent_members
+from aim_next.dossier_feed import REPLIES, _archived
 from aim_next.message_edit import Reading, reading
 from aim_next.stacks import StackRoots
 from aim_next.store import _connect
@@ -330,8 +330,8 @@ class TopicDossiersCase(StackCase):
             db, _ = _connect(self.path)
             token = reading.set(Reading(True, 0, {held}, "test"))
             try:
-                tails = recent_members(db, "owner", "t1", [{"id": root}])
-                summary = edit_placement.reply_summaries(db, "owner", tails, {})[root]
+                tails, summaries = edit_placement.reply_previews(db, "owner", [root], {}, REPLIES + 1)
+                summary = summaries[root]
                 self.assertEqual([row["id"] for row in tails[root]], [newest, held, removed])
                 self.assertEqual(summary["id"], sent)
                 self.assertEqual(summary["reply_total"], 4)
@@ -677,9 +677,9 @@ class TopicDossiersCase(StackCase):
 
             db.set_progress_handler(count, 1)
             try:
-                tails = recent_members(db, "owner", "t1", [{"id": target}])
+                tails, summaries = edit_placement.reply_previews(db, "owner", [target], {}, REPLIES + 1)
                 self.assertEqual([row["id"] for row in tails[target]], list(reversed(replies)))
-                self.assertEqual(edit_placement.reply_summaries(db, "owner", tails, {})[target]["reply_total"], 3)
+                self.assertEqual(summaries[target]["reply_total"], 3)
                 return steps[0]
             finally:
                 db.close()
