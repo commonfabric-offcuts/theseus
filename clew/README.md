@@ -575,8 +575,18 @@ of the screen. Fold it with More or X. Reply starts the writer for that message.
 Thumbs up and React use the reader's reaction revisions. The pin here
 belongs to the message. The thread menu pins the entire thread.
 On your own messages, Reply, Pin and More keep their phone positions.
-On desktop, the bar sits beside bubbles narrower than 340px and overlaps
-the upper right edge of wider bubbles.
+On desktop, the bar sits beside bubbles narrower than 340px. On wider
+messages it sits at the right of the name line, clear of the focus outline.
+Your own credits and edit labels use the right, so the bar stays on the left.
+Without enough room on a name line it overlaps the top edge of the bubble.
+As the message scrolls under the
+heading, the bar stays six pixels below the held title until the bottom
+of the bubble carries it away.
+
+Run `node clew/check-message-bar.mjs FIXTURE SCRATCH [CHECKOUT]` to check
+both authors, short and wrapped titles, menu placement and the phone dock
+on a disposable board. Set `CLEW_PICTURES` to an existing directory to save
+the top, middle and end of each desktop case at 1280 and 1440 px.
 
 Use the dots on a message, thread or topic, right-click it, or press
 Shift-F10 while it has focus. On a phone, press and hold a thread or

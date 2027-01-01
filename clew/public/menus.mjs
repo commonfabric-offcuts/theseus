@@ -1353,7 +1353,8 @@ function messageBar(page, signal, { api, bootstrap }, { current, actions, lookup
   const doc = page.ownerDocument, viewer = bootstrap.actor;
   const owner = { instanceId: bootstrap.instance_id, viewer, api, doc, current, session: () => bootstrap.outline_session };
   const pending = new Map(), pinning = new Map();
-  let bar, target, pressed, pins, loading, resize;
+  let bar, track, heldLine, target, pressed, pins, loading, resize;
+  const byline = '.message-name, .message-edited, .asked-you';
   const buttons = {};
   const picker = () => buttons.react?.getAttribute('aria-expanded') === 'true';
   const allowed = card => card?.isConnected && !card.closest('[hidden]') && current() && lookup(card);
@@ -1454,13 +1455,37 @@ function messageBar(page, signal, { api, bootstrap }, { current, actions, lookup
     });
   }
   function build() {
+    track = doc.createElement('div');
+    track.className = 'message-bar-track';
+    heldLine = doc.querySelector('#held .held-line');
     resize = new ResizeObserver(entries => {
+      const bubble = track.parentElement;
+      if (!bubble) return;
+      const box = bubble.getBoundingClientRect(), beside = box.width < 340;
+      // Credits and edit marks on your own messages end at the right.
+      // Use the opposite corner even when the byline is too full to share.
+      const own = target.card.classList.contains('own');
+      const labels = Array.from(target.card.querySelectorAll(byline),
+        el => el.getBoundingClientRect()).filter(rect => rect.width);
+      const named = !beside && labels.length > 0;
+      const room = Math.min(...labels.map(rect => own ? rect.left - box.left : box.right - rect.right));
+      const needed = bar.offsetWidth + 8;
+      track.classList.toggle('beside', beside);
+      track.classList.toggle('left', named && own);
+      track.classList.toggle('above', named && room >= needed);
+      // A long Edited label can fill the line even at 340px. Let the
+      // overlap extend into the same gutter used by narrow bubbles.
+      const offset = named && own ? Math.min(needed, Math.max(0, needed - room)) : 0;
+      track.style.setProperty('--bar-outset', -offset + 'px');
       for (const entry of entries) {
-        if (entry.target === bar.parentElement) bar.classList.toggle('beside', entry.contentRect.width < 340);
+        if (entry.target === heldLine) {
+          track.style.setProperty('--held-height', entry.borderBoxSize[0].blockSize + 'px');
+        }
       }
     });
     bar = doc.createElement('div');
     bar.className = 'message-bar';
+    track.append(bar);
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Message actions');
     for (const [name, text] of Object.entries({ reply: 'Reply', thumb: 'Thumbs up', react: 'React', pin: 'Pin message', more: 'Message menu' })) {
@@ -1481,7 +1506,7 @@ function messageBar(page, signal, { api, bootstrap }, { current, actions, lookup
     if (picker()) openEmojiPicker(buttons.react, {}); // same anchor toggles the shared picker closed
     if (target) {
       resize.disconnect();
-      bar.remove();
+      track.remove();
       doc.body.removeAttribute('data-message-bar');
       target = null;
     }
@@ -1493,12 +1518,13 @@ function messageBar(page, signal, { api, bootstrap }, { current, actions, lookup
     if (!bar) build();
     if (card !== target?.card || !valid(target)) {
       target = { card, id: item.id, revision: item.revision };
-      // Size only the active bubble. A late font or an edit may move
-      // it across the threshold while the controls stay on that card.
+      // Observe only the active message and the wrapping title.
+      // CSS keeps the bar between them as the reader scrolls.
       resize.disconnect();
-      bar.classList.toggle('beside', bubble.getBoundingClientRect().width < 340);
-      bubble.prepend(bar);
+      bubble.prepend(track);
       resize.observe(bubble);
+      for (const label of card.querySelectorAll(byline)) resize.observe(label);
+      resize.observe(heldLine, { box: 'border-box' });
       doc.body.setAttribute('data-message-bar', '');
     }
     paint();
