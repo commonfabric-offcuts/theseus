@@ -46,7 +46,7 @@ export function showAsk(entry, ask, session, handlers) {
     else host.scrollIntoView({ block: 'start', behavior: 'instant' });
     host.focus({ preventScroll: true });
   };
-  entry.meta.append(jump);
+  entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
   entry.askHost = host;
   mountAsk(host, {
     ask, api, signal: AbortSignal.any([handlers.signal, life.signal]),

@@ -33,7 +33,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
   doc.getElementById('clew').append(note);
-  let items, target, reading, lit, hovered, click, noteTimer, touch;
+  let items, target, targetToggled, reading, lit, hovered, click, noteTimer, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
@@ -49,39 +49,37 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     lit?.classList.add('lit');
     menus.light(card);
   }
-  function setLines(card, lines) {
-    if (lines) card.dataset.foldLines = lines;
+  let width, frame, layout = 0;
+  // Keep the kind of fold when the reader opens it. On reload the
+  // replacement card has no previous measurement to tell us its kind.
+  const isOpen = choice => choice === false || choice === 'open-intro';
+  function opened(fold) {
+    return { ...fold, lines: null, label: 'Fold' };
+  }
+  function display(card, fold) {
+    if (old.get(card) === fold) return;
+    old.set(card, fold);
+    const bubble = card.querySelector('.message-bubble');
+    let row = bubble.querySelector('.message-fold');
+    if (fold?.lines) card.dataset.foldLines = fold.lines;
     else delete card.dataset.foldLines;
     card.querySelector('.message-actions')?.setAttribute('aria-label',
-      lines ? 'Message menu, folded' : 'Message menu');
+      fold?.lines ? 'Message menu, folded' : 'Message menu');
+    bubble.classList.toggle('with-fold', !!fold);
+    if (!fold) return row?.remove();
+    if (!row) {
+      // The caption is outside the mapped passages and contains no text
+      // nodes, so selecting across a card cannot copy the disclosure.
+      row = doc.createElement('button');
+      row.type = 'button';
+      row.className = 'message-fold';
+      bubble.append(row);
+    }
+    row.dataset.label = fold.label;
+    row.setAttribute('aria-label', fold.lines ? 'Open folded message, ' + fold.label : 'Fold');
+    row.setAttribute('aria-expanded', String(!fold.lines));
   }
-  function apply(card, item, allowFold) {
-    if (!item) return;
-    const words = wordsOf(card);
-    const manual = single.get(item.id);
-    if (item.acts?.starred || item.id === target || item.id === revealed || item.removal || item.withheld) {
-      setLines(card, 0);
-      return;
-    }
-    if (manual === false || (!manual && !item.acts?.folded && doc.documentElement.hasAttribute('data-expanded'))) {
-      return setLines(card, 0);
-    }
-    // The card can become read or lose a pin during an update. Leave
-    // its full text in place until it is off screen and scrolling stops.
-    if (!allowFold && !card.dataset.foldLines) return;
-    if (manual || item.acts?.folded) {
-      if (card.dataset.foldLines) return;
-      setLines(card, words.scrollHeight > 69 ? 2 : words.scrollHeight > 45 ? 1 : 0);
-      return;
-    }
-    if (protectedMessage(item, bootstrap.actor) || item.author_id === bootstrap.actor) {
-      setLines(card, 0);
-      return;
-    }
-    // Keep the first paragraph and omit its preceding quote. Leave the
-    // original source nodes in place for expansion and text selection.
-    if (old.get(card) === words.firstChild && card.dataset.foldLines === 'intro') return;
-    old.set(card, words.firstChild);
+  function markIntro(words) {
     let after = false;
     for (const span of words.children) {
       span.classList.toggle('after-intro', after);
@@ -96,20 +94,127 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
       }
       if (span.querySelector('.intro-gap, .paragraph-break') || span.classList.contains('md-p')) after = true;
     }
-    setLines(card, words.querySelector('.after-intro') ? 'intro' : 0);
+    return !!words.querySelector('.after-intro');
+  }
+  function prepare(card, words, intro, open = false, automatic = false) {
+    // Exclude attachments, actions and preview controls from the line height.
+    const ids = new Set();
+    for (const node of words.querySelectorAll('.message-picture[data-picture]')) ids.add(node.dataset.picture);
+    const pictures = ids.size;
+    const files = words.querySelectorAll('.message-file').length;
+    const preview = !!words.querySelector('.message-more');
+    words.classList.add('measuring-fold');
+    return { card, words, intro, pictures, files, preview, open, automatic };
+  }
+  function measure({ words, intro, pictures, files, preview, automatic }) {
+    // The same full height decides the clamp and the count. The 21px
+    // padding is fixed. Measurement CSS removes the gaps between lines.
+    const height = words.scrollHeight;
+    const count = Math.round((height - 21) / 24);
+    if (!height || (count <= 1 && !pictures && !files && !preview)) return;
+    let shown = count > 2 || pictures || files || preview ? 2 : 1;
+    if (intro) {
+      const start = words.querySelector(':scope > :not(.md-quote, .reply-basis-mark)');
+      const gap = words.querySelector('.paragraph-break, .intro-gap');
+      if (start && gap && gap.getBoundingClientRect().top - start.getBoundingClientRect().top < 32) shown = 1;
+    }
+    const more = Math.max(0, count - shown);
+    // A disclosure takes more room than one line. Keep a short message
+    // open unless the reader asked to fold it or it has more to reveal.
+    if (automatic && more <= 1 && !pictures && !files && !preview) return;
+    const parts = [];
+    if (preview) parts.push('More text');
+    else if (more) parts.push(more + (more === 1 ? ' more line' : ' more lines'));
+    if (pictures) parts.push(pictures + (pictures === 1 ? ' picture' : ' pictures'));
+    if (files) parts.push(files + (files === 1 ? ' file' : ' files'));
+    if (!parts.length) return;
+    return { intro: !!intro, lines: intro ? 'intro' : shown, label: parts.join(', '), first: words.firstChild, layout };
+  }
+  function finish(pending) {
+    // Batch every geometry read before changing a single clamp.
+    const folds = pending.map(measure);
+    pending.forEach(({ card, words, open }, i) => {
+      words.classList.remove('measuring-fold');
+      display(card, open && folds[i] ? opened(folds[i]) : folds[i]);
+    });
+  }
+  function apply(card, item, allowFold, pending) {
+    const replying = item.id === target;
+    if (item.acts?.starred || (!replying && item.id === revealed)) return display(card);
+    // Open once for a new reply without overwriting the tab's saved choice.
+    // After a manual toggle, refreshes must respect it even on a new card.
+    const manual = single.get(item.id);
+    const open = isOpen(manual) || (replying && (!targetToggled || manual === undefined));
+    const automatic = !replying && manual === undefined && !item.acts?.folded;
+    if (automatic && (doc.documentElement.hasAttribute('data-expanded') ||
+        protectedMessage(item, bootstrap.actor) || item.author_id === bootstrap.actor)) return display(card);
+    // Leave newly read or unpinned words in place until off screen.
+    if (card.hidden || (!replying && !open && !allowFold && !card.dataset.foldLines)) return;
+    const words = wordsOf(card), previous = old.get(card);
+    const intro = automatic || manual === 'intro' || manual === 'open-intro';
+    if (previous && previous.layout === layout && previous.first === words.firstChild &&
+        open === !previous.lines && intro === previous.intro) return;
+    const firstParagraph = intro && markIntro(words);
+    if (automatic && !firstParagraph) return display(card);
+    delete card.dataset.foldLines;
+    pending.push(prepare(card, words, firstParagraph, open, automatic));
+  }
+  // A size change can rewrap the words. Leave newly read messages
+  // alone and keep the focused disclosure mounted during measurement.
+  const resize = new win.ResizeObserver(([entry]) => {
+    const next = entry.contentRect.width, previous = width;
+    if (!next || next === width) return;
+    width = next;
+    if (!previous || signal.aborted) return;
+    win.cancelAnimationFrame(frame);
+    frame = win.requestAnimationFrame(() => {
+      layout++;
+      // An opened one-line message loses its Fold button at a wider
+      // width. Its saved choice still matters when it wraps again.
+      const cards = Array.from(host.querySelectorAll('.message-card:not([hidden])'))
+        .filter(card => card.dataset.id === target || old.get(card) || isOpen(single.get(card.dataset.id)));
+      // reading-place already watches card sizes. Starting a new paint
+      // here would replace its saved line with a transient resize position.
+      const pending = [];
+      for (const card of cards) {
+        const item = items.get(card.dataset.id);
+        if (item && !item.removal && !item.withheld) apply(card, item, false, pending);
+      }
+      finish(pending);
+    });
+  });
+  resize.observe(host);
+  function pin(card, fold, top = wordsOf(card).getBoundingClientRect().top) {
+    // A Fold button at the bottom of a very long message can put all
+    // remaining text above the viewport. Bring it back within reach.
+    room.place.paint(() => display(card, fold), false, null,
+      { id: card.dataset.id, top: fold?.lines && top < -45 ? 60 : top });
   }
   function toggle(card) {
     const item = items.get(card.dataset.id);
     if (!item || !card.isConnected || card.hidden || item.removal || item.withheld) return;
     if (item.acts?.starred) return tell('A starred message stays open');
-    if (item.id === target) return tell('Close the reply before folding this message');
     if (item.id === revealed) revealed = null;
     const words = wordsOf(card), folding = !card.dataset.foldLines;
-    if (folding && words.scrollHeight <= 45) return;
-    const height = words.scrollHeight;
-    single.set(item.id, folding);
-    setLines(card, folding ? height > 69 ? 2 : 1 : 0);
-    if (folding && words.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const top = words.getBoundingClientRect().top;
+    const previous = old.get(card);
+    let fold;
+    if (folding) {
+      fold = measure(prepare(card, words, previous?.intro));
+      words.classList.remove('measuring-fold');
+      if (!fold) return display(card);
+    } else {
+      fold = opened(previous);
+      // The button will move to the bottom, possibly many screens away.
+      // Let Tab walk the newly visible content from its beginning.
+      if (doc.activeElement === card.querySelector('.message-fold')) {
+        if (!card.hasAttribute('tabindex')) card.tabIndex = -1;
+        card.focus({ preventScroll: true });
+      }
+    }
+    if (item.id === target) targetToggled = true;
+    single.set(item.id, fold.intro ? (folding ? 'intro' : 'open-intro') : folding);
+    pin(card, fold, top);
   }
   // The menu and double-click share this path. Escape must also work
   // while the first import is in flight. Each open owns its own dialog.
@@ -168,19 +273,23 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   }, { signal });
   host.addEventListener('pointerover', event => { hovered = cardAt(event.target); }, { signal });
   host.addEventListener('pointerleave', () => { hovered = null; }, { signal });
-  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .md-code, .md-pre, .md-table-wrap');
+  const interactive = node => node.closest('a, button, input, textarea, select, [contenteditable], .message-picture, .message-file, .message-answered-in, .md-code, .md-pre, .md-table-wrap');
   host.addEventListener('click', event => {
     const card = cardAt(event.target);
     if (!card || event.defaultPrevented) return;
-    if (interactive(event.target) || !event.target.closest('.message-words') || selectedText()) return;
-    if (touch) {
-      if (lit !== card) return light(card);
-      toggle(card);
-    } else if (event.detail < 2) {
+    if (event.target.closest('.message-fold')) {
       light(card);
-      // A double click owns the whole gesture. Save the exact first-click
-      // state, including an automatic intro with no manual preference.
-      click = { card, manual: single.get(card.dataset.id), lines: card.dataset.foldLines };
+      toggle(card);
+      return;
+    }
+    if (interactive(event.target) || !event.target.closest('.message-words') || selectedText()) return;
+    if (!touch && event.detail >= 2) return;
+    light(card);
+    // Only a folded message changes on a text press. Preserve its exact
+    // state if the click turns into a double-click to open Reader.
+    click = null;
+    if (card.dataset.foldLines) {
+      if (!touch) click = { card, manual: single.get(card.dataset.id), fold: old.get(card) };
       toggle(card);
     }
   }, { signal });
@@ -189,7 +298,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     if (!card || touch || interactive(event.target)) return;
     if (click?.card === card) {
       single.set(card.dataset.id, click.manual);
-      setLines(card, click.lines);
+      pin(card, click.fold);
     }
     click = null;
     openReader(card);
@@ -210,28 +319,34 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   signal.addEventListener('abort', () => {
     win.clearTimeout(noteTimer);
     reading?.stop(false);
+    win.cancelAnimationFrame(frame);
+    resize.disconnect();
     note.remove();
   }, { once: true });
   return {
     busy,
-    update(messages, active, cards, inView) {
+    finish,
+    update(messages, active, cards, inView, batch) {
       items = messages;
       menus.messages(messages, { toggle, openReader, tell });
+      if (active !== target) targetToggled = false;
       target = active;
       if (reading && (!reading.card.isConnected || reading.card.hidden)) {
         reading.stop(false);
       } else if (reading && wordsOf(reading.card)?.firstChild !== reading.first) {
         const live = items.get(reading.card.dataset.id);
-        if (room.keepingEdit?.(live)) {
+        if (room.refreshReader?.(live)) {
           reading.first = wordsOf(reading.card)?.firstChild;
           room.navigate?.();
         } else reading.stop(false);
       } else room.navigate?.();
+      const pending = batch ?? [];
       for (const card of cards) {
         const item = items.get(card.dataset.id);
         menus.controls(card, item?.withdrawal || item?.removal || item?.withheld ? null : item);
         if (!item || item.removal || item.withheld) {
           card.querySelector('.message-bubble')?.replaceWith(wordsOf(card));
+          old.delete(card);
           delete card.dataset.foldLines;
           continue;
         }
@@ -242,9 +357,10 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
           bubble.append(words);
         }
         if (item.id === revealed && !seen.has(card)) light(card);
-        apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)));
+        apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)), pending);
         if (!card.hidden) seen.add(card);
       }
+      if (!batch) finish(pending);
     },
   };
 }

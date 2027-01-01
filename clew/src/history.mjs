@@ -51,7 +51,7 @@ function showArrival(button, retry) {
   }
 }
 
-export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed }) {
+export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host, paint, failed }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
   const buttons = new Map(), copiedThrough = new WeakMap();
@@ -98,6 +98,9 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   }
   async function prepare(views, initial, options = { signal, readClass: initial ? 'foreground' : 'background' }) {
     views.windowOptions = pins;
+    // No thread is being read. Don't fetch the archived tail or carry a
+    // prior reply back into the sparse set on this or a later refresh.
+    if (topicOnly || !initial && !root || initial && !messageId && views.threadCounts?.open === 0) return;
     if (initial && !messageId && !place.resume && views.newest &&
         ![...views.messages.values()].some(item => item.seq === views.newest)) {
       const page = await read({ direction: 'before', limit: 1 }, options);
@@ -209,7 +212,8 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     });
   }
   function update(views, opening, initial) {
-    const target = initial ? place.resume?.id || messageId || place.replyId : null;
+    const target = initial && !topicOnly && (messageId || views.threadCounts?.open !== 0)
+      ? place.resume?.id || messageId || place.replyId : null;
     return place.paint(() => {
       const thread = paint(views, target);
       const row = opening.feed.dossiers.find(d => d.root_id === thread?.id);

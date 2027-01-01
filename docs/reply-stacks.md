@@ -708,6 +708,13 @@ uses the item ID, a wiki pin uses the wiki page ID (`kp-…`) and a Link pin
 uses the original sequence as a decimal string. All other pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
 
+For a readable local message pin, the summary also includes the message's
+`sent_ms` and latest `edited_ms` (null until edited). Moved, withdrawn and
+retracted placeholders omit these times. Clew uses the latest edit or the
+original send for messages, and the page edit time for Notebook pages.
+When no source time is available it omits the time. The pin's own
+`pinned_ms` records when it was saved and still determines pin order.
+
 The Pinned section of the right rail uses the same `topic_pins` response
 as the Feed. It lists only visible, local dossiers and messages in the open
 topic or Conversation. It disappears on an empty list or when the reader
