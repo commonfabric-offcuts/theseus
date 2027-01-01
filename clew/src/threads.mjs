@@ -135,6 +135,14 @@ export function visitBoundary(thread, reader, boundary) {
       // The diff proves the person read an earlier revision. An edited
       // message they have never seen still counts as an ordinary arrival.
       if (item.struck) edited.add(item.id);
+      else if (item.preview && item.revision > 1) {
+        // The opening omits strike ranges beyond the displayed excerpt.
+        (boundary.editPreviews ??= new Map()).set(item.id, item.revision);
+      }
+    } else if (item.revision > 1 && boundary.editPreviews?.get(item.id) === item.revision &&
+               (item.struck || !item.preview)) {
+      boundary.editPreviews.delete(item.id);
+      if (item.struck) edited.add(item.id);
     }
   }
   const first = thread.messages.findIndex(item => ids.has(item.id) || later.has(item.id));

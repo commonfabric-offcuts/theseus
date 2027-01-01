@@ -14006,6 +14006,14 @@ function visitBoundary(thread, reader, boundary) {
       // The diff proves the person read an earlier revision. An edited
       // message they have never seen still counts as an ordinary arrival.
       if (item.struck) edited.add(item.id);
+      else if (item.preview && item.revision > 1) {
+        // The opening omits strike ranges beyond the displayed excerpt.
+        (boundary.editPreviews ??= new Map()).set(item.id, item.revision);
+      }
+    } else if (item.revision > 1 && boundary.editPreviews?.get(item.id) === item.revision &&
+               (item.struck || !item.preview)) {
+      boundary.editPreviews.delete(item.id);
+      if (item.struck) edited.add(item.id);
     }
   }
   const first = thread.messages.findIndex(item => ids.has(item.id) || later.has(item.id));
@@ -15641,9 +15649,21 @@ function paint(host, item, session, showChanges) {
   };
 }
 
+async function readMessageWords(item, { api, bootstrap }, signal, readClass) {
+  const source = checkedView(await api.view('source', { kind: 'message', id: item.id },
+    { signal, readClass }), bootstrap.instance_id);
+  signal.throwIfAborted();
+  if (source.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
+      source.topic_id !== item.topic_id || source.revision !== item.revision ||
+      source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
+    throw Error('Message changed.');
+  }
+  return source;
+}
+
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-function drawWords(host, item, session, onExpanded, stamp, editCaption) {
+function drawWords(host, item, session, onExpanded, stamp, editCaption, onSource) {
   let more, shown = false;
   let retire = paint(host, item, session, shown);
   function redraw(next) {
@@ -15659,7 +15679,6 @@ function drawWords(host, item, session, onExpanded, stamp, editCaption) {
     retire();
   }
   if (!item.preview) return edited ? dispose : retire;
-  const { api, bootstrap } = session;
   more = host.ownerDocument.createElement('button');
   more.className = 'message-more';
   more.type = 'button';
@@ -15670,14 +15689,9 @@ function drawWords(host, item, session, onExpanded, stamp, editCaption) {
   more.addEventListener('click', async () => {
     more.disabled = true;
     try {
-      const source = checkedView(await api.view('source', { kind: 'message', id: item.id },
-        { signal, readClass: 'foreground' }), bootstrap.instance_id);
-      if (signal.aborted || !more.isConnected) return;
-      if (source.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
-          source.topic_id !== item.topic_id || source.revision !== item.revision ||
-          source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
-        throw Error('Message changed.');
-      }
+      const source = await readMessageWords(item, session, signal, 'foreground');
+      if (!more.isConnected) return;
+      onSource?.(source);
       item = { ...item, ...source, preview: false };
       redraw(shown);
     } catch {
@@ -15889,7 +15903,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
     entry.retire = drawWords(entry.words, item, session, onExpanded, name,
-      revised ? editCaption(item, entry.placement) : undefined);
+      revised ? editCaption(item, entry.placement) : undefined, handlers?.confirmEdit);
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
   }
 }
@@ -16051,7 +16065,8 @@ function mountCards(host, signal, session, onRead, handlers) {
         entry.lineWait = gap.wait;
         thread.drawNew = count => {
           entry.lineCount = count;
-          drawLine(entry.line, count, thread.readTo, entry.lineWait, thread.editedOnly && count === thread.count);
+          drawLine(entry.line, count, thread.editProofPending ? null : thread.readTo,
+            entry.lineWait, thread.editedOnly && count === thread.count);
           thread.showCount(count);
         };
         if (!gap.day) gap.space = 34;
@@ -16071,7 +16086,8 @@ function mountCards(host, signal, session, onRead, handlers) {
           if (wait !== entry.lineWait) {
             entry.lineWait = wait;
             const count = entry.lineCount;
-            if (count != null) drawLine(entry.line, count, thread.readTo, wait, thread.editedOnly && count === thread.count);
+            if (count != null) drawLine(entry.line, count, thread.editProofPending ? null : thread.readTo,
+              wait, thread.editedOnly && count === thread.count);
           }
           if (marker) {
             if (!rendered.day) rendered.space = 34;
@@ -16312,7 +16328,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
   const reply = doc.getElementById('reply');
   const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
-  let arrival, retry = false, lastCursor, membership;
+  let arrival, retry = false, lastCursor, membership, editDivider, checkingEdits;
   const win = doc.defaultView;
   const read = async (args, readClass = 'foreground') => {
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
@@ -16386,6 +16402,51 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       return item?.unread && !item.removal && item.author_id !== current.reader;
     });
   }
+  function unresolvedEdits() {
+    const { thread, count } = editDivider ?? {};
+    const boundary = thread?.boundary;
+    if (boundary?.editPreviews?.size && thread.count === count &&
+        boundary.edited.size + boundary.editPreviews.size === count) return boundary;
+  }
+
+  function confirmEdit(source) {
+    if (signal.aborted || !editDivider) return;
+    const { thread, count } = editDivider, { boundary } = thread;
+    const { revision, source_ref: { id } } = source;
+    const item = current.messages.get(id);
+    if (boundary.editPreviews.get(id) !== revision || item?.revision !== revision ||
+        item.removal || item.withheld) return;
+    boundary.editPreviews.delete(id);
+    if (source.struck) boundary.edited.add(id);
+    thread.editProofPending = Boolean(unresolvedEdits());
+    thread.editedOnly = boundary.edited.size === thread.count;
+    if (!thread.editProofPending) thread.drawNew?.(count);
+  }
+
+  // Wait until after the first cards paint. The full read can distinguish
+  // a clipped change from a message whose first revision was never seen.
+  async function checkEditPreviews() {
+    try {
+      let boundary;
+      while (!signal.aborted && (boundary = unresolvedEdits())) {
+        const next = [...boundary.editPreviews].find(([id]) => !boundary.checkedEdits?.has(id));
+        if (!next) break;
+        const [id, revision] = next;
+        (boundary.checkedEdits ??= new Set()).add(id);
+        const item = current.messages.get(id);
+        if (item?.revision !== revision || item.removal || item.withheld) continue;
+        try {
+          const source = await readMessageWords(item, { api, bootstrap }, signal, 'background');
+          if (boundary === editDivider?.thread.boundary) confirmEdit(source);
+        } catch (error) {
+          if (!signal.aborted) failed(error);
+        }
+      }
+    } finally {
+      checkingEdits = false;
+    }
+  }
+
   function layout(thread, target, restart = false) {
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
@@ -16395,7 +16456,15 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     const fresh = thread ? gaps.arrivals(thread, breaks) : [];
     const arriving = new Set(fresh.map(row => row.left));
     const latest = fresh.at(-1);
-    thread?.drawNew?.(dividerCount(thread, preview, gapAfter, !!latest));
+    const count = thread ? dividerCount(thread, preview, gapAfter, !!latest) : 0;
+    editDivider = thread?.boundary.editPreviews?.size ? { thread, count } : null;
+    const pendingEdit = unresolvedEdits();
+    if (pendingEdit) thread.editProofPending = true;
+    thread?.drawNew?.(count);
+    if (!checkingEdits && pendingEdit && [...pendingEdit.editPreviews.keys()].some(id => !pendingEdit.checkedEdits?.has(id))) {
+      checkingEdits = true;
+      afterPaint(win, () => { void checkEditPreviews(); });
+    }
     if (!latest) retry = false;
     if (latest && !arrival && !retry) {
       if (lastCursor != null && latest.cursor >= lastCursor) retry = true;
@@ -16568,7 +16637,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     }
   }
   return {
-    prepare, preview, update,
+    prepare, preview, update, confirmEdit,
     gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
     load: gap => earlier(gap, true),
     get sparse() { return holes.length !== 0; },
@@ -20088,6 +20157,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),
+    confirmEdit: source => paging.confirmEdit(source),
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };

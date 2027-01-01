@@ -147,6 +147,22 @@ test('the divider distinguishes a revised message read before from a first arriv
   assert.equal(mixed.editedOnly, false);
 });
 
+test('a clipped edit takes full proof only for the revision first counted', () => {
+  const [opener, changed] = records(1, 2);
+  Object.assign(changed, { unread: true, revision: 2, preview: true, struck: null });
+  const open = thread([opener, changed]);
+  const boundary = visitBoundary(open, 'reader');
+  assert.equal(open.editedOnly, false);
+  assert.equal(boundary.editPreviews.get(changed.id), 2);
+  const struck = { revision: 1, added: [{ start: 1050, end: 1060 }], cuts: [] };
+  visitBoundary(thread([opener, { ...changed, revision: 3, preview: false, struck }]), 'reader', boundary);
+  assert.equal(boundary.edited.size, 0);
+  const refreshed = thread([opener, { ...changed, unread: false, preview: false, struck }]);
+  visitBoundary(refreshed, 'reader', boundary);
+  assert.equal(refreshed.editedOnly, true);
+  assert.equal(boundary.editPreviews.size, 0);
+});
+
 test('live holes straddling New count only proven authors, while an older gap adds no plus', () => {
   const prior = records(1, 4);
   const visit = visitBoundary(thread(prior), 'reader');

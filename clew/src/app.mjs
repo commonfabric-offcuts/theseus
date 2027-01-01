@@ -482,6 +482,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),
+    confirmEdit: source => paging.confirmEdit(source),
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };

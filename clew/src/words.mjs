@@ -111,9 +111,21 @@ function paint(host, item, session, showChanges) {
   };
 }
 
+export async function readMessageWords(item, { api, bootstrap }, signal, readClass) {
+  const source = checkedView(await api.view('source', { kind: 'message', id: item.id },
+    { signal, readClass }), bootstrap.instance_id);
+  signal.throwIfAborted();
+  if (source.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
+      source.topic_id !== item.topic_id || source.revision !== item.revision ||
+      source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
+    throw Error('Message changed.');
+  }
+  return source;
+}
+
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-export function drawWords(host, item, session, onExpanded, stamp, editCaption) {
+export function drawWords(host, item, session, onExpanded, stamp, editCaption, onSource) {
   let more, shown = false;
   let retire = paint(host, item, session, shown);
   function redraw(next) {
@@ -129,7 +141,6 @@ export function drawWords(host, item, session, onExpanded, stamp, editCaption) {
     retire();
   }
   if (!item.preview) return edited ? dispose : retire;
-  const { api, bootstrap } = session;
   more = host.ownerDocument.createElement('button');
   more.className = 'message-more';
   more.type = 'button';
@@ -140,14 +151,9 @@ export function drawWords(host, item, session, onExpanded, stamp, editCaption) {
   more.addEventListener('click', async () => {
     more.disabled = true;
     try {
-      const source = checkedView(await api.view('source', { kind: 'message', id: item.id },
-        { signal, readClass: 'foreground' }), bootstrap.instance_id);
-      if (signal.aborted || !more.isConnected) return;
-      if (source.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
-          source.topic_id !== item.topic_id || source.revision !== item.revision ||
-          source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
-        throw Error('Message changed.');
-      }
+      const source = await readMessageWords(item, session, signal, 'foreground');
+      if (!more.isConnected) return;
+      onSource?.(source);
       item = { ...item, ...source, preview: false };
       redraw(shown);
     } catch {

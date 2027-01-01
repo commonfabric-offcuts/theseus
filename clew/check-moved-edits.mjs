@@ -15,6 +15,16 @@ const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE)
 
 async function sample(route, story) {
   const { name, args } = route.request().postDataJSON();
+  if (name === 'source' && args.id === story.items?.[1]?.id && story.mode.startsWith('clipped-')) {
+    ++story.proofReads;
+    await story.proofGate.promise;
+    const item = story.items[1], stale = story.mode === 'clipped-stale';
+    const struck = story.mode === 'clipped-unseen' ? null : { revision: 1, cuts: [],
+      added: [{ start: 1050, end: 1060 }] };
+    return route.fulfill({ json: { instance_id: story.meta.instance_id,
+      source_ref: { kind: 'message', id: item.id }, topic_id: item.topic_id,
+      revision: item.revision + Number(stale), body: 'x'.repeat(1050) + 'new words.', struck } });
+  }
   if (args.topic_id !== 'orchard') return route.continue();
   if (name === 'topic_messages' && story.items) {
     if (args.message_ids) {
@@ -59,6 +69,16 @@ async function sample(route, story) {
     item.edit_placement = { root_id: opener.id, previous: [item.seq, 0], previous_ms: item.sent_ms,
       position: [last.seq, offset], at_ms };
   }
+  if (story.mode.startsWith('clipped-')) {
+    moved.preview = true;
+    moved.body = 'x'.repeat(1024);
+    moved.struck = null;
+    if (story.mode === 'clipped-mixed') {
+      question.unread = true;
+      question.author_id = 'maple';
+      question.author_kind = 'agent';
+    }
+  }
   if (story.mode === 'cross-day') {
     const oldDay = new Date(time(32)).setDate(new Date().getDate() - 1);
     moved.sent_ms = moved.edit_placement.previous_ms = oldDay;
@@ -88,7 +108,7 @@ async function sample(route, story) {
     reply_total: items.length - 1 };
   Object.assign(feed, { items: opening, newest_seq: items.at(-1).seq,
     dossiers: [{ root_id: opener.id, message_cursor: story.mode === 'sparse' ? opening[2].seq : null,
-      reply_total: items.length - 1, unread: Number(moved.unread) }] });
+      reply_total: items.length - 1, unread: items.filter(item => item.unread).length }] });
   await route.fulfill({ response, json: { ...json, feed } });
 }
 
@@ -101,7 +121,7 @@ async function verify(browser, origin, width, mode = 'day-boundary') {
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone });
   const visits = watchPage(page);
-  const story = { mode };
+  const story = { mode, proofReads: 0, proofGate: Promise.withResolvers() };
   try {
     page.setDefaultTimeout(8000);
     await page.route(origin + '/api/view', route => sample(route, story));
@@ -111,6 +131,47 @@ async function verify(browser, origin, width, mode = 'day-boundary') {
     await marker.waitFor({ state: 'attached' });
     const [opener, moved, question, own, last] = story.items;
     const card = item => host.locator('.message-card[data-id="' + item.id + '"]');
+    if (mode.startsWith('clipped-')) {
+      const divider = host.locator('.new-line small').first();
+      await divider.waitFor({ state: 'attached' });
+      const more = card(moved).locator('.message-more');
+      await more.waitFor({ state: 'attached' });
+      if (mode === 'clipped-mixed') {
+        assert.match(await divider.textContent(), /you read to/);
+        await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+        assert.equal(story.proofReads, 0);
+      } else {
+        assert.equal(await divider.textContent(), '');
+        const captureProof = async state => {
+          if (mode !== 'clipped-edit' || !CLEW_CAPTURE_DIR) return;
+          await divider.scrollIntoViewIfNeeded();
+          await page.screenshot({ path: join(CLEW_CAPTURE_DIR,
+            browser.browserType().name() + '-clipped-' + state + '-' + width + '.png') });
+        };
+        await captureProof('pending');
+        const source = page.waitForResponse(response => {
+          if (response.url() !== origin + '/api/view') return false;
+          const { name, args } = response.request().postDataJSON();
+          return name === 'source' && args.id === moved.id;
+        });
+        story.proofGate.resolve();
+        await source;
+        assert.equal(story.proofReads, 1);
+        if (mode === 'clipped-stale') {
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await divider.textContent(), '');
+        } else if (mode === 'clipped-unseen') {
+          await divider.filter({ hasText: 'you read to' }).waitFor();
+        } else {
+          await divider.filter({ hasText: 'edited since you read it' }).waitFor();
+        }
+        assert.equal(await more.count(), 1, 'reading proof leaves the excerpt collapsed');
+        await captureProof('verified');
+      }
+      assert.deepEqual(visits.failures(), []);
+      console.log(browser.browserType().name(), width, mode, 'divider only uses matching proof');
+      return;
+    }
     const capture = async name => {
       if (CLEW_CAPTURE_DIR) await page.screenshot({
         path: join(CLEW_CAPTURE_DIR, browser.browserType().name() + '-' + name + '-' + width + '.png'),
@@ -202,6 +263,7 @@ async function verify(browser, origin, width, mode = 'day-boundary') {
     assert.deepEqual(visits.failures(), []);
     console.log(browser.browserType().name(), width, mode, 'old positions, opener fixed, move time and same-minute own edit, divider, focus, one toggle');
   } finally {
+    story.proofGate.resolve();
     await page.close();
   }
 }
@@ -223,6 +285,10 @@ try {
         await verify(browser, origin, width, 'folded');
       }
       await verify(browser, origin, 1280, 'sparse');
+      await verify(browser, origin, 390, 'clipped-edit');
+      for (const mode of ['clipped-edit', 'clipped-unseen', 'clipped-stale', 'clipped-mixed']) {
+        await verify(browser, origin, 1280, mode);
+      }
     } finally {
       await browser.close();
     }

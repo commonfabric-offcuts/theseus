@@ -206,7 +206,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
     entry.retire = drawWords(entry.words, item, session, onExpanded, name,
-      revised ? editCaption(item, entry.placement) : undefined);
+      revised ? editCaption(item, entry.placement) : undefined, handlers?.confirmEdit);
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
   }
 }
@@ -368,7 +368,8 @@ export function mountCards(host, signal, session, onRead, handlers) {
         entry.lineWait = gap.wait;
         thread.drawNew = count => {
           entry.lineCount = count;
-          drawLine(entry.line, count, thread.readTo, entry.lineWait, thread.editedOnly && count === thread.count);
+          drawLine(entry.line, count, thread.editProofPending ? null : thread.readTo,
+            entry.lineWait, thread.editedOnly && count === thread.count);
           thread.showCount(count);
         };
         if (!gap.day) gap.space = 34;
@@ -388,7 +389,8 @@ export function mountCards(host, signal, session, onRead, handlers) {
           if (wait !== entry.lineWait) {
             entry.lineWait = wait;
             const count = entry.lineCount;
-            if (count != null) drawLine(entry.line, count, thread.readTo, wait, thread.editedOnly && count === thread.count);
+            if (count != null) drawLine(entry.line, count, thread.editProofPending ? null : thread.readTo,
+              wait, thread.editedOnly && count === thread.count);
           }
           if (marker) {
             if (!rendered.day) rendered.space = 34;
