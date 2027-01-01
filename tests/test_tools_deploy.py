@@ -1724,7 +1724,7 @@ class DeployRefusesJudgedTree(KnownRedsFiles, DeployCase):
                          [(RED_CASE, "live"), ("a whisper keeps its colour", "live")])
         measured = self.evidence_of("02-release")["record"]["measurements"]
         self.assertEqual([red["case"] for red in measured["known_reds"]], [RED_CASE, "a whisper keeps its colour"])
-        self.assertEqual(measured["native"]["steps"]["colors"], {"pass": 1, "total": 3}, "still counted as failed")
+        self.assertEqual(measured["native"]["steps"][RED_STEP[7:]], {"pass": 1, "total": 3}, "still counted as failed")
         self.assertEqual((measured.get("judged_tree") or {}).get("judged_commit"), self.judged)
 
     def test_a_red_the_known_reds_do_not_list_is_refused_for_the_judged_summary_as_for_any(self):
@@ -1750,7 +1750,7 @@ class DeployRefusesJudgedTree(KnownRedsFiles, DeployCase):
         self.assertEqual(written.get("judged"), {"judged_commit": self.judged, "commit": self.merged, "tree": self.tree},
                          "a summary taken with known reds records the tree it judged")
         measured = self.evidence_of("02-release")["record"]["measurements"]
-        self.assertEqual(measured["native"]["steps"]["colors"], {"pass": 1, "total": 3}, "still counted as failed")
+        self.assertEqual(measured["native"]["steps"][RED_STEP[7:]], {"pass": 1, "total": 3}, "still counted as failed")
         self.assertEqual(measured["judged_tree"]["judged_commit"], self.judged)
 
     def test_a_live_whole_run_is_read_from_the_shards_beside_its_summary_too(self):
@@ -1866,7 +1866,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         self.assertEqual(record["measurements"]["known_reds"], [
             {"step": RED_STEP, "case": case, "live_summary": str(live), "live_commit": HEAD, "why": "fails on the live release too",
              "taken_by": "live"} for case in (RED_CASE, "a whisper keeps its colour")])
-        self.assertEqual(record["measurements"]["native"]["steps"]["colors"], {"pass": 1, "total": 3}, "still counted as failed")
+        self.assertEqual(record["measurements"]["native"]["steps"][RED_STEP[7:]], {"pass": 1, "total": 3}, "still counted as failed")
         self.assertEqual(self.kills, [])
 
     def test_a_reader_step_is_taken_when_its_harness_printed_its_results_last(self):
@@ -2269,7 +2269,11 @@ class PolicyRepository:
     (tools/ci_known_reds.py) reads at the policy's source commit, the live commit and the deployed commit, and a policy
     that classifier's own load_policy() takes. The deploy reads the policy file through `run`, as FakeHost serves it."""
 
-    def policy_setup(self):
+    def policy_setup(self, *, with_card_marks=False):
+        # These historical policies compare a step and its own harness across
+        # source commits. All current browser modes share their harnesses.
+        if with_card_marks:
+            prior_browser_steps(self, "card-marks")
         from tools import ci_known_reds as ci
         self.ci = ci
         self.repo = self.config.live
@@ -2286,6 +2290,10 @@ class PolicyRepository:
                 release_check.REPLAY_FILE, "tests/fixtures/at_names.json")
                 else b"# stand-in source\nassert actual == expected\n" if path.endswith(".py")
                 else b"name: Checks\n" if path == ci.PRODUCER_WORKFLOW else STANDIN)
+        if with_card_marks:
+            with (self.repo / "tools/release_check.py").open("a") as source:
+                source.write('\nNATIVE_STEPS = NATIVE_STEPS + (NativeStep("card-marks", CARD_MARKS, (), "native.json"),)\n'
+                             'REQUIRED = REQUIRED + ("native-card-marks",)\n')
         self.source_commit = self.committed("inventory sources")
         # The live commit, the deploy's event base, where the policy is read: the reviewed sources as they were reviewed.
         self.live = self.source_commit
@@ -2631,7 +2639,7 @@ class DeployRefusesKnownRedsPolicyOfFewerSteps(PolicyRepository, KnownRedsFiles,
     reviewed those but not the candidate's admits nothing and refuses nothing, so each red falls to its live summary or an
     owner's acceptance, and the record names each step the candidate adds beyond it for the next policy to cover."""
 
-    ADDED = "native-webkit-device"
+    ADDED = "native-card-marks"
     # The live commit's release check: the candidate's without the added step.
     FEWER = ('\nNATIVE_STEPS = tuple(step for step in NATIVE_STEPS if "native-" + step.name != "%s")\n'
              'REQUIRED = tuple(name for name in REQUIRED if name != "%s")\n' % (ADDED, ADDED))
@@ -2639,7 +2647,7 @@ class DeployRefusesKnownRedsPolicyOfFewerSteps(PolicyRepository, KnownRedsFiles,
     def setUp(self):
         super().setUp()
         self.known_setup()
-        self.policy_setup()
+        self.policy_setup(with_card_marks=True)
         self.live_without_the_added_step()
 
     def again(self):
@@ -2648,7 +2656,7 @@ class DeployRefusesKnownRedsPolicyOfFewerSteps(PolicyRepository, KnownRedsFiles,
 
     def live_without_the_added_step(self, base=None):
         """The live commit's tools/release_check.py lacks ADDED (or reads as base), the policy's sources reviewed there;
-        the candidate's is this checkout's, which runs it."""
+        the candidate's includes the historical card-marks step."""
         checked = self.repo / "tools/release_check.py"
         candidate = checked.read_text()
         checked.write_text(candidate + self.FEWER if base is None else base)
@@ -2788,7 +2796,7 @@ class DeployRefusesKnownRedsPolicyOfAnEarlierSourceCommit(PolicyRepository, Know
     def setUp(self):
         super().setUp()
         self.known_setup()
-        self.policy_setup()
+        self.policy_setup(with_card_marks=True)
         checked, harness = self.repo / "tools/release_check.py", self.repo / release_check.CARD_MARKS
         candidate, kept = checked.read_text(), harness.read_bytes()
         checked.write_text(candidate + self.FEWER)
