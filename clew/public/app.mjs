@@ -11315,7 +11315,6 @@ function threadList(doc, signal, session, preview) {
     }
     for (const [node, height, single] of heights) {
       if (single) node.firstChild.style.webkitLineClamp = '1';
-      node.setAttribute('data-held', '');
       node.style.minHeight = node.style.maxHeight = height;
       node.style.overflow = 'clip';
       fixed.add(node);
@@ -11341,6 +11340,7 @@ function threadList(doc, signal, session, preview) {
     // Update existing words in place. New labels and faces wait for
     // release. A count never borrows the time or portrait column.
     const held = fixed.has(node);
+    if (held) node.setAttribute('data-held', row.waiting ? 'ask' : '');
     const showDetail = !held || !!detail.textContent;
     const showAway = away && (!held || node.hasAttribute('data-away'));
     const news = row.arrivals || (row.count ? row.count + ' new' : '');

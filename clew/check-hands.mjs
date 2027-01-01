@@ -106,22 +106,35 @@ async function exercise(browser, origin, width, post, mode) {
       const countSlots = () => selected.evaluate(node => [...node.querySelectorAll('small, strong')]
         .filter(part => /^\d+ new$/.test(part.textContent)).map(part => [part.tagName, part.textContent,
           part.getBoundingClientRect().bottom <= node.getBoundingClientRect().bottom]));
+      if (!phone) {
+        assert(await long.evaluate(node => node.firstChild.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) + 1));
+      }
+      await post('ask');
+      await find(board + ' [data-thread-id="' + data.long + '"].fresh').waitFor();
+      const askWeight = () => long.locator('span').evaluate(node => getComputedStyle(node).fontWeight);
+      assert.equal(await askWeight(), '650');
+      assert.equal(await long.locator('strong').textContent(), '');
+      assert.deepEqual(await countSlots(), []);
+      assert.equal((await target.boundingBox()).y, y);
       for (const count of [1, 2]) {
         await post('reply');
         await page.waitForFunction(n => document.querySelector('#messages .new-line span')?.textContent === n + ' new', count);
         assert.deepEqual(await countSlots(), []);
         assert.equal((await target.boundingBox()).y, y);
       }
+      await picture(mode + '-held');
+      // A receipt clears unread, but the reader still owes this Ask.
+      await post('read');
+      await post('reply');
+      await page.waitForFunction(() => document.querySelector('#messages .new-line span')?.textContent === '3 new');
+      await find(board + ' [data-thread-id="' + data.long + '"]:not(.fresh)').waitFor();
+      assert.equal(await askWeight(), '650');
+      assert.equal(await long.locator('strong').textContent(), '');
+      assert.deepEqual(await countSlots(), []);
+      assert(await target.evaluate((node, phone) => node.matches(phone ? ':focus' : ':hover'), phone));
+      assert.equal((await target.boundingBox()).y, y);
+      await picture(mode + '-receipt');
       if (!phone) {
-        assert(await long.evaluate(node => node.firstChild.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) + 1));
-        await post('ask');
-        await find(board + ' [data-thread-id="' + data.long + '"].fresh').waitFor();
-        assert.equal(await long.locator('span').evaluate(node => getComputedStyle(node).fontWeight), '650');
-        assert.equal(await long.locator('strong').textContent(), '');
-        assert.deepEqual(await countSlots(), []);
-        assert(await target.evaluate(node => node.matches(':hover')));
-        assert.equal((await target.boundingBox()).y, y);
-        await picture(mode + '-held');
         await post('wrap');
         await find(board + ' [data-thread-id="' + data.named + '"].fresh').waitFor();
         assert.equal((await title.boundingBox()).height, single);
@@ -135,15 +148,16 @@ async function exercise(browser, origin, width, post, mode) {
       }
       if (phone) await find('#back-to-thread').focus();
       else await page.mouse.move(0, 0);
-      await selected.locator('strong').filter({ hasText: '2 new' }).waitFor();
-      assert.deepEqual(await countSlots(), [['STRONG', '2 new', true]]);
+      await selected.locator('strong').filter({ hasText: '3 new' }).waitFor();
+      assert.deepEqual(await countSlots(), [['STRONG', '3 new', true]]);
       if (mode === 'labels') await sent.locator('.message-face').waitFor();
+      await long.locator('strong').filter({ hasText: /ask/i }).waitFor();
+      assert.equal(await askWeight(), '400');
       if (!phone) {
-        await long.locator('strong').filter({ hasText: /ask/i }).waitFor();
         assert((await title.boundingBox()).height > single);
         await title.evaluate(node => { node.style.maxWidth = ''; });
-        await picture(mode + '-released');
       }
+      await picture(mode + '-released');
       assert.deepEqual(visits.failures(), []);
       return { mode, width, passed: true };
     }

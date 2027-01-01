@@ -724,7 +724,8 @@
   font-weight: 400;
   line-height: 18px;
 }
-#clew :is(#threads, #topic-active, #day-list) [data-hands="yours"] > span {
+/* A held Ask can be read before it is answered. Its label waits for release. */
+#clew :is(#threads, #topic-active, #day-list) :is([data-hands="yours"], [data-held="ask"]) > span {
   font-weight: 650;
   color: var(--ink);
 }
