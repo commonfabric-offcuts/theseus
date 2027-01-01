@@ -331,6 +331,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-fold-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
@@ -461,7 +462,12 @@ checks the day, count, reading position, keyboard, taps, Reader and writer.
 The tab stores up to 300 manual fold choices per reader and topic by
 message ID. A second edge and a disclosure show what is hidden. The
 first tap or click opens a fold. A reader who opened a fold can fold it
-again with the Fold button. Other open messages have no such button.
+again with the Fold button. Opening a reply shows its target in full with
+the same button if the message can fold. X, the message menu and the
+button then control the fold across live updates, even after Send. Opening
+a new reply shows the target in full again. Starred messages stay open.
+`check-fold-reply.mjs` verifies the draft, caret, recipient, saved reply and
+target through these actions at 390 and 1280 px in both browsers.
 An automatic fold leaves the last line visible when the disclosure would
 take more room than that line and there is nothing else to reveal.
 The visible counts stay outside copied passages and quotes.
