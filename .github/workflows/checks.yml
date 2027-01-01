@@ -67,6 +67,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: plan
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -95,6 +96,7 @@ jobs:
         with:
           # The navigation step's shipped-editor case reads an older commit with git ls-tree, so the whole history.
           fetch-depth: 0
+          filter: blob:none
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
