@@ -56,7 +56,7 @@ class StoreProbe:
         class Store:
             name = "unentered"
 
-            def view(self, actor, name, args):
+            def view(self, actor, name, args, *, probe_passkey_helper=True):
                 self.name = name
                 probe.step(name, "callback")
                 if name == "explode":
@@ -240,6 +240,40 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(first.result()[0], 200)
         self.assertEqual(self.request("next", "background")[0], 200)
         self.assertFalse(any(name.startswith("expired") for name, _ in self.probe.events))
+        self.assertEqual(self.admission().contention()["refusals_by_class"],
+                         {"background": {"total": len(waiters) + 1, "by_view": {"other": len(waiters) + 1}}})
+
+    def test_health_counts_only_known_view_names_in_the_effective_lane(self):
+        admission = self.admission()
+        for lane in admission.lanes.values():
+            lane["max_waiters"] = 0
+        held = [admission.acquire(name, time.monotonic() + 10) for name in admission.lanes]
+        try:
+            for _ in range(2):
+                self.assertEqual(self.request("topic", args={"topic_id": "private-topic"})[0], 503)
+                self.assertEqual(self.request("topic", "background")[0], 503)
+                self.assertEqual(self.request("people", "foreground")[0], 503)
+                self.assertEqual(self.request(path="/api/bootstrap")[0], 503)
+            for name in ("private-view", "bootstrap", "private-topic"):
+                self.assertEqual(self.request(name, "background")[0], 503)
+            self.assertEqual(self.probe.created, 0)
+        finally:
+            for ticket in held:
+                admission.release(ticket)
+
+        for _ in range(2):
+            status, body = self.request("health")
+            self.assertEqual(status, 200)
+            counts = body["server"]["read_contention"]
+            self.assertEqual(counts["lane_refusals"], 11)
+            self.assertEqual(counts["refusals_by_class"], {
+                "foreground": {"total": 4, "by_view": {"topic": 2, "bootstrap": 2}},
+                "background": {"total": 7, "by_view": {"topic": 2, "people": 2, "other": 3}},
+            })
+            self.assertNotIn("private", json.dumps(counts))
+            self.assertNotIn("fixture-actor", json.dumps(counts))
+        self.assertEqual(self.probe.created, 2)
+        self.assertEqual(self.probe.events, [("health", "callback"), ("health", "close")] * 2)
 
     def test_default_and_explicit_foreground_share_fifo_without_borrowing(self):
         entered, release = self.probe.hold("first")
@@ -411,6 +445,8 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(first.result()[0], 200)
         self.assertEqual(joiner.result(timeout=2)[0], 200)
         self.assertEqual(self.callbacks("attention"), ["attention"])
+        self.assertEqual(self.admission().contention()["refusals_by_class"],
+                         {"background": {"total": 1, "by_view": {"attention": 1}}})
 
     def test_a_page_that_joins_a_read_has_its_window_counted_from_its_own_arrival(self):
         now, release, first, joiner = self.joined_late()
@@ -420,6 +456,8 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         release.set()
         self.assertEqual(first.result()[0], 200)
         self.assertEqual(self.callbacks("attention"), [])
+        self.assertEqual(self.admission().contention()["refusals_by_class"],
+                         {"background": {"total": 2, "by_view": {"attention": 2}}})
 
     def test_a_page_that_joins_a_read_its_lane_has_just_withdrawn_reads_for_itself(self):
         # Every page in the read had gone when the lane withdrew it; a page that
