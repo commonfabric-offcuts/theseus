@@ -2286,14 +2286,14 @@ class PolicyRepository:
         for path in self.paths:
             target = self.repo / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes((ci.ROOT / path).read_bytes() if path.startswith("tools/") or path in (
+            contents = ((ci.ROOT / path).read_bytes() if path.startswith("tools/") or path in (
                 release_check.REPLAY_FILE, "tests/fixtures/at_names.json")
                 else b"# stand-in source\nassert actual == expected\n" if path.endswith(".py")
                 else b"name: Checks\n" if path == ci.PRODUCER_WORKFLOW else STANDIN)
-        if with_card_marks:
-            with (self.repo / "tools/release_check.py").open("a") as source:
-                source.write('\nNATIVE_STEPS = NATIVE_STEPS + (NativeStep("card-marks", CARD_MARKS, (), "native.json"),)\n'
-                             'REQUIRED = REQUIRED + ("native-card-marks",)\n')
+            if with_card_marks and path == "tools/release_check.py":
+                contents += (b'\nNATIVE_STEPS = NATIVE_STEPS + (NativeStep("card-marks", CARD_MARKS, (), "native.json"),)\n'
+                             b'REQUIRED = REQUIRED + ("native-card-marks",)\n')
+            target.write_bytes(contents)
         self.source_commit = self.committed("inventory sources")
         # The live commit, the deploy's event base, where the policy is read: the reviewed sources as they were reviewed.
         self.live = self.source_commit
