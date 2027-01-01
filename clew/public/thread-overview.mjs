@@ -35,13 +35,31 @@ function renderOverview(doc, { title, total, groups, more, shelves }, ui) {
   reconcile(doc.getElementById('past-list'), past);
 }
 
-async function listPage(read, topic, group, cursor, preview) {
+async function listPage(read, topic, group, cursor, preview, limit = 24, kept = false) {
   const open = group === 'Open', trash = group === 'Trash';
+  // The sparse opening excludes dossiers closed with Keep on the full
+  // page. Only topics reporting those rows need the inclusive projection.
+  if (open && kept) {
+    const answer = await read('topic_open_dossiers', { topic_id: topic, limit, ...(cursor != null && { cursor }) });
+    const next = answer.next_cursor;
+    if (answer.topic_id !== topic || !Array.isArray(answer.items) || answer.items.length > limit ||
+        next != null && (!answer.items.length || !Array.isArray(next) || JSON.stringify(next) === JSON.stringify(cursor)))
+      throw Error('Unexpected active threads.');
+    return { next, rows: answer.items.map(item => {
+      if (!item.root_id || typeof item.root_id !== 'string') throw Error('Unexpected thread.');
+      const newest = item.placement?.observed_through;
+      return { id: item.root_id, title: item.title || 'Thread', count: item.unread ?? 0, waiting: item.waits,
+        newest, ms: item.activity_ms, menuTarget: {
+          id: item.root_id, through: newest, aside: item.placement?.aside_revision,
+          kept: !!item.kept, blocked: !Number.isSafeInteger(newest) || newest < 1,
+        } };
+    }) };
+  }
   const name = open ? 'topic_dossiers' : trash ? 'dossier_trash' : 'dossier_archive';
-  const answer = await read(name, { topic_id: topic, limit: 24,
+  const answer = await read(name, { topic_id: topic, limit,
     ...(!open && !trash && { fold: group.toLowerCase() }), ...(cursor != null && { cursor }) });
   const next = answer.next_cursor;
-  if (answer.topic_id !== topic || !Array.isArray(answer.items) || (!open && answer.items.length > 24) ||
+  if (answer.topic_id !== topic || !Array.isArray(answer.items) || (!open && answer.items.length > limit) ||
       next != null && (JSON.stringify(next) === JSON.stringify(cursor) ||
         (trash ? !Number.isSafeInteger(next) || next < 1 : !Array.isArray(next))))
     throw Error('Could not confirm the thread list.');
@@ -56,7 +74,7 @@ async function listPage(read, topic, group, cursor, preview) {
     if (!id || typeof id !== 'string' || !trash && !!item.aside_done !== (group === 'Done'))
       throw Error('Unexpected thread.');
     const title = item.withheld || item.removal ? 'Thread' : item.title || item.name || item.excerpt || 'Thread';
-    return { id, title, ms: item.activity_ms, count: item.unread ?? 0 };
+    return { id, title, newest: item.latest, ms: item.activity_ms, count: item.unread ?? 0 };
   });
   // The two archived projections have no timestamp. Resolve the visible
   // roots in a single bounded read on expansion and retain only the dates.

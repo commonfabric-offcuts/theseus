@@ -57,3 +57,33 @@ test('folds use bounded, distinct views and reject foreign or misfiled rows and 
     't', 'Open', [2]));
   assert.deepEqual(queries.slice(0, 3), [['dossier_archive','done'], ['dossier_trash',undefined], ['dossier_archive','archived']]);
 });
+
+test('inclusive active list uses its own bounded cursor and carries Keep rows without filing them', async () => {
+  const calls = [];
+  const read = async (name, args) => {
+    calls.push({ name, args });
+    return { topic_id: 't', items: [{ root_id: 'm', title: 'Still active', kept: true,
+      placement: { observed_through: 7 }, activity_ms: 101, unread: 2 }], next_cursor: [7, 4] };
+  };
+  const page = await listPage(read, 't', 'Open', [9, 5], null, 24, true);
+  assert.deepEqual(calls, [{ name: 'topic_open_dossiers', args: { topic_id: 't', limit: 24, cursor: [9, 5] } }]);
+  assert.equal(page.rows[0].newest, 7);
+  assert.deepEqual(page.rows[0].menuTarget, { id: 'm', through: 7, aside: undefined, kept: true, blocked: false });
+  assert.equal(page.rows[0].title, 'Still active');
+  assert.equal(page.rows[0].count, 2);
+  assert.deepEqual(page.next, [7, 4]);
+  await assert.rejects(listPage(read, 't', 'Open', page.next, null, 24, true));
+  await assert.rejects(listPage(read, 'other', 'Open', null, null, 24, true));
+});
+
+test('finished topic pages request ten rows per fold and reject overlong responses', async () => {
+  for (const group of ['Done', 'Archived']) {
+    const read = async (name, args) => {
+      assert.equal(name, 'dossier_archive');
+      assert.deepEqual(args, { topic_id: 't', limit: 10, fold: group.toLowerCase() });
+      return { topic_id: 't', items: Array.from({ length: 11 }, (_, n) =>
+        ({ message_id: String(n), aside_done: group === 'Done', activity_ms: n + 1 })), next_cursor: null };
+    };
+    await assert.rejects(listPage(read, 't', group, null, null, 10), /confirm/);
+  }
+});

@@ -1,8 +1,10 @@
 // One projection for the authenticated reader's current outcome. Visits can
-// come and go while this read is in flight. Only changing outcomes, losing
-// access or ending the session can retire it.
+// come and go while a check is in flight. Manual page reads can interrupt
+// a passive check without advancing either of its cursors.
+import { isBusy } from '../../web/api.mjs';
 import { checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { reloader } from '../../web/live.mjs';
+import { refreshQueue } from './refresh.mjs';
 import { folderState, folderTree, outlineRows } from './folders.mjs';
 import { orderOf } from '../../web/outline-order.mjs';
 
@@ -59,7 +61,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
+export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -67,20 +69,21 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   const recent = new Map();
   let current;
   function start(workspace) {
-    const controller = new AbortController(), { signal } = controller;
-    const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background' });
-      signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
-    };
+    let pass, reload, behind = false, warning = null;
+    const lifetime = new AbortController(), loading = new Map(), missed = new Map();
+    const owner = refreshes.owner(lifetime.signal, error => {
+      warning = error;
+      busy(true, !loading.size, actions());
+      failed(error);
+    });
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let disclosure = 0, painted = false;
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
     }
-    const info = async () => {
+    const info = async (read, signal) => {
       // The directory already loads outcome names and conversation IDs.
       // Reuse it on opening so the pinned row costs no extra request.
       const listed = !checkpoints && await lookup?.(workspace);
@@ -98,7 +101,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       }
       return { title: found.title, conversation };
     };
-    const pages = async (id, previous) => {
+    const pages = async (read, id, previous) => {
       const rows = new Map(previous?.rows);
       let next = previous?.next, order, last, root = previous?.root, loaded = previous?.loaded ?? 0;
       const count = requested.get(id) ?? 1;
@@ -111,28 +114,30 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         last = part.rows.at(-1)?.list_position;
         loaded++;
       } while (next && loaded < count);
-      requested.set(id, loaded);
       return { rows, next, order, last, loaded, root };
     };
-    async function roots() {
-      const page = await pages(null);
+    async function roots(read) {
+      const page = await pages(read, null);
       const { folders: rows = [], selected: home } = page.root;
       return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
         levels: new Map([[null, page]]) };
     }
-    async function initial() {
-      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+    async function initial(read, signal) {
+      // Once painted, keep one outstanding turn for this list even
+      // when a projection needs rebuilding. Keep first load parallel.
+      const [{ title, conversation }, loaded] = painted ? [await info(read, signal), await roots(read)] :
+        await Promise.all([info(read, signal), roots(read)]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       return { ...loaded, title };
     }
-    async function expand(next, id = null) {
+    async function expand(read, next, id = null) {
       for (const row of next.tree.get(id)) {
         if (!folders.open(row.id)) continue;
-        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(row.id));
-        await expand(next, row.id);
+        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(read, row.id));
+        await expand(read, next, row.id);
       }
     }
-    async function update() {
+    async function update(read, signal) {
       if (!workspace) {
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
         signal.throwIfAborted();
@@ -149,7 +154,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         const answer = await read('changes', { windows, limit });
         const baseline = windows.map(({ scope }, i) =>
           scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        next = await initial();
+        next = await initial(read, signal);
         saved = baseline;
       } else {
         let cursors = checkpoints;
@@ -177,55 +182,150 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
           renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
           if (next) next = patch(next, answer, keys);
         }
-        if (!next || renamed) next = await initial();
+        if (!next || renamed) next = await initial(read, signal);
         saved = finished;
       }
-      const requestedMore = more;
       const revision = disclosure;
-      const page = next.levels.get(requestedMore);
-      if (page?.next || next.disclosure !== revision) {
+      if (missed.size || next.disclosure !== revision) {
         next = { ...next, disclosure: revision, levels: new Map(next.levels) };
-        if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
-        await expand(next);
+        await expand(read, next);
+        for (const { more } of missed.values()) {
+          if (more === undefined) continue;
+          const page = next.levels.get(more);
+          if (page?.next) next.levels.set(more, await pages(read, more, page));
+        }
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
       changes?.(observed);
       checkpoints = saved;
-      if (more === requestedMore) more = undefined;
+      missed.clear();
+      save(next);
+    }
+    function save(next) {
+      if (snapshot !== next) {
+        for (const [id, page] of next.levels) requested.set(id, page.loaded);
+      }
       recent.delete(workspace);
       recent.set(workspace, { snapshot: next, checkpoints });
       if (recent.size > 4) recent.delete(recent.keys().next().value);
       if (!painted || next !== snapshot) {
         painted = true;
         snapshot = next;
-        const items = outlineRows(next.tree, next.levels, folders);
-        const conversation = items.find(row => row.kind === 'conversation');
-        if (conversation) {
-          items.splice(items.indexOf(conversation), 1);
-          items.unshift({ ...conversation, title: 'Conversation' });
-        }
-        paint(items, next.title, !!next.levels.get(null).next);
+        draw();
       }
     }
-    const refresh = reloader(async () => {
-      if (signal.aborted) return;
-      busy(true);
-      try {
-        try { await update(); }
-        catch (error) {
-          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
-          checkpoints = null;
-          await update();
-        }
-        if (!signal.aborted) failed(null);
-      } catch (error) {
-        if (!signal.aborted) failed(error);
-      } finally {
-        if (!signal.aborted) busy(false);
+    function draw() {
+      const items = outlineRows(snapshot.tree, snapshot.levels, folders);
+      const conversation = items.find(row => row.kind === 'conversation');
+      if (conversation) {
+        items.splice(items.indexOf(conversation), 1);
+        items.unshift({ ...conversation, title: 'Conversation' });
       }
-    });
-    return { controller, refresh, get id() { return workspace; },
+      paint(items, snapshot.title, !!snapshot.levels.get(null).next);
+    }
+    const reader = options => async (name, args) => {
+      options.signal.throwIfAborted();
+      const answer = await api.view(name, args, options);
+      options.signal.throwIfAborted();
+      return checkedView(answer, bootstrap.instance_id);
+    };
+    function replace() {
+      pass?.abort();
+      pass = new AbortController();
+      const { signal } = pass;
+      const background = owner.forPass(signal);
+      reload = reloader(async () => {
+        if (signal.aborted) return;
+        behind = true;
+        const read = reader(painted ? background : { signal, readClass: 'background' });
+        let exhausted = false;
+        busy(true, !!warning || !!missed.size);
+        try {
+          try { await update(read, signal); }
+          catch (error) {
+            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            checkpoints = null;
+            await update(read, signal);
+          }
+          if (!signal.aborted) {
+            behind = false;
+            warning = null;
+            failed(null);
+          }
+        } catch (error) {
+          exhausted = !painted && isBusy(error);
+          if (!signal.aborted) failed(error);
+        } finally {
+          if (!signal.aborted) {
+            owner.finish();
+            // A receipt queued before the first paint must not restart an
+            // exhausted opening. Retry will read a fresh baseline. A
+            // successful opening still processes every queued change.
+            if (exhausted) replace();
+            busy(false);
+          }
+        }
+      });
+    }
+    function refresh() {
+      // Record arrivals even when the foreground page we are waiting
+      // for is subsequently closed. Both original cursors still apply.
+      behind = true;
+      if (!loading.size) return reload();
+    }
+    const actions = () => loading.size ? [...loading.values()].map(row => row.action) : null;
+    function settled() {
+      busy(!!loading.size, !!missed.size, actions());
+      if (!missed.size) failed(warning);
+      if (!loading.size && behind) {
+        const resume = reload;
+        queueMicrotask(() => { if (resume === reload) void resume(); });
+      }
+    }
+    // A press takes only its own level. Independent pages can finish in
+    // either order. Apply each to the latest paint without confirming
+    // either changes cursor. Only passive reads share the retry schedule.
+    async function press(action) {
+      const id = action.folder ?? action.more;
+      if (loading.has(id)) return;
+      if (!loading.size) replace();
+      const controller = new AbortController(), { signal } = controller;
+      const read = reader({ signal, readClass: 'foreground' });
+      loading.set(id, { controller, action });
+      missed.delete(id);
+      busy(true, !!missed.size, actions());
+      try {
+        const previous = snapshot.levels.get(id);
+        const levels = new Map(snapshot.levels);
+        if (action.folder) {
+          if (!previous) levels.set(id, await pages(read, id));
+          await expand(read, { tree: snapshot.tree, levels }, id);
+        } else if (previous?.next) levels.set(id, await pages(read, id, previous));
+        signal.throwIfAborted();
+        const merged = new Map(snapshot.levels);
+        for (const [key, level] of levels) {
+          if (key === id || !merged.has(key)) merged.set(key, level);
+        }
+        save({ ...snapshot, levels: merged, disclosure });
+      } catch (error) {
+        if (signal.aborted) return;
+        missed.set(id, action);
+        failed(error);
+      } finally {
+        if (!signal.aborted) {
+          loading.delete(id);
+          settled();
+        }
+      }
+    }
+    replace();
+    return { retire() {
+        pass.abort();
+        lifetime.abort();
+        for (const { controller } of loading.values()) controller.abort();
+      }, refresh, get id() { return workspace; },
+      retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -241,16 +341,37 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
         return [snapshot.title, ...path].join(' / ');
       },
-      more(id) { more = id; return refresh(); },
+      more(id) { return press({ more: id }); },
       toggle(id) {
-        if (!snapshot?.tree.has(id)) return;
-        folders.set(id, !folders.open(id));
-        disclosure++;
-        return refresh();
+        if (!painted || !snapshot.names.has(id)) return;
+        const opening = !folders.open(id);
+        folders.set(id, opening);
+        draw();
+        if (opening) {
+          disclosure++;
+          return press({ folder: id });
+        }
+        // A close is entirely local. A late response for this branch
+        // must not repopulate its rows or leave a spurious Retry.
+        let cancelled = false;
+        for (const key of [...loading.keys(), ...missed.keys()]) {
+          let target = key;
+          while (target && target !== id) target = snapshot.names.get(target)?.parent_id;
+          if (target !== id) continue;
+          loading.get(key)?.controller.abort();
+          loading.delete(key);
+          missed.delete(key);
+          cancelled = true;
+        }
+        if (cancelled) {
+          if (!loading.size) replace();
+          settled();
+        }
       } };
   }
   function retire() {
-    current?.controller.abort();
+    current?.retire();
+    failed(null);
     current = null;
     paint([], '', false);
   }
@@ -264,6 +385,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
+    retry: () => current?.retry(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },

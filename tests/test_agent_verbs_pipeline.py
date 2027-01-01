@@ -15,6 +15,13 @@ from test_posting_fixtures import create_piece_topic
 from test_agent_verbs import AgentVerbCase
 
 
+ASK_REMINDER = """Ask sent. Open with a short question and leave out the name.
+1. The first sentence of an Ask is the question itself, ending in "?", in 120 characters or fewer.
+2. Then at most three short facts, one per choice where that helps.
+3. No "@name" at the start, since the card already says who's asked.
+"""
+
+
 class PipelineVerbCase(AgentVerbCase):
     # w1 is owner's outcome; agent-a is its coordinator and agent-b a member.
     create_topic = create_piece_topic
@@ -28,6 +35,13 @@ class PipelineVerbCase(AgentVerbCase):
     def ok(self, *argv, actor="agent-a", stdin=b""):
         code, out, err = self.run_cli(*argv, actor=actor, stdin=stdin)
         self.assertEqual((code, err), (0, ""), out)
+        return out
+
+    def post_blocker(self, piece, words, expected_stderr):
+        code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Resolve a separate blocker", "--asks", "owner",
+                                      "--option", "Proceed", "--option", "Wait", "--default", "Wait",
+                                      "--blocks", "piece:" + piece, words)
+        self.assertEqual((code, err), (0, expected_stderr), out)
         return out
 
     def open_topics(self, *topics):
@@ -148,9 +162,7 @@ class PipelineVerbCase(AgentVerbCase):
             self.assertEqual((status, out), (2, ""), argv)
             self.assertIn(code, err)
         self.assertEqual(self.sql("SELECT count(*) FROM messages")[0][0], before, "a refused post sends nothing")
-        out = self.ok("post", "t1", "--divergence-reason", "Resolve a separate blocker", "--asks", "owner",
-                      "--option", "Proceed", "--option", "Wait", "--default", "Wait",
-                      "--blocks", "piece:" + piece, "Please restart fseventsd.\nIt stopped at 9.")
+        out = self.post_blocker(piece, "Please restart fseventsd.\nIt stopped at 9.", ASK_REMINDER)
         message = out.split()[1]
         self.assertRegex(out, r"^posted (m-\S+) in t1 \(\d+ deliveries queued\); it holds piece %s until it is answered\n"
                               r"Cover next · Please restart fseventsd\. · updated \d+s ago\n"
@@ -212,11 +224,9 @@ class PipelineVerbCase(AgentVerbCase):
         self.ok("add", "w1", "--title", "Build me", "--section", "now", "--size", "medium", "--note", "n", "-")
         piece = self.ok("piece", "w1", "1", "--topic", "t1", "--stage", "build").split()[2]
         messages = []
-        for words in ("Please restart fseventsd.", "May I rebase it?"):
+        for words, expected_stderr in (("Please restart fseventsd.", ASK_REMINDER), ("May I rebase it?", "")):
             clock[0] += 1000
-            messages.append(self.ok("post", "t1", "--divergence-reason", "Resolve a separate blocker", "--asks", "owner",
-                                    "--option", "Proceed", "--option", "Wait", "--default", "Wait",
-                                    "--blocks", "piece:" + piece, words).split()[1])
+            messages.append(self.post_blocker(piece, words, expected_stderr).split()[1])
         held = [line for line in self.ok("pipeline", "w1", "--section", "now").splitlines() if line.startswith("     held:")]
         self.assertEqual(held, ["     held: waiting on owner — May I rebase it? (%s)" % messages[1],
                                 "     held: waiting on owner — Please restart fseventsd. (%s)" % messages[0]])
@@ -353,7 +363,17 @@ class PipelineVerbCase(AgentVerbCase):
         # Placed 1 to 7. The release is combined from a piece started on 7 then 5; a piece waits to combine with 4
         # then 3; 1 is in Build; 2 and 6 are not started.
         released = self.ok("piece", "w1", "7,5", "--topic", "t1", "--stage", "wait").split()[2]
-        self.assertRegex(self.ok("combine", "w1", "--release", "23", "--pieces", released, "--topic", "t1"), r"^release 23 combined as p-\w+ with 7, 5\n$")
+        combine = ("combine", "w1", "--release", "23", "--pieces", released, "--topic", "t1")
+        code, out, err = self.run_cli(*combine)
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertIn("FREEZE_REQUIRED", err)
+        target = {"piece_id": released}
+        revision = self.store.view("agent-a", "pipeline_freeze", target)["piece_revision"]
+        result = self.committed(self.command("pipeline.freeze", {
+            "base_commit": "a" * 40, "head_commit": "b" * 40, "files": ["web/stage-fixture.mjs"],
+        }, target, {"piece_revision": revision}, actor="agent-a"))
+        self.assertFalse(result["freeze"]["judged"])
+        self.assertRegex(self.ok(*combine), r"^release 23 combined as p-\w+ with 7, 5\n$")
         self.ok("piece", "w1", "4,3", "--topic", "t2", "--stage", "wait")
         self.ok("piece", "w1", "1", "--topic", "t3", "--stage", "build")
         listed = [int(line.split()[0]) for line in self.ok("pipeline", "w1", "--section", "now").splitlines() if line[:1].isdigit()]

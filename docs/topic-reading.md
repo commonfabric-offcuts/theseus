@@ -699,8 +699,28 @@ visibility, exposure and removal checks as the separate reads.
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
 submissions, or null when it cannot fit. The bundled feed admits up to 32
 message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
-use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
-read and the browser uses the separate reads.
+use space left after the ordinary feed and editor.
+
+Core measures the assembled opening with the reader's counts and attachment
+annotations. If it still exceeds the limit without optional fields and extra
+preview replies, Core defers whole trailing dossiers. The feed's `next_cursor`
+continues after the last retained dossier. A lone dossier can open with just
+its root and a `message_cursor` for all its replies. Only the returned content
+counts toward exposure. The size log records byte counts by part without
+reader names, message text or identifiers. If the required fields and first
+root cannot fit, Core refuses the combined read and the browser uses the
+separate reads.
+
+The optional `reply_editor` is the same reader’s `editor_state` for one
+message with `limit: 1` and `unsent: true`. A public message address takes
+precedence, including one outside the preview. Otherwise Core chooses the
+newest public message in the open preview thread with the latest activity.
+Whispers, withheld, removed and withdrawn messages cannot supply this state.
+Core omits it first when the opening reaches the byte limit. Clew can use it
+only for the initial, exactly matching reply. Clew checks for newer content
+both before and after local draft recovery. A newer notice, a different
+selection, Retry or a return to the thread uses the ordinary editor read
+and local recovery.
 
 With a message address, Core checks access to both the message and its topic
 in the same snapshot. The required `landing` field contains only the instance,
@@ -745,6 +765,44 @@ oldest first. `dossiers` lists the admitted roots in page order, each with `root
 and a `message_cursor` when more replies are available. The cursor starts from the
 contiguous recent replies, so an older preview can appear again in an earlier page.
 Clients merge these pages by message ID.
+
+### Who has the thread
+
+For a person, each row of `topic_dossiers.dossiers`, the same rows in
+`topic_opening.feed`, and each `topic_open_dossiers.items` row reports
+`hands` for that reader. This does not change the saved order or move any
+cards. It uses the current thread membership, including joins. Activity
+elsewhere in the topic cannot answer a thread.
+
+| hands | reason | message_id |
+| --- | --- | --- |
+| `none` | null | null when the reader has never written here |
+| `yours` | `ask` | Oldest open Ask on the reader |
+| `yours` | `unread_answer` | Newest unread public agent answer |
+| `yours` | `no_answer` | Reader's outstanding message |
+| `theirs` | null | Reader's outstanding message |
+| `answered` | null | Newest public agent answer |
+
+An Ask takes precedence over an unread answer, which takes precedence over
+an overdue reply. An Ask from a person carries its message ID with `who`
+null and `agent_count` zero. Reading the answer updates the next read on every device.
+A partial answer in a conversation leaves work with the agent. If the
+reader wrote here and responsibility is unclear, the row stays with the
+reader. Private messages and removed words cannot count as public answers.
+
+`since` is a timestamp in milliseconds since the Unix epoch. A delivery
+alone has `sign: "received"`, `who: null` and `agent_count: 0`.
+A thumbs-up, an explicit acknowledgement or a hosted turn handed the message
+shows `thumb`, `ack` or `turn`. `who` identifies the first agent to pick it
+up and `agent_count` counts distinct agents. A claim made before an edit
+hold was released cannot take up that message. A turn handed only a
+whisper counts for its sender without recording public activity.
+A running turn keeps the work
+active. At 20 minutes without a further sign or an answer, including from
+the end of a turn, `sign` becomes `no_answer_yet`. Clients can use
+`message_id` to load the relevant card even when it fell outside the preview.
+
+### Reply counts
 
 In both `topic_dossiers` and the `topic_opening` feed, a dossier with a non-null
 `message_cursor` includes `reply_total`. It counts all replies visible to this
