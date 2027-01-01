@@ -314,13 +314,6 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
-    waiting(value) {
-      const failure = get('topics-failure');
-      const words = value ? session.openingRetryWords : 'Couldn’t refresh your topics.';
-      failure.firstChild.nodeValue = words + ' ';
-      if (value) retry.setAttribute('aria-disabled', 'false');
-      listFailed(value);
-    },
     paint(items, name, hasMore) {
       creation.workspace(name ? list.id : null);
       const previous = new Map(choices.map(item => [key(item), item]));

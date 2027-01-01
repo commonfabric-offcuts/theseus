@@ -1,10 +1,12 @@
 import { attemptOf, isReadCancellation } from '../../web/api.mjs';
 import { readFailure } from '../../web/freshness.mjs';
 
-export const openingRetryWords = 'The board is busy. Still trying…';
+export const openingTopicWords = 'Still trying to open this topic…';
+export const openingOfflineWords = "You're offline. This topic will open when you're back.";
+export const openingTeamWords = 'Still trying to open Team…';
 export const openingReadOptions = { singleRead: true, propagateOpeningErrors: true };
 export const openingFailuresKey = 'clew.opening-failures';
-const delays = [750, 1500, 3000, 6000, 10000];
+const delays = [250, 750, 1500, 3000, 6000, 10000];
 const reported = new Set([
   'AUTHORITY_BUSY', 'AUTHORITY_CHANGED', 'CAPABILITIES_UNAVAILABLE', 'DATABASE_BUSY',
   'FORBIDDEN', 'INVALID_BINDING', 'NOT_FOUND', 'ORIGIN_REFUSED', 'PAGE_DELETED',
@@ -44,18 +46,20 @@ function record(document, code) {
 // retries across empty surfaces and starts none while hidden. Each
 // surface retains a single in-flight request until it answers or times out.
 export function openingRetries(document, signal) {
-  const pending = new Set();
-  let timer, nextStart = 0;
+  const pending = new Set(), openings = new Set();
+  const win = document.defaultView;
+  const offline = () => win?.navigator?.onLine === false;
+  let timer, nextStart = 0, wasOffline = offline();
 
   function schedule() {
     clearTimeout(timer);
-    if (signal.aborted || document.hidden || !pending.size) return;
+    if (signal.aborted || document.hidden || offline() || !pending.size) return;
     const next = [...pending].reduce((first, entry) => {
       if (!first || entry.manual && !first.manual || entry.manual === first.manual && entry.due < first.due) return entry;
       return first;
     }, null);
     timer = setTimeout(() => {
-      if (signal.aborted || document.hidden || !pending.has(next)) return schedule();
+      if (signal.aborted || document.hidden || offline() || !pending.has(next)) return schedule();
       pending.delete(next);
       next.manual = false;
       nextStart = Date.now() + delays[0];
@@ -63,7 +67,16 @@ export function openingRetries(document, signal) {
       schedule();
     }, Math.max(0, next.due - Date.now(), nextStart - Date.now()));
   }
+  function connection() {
+    const disconnected = offline();
+    if (wasOffline && !disconnected) nextStart = 0;
+    wasOffline = disconnected;
+    for (const entry of openings) entry.connection(disconnected);
+    schedule();
+  }
   document.addEventListener('visibilitychange', schedule, { signal });
+  win?.addEventListener?.('offline', connection, { signal });
+  win?.addEventListener?.('online', connection, { signal });
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 
   return function owner(lifetime, waiting = () => {}) {
@@ -71,14 +84,28 @@ export function openingRetries(document, signal) {
     return {
       read(work) {
         if (active) return active;
-        let resolve, reject, failures = 0;
+        let resolve, reject, failures = 0, shown = false, wasOffline = false;
         active = new Promise((yes, no) => { resolve = yes; reject = no; });
         const result = active;
+        function show(value) {
+          if (shown === value) return;
+          shown = value;
+          waiting(value);
+        }
+        function connection(disconnected) {
+          if (disconnected) show('offline');
+          else if (wasOffline) {
+            if (pending.has(entry)) entry.due = Date.now();
+            show(failures > 1 ? 'retrying' : false);
+          }
+          wasOffline = disconnected;
+        }
         function settle(error, value) {
           pending.delete(entry);
+          openings.delete(entry);
           entry = active = null;
           lifetime.removeEventListener('abort', cancel);
-          if (failures) waiting(false);
+          show(false);
           if (error) reject(error);
           else resolve(value);
           schedule();
@@ -96,15 +123,20 @@ export function openingRetries(document, signal) {
             if (!failure?.temporary) return settle(error);
             entry.due = Date.now() + delays[Math.min(failures++, delays.length - 1)];
             pending.add(entry);
-            waiting(true);
+            if (offline()) connection(true);
+            else if (failures > 1) show('retrying');
             schedule();
           }
         }
-        entry = { due: 0, manual: false, run };
+        entry = { due: 0, manual: false, run, connection };
+        openings.add(entry);
         if (lifetime.aborted) cancel();
         else {
           lifetime.addEventListener('abort', cancel, { once: true });
-          void run();
+          if (offline()) {
+            pending.add(entry);
+            connection(true);
+          } else void run();
         }
         return result;
       },

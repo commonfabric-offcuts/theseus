@@ -3163,10 +3163,12 @@ function outlineRows(tree, levels, state) {
   return items;
 }
 
-const openingRetryWords = 'The board is busy. Still trying…';
+const openingTopicWords = 'Still trying to open this topic…';
+const openingOfflineWords = "You're offline. This topic will open when you're back.";
+const openingTeamWords = 'Still trying to open Team…';
 const openingReadOptions = { singleRead: true, propagateOpeningErrors: true };
 const openingFailuresKey = 'clew.opening-failures';
-const delays = [750, 1500, 3000, 6000, 10000];
+const delays = [250, 750, 1500, 3000, 6000, 10000];
 const reported = new Set([
   'AUTHORITY_BUSY', 'AUTHORITY_CHANGED', 'CAPABILITIES_UNAVAILABLE', 'DATABASE_BUSY',
   'FORBIDDEN', 'INVALID_BINDING', 'NOT_FOUND', 'ORIGIN_REFUSED', 'PAGE_DELETED',
@@ -3206,18 +3208,20 @@ function record(document, code) {
 // retries across empty surfaces and starts none while hidden. Each
 // surface retains a single in-flight request until it answers or times out.
 function openingRetries(document, signal) {
-  const pending = new Set();
-  let timer, nextStart = 0;
+  const pending = new Set(), openings = new Set();
+  const win = document.defaultView;
+  const offline = () => win?.navigator?.onLine === false;
+  let timer, nextStart = 0, wasOffline = offline();
 
   function schedule() {
     clearTimeout(timer);
-    if (signal.aborted || document.hidden || !pending.size) return;
+    if (signal.aborted || document.hidden || offline() || !pending.size) return;
     const next = [...pending].reduce((first, entry) => {
       if (!first || entry.manual && !first.manual || entry.manual === first.manual && entry.due < first.due) return entry;
       return first;
     }, null);
     timer = setTimeout(() => {
-      if (signal.aborted || document.hidden || !pending.has(next)) return schedule();
+      if (signal.aborted || document.hidden || offline() || !pending.has(next)) return schedule();
       pending.delete(next);
       next.manual = false;
       nextStart = Date.now() + delays[0];
@@ -3225,7 +3229,16 @@ function openingRetries(document, signal) {
       schedule();
     }, Math.max(0, next.due - Date.now(), nextStart - Date.now()));
   }
+  function connection() {
+    const disconnected = offline();
+    if (wasOffline && !disconnected) nextStart = 0;
+    wasOffline = disconnected;
+    for (const entry of openings) entry.connection(disconnected);
+    schedule();
+  }
   document.addEventListener('visibilitychange', schedule, { signal });
+  win?.addEventListener?.('offline', connection, { signal });
+  win?.addEventListener?.('online', connection, { signal });
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 
   return function owner(lifetime, waiting = () => {}) {
@@ -3233,14 +3246,28 @@ function openingRetries(document, signal) {
     return {
       read(work) {
         if (active) return active;
-        let resolve, reject, failures = 0;
+        let resolve, reject, failures = 0, shown = false, wasOffline = false;
         active = new Promise((yes, no) => { resolve = yes; reject = no; });
         const result = active;
+        function show(value) {
+          if (shown === value) return;
+          shown = value;
+          waiting(value);
+        }
+        function connection(disconnected) {
+          if (disconnected) show('offline');
+          else if (wasOffline) {
+            if (pending.has(entry)) entry.due = Date.now();
+            show(failures > 1 ? 'retrying' : false);
+          }
+          wasOffline = disconnected;
+        }
         function settle(error, value) {
           pending.delete(entry);
+          openings.delete(entry);
           entry = active = null;
           lifetime.removeEventListener('abort', cancel);
-          if (failures) waiting(false);
+          show(false);
           if (error) reject(error);
           else resolve(value);
           schedule();
@@ -3258,15 +3285,20 @@ function openingRetries(document, signal) {
             if (!failure?.temporary) return settle(error);
             entry.due = Date.now() + delays[Math.min(failures++, delays.length - 1)];
             pending.add(entry);
-            waiting(true);
+            if (offline()) connection(true);
+            else if (failures > 1) show('retrying');
             schedule();
           }
         }
-        entry = { due: 0, manual: false, run };
+        entry = { due: 0, manual: false, run, connection };
+        openings.add(entry);
         if (lifetime.aborted) cancel();
         else {
           lifetime.addEventListener('abort', cancel, { once: true });
-          void run();
+          if (offline()) {
+            pending.add(entry);
+            connection(true);
+          } else void run();
         }
         return result;
       },
@@ -3340,7 +3372,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup, openingRetries, waiting,
+function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup, openingRetries,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -3357,7 +3389,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
     let more, disclosure = 0, painted = false, stopped = false;
-    const opening = openingRetries?.(signal, waiting);
+    const opening = openingRetries?.(signal);
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -3518,6 +3550,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     });
     return { controller, refresh, retryOpening: () => opening?.retry(), retry() {
       if (opening?.retry()) return;
+      if (stopped) failed(null);
       stopped = false;
       return refresh();
     }, get id() { return workspace; },
@@ -3880,13 +3913,6 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
-    waiting(value) {
-      const failure = get$1('topics-failure');
-      const words = value ? session.openingRetryWords : 'Couldn’t refresh your topics.';
-      failure.firstChild.nodeValue = words + ' ';
-      if (value) retry.setAttribute('aria-disabled', 'false');
-      listFailed(value);
-    },
     paint(items, name, hasMore) {
       creation.workspace(name ? list.id : null);
       const previous = new Map(choices.map(item => [key(item), item]));
@@ -20573,7 +20599,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = () => opening ? openingRetryWords :
+  const failure = () => opening === 'offline' ? openingOfflineWords : opening ? openingTopicWords :
     page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, opening = false, topicFailed = false, listFailed = false;
@@ -20607,15 +20633,16 @@ function connectionNote(note) {
     // retries the list. Leave the active control in place on repeated errors.
     const showRetry = opening || topicFailed;
     const button = showRetry ? retry : listFailed ? topics : null;
-    const next = waiting ? 'reconnecting' : floating ? button : null;
-    retry.hidden = !showRetry || (floating && waiting);
-    topics.hidden = !listFailed || opening || (floating && (waiting || showRetry));
+    const reconnect = waiting && opening !== 'offline';
+    const next = reconnect ? 'reconnecting' : floating ? button : null;
+    retry.hidden = !showRetry || (floating && reconnect);
+    topics.hidden = !listFailed || (floating && (reconnect || showRetry));
     if (!floating && showRetry) status.textContent = failure();
     if (showing === next) return;
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
-    if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
+    if (reconnect) note.textContent = 'Reconnecting. What you write is kept.';
     else if (next === retry) note.replaceChildren(failure(), retry);
     else if (next === topics) note.replaceChildren(topics);
     else {
@@ -20644,8 +20671,8 @@ function connectionNote(note) {
     opening(value) {
       if (opening === value) return;
       opening = value;
-      page.toggleAttribute('data-opening-retry', value);
-      if (!value && status.textContent === openingRetryWords) status.textContent = '';
+      page.toggleAttribute('data-opening-retry', Boolean(value));
+      if (!value && [openingTopicWords, openingOfflineWords].includes(status.textContent)) status.textContent = '';
       render();
     },
     failed() {
@@ -20695,7 +20722,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   session = result;
   session.openingRetries = openingRetries(document, life.signal);
   session.openingReadOptions = openingReadOptions;
-  session.openingRetryWords = openingRetryWords;
+  session.openingTeamWords = openingTeamWords;
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -20743,8 +20770,9 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     } else void navigate();
   }, { signal });
   retry.addEventListener('click', () => {
-    if (notice.openingActive) void outline.retryOpening();
+    const opening = notice.openingActive;
     void refreshSaved();
+    if (opening) void outline.retryOpening();
   }, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');

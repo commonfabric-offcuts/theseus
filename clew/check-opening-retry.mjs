@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { openingFailuresKey, openingRetryWords } from './src/opening-retry.mjs';
+import { openingFailuresKey, openingOfflineWords, openingTeamWords, openingTopicWords } from './src/opening-retry.mjs';
 
 const [fixture, scratch, checkout] = process.argv.slice(2);
 const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_CAPTURE_DIR, CLEW_RETRY_ENGINES } = process.env;
@@ -33,7 +33,12 @@ async function exercise(browser, { origin, instance }, width) {
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(9000);
     await page.addInitScript(() => {
-      let hidden = false;
+      let hidden = false, online = true;
+      Object.defineProperty(navigator, 'onLine', { get: () => online });
+      window.setTestOnline = value => {
+        online = value;
+        window.dispatchEvent(new Event(value ? 'online' : 'offline'));
+      };
       Object.defineProperty(document, 'hidden', { get: () => hidden });
       Object.defineProperty(document, 'visibilityState', { get: () => hidden ? 'hidden' : 'visible' });
       window.setTestVisibility = value => {
@@ -46,7 +51,8 @@ async function exercise(browser, { origin, instance }, width) {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const open = (page, topic) => page.goto(origin + '/clew/?topic=' + topic, { waitUntil: 'domcontentloaded' });
   const press = locator => phone ? locator.tap() : locator.click();
-  const notice = page => page.getByText(openingRetryWords, { exact: false }).and(page.locator(':visible')).first();
+  const notice = (page, words = openingTopicWords) => page.getByText(words, { exact: false })
+    .and(page.locator(':visible')).first();
   const captures = name => CLEW_CAPTURE_DIR && join(CLEW_CAPTURE_DIR, engine + '-' + width + '-' + name + '.png');
   const screenshot = async (page, name) => {
     const path = captures(name);
@@ -100,9 +106,10 @@ async function exercise(browser, { origin, instance }, width) {
     const teamState = await intercept(team, ['workspace_team']);
     until = Date.now() + outageMs;
     await Promise.all([press(cards), ...topics.map(([page, topic]) => open(page, topic))]);
-    await Promise.all([...topics.map(([page]) => notice(page).waitFor()), notice(team).waitFor()]);
+    await Promise.all([...topics.map(([page]) => notice(page).waitFor()), notice(team, openingTeamWords).waitFor()]);
     await screenshot(orchard, 'empty-topic');
     await screenshot(team, 'empty-team');
+    for (const [page] of topics) assert(await page.locator('#topics-failure').isHidden());
 
     await harbor.evaluate(() => setTestVisibility(false));
     const hidden = data.get(harbor);
@@ -136,6 +143,43 @@ async function exercise(browser, { origin, instance }, width) {
     }
     console.log(engine + ' ' + width + ': topics, sidebar and Team Cards recovered');
     await Promise.all([orchard, trail, harbor, team].map(page => page.close()));
+
+    const offline = await tab();
+    await open(offline, 'trail');
+    await ready(offline);
+    let offlineReads = 0, briefReads = 0;
+    await offline.route(origin + '/api/view', route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name === 'topic_opening' && args.topic_id === 'orchard') offlineReads++;
+      if (name === 'topic_opening' && args.topic_id === 'harbor' && ++briefReads === 1) {
+        return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY' } } });
+      }
+      return route.continue();
+    });
+    await offline.evaluate(() => {
+      setTestOnline(false);
+      history.pushState(null, '', '/clew/?topic=orchard');
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await notice(offline, openingOfflineWords).waitFor();
+    await screenshot(offline, 'offline');
+    assert.equal(offlineReads, 0);
+    await offline.evaluate(() => setTestOnline(true));
+    await offline.locator('#clew[data-topic=orchard] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+    assert.equal(offlineReads, 1);
+    await offline.evaluate(words => {
+      window.openingFlashed = false;
+      const status = document.getElementById('reader-status');
+      new MutationObserver(() => {
+        if (status.textContent === words) window.openingFlashed = true;
+      }).observe(status, { childList: true, subtree: true, characterData: true });
+      history.pushState(null, '', '/clew/?topic=harbor');
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, openingTopicWords);
+    await offline.locator('#clew[data-topic=harbor] #reply[data-journal=ready]').waitFor({ state: 'attached' });
+    assert.equal(briefReads, 2);
+    assert.equal(await offline.evaluate(() => window.openingFlashed), false);
+    await offline.close();
 
     const [denied, signedOut, leave, slow, renewed] = await Promise.all(Array.from({ length: 5 }, tab));
     // Token sessions renew from the root shell and People sessions check
@@ -205,7 +249,8 @@ async function exercise(browser, { origin, instance }, width) {
     await parallel;
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine, width, outageMs, cases: ['three topics and sidebars', 'Team cards',
-      'manual Retry', 'hidden/resumed', 'left', 'forbidden', 'signed out', 'slow', 'renewed'], tries: [...data.values()].map(value => value.failed.length) }));
+      'manual Retry', 'hidden/resumed', 'offline/online', 'single refusal without notice', 'left', 'forbidden',
+      'signed out', 'slow', 'renewed'], tries: [...data.values()].map(value => value.failed.length) }));
   } finally {
     await context.close();
   }

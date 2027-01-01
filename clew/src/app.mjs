@@ -3,7 +3,7 @@ import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
-import { openingReadOptions, openingRetries, openingRetryWords } from './opening-retry.mjs';
+import { openingOfflineWords, openingReadOptions, openingRetries, openingTeamWords, openingTopicWords } from './opening-retry.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
@@ -581,7 +581,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = () => opening ? openingRetryWords :
+  const failure = () => opening === 'offline' ? openingOfflineWords : opening ? openingTopicWords :
     page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, opening = false, topicFailed = false, listFailed = false;
@@ -615,15 +615,16 @@ function connectionNote(note) {
     // retries the list. Leave the active control in place on repeated errors.
     const showRetry = opening || topicFailed;
     const button = showRetry ? retry : listFailed ? topics : null;
-    const next = waiting ? 'reconnecting' : floating ? button : null;
-    retry.hidden = !showRetry || (floating && waiting);
-    topics.hidden = !listFailed || opening || (floating && (waiting || showRetry));
+    const reconnect = waiting && opening !== 'offline';
+    const next = reconnect ? 'reconnecting' : floating ? button : null;
+    retry.hidden = !showRetry || (floating && reconnect);
+    topics.hidden = !listFailed || (floating && (reconnect || showRetry));
     if (!floating && showRetry) status.textContent = failure();
     if (showing === next) return;
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
-    if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
+    if (reconnect) note.textContent = 'Reconnecting. What you write is kept.';
     else if (next === retry) note.replaceChildren(failure(), retry);
     else if (next === topics) note.replaceChildren(topics);
     else {
@@ -652,8 +653,8 @@ function connectionNote(note) {
     opening(value) {
       if (opening === value) return;
       opening = value;
-      page.toggleAttribute('data-opening-retry', value);
-      if (!value && status.textContent === openingRetryWords) status.textContent = '';
+      page.toggleAttribute('data-opening-retry', Boolean(value));
+      if (!value && [openingTopicWords, openingOfflineWords].includes(status.textContent)) status.textContent = '';
       render();
     },
     failed() {
@@ -703,7 +704,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   session = result;
   session.openingRetries = openingRetries(document, life.signal);
   session.openingReadOptions = openingReadOptions;
-  session.openingRetryWords = openingRetryWords;
+  session.openingTeamWords = openingTeamWords;
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -751,8 +752,9 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     } else void navigate();
   }, { signal });
   retry.addEventListener('click', () => {
-    if (notice.openingActive) void outline.retryOpening();
+    const opening = notice.openingActive;
     void refreshSaved();
+    if (opening) void outline.retryOpening();
   }, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');

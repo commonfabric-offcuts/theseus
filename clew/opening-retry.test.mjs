@@ -7,10 +7,12 @@ function harness(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100000 });
   const document = new EventTarget(), storage = new Map();
   document.hidden = false;
-  document.defaultView = { sessionStorage: {
+  const win = document.defaultView = new EventTarget();
+  win.navigator = { onLine: true };
+  win.sessionStorage = {
     getItem: key => storage.get(key),
     setItem: (key, value) => storage.set(key, value),
-  } };
+  };
   const controller = new AbortController();
   let waiting = [];
   const retry = openingRetries(document, controller.signal);
@@ -18,6 +20,10 @@ function harness(t) {
   t.after(() => controller.abort());
   return {
     owner, waiting,
+    online(value) {
+      win.navigator.onLine = value;
+      win.dispatchEvent(new Event(value ? 'online' : 'offline'));
+    },
     visible(value) {
       document.hidden = !value;
       document.dispatchEvent(new Event('visibilitychange'));
@@ -39,12 +45,14 @@ test('temporary openings use growing backoff capped at ten seconds and resume wi
   const h = harness(t), view = h.owner(), starts = [];
   const ready = view.read(async () => {
     starts.push(Date.now());
-    const failure = [busy, failed, network, busy, busy, busy][starts.length - 1];
+    const failure = [busy, failed, network, busy, busy, busy, busy][starts.length - 1];
     if (failure) throw failure;
     return 'opened';
   });
   assert.equal(view.read(() => assert.fail('started a second read')), ready);
-  for (const delay of [750, 1500, 3000, 6000, 10000, 10000]) {
+  await h.advance(0);
+  assert.deepEqual(h.waiting, []);
+  for (const delay of [250, 750, 1500, 3000, 6000, 10000, 10000]) {
     await h.advance(delay - 1);
     assert(starts.at(-1) < Date.now());
     await h.advance(1);
@@ -54,7 +62,7 @@ test('temporary openings use growing backoff capped at ten seconds and resume wi
   assert.deepEqual(h.records(), starts.slice(0, -1).map((at_ms, index) => ({
     at_ms, code: ['DATABASE_BUSY', 'HTTP_502', 'CONNECTION_INTERRUPTED'][index] ?? 'DATABASE_BUSY',
   })));
-  assert.equal(h.waiting[0], true);
+  assert.equal(h.waiting[0], 'retrying');
   assert.equal(h.waiting.at(-1), false);
 });
 
@@ -80,7 +88,7 @@ test('retry waits while hidden and spaces other openings even when an earlier re
   h.visible(true);
   await h.advance(1);
   assert.equal(starts, 1);
-  await h.advance(700);
+  await h.advance(200);
   assert.equal(starts, 1);
   assert.equal(second.retry(), b);
   await h.advance(60);
@@ -145,4 +153,22 @@ test('one stalled opening transport times out without waiting for the server', a
   await h.advance(20000);
   await failure;
   assert(aborted);
+});
+
+
+test('a queued opening stops while offline and resumes immediately on online', async t => {
+  const h = harness(t), view = h.owner();
+  let reads = 0;
+  h.online(false);
+  const result = view.read(async () => ++reads);
+  await h.advance(10000);
+  assert.deepEqual(h.waiting, ['offline']);
+  assert.equal(reads, 0);
+  view.retry();
+  await h.advance(1000);
+  assert.equal(reads, 0);
+  h.online(true);
+  await h.advance(1);
+  assert.equal(await result, 1);
+  assert.deepEqual(h.waiting, ['offline', false]);
 });

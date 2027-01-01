@@ -96,9 +96,9 @@ async function openTeamCards(host, options) {
   host.replaceChildren(pencilSource, retryLine, cardHost);
   const opening = options.openingRetries?.(signal, value => {
     if (signal.aborted) return;
-    status.textContent = value ? options.openingRetryWords : '';
+    status.textContent = value ? options.openingTeamWords : '';
     retryLine.hidden = !value;
-    page.note.hidden = value;
+    page.note.hidden = Boolean(value);
   });
   let painted = false, stopped = false;
   function openOriginal(target) {

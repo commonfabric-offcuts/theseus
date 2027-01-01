@@ -221,8 +221,8 @@ async function openTeam(host, options) {
   let header, activity, loading, changing, directory, directoryRead, stopped = false, openingNow = false, refreshPending = false;
   const opening = options.openingRetries?.(signal, value => {
     if (signal.aborted) return;
-    status.textContent = value ? options.openingRetryWords : '';
-    host.toggleAttribute('data-opening-retry', value);
+    status.textContent = value ? options.openingTeamWords : '';
+    host.toggleAttribute('data-opening-retry', Boolean(value));
     retry.hidden = !value;
   });
   const mayAdd = topic => topic.kind === 'topic' && topic.workspace_id !== 'w-people' &&

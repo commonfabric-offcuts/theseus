@@ -60,7 +60,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup, openingRetries, waiting,
+export function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup, openingRetries,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -77,7 +77,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
     let more, disclosure = 0, painted = false, stopped = false;
-    const opening = openingRetries?.(signal, waiting);
+    const opening = openingRetries?.(signal);
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -238,6 +238,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     });
     return { controller, refresh, retryOpening: () => opening?.retry(), retry() {
       if (opening?.retry()) return;
+      if (stopped) failed(null);
       stopped = false;
       return refresh();
     }, get id() { return workspace; },
