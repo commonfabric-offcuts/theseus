@@ -1052,11 +1052,11 @@ function readLane(limit, defer) {
 // occupy one active place and two waiters.
 const foregroundRead = readLane(4, true);
 const backgroundRead = readLane(3, false);
-const BACKGROUND_TRANSPORT_MS = 20_000;
+const BOUNDED_READ_TRANSPORT_MS = 20_000;
 
-function boundBackgroundTransport(send, callerSignal) {
+function boundReadTransport(send, callerSignal) {
   if (callerSignal?.aborted) return Promise.reject(readReason(callerSignal));
-  const deadline = new Deadline(BACKGROUND_TRANSPORT_MS, 'Updates are taking longer than usual.');
+  const deadline = new Deadline(BOUNDED_READ_TRANSPORT_MS, 'Updates are taking longer than usual.');
   const signal = callerSignal ? AbortSignal.any([callerSignal, deadline.signal]) : deadline.signal;
   return deadline.bound(send(signal));
 }
@@ -1175,7 +1175,8 @@ class Api {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
     // Existing background reads can confirm HTTP recovery if the socket alone fails.
-    const connectionManaged = path === '/api/command' || path === '/api/view' && foreground;
+    const singleRead = path === '/api/view' && options?.singleRead;
+    const connectionManaged = path === '/api/command' || path === '/api/view' && foreground && !singleRead;
     // A held receipt has a bounded read per connection. Its owner waits
     // between connections, outside that read's deadline.
     const heldReceipt = foreground && data?.name === 'operation' && options?.heldReceipt;
@@ -1204,8 +1205,9 @@ class Api {
           if (read && !foreground && options?.whileBusy && !options.whileBusy())
             throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);
-          return read && !foreground
-            ? boundBackgroundTransport(signal => this.attempt(path, data, { ...options, signal }, observation), signal)
+          return read && (!foreground || singleRead)
+            ? boundReadTransport(scope => this.attempt(path, data, { ...options, signal: scope }, observation),
+                signal)
             : this.attempt(path, data, options, observation);
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
@@ -1255,7 +1257,7 @@ class Api {
       return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
     };
     // A background projection with its own retry timer owns busy replies too.
-    const retryBusyRead = !foreground && options?.retryBusy === false ? send
+    const retryBusyRead = singleRead || !foreground && options?.retryBusy === false ? send
       : reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
         read: true, current: options?.whileBusy, bounded: options?.retryBusy === 'opening', observation,
       });
@@ -1462,7 +1464,7 @@ class Api {
     const opening = options?.retryBusy === 'opening';
     if (opening && whileBusy && !whileBusy()) return Promise.reject(readReason(signal));
     // Only opening reads can share a bounded retry across distinct owners.
-    const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.singleRead || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null, options?.readCause, openingRetry);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {
@@ -1803,6 +1805,7 @@ const cancelled = () => new DOMException('The read was cancelled.', 'AbortError'
 // Opt in only at display reads, outside transport and shell admission. Each
 // renderer retains its own cancellation even when the API shared the request.
 function displayView(api, name, args, options) {
+  if (options?.singleRead) return api.view(name, args, options);
   // During cold opening there may be no other background reads yet to
   // confirm HTTP recovery. Let the retry itself supply that confirmation.
   return displayRead(api, name, args, (retry, openingRetry) => {
@@ -2907,12 +2910,12 @@ const waiting$1 = row => row.wait_counts ? row.wait_counts.questions + row.wait_
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
-function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired) {
+function mountOutcomes({ api, bootstrap, live, openingReadOptions }, signal, choose, moved, expired) {
   const nav = get$2('outcomes'), people = get$2('people'), toggle = get$2('show-people');
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, controller, version = 0;
+  let rows, selected, stamp, controller, firstFailure, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
     if (!controller) controller = new AbortController();
@@ -2920,7 +2923,8 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   };
   async function read(view, args) {
     const pending = begin();
-    const result = await api.view(view, args, { signal: pending, readClass: 'background' });
+    const result = await api.view(view, args, { signal: pending, readClass: 'background',
+      ...(view === 'workspaces' && !rows && openingReadOptions) });
     pending.throwIfAborted();
     return checkedView(result, bootstrap.instance_id);
   }
@@ -3007,6 +3011,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
           cursor = next;
         } while (cursor);
         if (current !== version) return;
+        firstFailure = null;
         rows = arrangeItems(items, order);
         stamp = observed;
         paint();
@@ -3032,7 +3037,9 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
       }
       retry.hidden = true;
     } catch (error) {
-      if (current !== version || signal.aborted || expired(error)) return;
+      if (current !== version || signal.aborted) return;
+      if (!rows) firstFailure = error;
+      if (expired(error)) return;
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
@@ -3061,7 +3068,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   function clear() {
     version++;
     controller?.abort();
-    controller = rows = members = selected = stamp = null;
+    controller = rows = members = selected = stamp = firstFailure = null;
     needList = needCounts = needPeople = false;
     retry.hidden = people.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
@@ -3071,7 +3078,11 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   signal.addEventListener('abort', clear, { once: true });
   return {
     clear, select,
-    async first() { await load(); return rows?.[0]; },
+    async first() {
+      await load();
+      if (!rows && firstFailure) throw firstFailure;
+      return rows?.[0];
+    },
     async lookup(id) {
       if (!rows || needList) await load();
       return rows?.find(row => row.id === id);
@@ -3155,6 +3166,145 @@ function outlineRows(tree, levels, state) {
   return items;
 }
 
+const openingTopicWords = 'Still trying to open this topic…';
+const openingOfflineWords = 'You’re offline. This topic will open when you’re back.';
+const openingTeamWords = 'Still trying to open Team…';
+const openingReadOptions = { singleRead: true, propagateOpeningErrors: true };
+const openingFailuresKey = 'clew.opening-failures';
+const delays = [250, 750, 1500, 3000, 6000, 10000];
+const reported = new Set([
+  'AUTHORITY_BUSY', 'AUTHORITY_CHANGED', 'CAPABILITIES_UNAVAILABLE', 'DATABASE_BUSY',
+  'FORBIDDEN', 'INVALID_BINDING', 'NOT_FOUND', 'ORIGIN_REFUSED', 'PAGE_DELETED',
+  'PERSON_SESSION_REQUIRED', 'REQUEST_UNCONFIRMED', 'RESOURCE_NOT_CURRENT',
+  'SERVER_BUSY', 'SESSION_REQUIRED', 'SIGN_IN_REQUIRED', 'VIEW_TOO_LARGE',
+]);
+
+function classify(error) {
+  const attempt = attemptOf(error);
+  const { code, kind } = readFailure(error);
+  const received = attempt?.status ?? error?.status;
+  const status = Number.isInteger(received) && received >= 100 && received < 600 ? received : 0;
+  if (isReadCancellation(error) || isReadCancellation(attempt?.cause)) return null;
+  const denied = ['authority', 'forbidden', 'reconnect', 'superseded'].includes(kind) ||
+    [401, 403, 404, 410].includes(status) ||
+    ['NOT_FOUND', 'PERSON_SESSION_REQUIRED', 'SIGN_IN_REQUIRED', 'VIEW_TOO_LARGE'].includes(code);
+  return {
+    code: reported.has(code) ? code : status ? 'HTTP_' + String(status) :
+      attempt?.timedOut ? 'TRANSPORT_TIMEOUT' :
+      attempt?.details === null ? 'CONNECTION_INTERRUPTED' : 'READ_FAILED',
+    temporary: !denied && Boolean(attempt || code !== 'READ_FAILED') &&
+      (kind === 'retry' || status >= 500 && status < 600),
+  };
+}
+
+function record(document, code) {
+  try {
+    const storage = document.defaultView.sessionStorage;
+    const saved = JSON.parse(storage.getItem(openingFailuresKey) ?? '[]');
+    const rows = Array.isArray(saved) ? saved.slice(-99) : [];
+    rows.push({ at_ms: Date.now(), code });
+    storage.setItem(openingFailuresKey, JSON.stringify(rows));
+  } catch { /* Opening must still work when storage is blocked or full. */ }
+}
+
+// First reads go straight through. After a failure, the tab spaces
+// retries across empty surfaces and starts none while hidden. Each
+// surface retains a single in-flight request until it answers or times out.
+function openingRetries(document, signal) {
+  const pending = new Set();
+  const win = document.defaultView;
+  const offline = () => win?.navigator?.onLine === false;
+  let timer, nextStart = 0;
+
+  function schedule() {
+    clearTimeout(timer);
+    if (signal.aborted || document.hidden || !pending.size) return;
+    const next = [...pending].reduce((first, entry) => {
+      if (!first || entry.manual && !first.manual || entry.manual === first.manual && entry.due < first.due) return entry;
+      return first;
+    }, null);
+    timer = setTimeout(() => {
+      if (signal.aborted || document.hidden || !pending.has(next)) return schedule();
+      pending.delete(next);
+      next.manual = false;
+      nextStart = Date.now() + delays[0];
+      void next.run();
+      schedule();
+    }, Math.max(0, next.due - Date.now(), nextStart - Date.now()));
+  }
+  document.addEventListener('visibilitychange', schedule, { signal });
+  win?.addEventListener?.('online', () => {
+    nextStart = 0;
+    for (const entry of pending) entry.online();
+    schedule();
+  }, { signal });
+  signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+
+  return function owner(lifetime, waiting = () => {}) {
+    let active, entry;
+    return {
+      read(work) {
+        if (active) return active;
+        let resolve, reject, failures = 0, shown = false;
+        active = new Promise((yes, no) => { resolve = yes; reject = no; });
+        const result = active;
+        function show(value) {
+          if (shown === value) return;
+          shown = value;
+          waiting(value);
+        }
+        function online() {
+          entry.due = Date.now();
+          if (shown === 'offline') show(failures > 1 ? 'retrying' : false);
+        }
+        function settle(error, value) {
+          pending.delete(entry);
+          entry = active = null;
+          lifetime.removeEventListener('abort', cancel);
+          show(false);
+          if (error) reject(error);
+          else resolve(value);
+          schedule();
+        }
+        function cancel() { settle(lifetime.reason); }
+        async function run() {
+          try {
+            lifetime.throwIfAborted();
+            const value = await work();
+            if (!lifetime.aborted) settle(null, value);
+          } catch (error) {
+            if (lifetime.aborted) return;
+            const failure = classify(error);
+            if (failure) record(document, failure.code);
+            if (!failure?.temporary) return settle(error);
+            entry.due = Date.now() + delays[Math.min(failures++, delays.length - 1)];
+            pending.add(entry);
+            if (offline()) show('offline');
+            else if (failures > 1) show('retrying');
+            schedule();
+          }
+        }
+        entry = { due: 0, manual: false, run, online };
+        if (lifetime.aborted) cancel();
+        else {
+          lifetime.addEventListener('abort', cancel, { once: true });
+          void run();
+        }
+        return result;
+      },
+      retry() {
+        if (!active) return false;
+        if (pending.has(entry)) {
+          entry.due = Date.now();
+          entry.manual = true;
+          schedule();
+        }
+        return active;
+      },
+    };
+  };
+}
+
 // One projection for the authenticated reader's current outcome. Visits can
 // come and go while this read is in flight. Only changing outcomes, losing
 // access or ending the session can retire it.
@@ -3212,7 +3362,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup,
+function topicList({ api, bootstrap, paint, failed, busy, changes, selected, first, lookup, openingRetries,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -3222,12 +3372,14 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
     const read = async (name, args) => {
-      const answer = await api.view(name, args, { signal, readClass: 'background' });
+      const answer = await api.view(name, args, { signal, readClass: 'background',
+        ...(!painted && openingRetries && openingReadOptions) });
       signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let more, disclosure = 0, painted = false, stopped = false;
+    const opening = openingRetries?.(signal);
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -3274,7 +3426,8 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         levels: new Map([[null, page]]) };
     }
     async function initial() {
-      const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
+      const [{ title, conversation }, loaded] = !painted && opening
+        ? [await info(), await roots()] : await Promise.all([info(), roots()]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       return { ...loaded, title };
     }
@@ -3362,23 +3515,35 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       }
     }
     const refresh = reloader(async () => {
-      if (signal.aborted) return;
+      if (signal.aborted || stopped) return;
       busy(true);
       try {
-        try { await update(); }
-        catch (error) {
-          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
-          checkpoints = null;
-          await update();
+        async function load() {
+          try { await update(); }
+          catch (error) {
+            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            checkpoints = null;
+            await update();
+          }
         }
+        if (!painted && opening) await opening.read(load);
+        else await load();
         if (!signal.aborted) failed(null);
       } catch (error) {
-        if (!signal.aborted) failed(error);
+        if (!signal.aborted) {
+          if (!painted && opening) stopped = true;
+          failed(error);
+        }
       } finally {
         if (!signal.aborted) busy(false);
       }
     });
-    return { controller, refresh, get id() { return workspace; },
+    return { controller, refresh, retryOpening: () => opening?.retry(), retry() {
+      if (opening?.retry()) return;
+      if (stopped) failed(null);
+      stopped = false;
+      return refresh();
+    }, get id() { return workspace; },
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -3417,6 +3582,8 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
+    retry: () => current?.retry(),
+    retryOpening: () => current?.retryOpening(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
@@ -3696,6 +3863,11 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       link?.setAttribute('aria-current', 'page');
       if (link && !pointing) link.scrollIntoView({ block: 'nearest' });
     }
+    if (id && link && !get$1('clew').dataset.topic) {
+      const name = link.firstChild.textContent;
+      text$3(get$1('topic-title'), name);
+      document.title = name + ' · Clew';
+    }
     join(link);
   }
   function order(items) {
@@ -3795,7 +3967,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
   });
   retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
@@ -3820,11 +3992,6 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
         directory.select(summary);
         return list.show(summary);
       }
-      if (selected) {
-        const name = selected.firstChild.textContent;
-        text$3(get$1('topic-title'), name);
-        document.title = name + ' · Clew';
-      }
       if (!id) {
         get$1('messages').removeAttribute('aria-busy');
         text$3(get$1('reader-status'), links.size ? 'Choose a topic.' : '');
@@ -3842,12 +4009,13 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
     close, reveal,
     show(id) {
+      if (!id) return list.show();
       reading = id;
       directory.select(id);
       if (list.id === id) breadcrumb();
       return list.show(id);
     },
-    refresh: list.refresh,
+    refresh: list.refresh, retryOpening: list.retryOpening,
   };
 }
 
@@ -10734,7 +10902,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, confirmed, read = readTopicOpening }) {
+  changed, prepare, preview, pinsChanged, pinnedSource, confirmed, openingRetries, waiting, read = readTopicOpening }) {
   let state;
   async function update(owner, direct) {
     const { signal } = owner;
@@ -10743,7 +10911,8 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     owner.recovering = false;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveRead(signal);
+    const options = initial || direct ? { signal, readClass: 'foreground',
+      ...(initial && openingRetries && openingReadOptions) } : passiveRead(signal);
     if (state && !direct) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
@@ -10756,7 +10925,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     let opening, views;
     try {
       opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
-        ...(initial || direct ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
+        ...(!options.singleRead && (initial || direct) ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
       }, undefined, messageId);
     } catch (error) {
       if (!unusable(error)) throw error;
@@ -10834,21 +11003,28 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
   function start() {
     const controller = new AbortController();
     const signal = AbortSignal.any([visit, controller.signal]);
-    const owner = { controller, signal };
+    const owner = { controller, signal, opening: openingRetries?.(signal, waiting) };
+    owner.load = direct => {
+      if (owner.refusal) throw owner.refusal;
+      if (state || !owner.opening) return load(owner, direct);
+      return owner.opening.read(() => load(owner, direct));
+    };
     owner.passive = reloader(async () => {
       // A later arrival follows the new opening's checkpoints. The person
       // waiting for their receipt never waits for that background pass.
       if (owner.direct) await owner.direct.catch(() => {});
-      if (!signal.aborted) await load(owner, false);
+      if (!signal.aborted) await owner.load(false);
     });
     return owner;
   }
   let current = start();
   const refresh = () => current.passive();
   refresh.foreground = () => {
+    const pending = !state && current.opening?.retry();
+    if (pending) return pending;
     current.controller.abort();
     current = start();
-    current.direct = load(current, true);
+    current.direct = current.load(true);
     return current.direct;
   };
   return refresh;
@@ -20342,7 +20518,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, confirmed, preview(views, opening) {
+    selection, signal, changed, confirmed, openingRetries: session.openingRetries,
+    waiting(value) {
+      if (signal.aborted) return;
+      notice.opening(value);
+      if (value) void outline.show();
+    },
+    preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -20517,10 +20699,10 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
   let tooLarge = false;
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+  const failure = () => opening === 'offline' ? openingOfflineWords : opening ? openingTopicWords : page.dataset.summary ? 'Couldn’t refresh this summary.' :
     tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
-  let watch, showing, waiting = false, topicFailed = false, listFailed = false;
+  let watch, showing, waiting = false, opening = false, topicFailed = false, listFailed = false;
   function place() {
     const viewport = window.visualViewport;
     const top = viewport?.offsetTop ?? 0;
@@ -20549,11 +20731,13 @@ function connectionNote(note) {
   function render(floating = Boolean(messages.querySelector('.message-card'))) {
     // The reader's Retry refreshes both reads. The list's own button only
     // retries the list. Leave the active control in place on repeated errors.
-    const button = topicFailed ? retry : listFailed ? topics : null;
-    const next = waiting ? 'reconnecting' : floating ? button : null;
-    retry.hidden = !topicFailed || (floating && waiting);
-    topics.hidden = !listFailed || (floating && (waiting || topicFailed));
-    if (!floating && topicFailed) status.textContent = failure();
+    const showRetry = opening || topicFailed;
+    const button = showRetry ? retry : listFailed ? topics : null;
+    const reconnect = waiting && opening !== 'offline';
+    const next = reconnect ? 'reconnecting' : floating ? button : null;
+    retry.hidden = !showRetry || (floating && reconnect);
+    topics.hidden = !listFailed || (floating && (reconnect || showRetry));
+    if (!floating && showRetry) status.textContent = failure();
     if (showing === next) {
       if (next === retry) note.firstChild.data = failure();
       return;
@@ -20561,7 +20745,7 @@ function connectionNote(note) {
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
-    if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
+    if (reconnect) note.textContent = 'Reconnecting. What you write is kept.';
     else if (next === retry) note.replaceChildren(failure(), retry);
     else if (next === topics) note.replaceChildren(topics);
     else {
@@ -20586,6 +20770,14 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
+    get openingActive() { return opening; },
+    opening(value) {
+      if (opening === value) return;
+      opening = value;
+      page.toggleAttribute('data-opening-retry', Boolean(value));
+      if (!value && [openingTopicWords, openingOfflineWords].includes(status.textContent)) status.textContent = '';
+      render();
+    },
     failed(error) {
       tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
@@ -20593,8 +20785,9 @@ function connectionNote(note) {
     },
     clear(hasMessages) {
       // A list failure can outlast a visit or precede its first paint.
-      if (!topicFailed && !listFailed) return;
-      topicFailed = false;
+      if (!topicFailed && !listFailed && !opening) return;
+      topicFailed = opening = false;
+      page.removeAttribute('data-opening-retry');
       render(hasMessages);
     },
     listFailed(value) {
@@ -20631,6 +20824,9 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.openingRetries = openingRetries(document, life.signal);
+  session.openingReadOptions = openingReadOptions;
+  session.openingTeamWords = openingTeamWords;
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -20677,7 +20873,11 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refreshSaved, { signal });
+  retry.addEventListener('click', () => {
+    const opening = notice.openingActive;
+    void refreshSaved();
+    if (opening) void outline.retryOpening();
+  }, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {
