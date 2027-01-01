@@ -101,8 +101,9 @@ async function openForYou() {
     forYou = await module.openForYou({
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      waitingRail: outline.waitingRail, showWaits: outline.showWaits,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
+      panelRead: () => showWaitingCount, loaded: id => forYouMessages?.get(id),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';

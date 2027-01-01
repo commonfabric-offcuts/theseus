@@ -41,11 +41,37 @@ def seed(board):
     return dict(ask=ask, second=second, preview=preview, arrival=arrival, elsewhere=elsewhere)
 
 
+def grouped(board):
+    result = seed(board)
+    # Three real waiting threads per outcome, deliberately interleaved.
+    extra = {}
+    for name in ("Reef", "Summit"):
+        workspace = "w-" + name.lower()
+        board.command("workspace.create", {"id": workspace, "title": name, "team": ["worker"]}, actor="reader")
+        extra[name] = board.view("workspace", {"workspace_id": workspace})["workspace"]["conversation_id"]
+    harbor = board.view("workspace", {"workspace_id": "w-elsewhere"})["workspace"]["conversation_id"]
+    for topic, words in [
+        (extra["Reef"], "Two divers or three?"), (extra["Summit"], "Which trail for the climb?"),
+        (harbor, "Is the early ferry the right one?"), ("orchard", "Can the gate stay open on Friday?"),
+        (extra["Summit"], "Lunch at the lookout?"), (harbor, "Paint the boat blue or green?"),
+        (extra["Reef"], "Where should we moor?"), (extra["Summit"], "Who will bring the map?"),
+        (extra["Reef"], "Shall we start at low tide?"),
+    ]:
+        post(board, topic, words, intent="ask", addressees=["reader"],
+             ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                 {"actor_id": "reader", "text": words, "options": ["Yes", "No"],
+                  "default": "Yes", "reason": None}]})
+    waiting = board.view("for_you", {"window": True})
+    assert waiting["count"] == 12 and len(waiting["items"]) == 6 and waiting["next_cursor"] is not None, waiting
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     parser.add_argument("scratch", type=Path)
     parser.add_argument("--checkout", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--grouped", action="store_true")
     args = parser.parse_args()
     checkout = args.checkout.resolve(strict=True)
     sys.path[:0] = [str(checkout), str(checkout / "tests"), str(args.fixture.parent)]
@@ -54,7 +80,7 @@ def main():
     spec.loader.exec_module(fixture)
     while True:
         with fixture.running(checkout, args.scratch, fixture.placeholders()) as (server, board):
-            print(json.dumps(dict(origin=server.origin, instance=board.instance, **seed(board))), flush=True)
+            print(json.dumps(dict(origin=server.origin, instance=board.instance, **(grouped if args.grouped else seed)(board))), flush=True)
             for line in sys.stdin:
                 if line.strip() == "fresh":
                     break

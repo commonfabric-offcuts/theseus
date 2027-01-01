@@ -2500,6 +2500,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
+  let panelCounts, countVersion = 0;
   let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
@@ -2525,7 +2526,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         button.append(document.createElement('span'), document.createElement('small'));
         buttons.set(row.id, button);
       }
-      const number = waiting(row);
+      const number = panelCounts?.get(row.id) ?? waiting(row);
       text$4(button.firstChild, initials$1(row.title));
       text$4(button.lastChild, number > 0 ? String(number) : '');
       button.title = row.title;
@@ -2572,7 +2573,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
   const load = reloader(async () => {
-    const current = version;
+    const current = version, prior = countVersion;
     const full = !rows || needList;
     const badges = needCounts;
     needList = needCounts = false;
@@ -2595,6 +2596,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
           cursor = next;
         } while (cursor);
         if (current !== version) return;
+        if (prior === countVersion) panelCounts = null;
         rows = arrangeItems(items, order);
         stamp = observed;
         paint();
@@ -2609,6 +2611,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         }
         if (current !== version) return;
         // Following again removes the field from the next counts response.
+        if (prior === countVersion) panelCounts = null;
         rows = rows.map(({ uncovered_waiting, ...row }) => ({ ...row, ...updates.get(row.id) }));
         paint();
       }
@@ -2648,6 +2651,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   }, { signal });
   retry.addEventListener('click', load, { signal });
   function clear() {
+    panelCounts = null;
     version++;
     controller?.abort();
     controller = rows = members = selected = stamp = null;
@@ -2660,6 +2664,14 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   signal.addEventListener('abort', clear, { once: true });
   return {
     clear, select,
+    waitingRail: () => new Map(rows?.map(row => [row.id, row.title])),
+    showWaits(counts) {
+      // An older directory read can still provide names and order, but
+      // must not put back a badge the reader just cleared in For you.
+      countVersion++;
+      panelCounts = counts;
+      paint();
+    },
     async first() { await load(); return rows?.[0]; },
     async lookup(id, fromFirst) {
       if (!rows || needList) await load();
@@ -3400,6 +3412,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   more.addEventListener('click', () => list.more(), { signal });
   return {
     get workspace() { return list.id; },
+    waitingRail: directory.waitingRail, showWaits: directory.showWaits,
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();
@@ -19548,8 +19561,9 @@ async function openForYou() {
     forYou = await module.openForYou({
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      waitingRail: outline.waitingRail, showWaits: outline.showWaits,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
+      panelRead: () => showWaitingCount, loaded: id => forYouMessages?.get(id),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -20304,4 +20318,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { sourcePosition as $, orderOf as A, arrangeItems as B, moved as C, toSave as D, same$1 as E, rememberReturn as F, openWindow as G, pendingReturn as H, threadId as I, rails as J, menuRouteHash as K, dossierMenuRoute as L, dayStart as M, nextDayStart as N, spokenTime as O, imageTypes as P, fileAttachmentType as Q, fileDigest as R, shownTime as S, writtenLink as T, actorName as U, mountMentions as V, messagePreview as W, watchDays as X, initials as Y, faceTone as Z, actorChoice as _, mountAsk as a, rangeOf as a0, drawWords as a1, mountReply as a2, fenceOpen as a3, fenceEnd as a4, opaquePersonId as a5, paintActorChoice as a6, appendOutside as a7, markSeatEnded as a8, sourceSpan as a9, pngPicture as aA, shownSize as aB, fileSize as aC, fileGlyph as aD, afterPaint as aE, RuntimeAuthority as aF, actorId as aG, nameForId as aH, atomicLinkSpan as aa, inlineSpanAt as ab, listIndentColumns as ac, hasBlockMarker as ad, parseBlocks as ae, caretRangeOf as af, cells as ag, paintEdges as ah, inheritSourceSpan as ai, markSourceDecoration as aj, drawnText as ak, caretPosition as al, rejectedPaste as am, WRITING_FIELDS as an, RecoveryJournal as ao, imageBarrier as ap, editorKey as aq, restoreEditor as ar, Editor as as, EditorSession as at, Uploads as au, WaitingWrites as av, isBusy as aw, SharedReadTiming as ax, unconfirmed as ay, timingCall as az, listLineParts as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, mayAskForUpdate as g, formatNodes as h, inlineWords as i, literalHTMLNodes as j, inlineNodes as k, laterMenu as l, messageDetails as m, checkedView as n, reloader as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, glyph as s, timeNode as t, attemptOf as u, mayReact as v, reactionChips as w, label as x, reactionsOf as y, thumbed as z };
+export { sourcePosition as $, orderOf as A, arrangeItems as B, moved as C, toSave as D, same$1 as E, rememberReturn as F, openWindow as G, pendingReturn as H, threadId as I, rails as J, menuRouteHash as K, dossierMenuRoute as L, dayStart as M, nextDayStart as N, spokenTime as O, imageTypes as P, fileAttachmentType as Q, fileDigest as R, shownTime as S, writtenLink as T, actorName as U, mountMentions as V, messagePreview as W, watchDays as X, initials as Y, faceTone as Z, actorChoice as _, mountAsk as a, rangeOf as a0, drawWords as a1, mountReply as a2, fenceOpen as a3, fenceEnd as a4, opaquePersonId as a5, paintActorChoice as a6, appendOutside as a7, markSeatEnded as a8, sourceSpan as a9, pngPicture as aA, shownSize as aB, fileSize as aC, fileGlyph as aD, afterPaint as aE, RuntimeAuthority as aF, actorId as aG, nameForId as aH, atomicLinkSpan as aa, inlineSpanAt as ab, listIndentColumns as ac, hasBlockMarker as ad, parseBlocks as ae, caretRangeOf as af, cells as ag, paintEdges as ah, inheritSourceSpan as ai, markSourceDecoration as aj, drawnText as ak, caretPosition as al, rejectedPaste as am, WRITING_FIELDS as an, RecoveryJournal as ao, imageBarrier as ap, editorKey as aq, restoreEditor as ar, Editor as as, EditorSession as at, Uploads as au, WaitingWrites as av, isBusy as aw, SharedReadTiming as ax, unconfirmed as ay, timingCall as az, laterMenu as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, mayAskForUpdate as g, formatNodes as h, inlineWords as i, literalHTMLNodes as j, inlineNodes as k, listLineParts as l, messageDetails as m, checkedView as n, reloader as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, glyph as s, timeNode as t, attemptOf as u, mayReact as v, reactionChips as w, label as x, reactionsOf as y, thumbed as z };
