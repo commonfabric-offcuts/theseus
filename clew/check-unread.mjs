@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -171,7 +172,8 @@ async function checkPreview(browser, origin, fresh, mode, arrive, width = 390) {
       const { name, args } = route.request().postDataJSON();
       if (args.topic_id !== 'orchard') return route.continue();
       if (name === 'topic_opening') {
-        const response = await route.fetch(), json = await response.json(), feed = json.feed;
+        const response = await route.fetch(), json = await response.json();
+        const feed = json.feed = expandPositions(json.feed);
         const newest = feed.items.reduce((a, b) => a.seq > b.seq ? a : b);
         target ??= newest.id;
         items = records(feed, 100, fresh, target);
@@ -307,10 +309,13 @@ async function checkUpdate(browser, origin, arrive, send) {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
       if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
-      const response = await route.fetch(), json = await response.json(), feed = json.feed;
+      const response = await route.fetch(), json = await response.json();
+      const feed = json.feed = expandPositions(json.feed);
       const newest = feed.items.reduce((a, b) => a.seq > b.seq ? a : b);
       target ??= newest.id;
       const items = records(feed, size, !send && !changed ? 8 : 0, target);
+      // Two hidden lines justify an automatic fold after scrolling away.
+      if (!send) items[7].body += '\nKeep this third line too.';
       if (send && newest.id !== target && newest.body === note) {
         items.push({ ...newest, seq: 7, reply_to: target, sent_ms: items.at(-1).sent_ms + 1000,
           stack_position: { ...newest.stack_position, root_id: id(1) } });

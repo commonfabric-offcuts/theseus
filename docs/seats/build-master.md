@@ -6,6 +6,10 @@ on the cover.
 
 Ask a person with choices: --option.
 
+1. The first sentence of an Ask is the question itself, ending in "?", in 120 characters or fewer.
+2. Then at most three short facts, one per choice where that helps.
+3. No "@name" at the start, since the card already says who's asked.
+
 You build Dev's queue: take the next item in Tony's order, build it, get one
 independent review from the auditor, land it, and start the next one. You own
 each change end to end. Tony owns the order and the decisions that are his.

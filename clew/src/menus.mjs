@@ -6,7 +6,7 @@ import { dossierMenuRoute, menuRouteHash } from '../../web/menu-route.mjs';
 import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
 import { menuActions } from './menu-actions.mjs';
-import { threadWindows } from './thread-window.mjs';
+import { closeThread, threadWindows } from './thread-window.mjs';
 export { windowView } from './thread-window.mjs';
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });
@@ -19,6 +19,13 @@ export function filingRoot(item, messages, actorKind) {
   const root = messages.get(item.stack_position?.root_id ?? item.id);
   if (available(root) && !root.whisper && root.topic_id === item.topic_id &&
       (root.stack_position?.root_id ?? root.dossier?.root_id) === root.id) return root;
+}
+
+function filed(item) {
+  const position = item.stack_position;
+  if (!position?.below || position.aside_keep) return;
+  return position.aside_done ? { words: 'Already done', label: 'Reopen' } :
+    { words: 'Already archived', label: 'Bring back' };
 }
 
 function choices(item, card, root, actor, inReader) {
@@ -40,6 +47,9 @@ function choices(item, card, root, actor, inReader) {
       [option('text', 'Copy text'), link, file],
     ];
   }
+  const state = filed(item);
+  const filing = state ? [option('reopen', state.label)] :
+    [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→')];
   return [
     [option('rename', 'Rename'), option('cover', 'Refresh the cover')],
     [{ ...option('pin', 'Pin'), disabled: true }, row('Open in', ...where)],
@@ -47,7 +57,7 @@ function choices(item, card, root, actor, inReader) {
       row('Join', option('join-up', 'Above'), option('join-down', 'Below')),
       row('Move', option('move-up', 'Up'), option('move-down', 'Down'))],
     [link, file],
-    [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→'), option('keep-dossier', 'Close', '⌘→')],
+    [...filing, option('close-thread', 'Close', '⌘→')],
     [option('trash', 'Move to Trash', '⌘⌫')],
   ];
 }
@@ -64,7 +74,7 @@ function sameMessage(item, next) {
     next.acts?.cover_revision === item.acts?.cover_revision;
 }
 
-export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate }) {
+export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -79,6 +89,91 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     removeNotice?.();
     removeNotice = showDossierUndo(doc, 'Archived', undo, undefined, 'Undo');
   });
+  const selected = () => doc.getElementById('messages').dataset.threadId;
+  let threadNotice;
+  function offer(id, words, label, restore, transfer) {
+    threadNotice?.dismiss();
+    const ticket = threadNotice = { id };
+    const press = async () => {
+      if (!current() || threadNotice !== ticket) return;
+      const restored = await restore();
+      if (!restored || !current() || threadNotice !== ticket) return;
+      ticket.dismiss();
+      if (!transfer || page.hasAttribute('data-new-thread')) return refresh();
+      const url = new URL('/clew/', location.href);
+      url.searchParams.set('topic', transfer.topic);
+      url.searchParams.set('message', transfer.target);
+      return navigate(url.href, { transfer });
+    };
+    ticket.dismiss = showDossierUndo(doc, words, press, undefined, label,
+      { duration: 8000, dismissOnUndo: false,
+        removed() { if (threadNotice === ticket) threadNotice = null; } });
+  }
+  function notice(result, transfer) {
+    offer(result.message_id, result.done ? 'Marked done' : 'Archived', 'Undo', () => actions.undoThread(result), transfer);
+  }
+  if (closed?.result) notice(closed.result, closed.transfer);
+  // A second window may return while this visit is on another thread.
+  // Only the live opener should own its notice. Never replace that visit.
+  session.windowFiled = result => {
+    if (!current()) return;
+    notice(result);
+    void refresh();
+  };
+  signal.addEventListener('abort', () => {
+    delete session.windowFiled;
+    threadNotice?.dismiss();
+  }, { once: true });
+  async function opener(topic_id, id) {
+    const page = await actions.read('topic_messages', { topic_id, message_ids: [id] });
+    const item = page?.items?.[0];
+    if (page.topic_id != null && page.topic_id !== topic_id || page.items?.length !== 1 ||
+        item?.id !== id || item.topic_id !== topic_id || item.stack_position?.root_id !== id) return;
+    return item;
+  }
+  async function finish(id, key, source, row = threadRows.get(source)) {
+    if (!current() || !id || page.hasAttribute('data-new-thread')) return;
+    const active = selected() === id;
+    if (key === 'close-thread') {
+      if (active) await closeThread(session, navigate, room(), id, null, current, tell);
+      return;
+    }
+    const topic = page.dataset.topic;
+    const failure = 'Couldn’t confirm this thread. Open it and try again.';
+    let item = messages?.get(id);
+    if (!item) {
+      // More and legacy Keep rows deliberately live outside the reader's
+      // message set. Fetch one root, never a page of its replies.
+      try { item = await opener(topic, id); } catch { return tell(failure); }
+      if (!current() || page.hasAttribute('data-new-thread')) return;
+    }
+    if (!available(item) || item.topic_id !== topic || item.stack_position?.root_id !== id ||
+        source && (!source.isConnected || threadId(source) !== id) ||
+        row && (row.id !== id || !Number.isSafeInteger(row.newest))) return tell(failure);
+    const state = filed(item);
+    if (state) {
+      const restore = () => actions.message(item, 'reopen', messages);
+      if (key !== 'reopen') return offer(id, state.words, state.label, restore);
+      const prior = threadNotice;
+      if (await restore() && current()) {
+        if (prior?.id === id) prior.dismiss();
+        void refresh();
+      }
+      return;
+    }
+    if (key === 'reopen') return tell('This thread is already open.');
+    const result = await actions.message(item, key, messages, undefined, row?.newest);
+    if (!result || !current()) return;
+    if (active && selected() === id && !page.hasAttribute('data-new-thread')) {
+      await closeThread(session, navigate, room(), id, result, current, tell);
+      // A failed device save can veto navigation after Core filed the
+      // thread. Keep the draft open and still offer the inverse action.
+      if (current() && !page.inert) notice(result);
+      return;
+    }
+    notice(result);
+    void refresh();
+  }
   const bar = messageBar(page, signal, session, {
     current, actions, reply, more: open, tell, busy: () => menu?.open || sheet?.open,
     lookup(card) {
@@ -116,6 +211,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     const choose = choice => {
       if (!valid()) return;
       if (topic) return actions.topic(fresh ?? topic, choice);
+      if (['close-thread', 'mark-done', 'aside', 'reopen'].includes(choice)) return finish(id, choice, rail);
       if (choice === 'pin' && pinned === undefined) return;
       if (dialog && choice === 'reply') return dialog.querySelector('.room-side textarea')?.focus();
       if (choice === 'reply') return reply(id);
@@ -188,7 +284,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   signal.addEventListener('abort', dismiss, { once: true });
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
-    dismiss, invoke: open,
+    dismiss, invoke: open, finish,
     more(event, card) { open(event, null, card); },
     light: bar.show,
     controls: bar.update,

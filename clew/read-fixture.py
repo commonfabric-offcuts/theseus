@@ -19,11 +19,12 @@ class Board(Seed):
     def post(self, topic, body, parent=None):
         return super().post(topic, body, parent, ["reader"])
 
-    def ask_bed(self, text):
+    def ask_bed(self, text, *, exchange=None):
         version = self.view("dossier_cover", {"message_id": self.nursery})["cover_revision"]
         return self.command("message.post", {
             "body": text, "reply_to": self.nursery, "reply_without_quote": "The planting plan.",
-            "intent": "ask", "addressees": ["reader"], "no_exchange": "One thread.",
+            "intent": "ask", "addressees": ["reader"],
+            **({"exchange": exchange} if exchange else {"no_exchange": "One thread."}),
             "ask_wait": {"root_id": self.nursery, "cover_revision": version, "questions": [
                 {"actor_id": "reader", "text": text, "options": ["East", "West"],
                  "default": "East", "reason": None}]}
@@ -73,10 +74,12 @@ with TemporaryDirectory(dir=sys.argv[2]) as directory:
                         board.post("nursery", f"Bed {n + 1} has new seedlings.", board.nursery)
                     board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]}, target, actor="reader")
                     send(board.ask_bed("Which bed for the beans?"))
-                elif line.strip() == "next-ask":
+                elif line.strip() in ("next-ask", "parallel-ask"):
                     for item in board.store.view("worker", "deliveries", {})["items"]:
                         board.command("delivery.ack", {}, {"delivery_id": item["id"]}, actor="worker")
-                    send(board.ask_bed("Which bed for the peas?"))
+                    # A separate exchange keeps both answer buttons live.
+                    exchange = "Peas" if line.strip() == "parallel-ask" else None
+                    send(board.ask_bed("Which bed for the peas?", exchange=exchange))
                 elif line.strip() == "gap":
                     brook = board.topic("brook")
                     root = board.topic("meadow")

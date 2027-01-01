@@ -40,7 +40,8 @@ class UsageError(ValueError):
 
 from .ask_cover import LINKED_WAIT_TEXT_CHARS
 from .ask_guidance import CHOICES_NEEDED, NO_CHOICES, NO_CHOICES_OR_DEFAULT, open_answer_reason, question_in_prose
-from .reply_intent import mask_code_spans
+from .reply_intent import _authored_parts, mask_code_spans
+from .topic_preview import _strip_written_links
 from .cli_outcome import PipelineVerbs, _words as held_words, register as register_pipeline
 from .cli_clock import ClockVerbs, register as register_clock
 from .cli_targets import WORDS as TARGET_WORDS, TargetVerbs, register as register_targets
@@ -741,6 +742,12 @@ def decision_in_tell(body, people=()):
     return False
 
 
+def _question_prose(question):
+    prose = _LABEL_QUOTES.sub(lambda label: "\0" * len(label[0]), mask_code_spans(question))
+    # Mask abbreviations only in their continuing context and retain the original offsets.
+    return _DECISION_ABBREVIATION.sub(lambda abbreviation: abbreviation[0][:-1] + "\0", prose)
+
+
 def _first_decision_question(body):
     lines = []
     for line in _authored_lines(body):
@@ -749,14 +756,35 @@ def _first_decision_question(body):
         elif lines:
             break
     question = " ".join(lines)
-    prose = _LABEL_QUOTES.sub(lambda label: "\0" * len(label[0]), mask_code_spans(question))
-    # Mask abbreviations only in their continuing context and retain the original offsets.
-    prose = _DECISION_ABBREVIATION.sub(lambda abbreviation: abbreviation[0][:-1] + "\0", prose)
+    prose = _question_prose(question)
     match = _ASK_QUESTION_END.search(prose)
     if (match and match.end() <= LINKED_WAIT_TEXT_CHARS
             and not _DECISION_STATEMENT_END.search(prose, 0, match.start())):
         return question[:match.end()]
     return None
+
+
+_HUMAN_ASK_GUIDANCE = """Ask sent. Open with a short question and leave out the name.
+1. The first sentence of an Ask is the question itself, ending in "?", in 120 characters or fewer.
+2. Then at most three short facts, one per choice where that helps.
+3. No "@name" at the start, since the card already says who's asked."""
+
+
+def _short_ask_opening(body):
+    # Use the first authored paragraph, before decision extraction can skip a name or a lead.
+    paragraph = next(_authored_parts(body, include_code=False), "")
+    # Read the same labels as the preview. Hidden destinations can contain question marks.
+    opening = _strip_written_links(paragraph).strip()
+    if _ADDRESS_NAME.match(opening):
+        return False
+    # A decision wait is capped in raw text and allows single-letter initials.
+    # The reminder checks the visible opening sentence instead.
+    prose = _question_prose(opening)
+    match = _ASK_QUESTION_END.search(prose)
+    if not match or match.start() == 0 or agent_tldr.headline_has_sentence_break(prose[:match.end()]):
+        return False
+    question = opening[:match.end()]
+    return len(question) <= 120 and question_in_prose(question)
 
 
 def _ask_count(body):
@@ -2460,6 +2488,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             self.post_edit_hint({"topic_id": options.topic, "reply_to": options.reply_to})
         sending_at = time.time_ns() // 1_000_000
         result = self.command("message.post", {"topic_id": options.topic}, args, operation=operation)
+        if not saved_request and options.asks is not None and people and not _short_ask_opening(args["body"]):
+            _diagnostic(self.out.stderr, _HUMAN_ASK_GUIDANCE)
         wait = args.get("ask_wait")
         if not saved_request and wait and any(row["options"] for row in wait["questions"]):
             count = _ask_count(args["body"])

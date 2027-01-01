@@ -112,12 +112,15 @@ test('an upgrade keeps existing writing ahead of the old topic hint', async () =
   assert.equal((await restoreReply(context, state, journal)).editor.draft.body, 'already here');
 });
 
-test('an interrupted public send checks its original operation and never issues a second send', async () => {
+for (const bundled of [false, true]) test(
+  'an interrupted public send checks its original operation without resending via ' +
+  (bundled ? 'the opening' : 'a separate read'), async () => {
   const { journal } = setup();
-  let lost, commands = [], mismatched = true;
+  let lost, commands = [], mismatched = true, reads = 0;
   const api = {
     async view(name, args) {
       if (name === 'editor_state') {
+        reads++;
         assert.deepEqual(args.source_ref, context.sourceRef);
         return state;
       }
@@ -141,13 +144,14 @@ test('an interrupted public send checks its original operation and never issues 
       throw Error('Dropped answer');
     },
   };
-  const open = () => openWriter({ bootstrap, journal, target, api, topicId: 'trail',
+  const open = editor => openWriter({ bootstrap, journal, target, api, editor, topicId: 'trail',
     signal: new AbortController().signal, commit: 1 });
   const first = await open();
   first.editor.edit({ body: 'Hello there' });
   await first.send();
   assert.equal(pendingReply(first.editor)?.status, 'prepared');
-  const second = await open();
+  const second = await open(bundled ? state : undefined);
+  assert.equal(reads, bundled ? 1 : 2);
   const item = pendingReply(second.editor);
   assert.equal(item.snapshot.body, 'Hello there');
   await checkReply(second, item);

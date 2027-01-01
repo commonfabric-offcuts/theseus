@@ -1,3 +1,5 @@
+import { visibleDetails } from './for-you-details.mjs';
+import { passiveRead } from './passive-read.mjs';
 import { laterMenu, mountAsk } from './ask.mjs';
 import { inlineWords, listLineParts, quoteLinePrefix } from '../../web/message-format.mjs';
 
@@ -85,15 +87,16 @@ function excerptWords(words = '') {
   }).filter(Boolean).slice(0, 3).join(' ');
 }
 
-export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount }) {
+export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, panelRead, answered, loaded }) {
   await Promise.all([style('./for-you.css'), style('./ask.css')]);
   visit.throwIfAborted();
   if (!usable()) return;
   const { api, bootstrap } = session;
   const life = new AbortController();
   const signal = AbortSignal.any([visit, life.signal]);
-  const read = async (name, args, requestSignal = signal) => {
-    const page = await api.view(name, args, { signal: requestSignal, readClass: 'foreground' });
+  const read = async (name, args, requestSignal = signal, readClass = 'foreground') => {
+    const options = readClass === 'background' ? passiveRead(requestSignal) : { signal: requestSignal, readClass };
+    const page = await api.view(name, args, options);
     requestSignal.throwIfAborted();
     if (page?.error) throw Object.assign(Error('Couldn’t confirm this view.'), { details: page });
     if (page?.instance_id !== bootstrap.instance_id) throw Error('Couldn’t confirm this view.');
@@ -127,9 +130,13 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   const retry = action(panel, 'Retry', () => void load(true));
   retry.hidden = more.hidden = true;
   const groups = new Map([['ask', asks], ['ready', ready], ['new', arrivals], ['upcoming', upcoming]]);
+  const details = visibleDetails({ overlay, signal, loaded, session, read, usable });
   const rows = new Map(), removed = new Map();
   let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
   let reply, concealedFocus, refreshPending = false, pageFailed = false;
+  // A panel already on its way when the row leaves can carry an older
+  // version with a different title. Only a later request can restore it.
+  const removedDuringRead = new Set();
   all.setAttribute('aria-pressed', 'true');
   here.setAttribute('aria-pressed', 'false');
   const key = row => row.kind + ':' + (row.delivery ?? row.id);
@@ -166,6 +173,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     const focused = entry.node.contains(doc.activeElement);
     const next = entry.node.nextElementSibling || entry.node.previousElementSibling;
     removed.set(key(row), stamp(row));
+    if (reading) removedDuringRead.add(key(row));
     rows.delete(key(row));
     entry.life.abort();
     entry.node.remove();
@@ -310,7 +318,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       expected: { ...expected, authority: { authority_id, authority_epoch } } };
   }
 
-  function mount(row) {
+  function mount(row, lane) {
     const list = groups.get(row.kind).list;
     const node = element(list, 'article', 'for-you-' + (row.kind === 'new' ? 'new-row' : row.kind));
     node.dataset.message = row.id;
@@ -329,7 +337,12 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         canChoose: goAhead && !wait.go_ahead_changed || options.length > 0, canWrite: !goAhead, canSnooze: Boolean(wait.ask_id), snoozeWithoutChoices: true };
       mountAsk(body, { ask, api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
         signal: entry.signal, openReply: (_, done) => write(row, entry, done),
-        settled: () => remove(row, entry),
+        settled(result) {
+          remove(row, entry);
+          // The writer owns the refresh for written answers, including
+          // the case where a saved copy stays open until Done.
+          if (!result.answered_ask && result.until_ms === undefined) answered();
+        },
         refreshAsk: () => void load(true) });
     } else if (row.kind === 'ready') {
       element(node, 'h4', '', row.headline);
@@ -366,6 +379,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     entry.retry = action(node, 'Check and retry', () => void entry.check?.());
     entry.retry.hidden = true;
     rows.set(key(row), entry);
+    details.observe(row, entry, lane);
     return entry;
   }
 
@@ -378,16 +392,17 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     } finally { markAll.disabled = false; }
   });
 
-  function reconcile(items, replace) {
+  function reconcile(items, replace, lane) {
     let firstNew;
     const keep = new Set(), previous = new Map();
     for (const row of items) {
       const id = key(row);
       keep.add(id);
-      if (removed.get(id) === stamp(row)) continue;
+      if (removedDuringRead.has(id) || removed.get(id) === stamp(row)) continue;
       const entry = rows.get(id);
+      if (entry && entry.stamp !== stamp(row)) entry.retireDetails?.();
       if (!entry) {
-        const fresh = mount(row);
+        const fresh = mount(row, lane);
         firstNew ??= fresh.node;
         if (replace) {
           // Insert arrivals in server order without moving a surviving
@@ -396,10 +411,12 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
           if (prior) prior.after(fresh.node);
           else groups.get(row.kind).list.prepend(fresh.node);
         }
-      } else if (entry.stamp !== stamp(row) && reply?.entry === entry) {
+      } else if (entry.stamp === stamp(row)) {
+        if (replace || !entry.retireDetails) details.observe(row, entry, lane);
+      } else if (reply?.entry === entry) {
         entry.status.textContent = 'This message changed. Your draft is kept.';
-      } else if (entry.stamp !== stamp(row) && !working(entry)) {
-        const fresh = mount(row);
+      } else if (!working(entry)) {
+        const fresh = mount(row, lane);
         const controls = [...entry.node.querySelectorAll('a, button:not([hidden])')];
         const focus = controls.indexOf(doc.activeElement);
         entry.node.before(fresh.node);
@@ -412,7 +429,9 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     }
     if (replace) {
       for (const [id, entry] of rows) {
-        if (keep.has(id) || working(entry) || reply?.entry === entry) continue;
+        if (keep.has(id)) continue;
+        entry.retireDetails?.();
+        if (working(entry) || reply?.entry === entry) continue;
         if (entry.node.contains(doc.activeElement)) dismiss.focus({ preventScroll: true });
         entry.life.abort();
         entry.node.remove();
@@ -517,7 +536,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     return { ...result, depth };
   }
 
-  function paint(items, replace) {
+  function paint(items, replace, lane) {
     // Keep the visible focused row still, even if an earlier group
     // didn't move. Fall back to the first visible row that survives.
     let anchor, before;
@@ -535,7 +554,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         }
       }
     }
-    reconcile(items, replace);
+    details.hold(() => reconcile(items, replace, lane));
     const after = anchor && rows.get(anchor);
     if (after) overlay.scrollTop += after.node.getBoundingClientRect().top - before;
     notice.textContent = rows.size || !more.hidden ? '' : 'You’re caught up.';
@@ -549,11 +568,16 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     // A second press must not cancel paging or interrupt a permission check.
     if (!replace && (more.hidden || more.hasAttribute('aria-disabled'))) return;
     more.setAttribute('aria-disabled', 'true');
+    let rechecking = replace || pageFailed;
+    if (rechecking) details.pause();
     refreshPending = false;
+    removedDuringRead.clear();
+    const updateWaitCount = panelRead();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
-    const page = (name, args) => read(name, args, requestSignal);
+    const lane = quiet ? 'background' : 'foreground';
+    const page = (name, args) => read(name, args, requestSignal, lane);
     panel.setAttribute('aria-busy', 'true');
     if (!replace) more.textContent = 'Loading…';
     else if (!quiet) notice.textContent = 'Loading…';
@@ -561,7 +585,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     try {
       // Retry from fresh cursors. A stale page may have lost permission
       // to display one of the existing rows while the request was out.
-      if (replace || pageFailed) {
+      if (rechecking) {
         const result = await readWindow(page, null, pages);
         requestSignal.throwIfAborted();
         displayedWaitCount = result.count;
@@ -572,18 +596,20 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         all.setAttribute('aria-pressed', String(!scope));
         here.setAttribute('aria-pressed', String(scope));
         retry.hidden = true;
-        paint(result.items, true);
+        paint(result.items, true, lane);
+        rechecking = false;
       }
       if (!replace && !more.hidden) {
         const result = await readWindow(page, cursors, 1);
         requestSignal.throwIfAborted();
         cursors = result.next;
         pages += result.depth;
-        paint(result.items, false);
+        paint(result.items, false, lane);
       }
       if (!replace || more.hidden) pageFailed = false;
     } catch {
       if (!requestSignal.aborted) {
+        if (rechecking) details.invalidate();
         if (!replace) pageFailed = true;
         else if (!quiet) {
           notice.textContent = 'Couldn’t refresh For you.';
@@ -592,11 +618,14 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       }
     } finally {
       if (reading === request) {
+        const replay = refreshPending && !requestSignal.aborted;
         reading = null;
+        // A failed page can leave its siblings in busy backoff.
+        request.abort();
         more.textContent = pageFailed ? 'Couldn’t load more. Try again' : 'Show more';
         more.removeAttribute('aria-disabled');
         panel.removeAttribute('aria-busy');
-        if (refreshPending && !requestSignal.aborted) void load(true, true);
+        if (replay) void load(true, true);
       }
     }
   }
@@ -652,6 +681,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       if (!overlay.open || signal.aborted) return;
       concealedFocus = overlay.contains(doc.activeElement) ? doc.activeElement : dismiss;
       doc.querySelector('dialog.clew-ask-later[open]')?.close();
+      details.invalidate();
       overlay.close();
       opener.setAttribute('aria-expanded', 'false');
       reading?.abort();
