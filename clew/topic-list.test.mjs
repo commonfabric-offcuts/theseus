@@ -336,6 +336,35 @@ test('More paints its page while another folder is still waiting and neither ove
   assert.deepEqual(errors, []);
 });
 
+test('a receipt during a refused first load does not restart the exhausted read before Retry', async () => {
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  let blocked = true;
+  const { list, paints, errors, reads } = setup({
+    async page() {
+      if (blocked) {
+        started.resolve();
+        await gate.promise;
+        return { error: { code: 'SERVER_BUSY' } };
+      }
+      return { items: [row('a', 2)] };
+    },
+  });
+  const first = list.show('w');
+  await started.promise;
+  list.refresh();
+  list.refresh();
+  gate.resolve();
+  await first;
+  assert.equal(reads(), 1);
+  assert.equal(errors.length, 1);
+  assert.equal(paints.length, 0);
+  blocked = false;
+  await list.retry();
+  assert.equal(reads(), 2);
+  assert.equal(paints[0][0][0].unread, 2);
+  assert.equal(errors.length, 1);
+});
+
 test('closed folders can be found from a deep link or a previously loaded topic without another read', async () => {
   const { list, reads } = setup({
     page({ folder_id }) {

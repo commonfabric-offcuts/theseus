@@ -59,6 +59,25 @@ class TopicPinsCase(reader_fixture.ReaderCase):
             self.assertEqual([p["kind"] for p in self.pins()], remaining)
             self.committed(self.set_pin(root, remove))
 
+    def test_message_pin_times_follow_the_message_and_leave_the_pin_order_alone(self):
+        mid = self.post("Original words")
+        self.committed(self.set_pin(mid, "cover"))
+        self.committed(self.set_pin(mid, "message"))
+        sent = self.sql("SELECT sent_ms FROM messages WHERE id=?", (mid,))[0][0]
+        cover, message = self.pins()
+        self.assertNotIn("sent_ms", cover)
+        self.assertNotIn("edited_ms", cover)
+        self.assertEqual(message["sent_ms"], sent)
+        self.assertIsNone(message["edited_ms"])
+        for revision in (1, 2):
+            self.committed(self.command("message.edit", {"body": "New words " + str(revision)},
+                                        {"message_id": mid}, {"message_revision": revision}))
+            edited = self.sql("SELECT edited_ms FROM message_revisions WHERE message_id=? AND revision=?",
+                              (mid, revision + 1))[0][0]
+            changed = self.pins()[1]
+            self.assertEqual((changed["sent_ms"], changed["edited_ms"], changed["pinned_ms"]),
+                             (sent, edited, message["pinned_ms"]))
+
     def test_pins_use_the_first_readable_line_before_a_table(self):
         root = self.post("> Old words\n\n![Picture](https://example.invalid/tide.png)\n"
                          "**Check the harbor schedule.**\n\n| Tide | Time |\n| --- | --- |\n| High | Nine |")
@@ -215,7 +234,10 @@ class TopicPinsCase(reader_fixture.ReaderCase):
         self.committed(self.set_pin(ask, "message"))
         self.assertEqual(self.pins()[0]["title"], "The sensitive ask body")
         self.committed(self.command("message.withdraw", target={"message_id": ask}))
-        self.assertEqual(self.pins()[0]["title"], "Withdrawn message")
+        withdrawn = self.pins()[0]
+        self.assertEqual(withdrawn["title"], "Withdrawn message")
+        self.assertNotIn("sent_ms", withdrawn)
+        self.assertNotIn("edited_ms", withdrawn)
 
     def test_an_unsent_pin_does_not_take_the_last_space(self):
         stale = self.post("Unopened source")

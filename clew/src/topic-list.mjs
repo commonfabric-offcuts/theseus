@@ -1,6 +1,7 @@
 // One projection for the authenticated reader's current outcome. Visits can
 // come and go while a check is in flight. Manual page reads can interrupt
 // a passive check without advancing either of its cursors.
+import { isBusy } from '../../web/api.mjs';
 import { checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { reloader } from '../../web/live.mjs';
 import { refreshQueue } from './refresh.mjs';
@@ -250,6 +251,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
         if (signal.aborted) return;
         behind = true;
         const read = reader(painted ? background : { signal, readClass: 'background' });
+        let exhausted = false;
         busy(true, !!warning || !!missed.size);
         try {
           try { await update(read, signal); }
@@ -264,10 +266,15 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
             failed(null);
           }
         } catch (error) {
+          exhausted = !painted && isBusy(error);
           if (!signal.aborted) failed(error);
         } finally {
           if (!signal.aborted) {
             owner.finish();
+            // A receipt queued before the first paint must not restart an
+            // exhausted opening. Retry will read a fresh baseline. A
+            // successful opening still processes every queued change.
+            if (exhausted) replace();
             busy(false);
           }
         }

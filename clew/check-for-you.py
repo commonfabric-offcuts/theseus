@@ -1,4 +1,6 @@
 """Seed the For you check with real asks, preview cover, and addressed delivery."""
+from __future__ import annotations
+
 import argparse
 import importlib.util
 import json
@@ -41,11 +43,39 @@ def seed(board):
     return dict(ask=ask, second=second, preview=preview, arrival=arrival, elsewhere=elsewhere)
 
 
+def seed_cards(board):
+    topic = {"topic_id": "orchard"}
+    board.command("participation.set", {"actor_id": "worker", "present": True}, topic,
+                  {"topic_revision": board.view("topic", topic)["topic"]["version"]})
+    cards = []
+    for count in (3, 4):
+        options = ["Hold the two halves", "Hold the one day", "Wait for confirmation",
+                   "Ask the volunteers before changing the time of the afternoon talk"][:count]
+        prompt = "Which [seed swap](https://example.com/swap) plan should I hold?"
+        # One card has the question after the facts, split across lines.
+        # The other stores the question separately from the current body.
+        if count == 3:
+            question = "Which seed swap plan should I hold?"
+            body = "@reader The hall is free on both days.\n\n**" + prompt.replace("plan ", "plan\n") + "**"
+        else:
+            question = "@reader @worker is free. " + prompt
+            body = "@reader The hall has new opening hours."
+        body += ("\n\n- **Two halves** with a break for lunch.\n- **One day** with a later start."
+                 "\n\nBoth are at [Mill Lane Hall](https://example.com/hall). I won’t book it.")
+        message = post(board, "orchard", body, intent="ask", addressees=["reader"],
+                       ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                           {"actor_id": "reader", "text": question, "options": options,
+                            "default": options[2], "reason": None}]})
+        cards.append({"message": message, "options": options})
+    return {"cards": cards}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     parser.add_argument("scratch", type=Path)
     parser.add_argument("--checkout", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--cards", action="store_true")
     args = parser.parse_args()
     checkout = args.checkout.resolve(strict=True)
     sys.path[:0] = [str(checkout), str(checkout / "tests"), str(args.fixture.parent)]
@@ -54,10 +84,20 @@ def main():
     spec.loader.exec_module(fixture)
     while True:
         with fixture.running(checkout, args.scratch, fixture.placeholders()) as (server, board):
-            print(json.dumps(dict(origin=server.origin, instance=board.instance, **seed(board))), flush=True)
+            print(json.dumps(dict(origin=server.origin, instance=board.instance, harbor=board.roots["harbor"], **(seed_cards if args.cards else seed)(board))), flush=True)
+            root = board.roots["harbor"]
             for line in sys.stdin:
                 if line.strip() == "fresh":
                     break
+                if line.strip() == "history":
+                    for index in range(48):
+                        board.post("harbor", f"Earlier sailing {index}", root)
+                    board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]},
+                                  {"topic_id": "harbor"}, actor="reader")
+                    print(json.dumps(dict(root=root)), flush=True)
+                if line.strip() == "arrive":
+                    arrival = board.post("harbor", f"New sailing {board.serial}", root)
+                    print(json.dumps(dict(arrival=arrival)), flush=True)
                 if line.strip() == "tell":
                     arrival = post(board, "harbor", "New arrival while the panel is open.",
                                    intent="tell", addressees=["reader"])

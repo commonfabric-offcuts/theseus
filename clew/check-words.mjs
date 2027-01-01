@@ -1,5 +1,6 @@
 // Exercise the real source formatter and media verification with a tiny local
 // PNG. No external link or attachment URL should be visited by a message.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -7,6 +8,7 @@ import { createHash } from 'node:crypto';
 const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const picture = { name: 'dot.png', id: 'media-dot', content_type: 'image/png', size_bytes: bytes.length,
   sha256: createHash('sha256').update(bytes).digest('hex'), width: 1, height: 1, inline: true };
+export { bytes as dotBytes, picture as dotPicture };
 const long = 'a'.repeat(180);
 const address = 'https://example.org/plan/' + 'a'.repeat(450);
 const text = [
@@ -51,11 +53,13 @@ export async function checkWords(browser, origin) {
       const response = await route.fetch();
       const json = await response.json();
       instance = json.instance_id;
+      json.feed = expandPositions(json.feed);
       const sorted = [...json.feed.items].sort((a, b) => a.seq - b.seq);
       const [other, first] = sorted;
       Object.assign(other, { body: '[> Approval required](' + address + ') for Tuesday.\n\nLater words.', reply_to: null,
         stack_position: { ...other.stack_position, root_id: other.id, name: null } });
       first.reply_to = null;
+      first.acts = { ...first.acts, folded: true, starred: false };
       first.stack_position = { ...first.stack_position, root_id: first.id, name: null };
       second = Object.assign(sorted[2], { body: preview, preview: true,
         reply_to: first.id, stack_position: first.stack_position });
@@ -74,16 +78,20 @@ export async function checkWords(browser, origin) {
       } });
     });
     await page.goto(origin + '/clew/?topic=orchard');
-    // Open the first-paragraph view before exercising controls inside
+    // Open the folded view before exercising controls inside
     // the rest of a message, including a clipped source preview.
     const open = async index => {
       const words = page.locator('#messages .message-words').nth(index);
       await words.waitFor();
       await words.evaluate(node => {
-        if (node.closest('.message-card').dataset.foldLines === 'intro') node.click();
+        if (node.closest('.message-card').dataset.foldLines) node.click();
       });
       return words;
     };
+    const firstFold = page.locator('#messages .message-card').first().locator('.message-fold');
+    await page.locator('#messages .message-words').first().waitFor();
+    // Only the live dot counts, even with a removed and a missing picture.
+    assert.match(await firstFold.getAttribute('data-label'), /, 1 picture$/);
     const body = await open(0);
     await body.locator('.message-picture img').waitFor();
     await body.locator('.message-picture img').evaluate(img => img.decode());
@@ -107,7 +115,7 @@ export async function checkWords(browser, origin) {
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
       const size = await body.locator('img').evaluate(img => img.getBoundingClientRect().width);
-      assert(size > 250 && size <= 360);
+      assert.equal(size, 1, 'the one-pixel PNG must not stretch to fill the bubble');
       if (process.env.CLEW_PICTURES) await page.screenshot({
         path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-words-' + width + '.png') });
     }
