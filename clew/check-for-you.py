@@ -1,4 +1,6 @@
 """Seed the For you check with real asks, preview cover, and addressed delivery."""
+from __future__ import annotations
+
 import argparse
 import importlib.util
 import json
@@ -54,10 +56,20 @@ def main():
     spec.loader.exec_module(fixture)
     while True:
         with fixture.running(checkout, args.scratch, fixture.placeholders()) as (server, board):
-            print(json.dumps(dict(origin=server.origin, instance=board.instance, **seed(board))), flush=True)
+            print(json.dumps(dict(origin=server.origin, instance=board.instance, harbor=board.roots["harbor"], **seed(board))), flush=True)
+            root = board.roots["harbor"]
             for line in sys.stdin:
                 if line.strip() == "fresh":
                     break
+                if line.strip() == "history":
+                    for index in range(48):
+                        board.post("harbor", f"Earlier sailing {index}", root)
+                    board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]},
+                                  {"topic_id": "harbor"}, actor="reader")
+                    print(json.dumps(dict(root=root)), flush=True)
+                if line.strip() == "arrive":
+                    arrival = board.post("harbor", f"New sailing {board.serial}", root)
+                    print(json.dumps(dict(arrival=arrival)), flush=True)
                 if line.strip() == "tell":
                     arrival = post(board, "harbor", "New arrival while the panel is open.",
                                    intent="tell", addressees=["reader"])

@@ -46,7 +46,7 @@ export function showAsk(entry, ask, session, handlers) {
     else host.scrollIntoView({ block: 'start', behavior: 'instant' });
     host.focus({ preventScroll: true });
   };
-  entry.meta.append(jump);
+  entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
   entry.askHost = host;
   mountAsk(host, {
     ask, api, signal: AbortSignal.any([handlers.signal, life.signal]),
@@ -75,7 +75,9 @@ export function showAsk(entry, ask, session, handlers) {
     },
     settled(result) {
       entry.answered = { revision: ask.revision, until: result.until_ms };
-      handlers.refresh();
+      // Written answers already refresh through the writer's receipt.
+      if (result.until_ms !== undefined) handlers.refresh();
+      else if (!result.answered_ask) handlers.refreshSaved();
     },
   });
   return () => {

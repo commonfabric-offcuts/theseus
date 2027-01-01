@@ -52,7 +52,7 @@ function showArrival(button, retry) {
   }
 }
 
-export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host, paint, failed,
+export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host, paint, failed,
   refreshes = refreshQueue(api) }) {
   const doc = host.ownerDocument, gaps = historyGaps();
   const reply = doc.getElementById('reply');
@@ -67,10 +67,11 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     place.paint(() => layout(paint(current)));
   });
   const win = doc.defaultView;
-  const read = async (args, options = { signal, readClass: 'foreground' }) => {
+  const read = async (args, options) => {
+    options.signal.throwIfAborted();
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
       options), bootstrap.instance_id);
-    signal.throwIfAborted();
+    options.signal.throwIfAborted();
     return page;
   };
   const pins = () => {
@@ -104,11 +105,14 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       if (page.items.length < batch.length) missing.unshift(...batch.filter(id => !page.items.some(item => item.id === id)));
     }
   }
-  async function prepare(views, initial, options) {
+  async function prepare(views, initial, options = { signal, readClass: initial ? 'foreground' : 'background' }) {
     views.windowOptions = pins;
+    // No thread is being read. Don't fetch the archived tail or carry a
+    // prior reply back into the sparse set on this or a later refresh.
+    if (topicOnly || !initial && !root || initial && !messageId && views.threadCounts?.open === 0) return;
     if (initial && !messageId && !place.resume && views.newest &&
         ![...views.messages.values()].some(item => item.seq === views.newest)) {
-      const page = await read({ direction: 'before', limit: 1 });
+      const page = await read({ direction: 'before', limit: 1 }, options);
       if (page.items.length !== 1 || page.items[0].seq !== views.newest ||
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) {
         throw Error('The newest message changed.');
@@ -221,7 +225,8 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     });
   }
   function update(views, opening, initial) {
-    const target = initial ? place.resume?.id || messageId || place.replyId : null;
+    const target = initial && !topicOnly && (messageId || views.threadCounts?.open !== 0)
+      ? place.resume?.id || messageId || place.replyId : null;
     return place.paint(() => {
       const thread = paint(views, target);
       const row = opening.feed.dossiers.find(d => d.root_id === thread?.id);

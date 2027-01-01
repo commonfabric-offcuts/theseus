@@ -40,12 +40,14 @@ async function exercise(browser, origin, engine, width) {
     assert.equal(await note.textContent(), '');
     for (const button of Object.values(buttons)) assert(await button.isHidden());
   };
+  const manual = [];
   let first = 'topic', block;
   const cold = { topic: 0, list: 0 };
   const busy = { status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY', message: 'Busy' } } };
   page.on('pageerror', error => errors.push(error.message));
   await page.route(origin + '/api/view', route => {
     const { name, args } = route.request().postDataJSON();
+    if (name === 'topic_opening') manual.push(route.request().headers()['x-aim-read-class'] ?? 'foreground');
     const scopes = (args.windows ?? [args]).map(row => row.scope?.kind);
     const side = name === 'changes' && (args.project ? 'list' : scopes.includes('topic') ? 'topic' : null);
     if (first === 'topic' && name === 'topic_opening' ||
@@ -107,7 +109,9 @@ async function exercise(browser, origin, engine, width) {
         await silent();
         // The eight arrivals share one follow-up. Let it finish before
         // changing which requests the next scenario will refuse.
-        const caughtUp = page.waitForEvent('requestfinished', request =>
+        const retryTopic = side === 'topic' && sustained;
+        manual.length = 0;
+        const caughtUp = retryTopic ? null : page.waitForEvent('requestfinished', request =>
           successes.get(request) === side && accepted.filter(value => value === side).length >= 2);
         if (sustained) {
           while (age + next < 30000) {
@@ -123,9 +127,17 @@ async function exercise(browser, origin, engine, width) {
           assert.equal(await note.textContent(), words[side] + 'Retry');
           assert(await buttons[side].isEnabled());
           await capture(side + '-retry');
-          block = null;
+          if (!retryTopic) block = null;
           await buttons[side].click();
           await buttons[side].waitFor({ state: 'hidden' });
+          if (retryTopic) {
+            assert.deepEqual(manual, ['foreground']);
+            const stopped = refused.length;
+            await advance(60000);
+            await settle();
+            assert.equal(refused.length, stopped);
+            block = null;
+          }
         } else {
           block = null;
           await advance(next);
@@ -134,7 +146,10 @@ async function exercise(browser, origin, engine, width) {
         await page.waitForFunction(() => document.querySelector('#retry-topics').getAttribute('aria-disabled') === 'false');
         await settle();
         await silent();
-        assert.equal(accepted.filter(value => value === side).length, 2, 'one recovery and one coalesced follow-up');
+        if (retryTopic) {
+          assert.deepEqual(manual, ['foreground']);
+          assert.equal(accepted.filter(value => value === side).length, 0, 'no stale topic pass');
+        } else assert.equal(accepted.filter(value => value === side).length, 2, 'one recovery and one coalesced follow-up');
         assert.equal(await page.evaluate(() => window.refusals.pending()), 0);
         if (sustained) await capture(side + '-clear');
         console.log(engine, width, side, sustained ? '30s Retry' : 'silent', refused.length, 'refusals');

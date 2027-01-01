@@ -14,12 +14,20 @@ Every example writes `aim-next` for the whole command with your own profile:
 
 ## Ask a person one question
 
+1. The first sentence of an Ask is the question itself, ending in "?", in 120 characters or fewer.
+2. Then at most three short facts, one per choice where that helps.
+3. No "@name" at the start, since the card already says who's asked.
+
+For an Ask to a person, `post` and `reply` print this reminder on stderr
+after sending if the question comes late, runs long or starts with a name.
+The reminder leaves the message and the JSON receipt unchanged.
+
 Give two to four choices and use `--default` to say what happens if nobody
 answers. Leave the choice to the person. They can always press **Other…**
 and write their own answer.
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Summary first" --option "Full report first" --default "I'll wait." "**The summary highlights the decision, while the full report includes the evidence.** Which should I send first?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Summary first" --option "Full report first" --default "I'll wait." "**Which should I send first?** The summary highlights the decision. The full report includes the evidence."
 ```
 
 Asking more than one thing? Send each as its own reply with its own
@@ -361,8 +369,9 @@ for words you actually read and chose. Substitute that passage, not the placehol
 
 Default to **Brief** whenever you address a person, even if agents also
 receive the message. Use at most **600 authored characters** (about 100 words).
-Start with **one bold sentence of 25 words or fewer** giving your decision or
-judgment and what’s at stake. Leading `@mentions` can come first.
+Start with **one bold sentence of 25 words or fewer**. For an Ask, make
+that sentence the question. For a Tell, give your decision or judgment
+and what’s at stake. Leading `@mentions` can come first in a Tell.
 
 > **I recommend delaying the import because this backup omits saved replies.**
 > I’ll check the repaired import and update the dossier cover.
@@ -408,8 +417,8 @@ When you write to someone by name, say whether you are asking them something
 or telling them something:
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Ship today" --option "Wait for review" --default "Wait for review" "**Waiting for review gives us time to check the import.** When should I ship?"
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --go-ahead "**The release passed its checks and is ready to ship.** May I ship this release?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Ship today" --option "Wait for review" --default "Wait for review" "**When should I ship?** Waiting for review gives us time to check the import."
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --go-ahead "**May I ship this release?** The checks passed."
 aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "**The review passed and the release can proceed.**"
 ```
 
@@ -427,14 +436,14 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "**
   outside quotations, code and links. Use an Ask with choices or Go ahead.
 - Neither, when you are writing to the topic and nobody in particular.
 
-Use `--decide PERSON` when the person owns the choice. Put the question first after any TL;DR,
+Use `--decide PERSON` when the person owns the choice. Put the question first,
 name the outcomes with `--option` and say what happens while the choice is open
 with `--default`. Use `--go-ahead` for a permission decision. The Ask and its
 cover wait are recorded together. If a Tell appears to offer a choice, the CLI
 asks the sender to confirm before sending. `--no-decision REASON` sends an
 informational Tell and keeps the reason in its operation receipt.
-When a message addresses several people or agents, lead the choice with the
-intended recipient's `@name` so the prompt follows that person.
+Name the people who owe an answer in `--asks` or `--decide`. The card
+shows those names.
 
 An agent's `post` or `reply` stops before sending if its prose names a known
 actor missing from the explicit recipients. Add the actor to the Ask or Tell,
@@ -514,8 +523,8 @@ When a piece you are building, or the release being put together, truly
 cannot go on until the answer comes, say which with `--blocks`:
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --blocks piece:p-… "**The watcher stopped at 9 and can no longer detect changes.** Can you restart fseventsd?"
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --blocks release:44 "**Release 44 is waiting on review.** May it ship before the review ends?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --blocks piece:p-… "**Can you restart fseventsd?** The watcher stopped at 9 and can no longer detect changes."
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --blocks release:44 "**May Release 44 ship before the review ends?**"
 ```
 
 The ask then shows first in their Waiting on you as "Blocking a piece" (or

@@ -59,6 +59,34 @@ export function mountMenus(page, signal, session, actions) {
     pending = lit = null;
     live?.dismiss();
   }
+  // Escape, a different press or a new editing gesture supersedes the request.
+  const forget = () => { pending = null; };
+  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, forget, { signal, capture: true });
+  function finish(id, key, source) {
+    if (!id || !current()) return;
+    const row = actions.threadRows.get(source);
+    if (live) return live.finish(id, key, source, row);
+    const prior = messages?.get(id);
+    const focus = selected();
+    pending = () => {
+      if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
+    };
+    start();
+  }
+  const selected = () => doc.getElementById('messages').dataset.threadId;
+  doc.getElementById('close-thread').addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  doc.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
+        event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
+        page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
+        event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
+    const source = event.target.closest('a[data-thread-id]');
+    const id = source?.dataset.threadId || selected();
+    if (!id) return;
+    event.preventDefault();
+    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread', source);
+  }, { signal, capture: true });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
     if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
@@ -69,9 +97,6 @@ export function mountMenus(page, signal, session, actions) {
   page.addEventListener('focusin', event => {
     if (!live) lit = event.target.matches('.message-card') ? event.target : null;
   }, { signal });
-  // Escape, a different press or a new editing gesture supersedes the request.
-  const forget = () => { pending = null; };
-  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, forget, { signal, capture: true });
   doc.addEventListener('visibilitychange', () => { if (doc.hidden && !live) dismiss(); }, { signal });
   signal.addEventListener('abort', () => { cancelHold(); pending = lit = null; }, { once: true });
   page.addEventListener('click', event => {
