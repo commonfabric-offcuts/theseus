@@ -80,6 +80,10 @@ def main():
                 delivery = next(row for row in pending if row["message_id"] == data["sent"])
                 board.command("delivery.ack", {}, {"delivery_id": delivery["id"]}, actor="worker")
                 result = True
+            elif action == "read":
+                board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]},
+                              {"topic_id": data["topic"]}, actor="reader")
+                result = True
             elif action == "pickup":
                 pickup(board, data["sent"])
                 result = True

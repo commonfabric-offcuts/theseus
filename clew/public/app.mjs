@@ -11301,22 +11301,24 @@ function threadList(doc, signal, session, preview) {
       node.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
     }
     if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
-    text$2(node.firstChild, row.title);
     const slot = grouped && key === 'Open';
     const hand = slot ? row.hand : null;
     const mark = node.children[1], detail = node.children[2];
-    // Only a held switch to the calendar has a slot without evidence.
-    // Clear the old holder immediately, retaining the space until release.
-    if (slot && !hand) {
-      if (node.dataset.hands && !node.style.minHeight) {
-        const { height } = node.getBoundingClientRect();
-        if (height) node.style.minHeight = height + 'px';
-      }
-    } else if (node.style.minHeight) node.style.minHeight = '';
-    // Keep a new count in the time slot if a second line would push a
-    // held calendar target out from under the pointer.
+    // Clear a stale holder or preview immediately. Measure the old row
+    // before changing its content and keep the space until release.
+    if (!deferred) {
+      if (node.style.minHeight) node.style.minHeight = '';
+    } else if (key === 'Open' && !node.style.minHeight &&
+        (slot && !hand && node.dataset.hands || node.children[3] && !(row.count && row.preview))) {
+      const { height } = node.getBoundingClientRect();
+      if (height) node.style.minHeight = height + 'px';
+    }
+    text$2(node.firstChild, row.title);
+    // Use the vacant face or time slot for a new count when a second
+    // line could move a held target during a layout switch.
     const news = row.arrivals || (row.count ? row.count + ' new' : '');
-    const inline = !grouped && deferred && key === 'Open' && !away && !row.waiting && news && !detail.textContent;
+    const inline = deferred && key === 'Open' && !away && !row.waiting && news &&
+      (slot ? !hand : !detail.textContent);
     const agent = hand?.hands === 'theirs' && hand.who;
     if (slot) node.dataset.hands = hand?.hands ?? 'none';
     else delete node.dataset.hands;
@@ -11335,7 +11337,7 @@ function threadList(doc, signal, session, preview) {
         const { group, showTime } = calendarHeadings(Date.now())(row.ms);
         when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
       }
-      text$2(mark, away ? 'in its own window' : slot ? '' : inline ? news : when);
+      text$2(mark, away ? 'in its own window' : inline ? news : slot ? '' : when);
     }
     const owned = hand && hand.hands !== 'none';
     detail.classList.toggle('ask', Boolean(!owned && row.waiting));

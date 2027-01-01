@@ -171,9 +171,10 @@ no heading. A mouse over a row or keyboard navigation holds the row
 in place. A tap and the selection restored on opening do not. The words
 and marks update in place. Arrivals appear under Additional threads until
 the reader moves away. A switch to or from calendar headings waits for
-the same release. During a refill, matching rows take the new opening’s
-ownership immediately, even if the later page fails. Filing still removes
-a row immediately.
+the same release. Counts update immediately, but new preview lines wait.
+A cleared preview leaves its space until then. During a refill, matching
+rows take the new opening’s ownership immediately, even if the later page
+fails. Filing still removes a row immediately.
 
 A delivery shows Sent. A real pickup adds the first agent’s mark and
 name, and a line on the matching message by this reader. A timed read

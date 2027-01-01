@@ -10,9 +10,9 @@ export function renderOverview(doc, { title, total, groups, more, shelves, group
   const center = [], past = [];
   function thread(row, group) {
     const node = link(row, group, true);
-    // Keep showing the count, but don't insert an extra preview line
-    // above a held row when the calendar is about to switch back.
-    if (row.count && row.preview && (grouped || !held || node.children[3])) {
+    // Insert a new preview only on release. A cleared one must vanish
+    // immediately, so link() keeps its old height in either layout.
+    if (row.count && row.preview && (!held || group !== 'Open' || node.children[3])) {
       if (!node.children[3]) node.append(doc.createElement('p'));
       text(node.children[3], row.preview);
     } else node.children[3]?.remove();

@@ -24,7 +24,8 @@ async function exercise(browser, origin, width, post, mode) {
   const visits = watchPage(page);
   const press = node => phone ? node.tap() : node.click();
   const find = selector => page.locator(selector);
-  const board = phone ? '#day-list' : '#threads';
+  const full = phone || mode === 'preview';
+  const board = full ? '#day-list' : '#threads';
   const row = id => find(board + ' [data-thread-id="' + id + '"]');
   const open = async id => {
     await visits.goto(origin + '/clew/?topic=' + data.topic + '&message=' + id);
@@ -32,8 +33,8 @@ async function exercise(browser, origin, width, post, mode) {
     await find('#reply[data-journal=ready] textarea').waitFor();
   };
   const overview = async () => {
-    if (phone) {
-      await press(find('#phone-nav [aria-controls=all-threads]'));
+    if (full) {
+      await press(find((phone ? '#phone-nav' : '#thread-heading') + ' [aria-controls=all-threads]'));
       await find('#day-list a').first().waitFor();
     }
   };
@@ -67,7 +68,7 @@ async function exercise(browser, origin, width, post, mode) {
       assert.deepEqual(visits.failures(), []);
       return { mode, width, passed: true };
     }
-    if (mode === 'switch') {
+    if (mode === 'switch' || mode === 'preview') {
       await open(data.sent);
       await overview();
       const target = row(data.done);
@@ -96,6 +97,31 @@ async function exercise(browser, origin, width, post, mode) {
       }, data.named);
       await hold();
       const y = (await target.boundingBox()).y;
+      if (mode === 'preview') {
+        const fresh = row(data.fresh), named = row(data.named);
+        await fresh.locator('p').filter({ hasText: 'The kiln is booked' }).waitFor();
+        await post('answer');
+        await named.filter({ hasText: '1 new' }).waitFor();
+        assert.equal(await heading(), 'Answered');
+        assert.equal((await target.boundingBox()).y, y);
+        assert.equal(await named.locator('p').count(), 0);
+        assert.equal(await named.locator('.message-face').count(), 0);
+        // Clear a different, visible preview in a second refresh. Insertion
+        // and removal in the same frame could hide each other's movement.
+        await post('read');
+        await post('pickup');
+        await find('.message-handoff').waitFor({ state: 'attached' });
+        await fresh.locator('p').waitFor({ state: 'detached' });
+        assert.equal(await heading(), 'Answered');
+        assert.doesNotMatch(await fresh.innerText(), /The kiln is booked/);
+        assert.equal((await target.boundingBox()).y, y);
+        await release();
+        await find(board + ' [data-hands]').first().waitFor({ state: 'detached' });
+        assert.equal(await heading(), 'Today');
+        assert.equal(await fresh.locator('p').count(), 0);
+        assert.deepEqual(visits.failures(), []);
+        return { mode, width, passed: true };
+      }
       await post('pickup');
       await find('.message-handoff').waitFor({ state: 'attached' });
       assert.equal(await heading(), 'Answered');
@@ -326,7 +352,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch']) {
+    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview']) {
       const result = await exercise(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);
