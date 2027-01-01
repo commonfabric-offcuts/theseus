@@ -66,9 +66,9 @@
 #knowledge .kp span { margin: 8px 0 12px; color: var(--read); font-size: 14.5px; line-height: 1.4; }
 #knowledge .kp small, #knowledge .kf small, #knowledge .kl small { color: var(--read); font-size: 13px; }
 #knowledge .kp small { margin-top: auto; }
-#knowledge .kp a:hover, #knowledge .kf button:hover { background: var(--hover); }
+#knowledge .kp a:hover, #knowledge .kf .knowledge-file:hover { background: var(--hover); }
 #knowledge .kf { display: grid; grid-template-columns: repeat(auto-fill,minmax(150px,1fr)); gap: 12px; }
-#knowledge .kf button { display: grid; padding: 0 0 6px; border-radius: 3px; }
+#knowledge .kf .knowledge-file { display: grid; padding: 0 0 6px; border-radius: 3px; }
 #knowledge .kf i { height: 84px; display: grid; place-items: center; font-style: normal; font-size: 13px; font-weight: 650; color: var(--read); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--way); margin-bottom: 7px; }
 #knowledge .kf b { font-weight: 600; }
 #knowledge .kl a { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 38px; padding: 7px 0; border-top: 1px solid var(--hair); }
@@ -120,8 +120,8 @@
 #knowledge .kfind input, #knowledge .wkf b, #knowledge .wkr b, #knowledge .kl b { min-width: 0; }
 #knowledge .kp a { align-items: stretch; }
 #knowledge .kp span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-#knowledge .kp a:hover, #knowledge .kf button:hover { text-decoration: none; }
-#knowledge .kf button { align-items: start; grid-template-columns: minmax(0, 1fr); }
+#knowledge .kp a:hover, #knowledge .kf .knowledge-file:hover { text-decoration: none; }
+#knowledge .kf .knowledge-file { align-items: start; grid-template-columns: minmax(0, 1fr); }
 #knowledge .kadd, #knowledge .kl a { flex-wrap: wrap; }
 #knowledge .tm { margin-left: auto; color: var(--read); font-size: 13px; }
 #knowledge .wkr { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) 4.1em minmax(0, 1fr); }
@@ -190,3 +190,8 @@
   #knowledge .kp a { min-height: 172px; }
   #knowledge .wkf .tm { font-size: 12px; }
 }
+
+#knowledge .knowledge-pin-piece { position: relative; min-width: 0; }
+#knowledge .kp .knowledge-pin-piece > a { box-sizing: border-box; height: 100%; padding-inline-end: 48px; }
+#knowledge .kf .knowledge-file { width: 100%; }
+#knowledge .knowledge-pin-piece > .pin-piece-menu { inset-block-start: 4px; inset-inline-end: 4px; }

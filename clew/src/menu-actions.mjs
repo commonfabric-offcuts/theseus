@@ -1,3 +1,4 @@
+import { writePin } from './pin-write.mjs';
 import { reactionsOf, thumbed } from '../../web/reactions.mjs';
 import { emojiKey } from '../../web/emoji-catalog.mjs';
 import { same } from '../../web/cleanup.mjs';
@@ -9,12 +10,19 @@ import { arrangeItems, moved, orderOf, toSave } from '../../web/outline-order.mj
 // uncertain attempts across same-page visits, scoped to this reader and pin.
 const attempts = new Map(), flights = new Set();
 const revision = n => Number.isSafeInteger(n) && n >= 0;
-export function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, archived) {
+export function menuActions(session, signal, current, tell, refresh, list, archived) {
+  const { bootstrap, api } = session;
   const { instance_id, actor } = bootstrap;
   const { authority_id, authority_epoch } = bootstrap.authority;
   const authority = { authority_id, authority_epoch };
   const read = async (name, args) => checkedView(await api.view(name, args,
     { signal, readClass: 'foreground', whileBusy: current }), instance_id);
+  const pinReads = new Map();
+  function readPins(topic_id) {
+    if (!pinReads.has(topic_id)) pinReads.set(topic_id, read('topic_pins', { topic_id })
+      .finally(() => pinReads.delete(topic_id)));
+    return pinReads.get(topic_id);
+  }
   const command = (kind, target, args, expected = {}) => {
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
     return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };
@@ -38,7 +46,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
           answer.kind !== request.kind || answer.recorded !== true ||
           !(answer.status === 'committed' && !answer.error ||
             answer.status === 'rejected' && answer.error?.code && answer.result === null)) throw Error('No receipt');
-      if (answer.status === 'committed' && ['message.thumb', 'message.react', 'topic_pin.set'].includes(request.kind) &&
+      if (answer.status === 'committed' && ['message.thumb', 'message.react'].includes(request.kind) &&
           (answer.result?.message_id !== request.target.message_id || answer.result.topic_id !== topicId ||
           Object.entries(request.args).some(([k, v]) => k === 'emoji'
             ? emojiKey(answer.result.emoji) !== emojiKey(v) : answer.result[k] !== v))) throw Error('Wrong receipt');
@@ -64,12 +72,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       } else tell(answer.status === 'committed' ? 'Saved' : 'Couldn’t save that change. Check the latest version.');
       if (topics) void list();
       void refresh();
-      if (answer.status === 'committed') {
-        if (request.kind === 'topic_pin.set') {
-          window.dispatchEvent(new CustomEvent('clew:pins', { detail: request.target.topic_id }));
-        }
-        return answer.result;
-      }
+      if (answer.status === 'committed') return answer.result;
     } catch {
       if (current()) tell(attempts.has(scope) ? 'Unconfirmed. Choose the same action to check it again.' : 'Couldn’t verify that action.');
     } finally { flights.delete(scope); }
@@ -85,8 +88,9 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     const { id, topic_id, acts, stack_position: position } = item;
     if (key === 'link') return copy(link({ topic: topic_id, message: id }));
     if (key === 'text') return item.preview ? tell('Open the full message before copying.') : copy(item.body);
+    if (key === 'pin') return pinPiece(topic_id, { kind: 'dossier', id }, !pinned);
     const target = { message_id: id };
-    const intent = key === 'star' ? !acts?.starred : key === 'pin' ? !pinned :
+    const intent = key === 'star' ? !acts?.starred :
       key === 'reopen' ? position?.aside_revision : undefined;
     return apply(key, id, async () => {
       switch (key) {
@@ -99,7 +103,6 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
               !page.source_available || !page.destination_available || !page.mark) throw Error('No mark');
           return command('message.mark', target, { marked: true }, { mark_revision: page.mark.mark_revision });
         }
-        case 'pin': return command('topic_pin.set', { topic_id, message_id: id }, { kind: 'dossier', pinned: !pinned });
         case 'reopen': {
           if (position?.root_id !== id || !position.below || position.aside_keep || !Number.isFinite(position.order_key))
             throw Error('No filed thread');
@@ -170,9 +173,19 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       return command('message.react', target, { emoji: known, reacted: value }, { emoji_revision: revisions[known] ?? 0 });
     }, false, value, item.topic_id);
   }
+  async function pinPiece(topicId, piece, value) {
+    try {
+      const saved = await writePin(session, signal, current, topicId, piece, value);
+      if (saved && current()) {
+        tell(value ? 'Pinned' : 'Unpinned');
+        void refresh();
+      }
+      return saved;
+    } catch (error) { if (current()) tell(error.message || 'Couldn’t save the pin change.'); }
+  }
+
   function pin(item, value) {
-    return apply('pin-message', item.id, () => command('topic_pin.set',
-      { topic_id: item.topic_id, message_id: item.id }, { kind: 'message', pinned: value }), false, value, item.topic_id);
+    return pinPiece(item.topic_id, { kind: 'message', id: item.id }, value);
   }
   function undoThread({ message_id, topic_id, aside_revision, done, restoreKey }) {
     // Core restores Done by its operation. Archive needs the original rank explicitly.
@@ -181,5 +194,5 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       { through: null, ...restore }, { aside_revision }),
       false, aside_revision, topic_id);
   }
-  return { read, message, topic, react, pin, undoThread };
+  return { read, readPins, message, topic, react, pin, pinPiece, undoThread };
 }

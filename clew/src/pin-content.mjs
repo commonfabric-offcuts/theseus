@@ -5,17 +5,8 @@ import { timeNode } from '../../web/times.mjs';
 import { formatNodes, formatWords } from '../../web/message-format.mjs';
 import { releaseChart } from '../../web/release-chart.mjs';
 
-export const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
-export const attachmentPin = kind => kind === 'picture' || kind === 'file';
-
-export function pinTarget(topic_id, pin) {
-  switch (pin.kind) {
-    case 'link': return { topic_id, link_seq: Number(pin.id) };
-    case 'wiki_page': return { topic_id, page_id: pin.id };
-    case 'page': return { topic_id, item_id: pin.id };
-    default: return { topic_id, message_id: pin.id, ...(attachmentPin(pin.kind) && { attachment_id: pin.attachment_id }) };
-  }
-}
+import { attachmentPin } from './pin-targets.mjs';
+export { attachmentPin, pinKey, pinTarget } from './pin-targets.mjs';
 
 const visibleMessage = (item, topic) => item?.topic_id === topic && !item.withheld && !item.whisper &&
   !item.removal && !item.withdrawal && !item.acts?.trashed;

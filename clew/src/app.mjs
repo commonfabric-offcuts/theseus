@@ -1,4 +1,5 @@
 import { afterPaint } from '../../web/after-paint.mjs';
+import { writePin } from './pin-write.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { ClewOpening, observeVisibility } from './opening.mjs';
@@ -270,31 +271,98 @@ function mountPhoneNav(host, close, signal, searchOwner) {
 
 const pinLayouts = new Map();
 
-function offerPins(signal, { topicId, workspaceId, place }) {
+function offerPins(signal, { topicId, workspaceId, place, hasWriter }) {
   const rail = get('pins-rail'), entry = get('open-pins');
   page.querySelector('.topic-tabs [data-more]')?.after(entry);
-  const saved = pinLayouts.get(topicId);
-  if (saved) rail.style.minHeight = saved.height + 'px';
-  rail.hidden = entry.hidden = false;
   const { api, bootstrap } = session;
+  const layoutKey = JSON.stringify([bootstrap.instance_id, bootstrap.actor, topicId]);
+  const saved = pinLayouts.get(layoutKey);
+  const desktop = window.matchMedia('(min-width: 1200px)');
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
   const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
-  let pins, opening, summary, version = 0;
-  const showCount = pieces => {
-    entry.textContent = 'Pinned' + (pieces.length ? ' ' + pieces.length : '');
-  };
+  let pins, opening, summary, undo, lastRemoval, version = 0;
+
+  function focusElsewhere() {
+    const candidates = [get('thread-title'), get('new-thread'), page.querySelector('.open-feed')];
+    const target = candidates.find(el => el && !el.disabled && el.getClientRects().length &&
+      getComputedStyle(el).visibility === 'visible' && !el.closest('[hidden], [inert]'));
+    if (target) target.focus({ preventScroll: true });
+    else {
+      const tabs = page.querySelector('.topic-tabs');
+      tabs.tabIndex = -1;
+      tabs.focus({ preventScroll: true });
+    }
+  }
+
+  function presentSummary() {
+    if (!current() || !summary) return;
+    const held = !summary.length && undo?.hold;
+    const hideRail = !desktop.matches || !summary.length && !held;
+    const hideEntry = desktop.matches || !summary.length;
+    const focus = document.activeElement;
+    const restoreFocus = (hideRail && rail.contains(focus)) || (hideEntry && entry === focus);
+    const paint = () => {
+      rail.hidden = hideRail;
+      entry.hidden = hideEntry;
+      entry.textContent = 'Pinned' + (summary.length ? ' ' + summary.length : '');
+      if (held) rail.style.minHeight = undo.height ? undo.height + 'px' : '';
+      else if (!summary.length) rail.style.minHeight = '';
+      else if (!pins && saved?.height) rail.style.minHeight = saved.height + 'px';
+      else if (pins && undo?.height) rail.style.minHeight = '';
+    };
+    if (entry.hidden !== hideEntry) place.paint(paint);
+    else paint();
+    if (restoreFocus) focusElsewhere();
+    if (!pins && !hideRail && summary.length) void open();
+  }
+
   async function readSummary() {
     const stamp = ++version;
     const result = checkedView(await api.view('topic_pins', { topic_id: topicId },
       { signal, readClass: 'background', whileBusy: current }), bootstrap.instance_id);
     if (!current() || stamp !== version) return;
     if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
+    const removed = lastRemoval;
+    lastRemoval = null;
+    if (!result.pins.length && removed) void offerUndo(removed);
     summary = result.pins;
-    showCount(summary);
+    presentSummary();
     pins?.update(summary);
+    return summary;
   }
+
+  async function offerUndo(pin) {
+    const prior = undo;
+    const ticket = undo = { hold: Boolean(summary?.length),
+      height: rail.hidden ? 0 : rail.getBoundingClientRect().height };
+    prior?.dismiss?.();
+    const finish = () => {
+      if (undo !== ticket) return;
+      undo = null;
+      if (!rail.hidden && summary?.length) rail.style.minHeight = '';
+      presentSummary();
+    };
+    try {
+      const { showPinUndo } = await loadMenus();
+      if (!current() || undo !== ticket) return;
+      ticket.dismiss = showPinUndo(document, async () => {
+        if (!current() || undo !== ticket) return;
+        try {
+          const result = await writePin(session, signal, current, topicId, pin, true);
+          if (result && current()) ticket.dismiss();
+        } catch (error) {
+          if (current()) status.textContent = error.message || 'Couldn’t restore the pin.';
+        }
+      }, finish);
+    } catch { finish(); }
+  }
+
+  desktop.addEventListener('change', presentSummary, { signal });
   signal.addEventListener('abort', () => {
+    const notice = undo;
+    undo = null;
+    notice?.dismiss?.();
     rail.hidden = entry.hidden = true;
     rail.style.minHeight = '';
     entry.textContent = 'Pinned';
@@ -311,8 +379,9 @@ function offerPins(signal, { topicId, workspaceId, place }) {
         signal.throwIfAborted();
         pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
           initialPins: summary, compactOpen: saved?.compact ?? false, mountPhoneNav, cancelPendingSearch,
-          onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
-          remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
+          readSummary, focusElsewhere,
+          ready() { if (current() && !undo) rail.style.minHeight = ''; },
+          remember(height, compact) { if (summary?.length) pinLayouts.set(layoutKey, { height, compact }); },
           navigate: (topic, message) => {
             const destination = new URL('/clew/', location.href);
             destination.searchParams.set('topic', topic);
@@ -343,22 +412,29 @@ function offerPins(signal, { topicId, workspaceId, place }) {
     team.querySelector('.open-feed').click();
   }, { signal });
   window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary().catch(() => {});
+    if (!current() || event.detail !== topicId) return;
+    const { pin, pinned, changed } = event.pinChange ?? {};
+    if (pinned) lastRemoval = null;
+    else if (changed) lastRemoval = pin;
+    void readSummary().catch(() => {});
   }, { signal });
-  // Wait for both the writer and a painted frame, including after a
-  // failed draft open. A reader can still use the plain button meanwhile.
-  const ready = new MutationObserver(() => {
-    if (reply.dataset.journal !== 'ready') return;
+  const writerSettled = () => !hasWriter || ['ready', 'read-only', 'unavailable'].includes(reply.dataset.journal);
+  const ready = new MutationObserver(loadAfterPaint);
+  function loadAfterPaint() {
+    if (!writerSettled()) return;
     ready.disconnect();
     const cancel = afterPaint(window, () => {
-      if (!current() || version || opening || pins) return;
-      void readSummary().then(() => {
-        if (current() && saved && rail.getBoundingClientRect().width) return open();
-      }).catch(() => {}); // The plain button can retry on demand.
+      if (current() && !version) void readSummary().catch(() => {});
     });
     signal.addEventListener('abort', cancel, { once: true });
-  });
+  }
   ready.observe(reply, { attributeFilter: ['data-journal'] });
+  loadAfterPaint();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && current() && summary === undefined && writerSettled()) {
+      void readSummary().catch(() => {});
+    }
+  }, { signal });
   signal.addEventListener('abort', () => ready.disconnect(), { once: true });
 }
 
@@ -472,7 +548,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (topicOnly) selection.id = null;
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
-    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
+    topicId, refresh, navigate, dismissMenus: menus.dismiss, pinMenu: menus.pinMenu, mountPhoneNav, cancelPendingSearch,
   });
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
@@ -512,7 +588,6 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       activity > 0 ? 'Last ' + shownTime(activity) : '';
     knowledge?.topic(views.topic);
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
@@ -525,6 +600,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
     if (!initial) return team?.update();
+    const away = session.windows?.away(topicId, thread?.id);
+    if (!session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place,
+      hasWriter: Boolean(thread && !away) });
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
@@ -547,7 +625,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
     signal.addEventListener('abort', cancel, { once: true });
-    if (session.windows?.away(topicId, thread?.id)) {
+    if (away) {
       page.dataset.away = '';
       get('new-thread').hidden = true;
       get('show-window').hidden = false;

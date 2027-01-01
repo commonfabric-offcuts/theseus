@@ -240,6 +240,38 @@ button.message-file:hover > span:first-of-type { text-decoration: underline; }
   .message-file small { grid-row: 2; grid-column: 2 / -1; }
   .message-file > span:first-of-type { grid-column: 2 / -1; }
 }
+.message-picture-piece {
+  display: block;
+  position: relative;
+  width: fit-content;
+  min-width: 96px;
+  max-width: 100%;
+}
+.message-file-piece { display: flex; align-items: start; gap: 4px; }
+.message-file-piece > .message-file { min-width: 0; flex: 1; }
+.pin-piece-menu {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--ground);
+  font: inherit;
+  user-select: none;
+}
+.pin-piece-menu:hover { background: var(--hover); }
+:is(.message-picture-piece, .knowledge-pin-piece) > .pin-piece-menu {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .pin-piece-menu { width: 44px; height: 44px; }
+}
 .message-picture {
   display: block;
   font-size: 14px;
@@ -469,8 +501,8 @@ html { overflow-anchor: none; }
   background: color-mix(in srgb, var(--peer), var(--ground) 40%);
   pointer-events: none;
 }
-.message-card[data-fold-lines] .message-words :is(.message-picture, .md-image, .message-file, .message-answered-in, .message-subject),
-.message-words.measuring-fold :is(.message-picture[data-picture], .message-file, .message-answered-in, .message-subject, .message-more) { display: none; }
+.message-card[data-fold-lines] .message-words :is(.message-picture-piece, .message-file-piece, .message-picture, .md-image, .message-file, .message-answered-in, .message-subject),
+.message-words.measuring-fold :is(.message-picture-piece, .message-file-piece, .message-picture[data-picture], .message-file, .message-answered-in, .message-subject, .message-more) { display: none; }
 /* Exclude spacing from the natural line count, preserving text widths. */
 .message-card .message-words.measuring-fold > :is(.md-list, .md-quote, .md-image) { margin-block: 0; }
 .message-words.measuring-fold > .md-quote { line-height: 24px; }

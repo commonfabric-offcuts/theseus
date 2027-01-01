@@ -92,99 +92,6 @@ function afterPaint(win, read) {
   };
 }
 
-// The form belongs to the selected outcome, which can differ from the
-// conversation in the reader. Only a confirmed topic goes through navigate.
-function mountNewTopic(session, signal, openTopic, refresh) {
-  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
-  const field = document.getElementById('topic-name'), choices = form.elements.kind;
-  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
-  const pending = new Map();
-  let workspace, active;
-
-  function dismiss(restore = false) {
-    active = null;
-    form.hidden = true;
-    button.setAttribute('aria-expanded', 'false');
-    form.reset();
-    if (restore) button.focus({ preventScroll: true });
-  }
-  function paint() {
-    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
-    field.setAttribute('aria-label', field.placeholder);
-    // An uncertain request may have committed. Confirm it before accepting
-    // a different name, even after switching outcomes and coming back.
-    field.readOnly = Boolean(active?.busy || active?.send);
-    for (const radio of choices) radio.disabled = field.readOnly;
-    submit.disabled = Boolean(active?.busy) || !field.value.trim();
-    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
-    note.textContent = active?.error || '';
-  }
-  button.addEventListener('click', () => {
-    if (!form.hidden) return dismiss(true);
-    active = pending.get(workspace);
-    field.value = active?.name ?? '';
-    choices.value = active?.folder ? 'folder' : 'topic';
-    paint();
-    form.hidden = false;
-    button.setAttribute('aria-expanded', 'true');
-    field.focus({ preventScroll: true });
-  }, { signal });
-  form.addEventListener('input', () => {
-    if (!field.readOnly) active = null;
-    paint();
-  }, { signal });
-  form.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dismiss(true);
-    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
-  }, { signal });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const name = field.value.trim();
-    if (!workspace || form.hidden || active?.busy || !name) return;
-    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
-    pending.set(workspace, attempt);
-    attempt.busy = true;
-    attempt.error = '';
-    paint();
-    let id;
-    try {
-      if (!attempt.send) {
-        const { creation } = await import('./create.mjs');
-        attempt.send = creation(session, signal, attempt);
-      }
-      id = await attempt.send();
-    } catch (error) {
-      if (signal.aborted) return;
-      attempt.busy = false;
-      if (error.refused || !attempt.send) {
-        pending.delete(attempt.workspace);
-        attempt.send = null;
-        attempt.error = 'Couldn’t create it. Check the name and try again.';
-      } else attempt.error = 'Creation not confirmed. Retry to check.';
-      if (active === attempt) paint();
-      return;
-    }
-    pending.delete(attempt.workspace);
-    if (signal.aborted || workspace !== attempt.workspace) return;
-    void refresh();
-    if (active !== attempt) return;
-    dismiss(attempt.folder);
-    if (!attempt.folder) openTopic(id);
-  }, { signal });
-  return {
-    dismiss,
-    workspace(id) {
-      if (id === workspace) return;
-      dismiss();
-      workspace = id;
-      button.hidden = !id;
-    },
-  };
-}
-
 // Diagnostic labels only. Refresh keys can contain private IDs after the colon.
 // Keep the wire vocabulary in sync with aim_next/request_trace.py.
 const resources = new Set([
@@ -931,7 +838,7 @@ function isBusy(value) {
 // Core read it) is that this attempt was not taken. Such a change may have been
 // made, so it is never said to be unsaved, and what sends it again sends it as
 // it was made, under the same operation: Core answers with what it recorded.
-function unconfirmed(error) {
+function unconfirmed$1(error) {
   const answer = attemptOf(error)?.details;
   return !answer || answer.error?.code === 'REQUEST_UNCONFIRMED';
 }
@@ -985,7 +892,7 @@ function notTaken({ error = null, receipt = null }) {
   }
   if (isBusy(error)) return { kind: 'busy' };
   if (sessionRefused(attemptOf(error))) return { kind: 'restarted' };
-  if (unconfirmed(error)) return { kind: unreached(error) ? 'unreached' : 'unconfirmed' };
+  if (unconfirmed$1(error)) return { kind: unreached(error) ? 'unreached' : 'unconfirmed' };
   return attemptOf(error)?.details?.error?.code === 'REVISION_CONFLICT' ? { kind: 'conflict' } : { kind: 'refused', why: plain(error?.message) };
 }
 // Why, in the page's words, for each kind notTaken gives but 'unreached' and 'refused'.
@@ -1783,6 +1690,178 @@ class Api {
     if (length !== descriptor.size_bytes || digest !== descriptor.sha256) throw Error('Attachment bytes do not match the verified digest.');
     return { descriptor, blob, inline };
   }
+}
+
+const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
+const attachmentPin = kind => kind === 'picture' || kind === 'file';
+
+function pinTarget(topic_id, pin) {
+  switch (pin.kind) {
+    case 'link': return { topic_id, link_seq: Number(pin.id) };
+    case 'wiki_page': return { topic_id, page_id: pin.id };
+    case 'page': return { topic_id, item_id: pin.id };
+    default: return { topic_id, message_id: pin.id, ...(attachmentPin(pin.kind) && { attachment_id: pin.attachment_id }) };
+  }
+}
+
+function attachmentToPin(messageId, attachment) {
+  return { kind: attachment.inline === true && isPictureAttachment(attachment) ? 'picture' : 'file', id: messageId, attachment_id: attachment.id };
+}
+
+function pinIsSaved(pins, pin) {
+  return pins.some(saved => saved.kind === pin.kind && saved.id === pin.id && (saved.attachment_id ?? null) === (pin.attachment_id ?? null));
+}
+
+function attachmentMenu(doc, item, attachment) {
+  if (item.whisper || item.withdrawal || item.acts?.trashed || item.stack_position?.trashed) return null;
+  const pin = attachmentToPin(item.id, attachment), title = pin.kind === 'picture' ? 'Picture' : 'File';
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'pin-piece-menu';
+  button.textContent = '⋯';
+  button.setAttribute('aria-label', title + ' menu for ' + (attachment.name || title.toLowerCase()));
+  button.setAttribute('aria-haspopup', 'menu');
+  button.dataset.attachmentMenu = pin.kind;
+  button.dataset.pinMessage = item.id;
+  button.dataset.pinAttachment = pin.attachment_id;
+  button.dataset.pinTopic = item.topic_id;
+  return button;
+}
+
+// All entry points for a pin share the same uncertain command receipt.
+const attempts = new Map(), inFlight = new Set();
+const unconfirmed = 'Unconfirmed. Choose the same action to check it again.';
+
+async function writePin({ bootstrap, api }, signal, current, topicId, pin, pinned) {
+  if (!current()) return;
+  const { instance_id, actor, authority: binding } = bootstrap;
+  const authority = { authority_id: binding.authority_id, authority_epoch: binding.authority_epoch };
+  const target = pinTarget(topicId, pin), args = { kind: pin.kind, pinned };
+  const scope = JSON.stringify([instance_id, actor, authority, target, pin.kind]);
+  if (inFlight.has(scope)) return;
+  const key = JSON.stringify([scope, pinned]);
+  const request = attempts.get(key) ?? { v: 1, instance_id, kind: 'topic_pin.set',
+    target, args, operation_id: crypto.randomUUID(), expected: { authority } };
+  inFlight.add(scope);
+  attempts.set(key, request);
+  try {
+    let receipt;
+    try { receipt = await api.command(request, { signal, whileBusy: current }); }
+    catch { throw Error(unconfirmed); }
+    if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== instance_id ||
+        receipt.kind !== request.kind || receipt.recorded !== true) throw Error(unconfirmed);
+    if (receipt.status === 'rejected' && receipt.error?.code && receipt.result === null) {
+      attempts.delete(key);
+      throw Error(receipt.error.message || 'Couldn’t save the pin change.');
+    }
+    if (receipt.status !== 'committed' || receipt.error || typeof receipt.result?.changed !== 'boolean' ||
+        Object.entries({ ...target, ...args }).some(([field, value]) => receipt.result[field] !== value)) {
+      throw Error(unconfirmed);
+    }
+    attempts.delete(key);
+    attempts.delete(JSON.stringify([scope, !pinned]));
+    if (current() && globalThis.window) {
+      const event = new CustomEvent('clew:pins', { detail: topicId });
+      event.pinChange = { pin, pinned, changed: receipt.result.changed };
+      window.dispatchEvent(event);
+    }
+    return receipt.result;
+  } finally {
+    inFlight.delete(scope);
+  }
+}
+
+// The form belongs to the selected outcome, which can differ from the
+// conversation in the reader. Only a confirmed topic goes through navigate.
+function mountNewTopic(session, signal, openTopic, refresh) {
+  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
+  const field = document.getElementById('topic-name'), choices = form.elements.kind;
+  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
+  const pending = new Map();
+  let workspace, active;
+
+  function dismiss(restore = false) {
+    active = null;
+    form.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    form.reset();
+    if (restore) button.focus({ preventScroll: true });
+  }
+  function paint() {
+    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
+    field.setAttribute('aria-label', field.placeholder);
+    // An uncertain request may have committed. Confirm it before accepting
+    // a different name, even after switching outcomes and coming back.
+    field.readOnly = Boolean(active?.busy || active?.send);
+    for (const radio of choices) radio.disabled = field.readOnly;
+    submit.disabled = Boolean(active?.busy) || !field.value.trim();
+    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
+    note.textContent = active?.error || '';
+  }
+  button.addEventListener('click', () => {
+    if (!form.hidden) return dismiss(true);
+    active = pending.get(workspace);
+    field.value = active?.name ?? '';
+    choices.value = active?.folder ? 'folder' : 'topic';
+    paint();
+    form.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    field.focus({ preventScroll: true });
+  }, { signal });
+  form.addEventListener('input', () => {
+    if (!field.readOnly) active = null;
+    paint();
+  }, { signal });
+  form.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss(true);
+    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  }, { signal });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const name = field.value.trim();
+    if (!workspace || form.hidden || active?.busy || !name) return;
+    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
+    pending.set(workspace, attempt);
+    attempt.busy = true;
+    attempt.error = '';
+    paint();
+    let id;
+    try {
+      if (!attempt.send) {
+        const { creation } = await import('./create.mjs');
+        attempt.send = creation(session, signal, attempt);
+      }
+      id = await attempt.send();
+    } catch (error) {
+      if (signal.aborted) return;
+      attempt.busy = false;
+      if (error.refused || !attempt.send) {
+        pending.delete(attempt.workspace);
+        attempt.send = null;
+        attempt.error = 'Couldn’t create it. Check the name and try again.';
+      } else attempt.error = 'Creation not confirmed. Retry to check.';
+      if (active === attempt) paint();
+      return;
+    }
+    pending.delete(attempt.workspace);
+    if (signal.aborted || workspace !== attempt.workspace) return;
+    void refresh();
+    if (active !== attempt) return;
+    dismiss(attempt.folder);
+    if (!attempt.folder) openTopic(id);
+  }, { signal });
+  return {
+    dismiss,
+    workspace(id) {
+      if (id === workspace) return;
+      dismiss();
+      workspace = id;
+      button.hidden = !id;
+    },
+  };
 }
 
 // A dismissal belongs to this page's notice node, including later paints of it.
@@ -15338,7 +15417,13 @@ function fileRow(host, item, attachment, { api, bootstrap }) {
   const kind = fileKind(attachment) === 'PDF' ? 'PDF' : ext || 'File';
   details.textContent = [kind, fileSize(attachment.size_bytes)].filter(Boolean).join(', ');
   row.append(fileGlyph(doc), name, details);
-  host.append(row);
+  const menu = !missing && attachmentMenu(doc, item, attachment);
+  if (menu) {
+    const wrapper = doc.createElement('span');
+    wrapper.className = 'message-file-piece';
+    wrapper.append(row, menu);
+    host.append(wrapper);
+  } else host.append(row);
   if (missing) {
     details.append(attachment.removal ? ' · Removed' : ' · Unavailable');
     return;
@@ -15600,7 +15685,12 @@ function paint(host, item, session, showChanges) {
       }
     }, { rootMargin: '300px' });
     observer.observe(frame);
-    return frame;
+    const menu = attachmentMenu(doc, item, file);
+    if (!menu) return frame;
+    const piece = doc.createElement('span');
+    piece.className = 'message-picture-piece';
+    piece.append(frame, menu);
+    return piece;
   }
   const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
@@ -16513,6 +16603,24 @@ function mountMenus(page, signal, session, actions) {
     };
     start();
   }
+  function pinMenu(anchor, label, pin, valid) {
+    if (!current() || !anchor.isConnected || !valid()) return;
+    if (live) return live.pinMenu(anchor, label, pin, valid);
+    pending = () => {
+      if (anchor.isConnected && valid()) live.pinMenu(anchor, label, pin, valid);
+    };
+    start();
+  }
+  doc.addEventListener('click', event => {
+    const anchor = event.target.closest('[data-attachment-menu]');
+    if (!anchor || event.defaultPrevented || page.dataset.topic !== anchor.dataset.pinTopic) return;
+    event.preventDefault();
+    const { attachmentMenu: kind, pinMessage, pinAttachment } = anchor.dataset;
+    pinMenu(anchor, kind === 'picture' ? 'Picture' : 'File',
+      { kind, id: pinMessage, attachment_id: pinAttachment },
+      () => anchor.dataset.pinMessage === pinMessage && anchor.dataset.pinAttachment === pinAttachment &&
+        anchor.dataset.attachmentMenu === kind);
+  }, { signal });
   function dismiss() {
     cancelHold();
     pending = lit = null;
@@ -16656,7 +16764,7 @@ function mountMenus(page, signal, session, actions) {
   }, { signal });
   if (ready) mount(ready);
   return {
-    start, dismiss,
+    start, dismiss, pinMenu,
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;
@@ -19704,31 +19812,98 @@ function mountPhoneNav(host, close, signal, searchOwner) {
 
 const pinLayouts = new Map();
 
-function offerPins(signal, { topicId, workspaceId, place }) {
+function offerPins(signal, { topicId, workspaceId, place, hasWriter }) {
   const rail = get('pins-rail'), entry = get('open-pins');
   page.querySelector('.topic-tabs [data-more]')?.after(entry);
-  const saved = pinLayouts.get(topicId);
-  if (saved) rail.style.minHeight = saved.height + 'px';
-  rail.hidden = entry.hidden = false;
   const { api, bootstrap } = session;
+  const layoutKey = JSON.stringify([bootstrap.instance_id, bootstrap.actor, topicId]);
+  const saved = pinLayouts.get(layoutKey);
+  const desktop = window.matchMedia('(min-width: 1200px)');
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
   const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
-  let pins, opening, summary, version = 0;
-  const showCount = pieces => {
-    entry.textContent = 'Pinned' + (pieces.length ? ' ' + pieces.length : '');
-  };
+  let pins, opening, summary, undo, lastRemoval, version = 0;
+
+  function focusElsewhere() {
+    const candidates = [get('thread-title'), get('new-thread'), page.querySelector('.open-feed')];
+    const target = candidates.find(el => el && !el.disabled && el.getClientRects().length &&
+      getComputedStyle(el).visibility === 'visible' && !el.closest('[hidden], [inert]'));
+    if (target) target.focus({ preventScroll: true });
+    else {
+      const tabs = page.querySelector('.topic-tabs');
+      tabs.tabIndex = -1;
+      tabs.focus({ preventScroll: true });
+    }
+  }
+
+  function presentSummary() {
+    if (!current() || !summary) return;
+    const held = !summary.length && undo?.hold;
+    const hideRail = !desktop.matches || !summary.length && !held;
+    const hideEntry = desktop.matches || !summary.length;
+    const focus = document.activeElement;
+    const restoreFocus = (hideRail && rail.contains(focus)) || (hideEntry && entry === focus);
+    const paint = () => {
+      rail.hidden = hideRail;
+      entry.hidden = hideEntry;
+      entry.textContent = 'Pinned' + (summary.length ? ' ' + summary.length : '');
+      if (held) rail.style.minHeight = undo.height ? undo.height + 'px' : '';
+      else if (!summary.length) rail.style.minHeight = '';
+      else if (!pins && saved?.height) rail.style.minHeight = saved.height + 'px';
+      else if (pins && undo?.height) rail.style.minHeight = '';
+    };
+    if (entry.hidden !== hideEntry) place.paint(paint);
+    else paint();
+    if (restoreFocus) focusElsewhere();
+    if (!pins && !hideRail && summary.length) void open();
+  }
+
   async function readSummary() {
     const stamp = ++version;
     const result = checkedView(await api.view('topic_pins', { topic_id: topicId },
       { signal, readClass: 'background', whileBusy: current }), bootstrap.instance_id);
     if (!current() || stamp !== version) return;
     if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
+    const removed = lastRemoval;
+    lastRemoval = null;
+    if (!result.pins.length && removed) void offerUndo(removed);
     summary = result.pins;
-    showCount(summary);
+    presentSummary();
     pins?.update(summary);
+    return summary;
   }
+
+  async function offerUndo(pin) {
+    const prior = undo;
+    const ticket = undo = { hold: Boolean(summary?.length),
+      height: rail.hidden ? 0 : rail.getBoundingClientRect().height };
+    prior?.dismiss?.();
+    const finish = () => {
+      if (undo !== ticket) return;
+      undo = null;
+      if (!rail.hidden && summary?.length) rail.style.minHeight = '';
+      presentSummary();
+    };
+    try {
+      const { showPinUndo } = await loadMenus();
+      if (!current() || undo !== ticket) return;
+      ticket.dismiss = showPinUndo(document, async () => {
+        if (!current() || undo !== ticket) return;
+        try {
+          const result = await writePin(session, signal, current, topicId, pin, true);
+          if (result && current()) ticket.dismiss();
+        } catch (error) {
+          if (current()) status.textContent = error.message || 'Couldn’t restore the pin.';
+        }
+      }, finish);
+    } catch { finish(); }
+  }
+
+  desktop.addEventListener('change', presentSummary, { signal });
   signal.addEventListener('abort', () => {
+    const notice = undo;
+    undo = null;
+    notice?.dismiss?.();
     rail.hidden = entry.hidden = true;
     rail.style.minHeight = '';
     entry.textContent = 'Pinned';
@@ -19745,8 +19920,9 @@ function offerPins(signal, { topicId, workspaceId, place }) {
         signal.throwIfAborted();
         pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
           initialPins: summary, compactOpen: saved?.compact ?? false, mountPhoneNav, cancelPendingSearch,
-          onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
-          remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
+          readSummary, focusElsewhere,
+          ready() { if (current() && !undo) rail.style.minHeight = ''; },
+          remember(height, compact) { if (summary?.length) pinLayouts.set(layoutKey, { height, compact }); },
           navigate: (topic, message) => {
             const destination = new URL('/clew/', location.href);
             destination.searchParams.set('topic', topic);
@@ -19777,22 +19953,29 @@ function offerPins(signal, { topicId, workspaceId, place }) {
     team.querySelector('.open-feed').click();
   }, { signal });
   window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary().catch(() => {});
+    if (!current() || event.detail !== topicId) return;
+    const { pin, pinned, changed } = event.pinChange ?? {};
+    if (pinned) lastRemoval = null;
+    else if (changed) lastRemoval = pin;
+    void readSummary().catch(() => {});
   }, { signal });
-  // Wait for both the writer and a painted frame, including after a
-  // failed draft open. A reader can still use the plain button meanwhile.
-  const ready = new MutationObserver(() => {
-    if (reply.dataset.journal !== 'ready') return;
+  const writerSettled = () => !hasWriter || ['ready', 'read-only', 'unavailable'].includes(reply.dataset.journal);
+  const ready = new MutationObserver(loadAfterPaint);
+  function loadAfterPaint() {
+    if (!writerSettled()) return;
     ready.disconnect();
     const cancel = afterPaint(window, () => {
-      if (!current() || version || opening || pins) return;
-      void readSummary().then(() => {
-        if (current() && saved && rail.getBoundingClientRect().width) return open();
-      }).catch(() => {}); // The plain button can retry on demand.
+      if (current() && !version) void readSummary().catch(() => {});
     });
     signal.addEventListener('abort', cancel, { once: true });
-  });
+  }
   ready.observe(reply, { attributeFilter: ['data-journal'] });
+  loadAfterPaint();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && current() && summary === undefined && writerSettled()) {
+      void readSummary().catch(() => {});
+    }
+  }, { signal });
   signal.addEventListener('abort', () => ready.disconnect(), { once: true });
 }
 
@@ -19906,7 +20089,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (topicOnly) selection.id = null;
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
-    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
+    topicId, refresh, navigate, dismissMenus: menus.dismiss, pinMenu: menus.pinMenu, mountPhoneNav, cancelPendingSearch,
   });
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
@@ -19946,7 +20129,6 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       activity > 0 ? 'Last ' + shownTime(activity) : '';
     knowledge?.topic(views.topic);
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
@@ -19959,6 +20141,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
     if (!initial) return team?.update();
+    const away = session.windows?.away(topicId, thread?.id);
+    if (!session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place,
+      hasWriter: Boolean(thread && !away) });
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
@@ -19981,7 +20166,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       if (!session.windowView) outline.show(views.topic.workspace_id);
     });
     signal.addEventListener('abort', cancel, { once: true });
-    if (session.windows?.away(topicId, thread?.id)) {
+    if (away) {
       page.dataset.away = '';
       get('new-thread').hidden = true;
       get('show-window').hidden = false;
@@ -20291,4 +20476,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { sourcePosition as $, orderOf as A, arrangeItems as B, moved as C, toSave as D, same$1 as E, rememberReturn as F, openWindow as G, pendingReturn as H, threadId as I, rails as J, menuRouteHash as K, dossierMenuRoute as L, dayStart as M, nextDayStart as N, spokenTime as O, imageTypes as P, fileAttachmentType as Q, fileDigest as R, shownTime as S, writtenLink as T, actorName as U, mountMentions as V, messagePreview as W, watchDays as X, initials as Y, faceTone as Z, actorChoice as _, mountAsk as a, rangeOf as a0, drawWords as a1, mountReply as a2, fenceOpen as a3, fenceEnd as a4, opaquePersonId as a5, paintActorChoice as a6, appendOutside as a7, markSeatEnded as a8, sourceSpan as a9, pngPicture as aA, shownSize as aB, fileSize as aC, fileGlyph as aD, afterPaint as aE, RuntimeAuthority as aF, actorId as aG, nameForId as aH, atomicLinkSpan as aa, inlineSpanAt as ab, listIndentColumns as ac, hasBlockMarker as ad, parseBlocks as ae, caretRangeOf as af, cells as ag, paintEdges as ah, inheritSourceSpan as ai, markSourceDecoration as aj, drawnText as ak, caretPosition as al, rejectedPaste as am, WRITING_FIELDS as an, RecoveryJournal as ao, imageBarrier as ap, editorKey as aq, restoreEditor as ar, Editor as as, EditorSession as at, Uploads as au, WaitingWrites as av, isBusy as aw, SharedReadTiming as ax, unconfirmed as ay, timingCall as az, listLineParts as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, mayAskForUpdate as g, formatNodes as h, inlineWords as i, literalHTMLNodes as j, inlineNodes as k, laterMenu as l, messageDetails as m, checkedView as n, reloader as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, glyph as s, timeNode as t, attemptOf as u, mayReact as v, reactionChips as w, label as x, reactionsOf as y, thumbed as z };
+export { messagePreview as $, reactionChips as A, label as B, reactionsOf as C, thumbed as D, orderOf as E, arrangeItems as F, moved as G, toSave as H, same$1 as I, rememberReturn as J, openWindow as K, pendingReturn as L, pinIsSaved as M, threadId as N, rails as O, menuRouteHash as P, dossierMenuRoute as Q, dayStart as R, nextDayStart as S, spokenTime as T, imageTypes as U, fileAttachmentType as V, fileDigest as W, shownTime as X, writtenLink as Y, actorName as Z, mountMentions as _, mountAsk as a, watchDays as a0, initials as a1, faceTone as a2, actorChoice as a3, sourcePosition as a4, rangeOf as a5, drawWords as a6, mountReply as a7, fenceOpen as a8, fenceEnd as a9, WaitingWrites as aA, isBusy as aB, SharedReadTiming as aC, unconfirmed$1 as aD, timingCall as aE, pngPicture as aF, shownSize as aG, fileSize as aH, fileGlyph as aI, afterPaint as aJ, RuntimeAuthority as aK, actorId as aL, nameForId as aM, opaquePersonId as aa, paintActorChoice as ab, appendOutside as ac, markSeatEnded as ad, sourceSpan as ae, atomicLinkSpan as af, inlineSpanAt as ag, listIndentColumns as ah, hasBlockMarker as ai, parseBlocks as aj, caretRangeOf as ak, cells as al, paintEdges as am, inheritSourceSpan as an, markSourceDecoration as ao, drawnText as ap, caretPosition as aq, rejectedPaste as ar, WRITING_FIELDS as as, RecoveryJournal as at, imageBarrier as au, editorKey as av, restoreEditor as aw, Editor as ax, EditorSession as ay, Uploads as az, listLineParts as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, attachmentPin as g, mayAskForUpdate as h, inlineWords as i, formatNodes as j, literalHTMLNodes as k, laterMenu as l, messageDetails as m, attachmentToPin as n, inlineNodes as o, pinKey as p, quoteLinePrefix as q, routeHref as r, pinUpdateButton as s, timeNode as t, checkedView as u, reloader as v, writePin as w, glyph as x, attemptOf as y, mayReact as z };

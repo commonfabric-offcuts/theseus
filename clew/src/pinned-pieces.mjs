@@ -1,10 +1,11 @@
 import { checkedView } from '../../web/freshness.mjs';
 import { inlineNodes, inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
-import { pinContent, pinKey, pinTarget } from './pin-content.mjs';
+import { pinContent } from './pin-content.mjs';
+import { attachmentToPin, pinKey } from './pin-targets.mjs';
+import { writePin } from './pin-write.mjs';
 
 const date = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-const attempts = new Map();
 let style;
 
 function loadStyle(doc) {
@@ -19,7 +20,7 @@ function loadStyle(doc) {
 }
 
 export function mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
-  navigate, initialPins, compactOpen, remember, onSummary, mountPhoneNav, cancelPendingSearch }) {
+  navigate, initialPins, compactOpen, remember, readSummary, focusElsewhere, ready, mountPhoneNav, cancelPendingSearch }) {
   const doc = page.ownerDocument, { api, bootstrap } = session;
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
   const smallButton = rail.querySelector('[data-pins="small"]');
@@ -39,7 +40,7 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
   const live = () => current() && page.dataset.topic === topicId;
   const read = async (name, args, readSignal = signal) => checkedView(
     await api.view(name, args, { signal: readSignal, whileBusy: live }), bootstrap.instance_id);
-  let pins = initialPins ?? [], compact = compactOpen, galleryOpener, besideOpener, besidePin, listVersion = 0;
+  let pins = initialPins ?? [], compact = compactOpen, galleryOpener, besideOpener, besidePin;
   let forYouPlace, feedTab, searchScope;
   const forYou = doc.getElementById('for-you');
   const dialog = make('dialog', 'pins-gallery');
@@ -233,8 +234,7 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
   const visibleRail = new IntersectionObserver(showVisible, { root: rail });
   const layout = () => {
     smallButton.setAttribute('aria-expanded', String(compact));
-    entry.textContent = pins.length ? 'Pinned ' + pins.length : 'Pinned';
-    heading.textContent = pins.length === 1 ? '1 pinned piece' : pins.length + ' pinned pieces';
+    heading.textContent = pins.length ? pins.length === 1 ? '1 pinned piece' : pins.length + ' pinned pieces' : 'Pinned pieces';
     reset(list);
     visibleRail.disconnect();
     if (!pins.length && compact) list.append(make('p', 'pins-status', 'Nothing pinned here yet.'));
@@ -250,7 +250,6 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
         visibleRail.observe(item.node);
       }
     }
-    if (!pins.length) rail.style.minHeight = '';
     rail.dispatchEvent(new Event('pins-layout'));
     if (!dialog.open) return;
     reset(grid);
@@ -263,38 +262,14 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
     }
   };
 
-  async function load() {
-    const version = ++listVersion;
-    const answer = await read('topic_pins', { topic_id: topicId });
-    if (!live() || version !== listVersion) return;
-    if (answer.topic_id !== topicId || !Array.isArray(answer.pins)) throw Error('Pins could not be verified for this topic.');
-    pins = answer.pins;
-    onSummary(pins);
-    if (dialog.open) tell(pins.length ? '' : 'Nothing pinned here yet.');
-    layout();
-  }
-
   async function setPin(pin, pinned, button, feedback = status) {
     if (!live() || button.disabled) return;
-    const target = pinTarget(topicId, pin), args = { kind: pin.kind, pinned };
-    const { authority_id, authority_epoch } = bootstrap.authority;
-    const authority = { authority_id, authority_epoch };
-    const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, authority, target, args]);
-    const request = attempts.get(key) ?? { v: 1, instance_id: bootstrap.instance_id, kind: 'topic_pin.set',
-      operation_id: crypto.randomUUID(), target, args, expected: { authority } };
     button.disabled = true;
-    attempts.set(key, request);
     try {
-      const receipt = await api.command(request, { signal, whileBusy: live });
-      if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
-          receipt.kind !== request.kind || !receipt.recorded) throw Error('The pin change is unconfirmed. Press again to check it.');
-      attempts.delete(key);
-      if (!live()) return;
-      if (receipt.status !== 'committed' || Object.entries({ ...target, ...args })
-        .some(([field, value]) => receipt.result?.[field] !== value)) throw Error('The pin change was refused.');
+      const result = await writePin(session, signal, live, topicId, pin, pinned);
+      if (!result || !live()) return;
       if (!pinned && besidePin === pinKey(pin)) clearSide(!dialog.open);
       if (pinned) { addList.hidden = true; add.setAttribute('aria-expanded', 'false'); }
-      await load();
       if (dialog.open) (pinned ? add : feed).focus({ preventScroll: true });
     } catch (error) {
       if (live()) explain(error, feedback);
@@ -325,8 +300,7 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
         }
         for (const file of item.attachments ?? []) {
           if (file.removal) continue;
-          const kind = file.inline && file.content_type?.startsWith('image/') ? 'picture' : 'file';
-          offer({ kind, id: item.id, attachment_id: file.id }, file.name);
+          if (!item.unavailable_file_ids?.includes(file.id)) offer(attachmentToPin(item.id, file), file.name);
         }
       }
       const scopes = [{ kind: 'topic', id: topicId }, { kind: 'workspace', id: workspaceId }];
@@ -372,7 +346,8 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
     dialog.showModal();
     feed.focus({ preventScroll: true });
     try {
-      await load();
+      await readSummary();
+      if (dialog.open && live()) tell(pins.length ? '' : 'Nothing pinned here yet.');
       if (!dialog.open || !live()) return;
       if (focusKey) {
         const title = [...grid.children].find(node => node.dataset.pin === focusKey)?.querySelector('.pins-piece-name');
@@ -398,8 +373,10 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
     addList.hidden = true;
     add.setAttribute('aria-expanded', 'false');
     if (live() && side.hidden) {
-      const opener = galleryOpener?.isConnected && !galleryOpener.hidden ? galleryOpener : smallButton;
-      opener.focus({ preventScroll: true });
+      const opener = galleryOpener?.isConnected && galleryOpener.getClientRects().length ? galleryOpener :
+        smallButton.getClientRects().length ? smallButton : null;
+      if (opener) opener.focus({ preventScroll: true });
+      else focusElsewhere();
     }
   });
   desktop.addEventListener('change', () => { if (!desktop.matches) clearSide(false); }, { signal });
@@ -412,7 +389,10 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
     if (height > 0) remember(height, compact);
   });
   railSize.observe(rail);
-  if (initialPins) layout();
+  if (initialPins?.length) {
+    void loadStyle(doc).then(ready, error => explain(error, status));
+    layout();
+  }
   signal.addEventListener('abort', () => {
     searchScope?.abort();
     visible.disconnect();
@@ -429,7 +409,16 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
     smallButton.setAttribute('aria-expanded', 'false');
   }, { once: true });
 
-  return { update(pieces) { pins = pieces; layout(); }, async toggle(button) {
+  return { update(pieces) {
+    const active = doc.activeElement;
+    pins = pieces;
+    if (besidePin && !pieces.some(pin => pinKey(pin) === besidePin)) clearSide(!dialog.open);
+    layout();
+    if (dialog.open) {
+      tell(pins.length ? '' : 'Nothing pinned here yet.');
+      if (!active?.isConnected) feed.focus({ preventScroll: true });
+    } else if (!active?.isConnected && !rail.hidden) smallButton.focus({ preventScroll: true });
+  }, async toggle(button) {
     await loadStyle(doc);
     if (!live()) return;
     if (button.dataset.pins === 'small') {
@@ -437,7 +426,6 @@ export function mountPins({ page, rail, entry, signal, session, topicId, workspa
       rail.style.minHeight = '';
       tell('');
       layout();
-      if (compact && !initialPins) await load();
       return;
     }
     await showGallery(button);
