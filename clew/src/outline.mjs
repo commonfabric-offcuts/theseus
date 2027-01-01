@@ -372,6 +372,13 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (!current) get('messages').removeAttribute('aria-busy');
     },
   });
+  async function showRail(id, returning) {
+    // The selected outcome can differ from the topic in the reading column.
+    const workspace = returning?.piece.workspace ?? id;
+    if (workspace) directory.select(workspace);
+    await list.show(workspace);
+    if (returning?.current()) creation.restore(returning.piece);
+  }
   retry.addEventListener('click', () => {
     if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
   }, { signal });
@@ -387,7 +394,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       menus.topics(choices);
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
-    select(id, summary) {
+    select(id, summary, returning) {
       creation.dismiss();
       close();
       current = id;
@@ -395,8 +402,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       mark(id);
       if (summary) {
         reading = summary;
-        directory.select(summary);
-        return list.show(summary);
+        return showRail(summary, returning);
       }
       if (selected) {
         const name = selected.firstChild.textContent;
@@ -406,7 +412,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (!id) {
         get('messages').removeAttribute('aria-busy');
         text(get('reader-status'), links.size ? 'Choose a topic.' : '');
-        return list.show();
+        return showRail(null, returning);
       }
     },
     clear() {
@@ -419,11 +425,10 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       listFailed(false);
     },
     close, reveal,
-    show(id) {
+    show(id, returning) {
       reading = id;
-      directory.select(id);
       if (list.id === id) breadcrumb();
-      return list.show(id);
+      return showRail(id, returning);
     },
     refresh: list.refresh,
   };

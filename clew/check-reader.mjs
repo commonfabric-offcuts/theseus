@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
@@ -116,6 +117,7 @@ for (const engine of [chromium, webkit]) {
       browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
       const page = await browser.newPage({viewport:{width,height}});
       const loaded = [], requests = [], prepared = [], sent = [];
+      await beforePreload(page);
       page.setDefaultTimeout(6000);
       const visits = watchPage(page);
       page.on('request', request => {

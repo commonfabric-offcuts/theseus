@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { protectedMessage } from './fold-state.mjs';
 
 // Concurrent dynamic imports can issue separate requests in WebKit.
@@ -214,6 +215,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   }
   // The menu and double-click share this path. Escape must also work
   // while the first import is in flight. Each open owns its own dialog.
+  room.openReader = openReader;
   async function openReader(card) {
     if (signal.aborted || !card?.isConnected || reading?.dialog.open) return;
     // The close event can arrive after a second gesture. Retire the
@@ -251,7 +253,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
         visit.first = wordsOf(visit.card).firstChild;
       });
     } catch {
-      if (reading === visit && !signal.aborted) tell('Couldn’t open Reader. Please try again.');
+      if (reading === visit && !signal.aborted) pieceFailed('Reader', signal, { id: item.id });
       dialog.close();
       stop();
     }

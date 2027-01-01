@@ -86,10 +86,10 @@ function excerptWords(words = '') {
   }).filter(Boolean).slice(0, 3).join(' ');
 }
 
-export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount, loaded }) {
+export async function openForYou({ requested, parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount, loaded }) {
   await Promise.all([style('./for-you.css'), style('./ask.css')]);
   visit.throwIfAborted();
-  if (!usable()) return;
+  if (!requested() || !usable()) return;
   const { api, bootstrap } = session;
   const life = new AbortController();
   const signal = AbortSignal.any([visit, life.signal]);
