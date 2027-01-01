@@ -363,7 +363,17 @@ class PipelineVerbCase(AgentVerbCase):
         # Placed 1 to 7. The release is combined from a piece started on 7 then 5; a piece waits to combine with 4
         # then 3; 1 is in Build; 2 and 6 are not started.
         released = self.ok("piece", "w1", "7,5", "--topic", "t1", "--stage", "wait").split()[2]
-        self.assertRegex(self.ok("combine", "w1", "--release", "23", "--pieces", released, "--topic", "t1"), r"^release 23 combined as p-\w+ with 7, 5\n$")
+        combine = ("combine", "w1", "--release", "23", "--pieces", released, "--topic", "t1")
+        code, out, err = self.run_cli(*combine)
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertIn("FREEZE_REQUIRED", err)
+        target = {"piece_id": released}
+        revision = self.store.view("agent-a", "pipeline_freeze", target)["piece_revision"]
+        result = self.committed(self.command("pipeline.freeze", {
+            "base_commit": "a" * 40, "head_commit": "b" * 40, "files": ["web/stage-fixture.mjs"],
+        }, target, {"piece_revision": revision}, actor="agent-a"))
+        self.assertFalse(result["freeze"]["judged"])
+        self.assertRegex(self.ok(*combine), r"^release 23 combined as p-\w+ with 7, 5\n$")
         self.ok("piece", "w1", "4,3", "--topic", "t2", "--stage", "wait")
         self.ok("piece", "w1", "1", "--topic", "t3", "--stage", "build")
         listed = [int(line.split()[0]) for line in self.ok("pipeline", "w1", "--section", "now").splitlines() if line[:1].isdigit()]
