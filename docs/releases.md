@@ -86,7 +86,7 @@ The view adds `deployed_ms` (the same time in epoch milliseconds),
 
 When the deploy runs the paired speed check, `measurements.speed_gate`
 records the comparison rule and whether a second pair ran. A release with
-identical measured application, web and tools trees records that reason
+identical measured application, web, `clew/public` and tools trees records that reason
 for passing the speed gate. Measurements keeps the samples from both
 pairs. The deploy evidence retains both fingerprints and the original
 reports.

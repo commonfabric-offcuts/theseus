@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 
-export function instrument({ instance, actor, delayed }) {
+export function instrument({ instance, actor, delayed, cards }) {
   delayed ??= sessionStorage.getItem('release-speed-delay-editor') === '1';
   localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ every: true, marks: {} }));
   const trace = window.speedTrace = { reads: [], opens: [], action: null, endpoint: null };
@@ -31,18 +31,21 @@ export function instrument({ instance, actor, delayed }) {
         !node.checkVisibility({ opacityProperty: true }))) return false;
     return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
   };
-  if (window.location?.pathname === '/clew/') {
+  if (cards && window.location.pathname === '/clew/') {
     // Check the actual controls at the two production marks. A later check
     // after the timing record arrives could miss an early "ready" signal.
     trace.marks = [];
     window[Symbol.for('theseus.dossierMilestone')] = (topic, name, start, at) => {
       const host = document.querySelector('#clew');
-      if (host?.dataset.topic !== topic || document.visibilityState !== 'visible') return;
-      const reply = host.querySelector('#reply[data-journal=ready] textarea');
-      const valid = name === 'first_card'
-        ? Array.from(host.querySelectorAll('#messages .message-card[data-id]')).some(card => visible(card, true))
-        : name === 'ready' && visible(reply, true) && !reply.matches(':disabled') && !reply.readOnly;
-      if (valid) trace.marks.push({ topic, name, ms: at - start });
+      if (!cards[topic] || host?.dataset.topic !== topic || document.visibilityState !== 'visible') return;
+      if (name === 'first_card') {
+        const card = host.querySelector(`#messages .message-card[data-id="${cards[topic]}"]`);
+        if (!visible(card, true)) return;
+      } else if (name === 'ready') {
+        const reply = host.querySelector('#reply[data-journal=ready] textarea');
+        if (!visible(reply, true) || reply.matches(':disabled') || reply.readOnly) return;
+      } else return;
+      trace.marks.push({ topic, name, ms: at - start });
     };
   }
   const start = event => {
@@ -154,14 +157,18 @@ async function action(page, kind, id, button, { topic = null, keyboard = false }
   });
 }
 
-export async function sample(browser, server, delayed = false) {
+async function withProbePage(browser, server, options, run) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
-    await context.addInitScript(instrument, { instance: server.instance, actor: server.actor, delayed });
+    await context.addInitScript(instrument, { instance: server.instance, actor: server.actor, ...options });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    return await samplePage(page, server, delayed);
+    return await run(page);
   } finally { await context.close(); }
+}
+
+export async function sample(browser, server, delayed = false) {
+  return withProbePage(browser, server, { delayed }, page => samplePage(page, server, delayed));
 }
 
 async function clewTrace(page, topic, opening, messages) {
@@ -176,16 +183,21 @@ async function clewTrace(page, topic, opening, messages) {
   return open;
 }
 
-export async function clewOpenings(page, server) {
-  await page.goto(server.origin + '/clew/?topic=' + server.target_topic);
-  const cold = await clewTrace(page, server.target_topic, 'cold', server.large_messages);
-  await page.locator(`#outline a[data-topic-id="${server.medium_topic}"]`).first().click();
-  const switchedOpen = await clewTrace(page, server.medium_topic, 'switch', server.medium_messages);
-  return { cold, switchedOpen };
+async function clewOpenings(browser, server) {
+  // Clew and the old Reader share origin storage. Never warm the Reader's
+  // journal or leave a writer running on just one side of its delay control.
+  const cards = { [server.target_topic]: server.link, [server.medium_topic]: server.medium };
+  return withProbePage(browser, server, { delayed: false, cards }, async page => {
+    await page.goto(server.origin + '/clew/?topic=' + server.target_topic);
+    const cold = await clewTrace(page, server.target_topic, 'cold', server.large_messages);
+    await page.locator(`#outline a[data-topic-id="${server.medium_topic}"]`).first().click();
+    const switchedOpen = await clewTrace(page, server.medium_topic, 'switch', server.medium_messages);
+    return { cold, switchedOpen };
+  });
 }
 
 export async function samplePage(page, server, delayed, { keyboardJump = false } = {}) {
-  const openings = delayed ? null : await clewOpenings(page, server);
+  const openings = delayed ? null : await clewOpenings(page.context().browser(), server);
   // Keep the historical star, jump, Reader and authored-link controls on
   // their original page. Their opening records never supply Clew timings.
   await page.goto(server.origin + '/?topic=' + server.target_topic);

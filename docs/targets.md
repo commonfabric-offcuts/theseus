@@ -151,7 +151,7 @@ a reported run). A pass check is **failed** or has **fewer** cases. A measure is
 compared only with a base run made with the same tools; with none it is
 "not compared", which counts as fewer. With repeated runs, a measure is worse
 only when it is slower in every run. The paired release-speed gate retains
-its initial readings. If the application, web and tools trees and their
+its initial readings. If the application, web, `clew/public` and tools trees and their
 archived contents match Live, timing or count differences in otherwise complete readings
 do not hold the candidate. On changed trees, a timing trips when every
 candidate sample exceeds every Live sample by more than both its check
