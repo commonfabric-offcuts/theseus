@@ -9,6 +9,40 @@ import { homeRows, homeSource } from './topic-home-rows.mjs';
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const batchSize = 4;
 
+// The global For you control floats above the phone's scrolling column.
+// Give it room only while it would cover the topic's composer.
+export function keepComposerReachable(topic, composer, signal) {
+  const doc = topic.ownerDocument, win = doc.defaultView;
+  const forYou = doc.getElementById('for-you'), phone = win.matchMedia('(max-width: 760px)');
+  let frame;
+  const schedule = () => {
+    if (frame != null || signal.aborted) return;
+    frame = win.requestAnimationFrame(() => {
+      frame = null;
+      let clearance = 0;
+      if (phone.matches && !topic.hidden && topic.hasAttribute('data-topic-home') && !composer.hidden) {
+        const area = composer.getBoundingClientRect(), floating = forYou.getBoundingClientRect();
+        if (floating.height && area.top < floating.bottom && area.bottom > floating.top)
+          clearance = Math.ceil(Math.max(0, topic.getBoundingClientRect().right - floating.left + 8));
+      }
+      const inset = clearance + 'px';
+      if (composer.style.getPropertyValue('--composer-clearance') !== inset)
+        composer.style.setProperty('--composer-clearance', inset);
+    });
+  };
+  const resize = new win.ResizeObserver(schedule);
+  resize.observe(forYou);
+  resize.observe(topic);
+  win.addEventListener('scroll', schedule, { signal, passive: true });
+  win.addEventListener('resize', schedule, { signal });
+  signal.addEventListener('abort', () => {
+    resize.disconnect();
+    win.cancelAnimationFrame(frame);
+    composer.style.removeProperty('--composer-clearance');
+  }, { once: true });
+  return schedule;
+}
+
 export function mountTopicHome(host, signal, session) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const { api, bootstrap } = session;
@@ -25,6 +59,10 @@ export function mountTopicHome(host, signal, session) {
   }
 
   function reorder() {
+    if (!ordered.length) {
+      host.replaceChildren();
+      return;
+    }
     // A settled card's space stays in the visit while the reader moves on.
     const standing = ordered.map(entry => entry.panel);
     for (const panel of [...host.children].reverse()) {
@@ -40,19 +78,25 @@ export function mountTopicHome(host, signal, session) {
     }
   }
 
+  function leaveSpace(entry) {
+    const height = entry.panel.getBoundingClientRect().height;
+    const spacer = doc.createElement('div');
+    spacer.className = 'topic-home-space';
+    spacer.setAttribute('aria-hidden', 'true');
+    spacer.style.height = height + 'px';
+    entry.panel.replaceWith(spacer);
+  }
+
   function removeConfirmed(entry) {
     const position = ordered.indexOf(entry);
     if (position < 0) return;
     const next = ordered[position + 1] || ordered[position - 1];
     const ownsFocus = entry.panel.contains(doc.activeElement);
-    const spacer = doc.createElement('div');
-    spacer.className = 'topic-home-space';
-    spacer.setAttribute('aria-hidden', 'true');
-    spacer.style.height = entry.panel.getBoundingClientRect().height + 'px';
-    entry.panel.replaceWith(spacer);
+    leaveSpace(entry);
     ordered.splice(position, 1);
     retire(entry);
     entries.delete(entry.row.id);
+    if (!ordered.length) host.replaceChildren();
     if (ownsFocus) (next?.title || doc.getElementById('topic-new')).focus({ preventScroll: true });
     session.checkHands();
   }
@@ -111,11 +155,8 @@ export function mountTopicHome(host, signal, session) {
 
   function present(entry, item) {
     if (!homeSource(item, entry.row, views.topic.id, bootstrap.actor)) {
-      retire(entry);
-      entry.preview = entry.life = null;
-      entry.body.replaceChildren();
-      entry.stamp = null;
       if (entry.row.kind === 'answer') shownAnswers.delete(entry.row.id);
+      dropEntry(entry);
       return;
     }
     const stamp = JSON.stringify([item.revision, item.preview, item.question, item.reactions?.answer_revision,
@@ -148,6 +189,30 @@ export function mountTopicHome(host, signal, session) {
     cards.set(item.id, { item, card: entry.panel, words: entry.preview.words });
     shownAnswers.set(entry.row.id, entry.row.hand);
     reading.painted(views.topic.id);
+  }
+
+  function dropEntry(entry, repaint) {
+    const drop = () => {
+      retire(entry);
+      leaveSpace(entry);
+      entries.delete(entry.row.id);
+      const index = ordered.indexOf(entry);
+      if (index >= 0) ordered.splice(index, 1);
+      if (!ordered.length) host.replaceChildren();
+      repaint?.();
+    };
+    if (writing?.entry !== entry) {
+      drop();
+      return;
+    }
+    if (entry.retiring) return;
+    entry.body.hidden = true;
+    entry.retiring = true;
+    const writer = writing;
+    void writer.keep().then(saved => {
+      entry.retiring = false;
+      if (saved && !signal.aborted && writing === writer) drop();
+    });
   }
 
   function scheduleSnoozes() {
@@ -253,39 +318,18 @@ export function mountTopicHome(host, signal, session) {
       }
       const candidates = rows ? homeRows(rows, shownAnswers, settledAsks) : [];
       const keep = new Map(candidates.map(row => [row.id, row]));
+      const prior = ordered.map(entry => entry.row.id);
       for (const [id, entry] of entries) {
         const row = keep.get(id);
         if (row?.hand.message === entry.message && row.kind === entry.row.kind) continue;
-        if (entry.retiring) {
-          keep.delete(id);
-          continue;
-        }
-        if (writing?.entry === entry && !entry.retiring) {
-          // Keep current writing until its journal has saved it. The
-          // original Ask controls must disappear as soon as it settles.
-          entry.body.hidden = true;
-          entry.retiring = true;
-          keep.delete(id);
-          const writer = writing;
-          void writer.keep().then(saved => {
-            entry.retiring = false;
-            if (!saved || signal.aborted || writing !== writer) return;
-            retire(entry);
-            entry.panel.remove();
-            entries.delete(id);
-            const index = ordered.indexOf(entry);
-            if (index >= 0) ordered.splice(index, 1);
-            this.paint(...latest);
-          });
-          continue;
-        }
-        retire(entry);
-        entry.panel.remove();
-        entries.delete(id);
+        if (writing?.entry === entry && row) keep.delete(id);
+        dropEntry(entry, writing?.entry === entry ? () => this.paint(...latest) : undefined);
       }
+      const byVisit = new Set([...prior, ...keep.keys()]);
       ordered.length = 0;
-      for (const row of candidates) {
-        if (!keep.has(row.id)) continue;
+      for (const id of byVisit) {
+        const row = keep.get(id);
+        if (!row) continue;
         let entry = entries.get(row.id);
         if (!entry) {
           const panel = doc.createElement('article'), heading = doc.createElement('header');

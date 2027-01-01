@@ -1,7 +1,7 @@
 import { faceTone, initials } from './face.mjs';
 import { byHands, clearHands, handOf, heldGroups, nextForYou, nextHandCheck, stateLine, watchHands } from './thread-hands.mjs';
 import { loadOverview, overview } from './overview-load.mjs';
-import { mountTopicHome } from './topic-home.mjs';
+import { keepComposerReachable, mountTopicHome } from './topic-home.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
 import { watchDays } from '../../web/times.mjs';
@@ -40,6 +40,7 @@ export function threadList(doc, signal, session, preview) {
   const home = mountTopicHome(doc.getElementById('topic-home'), signal, session);
   session.keepHome(home.keep);
   const homeClear = doc.getElementById('topic-home-clear');
+  let composerClearance;
   let focusPending = true, includeKept;
   const overviewPage = overview(doc, signal, paint);
   const page = doc.getElementById('clew');
@@ -217,9 +218,17 @@ export function threadList(doc, signal, session, preview) {
     topic.toggleAttribute('data-topic-home', Boolean(hands));
     const emptyCopy = hands && !homeRows.size && !hasMore ? clearHands(
       [...all.values()].filter(row => row.hand.reason !== 'no_answer')) : undefined;
+    const unanswered = hands ? [...all.values()].filter(row => row.hand.reason === 'no_answer').length : 0;
     homeClear.hidden = emptyCopy === undefined;
-    if (!homeClear.hidden) text(homeClear.lastElementChild, emptyCopy);
+    if (!homeClear.hidden) {
+      const header = unanswered ? 'Nobody is asking you anything.' : 'Nothing here needs you.';
+      if (homeClear.firstChild.nodeValue !== header) homeClear.firstChild.nodeValue = header;
+      text(homeClear.lastElementChild, unanswered === 1 ? 'One thread has no answer yet.' :
+        unanswered ? unanswered + ' threads have no answer yet.' : emptyCopy);
+    }
     if (hands) {
+      composerClearance ??= keepComposerReachable(topic, newThread, signal);
+      composerClearance();
       flatTopic = undefined;
       const rows = [];
       for (const { group, items } of hands) {
@@ -252,7 +261,7 @@ export function threadList(doc, signal, session, preview) {
       if (focusPending && !pages.get('Open')?.loading) {
         focusPending = false;
         const prior = session.closed?.focus;
-        const links = [...topic.querySelectorAll('[data-thread-id]')];
+        const links = [...topic.querySelectorAll('[data-thread-id]'), ...nav.querySelectorAll('[data-thread-id]')];
         const selected = links.find(node => node.dataset.threadId === prior && node.getClientRects().length);
         if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
           (selected || doc.getElementById('topic-home').querySelector('a') || newThread).focus({ preventScroll: true });
@@ -387,7 +396,6 @@ export function threadList(doc, signal, session, preview) {
       if (!holding || note !== undefined) text(node.lastElementChild, note || '');
     }
     const totals = shelfTotals(counts);
-    showTopic(all, hasMore, totals, holdingRows);
     let first = true;
     for (const group of sections) {
       if (!totals[group]) continue;
@@ -404,6 +412,7 @@ export function threadList(doc, signal, session, preview) {
       if (more) visible.push(pager(group));
     }
     reconcile(nav, visible);
+    showTopic(all, hasMore, totals, holdingRows);
     if (!full.hidden) overviewPage.draw({
       title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size),
       groups: layout, grouped, held: holdingRows, more: hasMore, shelves,

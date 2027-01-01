@@ -357,13 +357,15 @@
 #topic-home .topic-home-entry > header > a {
   display: inline-grid;
   margin: 0;
-  padding: 0;
+  padding-inline: 4px;
   min-width: 0;
   color: var(--ink);
   font-size: 18px;
   font-weight: 650;
   overflow-wrap: anywhere;
 }
+.topic-home-entry > header { margin-block-end: 6px; }
+#topic-home .topic-home-entry > header > a:focus-visible { outline-offset: 1px; }
 .topic-home-entry > header > time {
   color: var(--read);
   margin-inline-start: auto;
@@ -386,12 +388,21 @@
 }
 .topic-home-editor { margin-block-start: 12px; }
 #topic-list[data-topic-home] #topic-new { margin-block: 24px 12px; }
+@media (max-width: 760px) {
+  #topic-list[data-topic-home] #topic-new {
+    max-width: calc(100% - var(--composer-clearance, 0px));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 #topic-list[data-topic-home] #topic-past .rail-heading {
   display: flex;
   width: 100%;
   justify-content: space-between;
 }
 #topic-list[data-topic-home] #topic-home-clear:empty { display: none; }
+#topic-list[data-topic-home] #topic-active h2:first-child { margin-block-start: 32px; }
 @media (min-width: 1200px) and (min-height: 640px) {
   #topic-list[data-topic-home] :is(#topic-active, #topic-past) { display: none; }
 }

@@ -30,6 +30,8 @@ test('a displayed answer remains during the visit even when marking it read chan
   assert.equal(homeRows(threads, new Map(), new Set()).length, 0);
   const old = { ...row('seen', 'unread_answer', 3).hand, message: 'earlier' };
   assert.deepEqual(homeRows(threads, new Map([['seen', old]]), new Set()).map(value => value.hand.message), ['earlier']);
+  const stillUnread = [row('seen', 'unread_answer', 2)];
+  assert.deepEqual(homeRows(stillUnread, new Map([['seen', old]]), new Set()).map(value => value.hand.message), ['earlier']);
 });
 
 test('only a public source in the current thread can supply its Ask controls or answer', () => {

@@ -9,10 +9,10 @@ export function homeRows(threads, shownAnswers, settledAsks) {
     if (!hand) continue;
     if (hand.hands === 'yours' && hand.reason === 'ask') {
       if (!settledAsks.has(hand.message)) asks.push({ ...row, kind: 'ask' });
-    } else if (hand.reason === 'unread_answer') {
-      answers.push({ ...row, kind: 'answer' });
     } else if (shownAnswers.has(row.id)) {
       answers.push({ ...row, hand: shownAnswers.get(row.id), kind: 'answer' });
+    } else if (hand.reason === 'unread_answer') {
+      answers.push({ ...row, kind: 'answer' });
     }
   }
   const oldest = (a, b) => a.hand.since - b.hand.since;

@@ -4,25 +4,29 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+import time
+from unittest.mock import patch
+
+
+def make_ask(board, topic, label, prompt="Which kiln should we use?", options=("Small kiln", "Large kiln")):
+    thread = board.post(topic, label, actor="reader", addressees=["worker"])
+    ask = board.command("message.post", {
+        "body": prompt, "reply_to": thread, "reply_without_quote": "Entire request.",
+        "intent": "ask", "addressees": ["reader"],
+        "ask_wait": {"root_id": thread, "cover_revision": 0, "questions": [{
+            "actor_id": "reader", "text": prompt, "options": list(options),
+            "default": options[0], "reason": None,
+        }]},
+    }, {"topic_id": topic}, actor="worker")["message_id"]
+    return [thread, ask]
 
 
 def seed(board):
     topic = "studio"
     board.topic(topic)
     other = board.post(topic, "Paint for the gate")
-    asks = []
-    for label in ("Kiln firing on Friday", "Pick up the garden tools"):
-        thread = board.post(topic, label, actor="reader", addressees=["worker"])
-        ask = board.command("message.post", {
-            "body": "Can you decide which to use?",
-            "reply_to": thread, "reply_without_quote": "Entire request.",
-            "intent": "ask", "addressees": ["reader"],
-            "ask_wait": {"root_id": thread, "cover_revision": 0, "questions": [{
-                "actor_id": "reader", "text": "Which one?", "options": ["Small kiln", "Large kiln"],
-                "default": "Small kiln", "reason": None,
-            }]},
-        }, {"topic_id": topic}, actor="worker")["message_id"]
-        asks.append([thread, ask])
+    asks = [make_ask(board, topic, "Kiln firing on Friday"),
+            make_ask(board, topic, "Pick up the garden tools", "When can you collect them?", ("Today", "Tomorrow"))]
     thread = board.post(topic, "Frame the harbor print", actor="reader", addressees=["worker"])
     answer = board.post(topic, "The shop opens at nine tomorrow.", thread, actor="worker",
                         addressees=["reader"], reply_without_quote="Entire request.")
@@ -32,7 +36,25 @@ def seed(board):
     board.topic("clear")
     clear = board.post("clear", "Copper label", actor="reader", addressees=["worker"])
     board.command("message.thumb", {"thumbed": True}, {"message_id": clear}, {"thumb_revision": 0}, actor="worker")
-    return {"topic": topic, "other": other, "asks": asks, "thread": thread, "answer": answer, "empty": clear}
+    board.topic("quiet")
+    with patch("aim_next.conversation._now_ms", return_value=int(time.time() * 1000) - 21 * 60 * 1000):
+        quiet = board.post("quiet", "Check the irrigation timer", actor="reader", addressees=["worker"])
+    board.topic("settle")
+    only, _ = make_ask(board, "settle", "Confirm the workshop time", "Which day?", ("Friday", "Saturday"))
+    other_settle = board.post("settle", "Check the workshop locks")
+    board.topic("schedule")
+    other_table = board.post("schedule", "Review the roster")
+    schedule = board.post("schedule", "Opening hours", actor="reader", addressees=["worker"])
+    board.post("schedule", "**These are the pickup times for the next two weeks.**\n\n"
+               "| Day | Time | Notes |\n| --- | --- | --- |\n" +
+               "\n".join(f"| Day {day} | 09:00 | Pick up at the west entrance. |" for day in range(1, 9)),
+               schedule, actor="worker", addressees=["reader"], reply_without_quote="Entire request.")
+    board.topic("editor")
+    editor, _ = make_ask(board, "editor", "Confirm the workshop date")
+    other_editor = board.post("editor", "Lock up the studio")
+    return {"topic": topic, "other": other, "asks": asks, "thread": thread, "answer": answer, "empty": clear,
+            "quiet": quiet, "only": only, "otherSettle": other_settle, "otherTable": other_table,
+            "editor": editor, "otherEditor": other_editor}
 
 
 def main():
@@ -45,8 +67,19 @@ def main():
 
     with running(checkout, scratch, [], configure=configure):
         for line in sys.stdin:
-            if line.strip() == "stop":
+            action = line.strip()
+            if action == "stop":
                 return
+            if action == "arrival":
+                result = make_ask(board, "studio", "Reserve the drying rack", "Do you need a shelf?",
+                                  ("One shelf", "Two shelves"))
+            elif action.startswith("settle "):
+                board.command("message.choose", {"ordinal": 0}, {"message_id": action.split()[1]},
+                              {"message_revision": 1}, actor="reader")
+                result = True
+            else:
+                raise ValueError("Unknown control")
+            print(json.dumps(result), flush=True)
 
 
 if __name__ == "__main__":
