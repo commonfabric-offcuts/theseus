@@ -113,7 +113,7 @@ function paint(host, item, session, showChanges) {
 
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-export function drawWords(host, item, session, onExpanded, stamp) {
+export function drawWords(host, item, session, onExpanded, stamp, firstSent) {
   let more, shown = false;
   let retire = paint(host, item, session, shown);
   function redraw(next) {
@@ -123,7 +123,7 @@ export function drawWords(host, item, session, onExpanded, stamp) {
     if (item.preview) host.append(more);
     onExpanded?.();
   }
-  const edited = editMark(stamp, item, redraw);
+  const edited = editMark(stamp, item, redraw, firstSent);
   function dispose() {
     edited?.remove();
     retire();

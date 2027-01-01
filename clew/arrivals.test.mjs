@@ -127,6 +127,26 @@ test('the divider keeps its position, adds missing live messages once and ignore
   assert.equal(next.count, 0);
 });
 
+test('the divider distinguishes a revised message read before from a first arrival', () => {
+  const [opener, changed, unread] = records(1, 3);
+  changed.unread = true;
+  changed.struck = { revision: 1, added: [], cuts: [{ at: 0, text: 'old words' }] };
+  const open = thread([opener, changed]);
+  const boundary = visitBoundary(open, 'reader');
+  assert.equal(open.editedOnly, true);
+  changed.unread = false;
+  changed.struck = null;
+  visitBoundary(open, 'reader', boundary);
+  assert.equal(open.editedOnly, true);
+  unread.unread = true;
+  unread.revision = 2;
+  const mixed = thread([opener, changed, unread]);
+  visitBoundary(mixed, 'reader', boundary);
+  assert.equal(mixed.editedOnly, false);
+  visitBoundary(mixed, 'reader');
+  assert.equal(mixed.editedOnly, false);
+});
+
 test('live holes straddling New count only proven authors, while an older gap adds no plus', () => {
   const prior = records(1, 4);
   const visit = visitBoundary(thread(prior), 'reader');

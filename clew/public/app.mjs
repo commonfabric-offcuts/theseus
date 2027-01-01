@@ -13879,6 +13879,14 @@ function delegationLabel(item, nameOf) {
 const time$2 = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text$1 = (node, words) => { if (node.textContent !== words) node.textContent = words; };
 
+function movedReply(item, root) {
+  return item && item.id !== root ? editPlacement(item, root) : null;
+}
+
+function messageTime(item, root) {
+  return movedReply(item, root)?.at_ms ?? item?.sent_ms;
+}
+
 // Interpret the original block structure once. A written link label can
 // itself begin with list, heading or quote punctuation. It is still text.
 function firstLine(blocks) {
@@ -13926,7 +13934,7 @@ function threadsOf(views) {
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
       get cover() { return stackCover(group, { alone: true, provenance: true }); },
-      newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
+      newAt: fresh[0]?.id, count: fresh.length, readTo: messageTime(messages[first - 1], dossier) };
   });
 }
 
@@ -13949,10 +13957,11 @@ function publicTarget(thread, preferred) {
     entries.reduce((recent, item) => !recent || item.seq > recent.seq ? item : recent, null)?.id;
 }
 
-function drawLine(line, count, through, wait = '') {
+function drawLine(line, count, through, wait = '', editedOnly = false) {
   if (!line.firstChild) line.append(line.ownerDocument.createElement('span'), line.ownerDocument.createElement('small'));
   text$1(line.firstChild, count ? count + ' new' : 'Nothing new');
-  text$1(line.lastChild, [through == null ? '' : 'you read to ' + time$2.format(through), wait].filter(Boolean).join(', '));
+  const detail = editedOnly ? 'edited since you read it' : through == null ? '' : 'you read to ' + time$2.format(through);
+  text$1(line.lastChild, [detail, wait].filter(Boolean).join(', '));
 }
 
 function threadInfo(group, sizes) {
@@ -13987,12 +13996,17 @@ function previewRows(page, reader) {
 // visit's count, and later pages may contain replies first skipped by a
 // sparse opening. Count each other writer's visible message just once.
 function visitBoundary(thread, reader, boundary) {
-  boundary ??= { through: thread.newest, ids: new Set(), later: new Set() };
-  const { through, ids, later } = boundary;
+  boundary ??= { through: thread.newest, ids: new Set(), later: new Set(), edited: new Set() };
+  const { through, ids, later, edited } = boundary;
   for (const item of thread.messages) {
     if (item.removal || item.withheld || item.author_id === reader) continue;
     if (item.seq > through) later.add(item.id);
-    else if (item.unread) ids.add(item.id);
+    else if (item.unread && !ids.has(item.id)) {
+      ids.add(item.id);
+      // The diff proves the person read an earlier revision. An edited
+      // message they have never seen still counts as an ordinary arrival.
+      if (item.struck) edited.add(item.id);
+    }
   }
   const first = thread.messages.findIndex(item => ids.has(item.id) || later.has(item.id));
   if (first >= 0) {
@@ -14000,7 +14014,7 @@ function visitBoundary(thread, reader, boundary) {
     if (!boundary.newAt) {
       boundary.newAt = item.id;
       boundary.start = item.seq;
-      boundary.readTo = thread.messages[first - 1]?.sent_ms;
+      boundary.readTo = messageTime(thread.messages[first - 1], thread.id);
     } else if (item.seq > through && item.seq < boundary.start) {
       // The first live preview may have skipped the start of the run.
       // Keep New immediately after the old reading position as it fills.
@@ -14011,6 +14025,7 @@ function visitBoundary(thread, reader, boundary) {
   thread.newAt = boundary.newAt;
   thread.readTo = boundary.readTo;
   thread.count = ids.size + later.size;
+  thread.editedOnly = edited.size > 0 && edited.size === thread.count;
   thread.boundary = boundary;
   return boundary;
 }
@@ -14044,7 +14059,7 @@ function mountThreads(host, signal, session) {
     const position = thread.messages[0].stack_position;
     const state = position?.below && !position.aside_keep ? position.aside_done ? 'Done · ' : 'Archived · ' : '';
     text$1(people, state + Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
-    if (!thread.count) drawLine(end, 0, thread.messages.at(-1).sent_ms);
+    if (!thread.count) drawLine(end, 0, messageTime(thread.messages.at(-1), thread.id));
     return thread;
   };
 }
@@ -15304,15 +15319,16 @@ async function openAttachment(control, { name, size, read, current, notice, down
 
 // Keep the timestamp and its link separate from the change control. Core
 // only supplies a comparison when this reader actually saw an older text.
-function editMark(after, item, redraw) {
+function editMark(after, item, redraw, firstSent = '') {
   if (!after || !(item.edited_ms || item.struck || item.revision > 1)) return;
   const mark = after.ownerDocument.createElement(item.struck ? 'button' : 'span');
   mark.className = 'message-edited';
-  mark.textContent = 'Edited';
+  const caption = firstSent ? 'Edited, first sent ' + firstSent : 'Edited';
+  mark.textContent = caption;
   if (item.struck) {
     mark.type = 'button';
     const label = shown => {
-      mark.setAttribute('aria-label', shown ? 'Edited, hide changes' : 'Edited, show changes');
+      mark.setAttribute('aria-label', caption + (shown ? ', hide changes' : ', show changes'));
       mark.setAttribute('aria-expanded', String(shown));
     };
     label(false);
@@ -15628,7 +15644,7 @@ function paint(host, item, session, showChanges) {
 
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-function drawWords(host, item, session, onExpanded, stamp) {
+function drawWords(host, item, session, onExpanded, stamp, firstSent) {
   let more, shown = false;
   let retire = paint(host, item, session, shown);
   function redraw(next) {
@@ -15638,7 +15654,7 @@ function drawWords(host, item, session, onExpanded, stamp) {
     if (item.preview) host.append(more);
     onExpanded?.();
   }
-  const edited = editMark(stamp, item, redraw);
+  const edited = editMark(stamp, item, redraw, firstSent);
   function dispose() {
     edited?.remove();
     retire();
@@ -15718,10 +15734,10 @@ function bylineDetail(item, nameOf) {
   return details.join(', ');
 }
 
-function separation(item, previous, now) {
-  const sent = item.sent_ms;
-  const day = !previous || dayStart(sent) !== dayStart(previous.sent_ms) ? calendarDay(sent, now) : '';
-  const minutes = previous ? Math.max(0, Math.floor((sent - previous.sent_ms) / 60000)) : 0;
+function separation(item, previous, now, root) {
+  const sent = messageTime(item, root), prior = messageTime(previous, root);
+  const day = !previous || dayStart(sent) !== dayStart(prior) ? calendarDay(sent, now) : '';
+  const minutes = previous ? Math.max(0, Math.floor((sent - prior) / 60000)) : 0;
   const wait = minutes < 60 ? '' : Math.floor(minutes / 60) + ' hr' +
     (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' later';
   // Separate changes in attribution or privacy even for the same writer.
@@ -15729,7 +15745,7 @@ function separation(item, previous, now) {
     item.author_id === previous.author_id && messageWriter(item) === messageWriter(previous) &&
     Boolean(item.whisper) === Boolean(previous.whisper) && item.outside === previous.outside &&
     item.outside_owner === previous.outside_owner;
-  const sameMinute = run && Math.floor(sent / 60000) === Math.floor(previous.sent_ms / 60000);
+  const sameMinute = run && Math.floor(sent / 60000) === Math.floor(prior / 60000);
   const space = !previous ? 6 : day || wait ? 58 : minutes < 2 ? (run ? 5 : 12)
     : minutes < 10 ? 22 : minutes < 30 ? 34 : 48;
   return { day, wait, run, sameMinute, space };
@@ -15773,8 +15789,8 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   const own = item.author_id === reader;
   const writer = messageWriter(item);
   const ask = item.question && handlers ? askFor(item, reader, nameOf(writer)) : null;
-  // Give each open question a byline for its jump back to the card.
-  if (ask && gap.run) gap = { ...gap, run: false, sameMinute: false };
+  // Show the author on a moved reply even if its new neighbours share a byline.
+  if ((ask || entry.placement) && gap.run) gap = { ...gap, run: false, sameMinute: false };
   // Paint the same visit membership as the divider. Receipt eligibility
   // still comes from the original record, never from this presentation.
   const unread = !own && !item.removal && !item.withheld && entry.counted;
@@ -15794,8 +15810,9 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
   if (day.textContent !== gap.day) day.textContent = gap.day;
-  if (entry.sent !== item.sent_ms) {
-    entry.sent = item.sent_ms;
+  const sent = entry.placement?.at_ms ?? item.sent_ms;
+  if (entry.sent !== sent) {
+    entry.sent = sent;
     time.dateTime = new Date(entry.sent).toISOString();
     time.textContent = hours.format(entry.sent);
     link.title = date$1.format(entry.sent) + ' · ' + time.textContent;
@@ -15832,7 +15849,8 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
      item.question?.state === 'answered');
   const askStyle = ask && JSON.stringify(ask);
   const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
+    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview,
+    entry.placement ? item.sent_ms : null]);
   if (entry.style === style && entry.body === item.body &&
       (keepReceipt || !entry.answered && entry.askStyle === askStyle)) return;
   if (!keepReceipt) {
@@ -15853,8 +15871,64 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session, onExpanded, name);
+    entry.retire = drawWords(entry.words, item, session, onExpanded, name,
+      entry.placement ? hours.format(item.sent_ms) : '');
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
+  }
+}
+
+function paintMoveMarker(entry, name, jump) {
+  const { item, card, placement } = entry;
+  if (!placement) {
+    entry.marker?.remove();
+    entry.marker = null;
+    return;
+  }
+  if (!entry.marker) {
+    const doc = card.ownerDocument;
+    const marker = doc.createElement('div');
+    marker.className = 'message-moved';
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Go to it';
+    button.onclick = () => {
+      if (!card.isConnected) return;
+      jump?.(item.id);
+      card.tabIndex = -1;
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    };
+    marker.append(doc.createElement('time'), doc.createElement('span'), button);
+    entry.marker = marker;
+  }
+  const [time, text] = entry.marker.children;
+  const old = new Date(placement.previous_ms).toISOString();
+  if (time.dateTime !== old) {
+    time.dateTime = old;
+    time.textContent = hours.format(placement.previous_ms);
+  }
+  const caption = name + ' edited this message. It’s now at ' + hours.format(placement.at_ms);
+  if (text.textContent !== caption) text.textContent = caption;
+}
+
+function placeMoveMarkers(host, items, moved, cards) {
+  if (!moved.length) return;
+  // Paint backwards so multiple markers in the same interval can keep
+  // their order and their existing focused controls across refreshes.
+  moved.sort((a, b) => compareReplyPositions(b.placement.previous, a.placement.previous));
+  let index = items.length - 1, lastCard, lastMarker;
+  for (const { marker, placement } of moved) {
+    while (index >= 0) {
+      const item = items[index];
+      const current = cards.get(item.id).placement?.position ?? [item.seq, 0];
+      if (compareReplyPositions(placement.previous, current) >= 0) break;
+      index--;
+    }
+    const card = cards.get(items[index + 1]?.id)?.card ?? null;
+    const before = card === lastCard ? lastMarker : card;
+    if (marker.parentElement !== host || marker.nextElementSibling !== before) host.insertBefore(marker, before);
+    lastCard = card;
+    lastMarker = marker;
   }
 }
 
@@ -15869,6 +15943,7 @@ function mountCards(host, signal, session, onRead, handlers) {
   function retire(entry) {
     entry.releaseAsk?.();
     entry.retire?.();
+    entry.marker?.remove();
   }
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) retire(entry);
@@ -15893,6 +15968,7 @@ function mountCards(host, signal, session, onRead, handlers) {
       cards.delete(id);
     }
     const now = Date.now();
+    const moved = [];
     let before = host.querySelector('.message-card'), previous;
     for (const item of items) {
       let entry = cards.get(item.id);
@@ -15901,8 +15977,9 @@ function mountCards(host, signal, session, onRead, handlers) {
         cards.set(item.id, entry);
       }
       entry.item = item;
+      entry.placement = movedReply(item, thread.id);
       entry.counted = thread.boundary.ids.has(item.id) || thread.boundary.later.has(item.id);
-      const gap = separation(item, previous, now);
+      const gap = separation(item, previous, now, thread.id);
       if (thread.newAt === item.id) {
         if (!entry.line) {
           entry.line = doc.createElement('div');
@@ -15912,7 +15989,7 @@ function mountCards(host, signal, session, onRead, handlers) {
         // History can distinguish a complete run from sparse previews.
         const wait = gap.wait;
         thread.drawNew = count => {
-          drawLine(entry.line, count, thread.readTo, wait);
+          drawLine(entry.line, count, thread.readTo, wait, thread.editedOnly && count === thread.count);
           thread.showCount(count);
         };
         if (!gap.day) gap.space = 34;
@@ -15922,15 +15999,21 @@ function mountCards(host, signal, session, onRead, handlers) {
         entry.line = null;
       }
       const paint = (separate, prior) => paintRow(entry, item, views.reader, nameOf,
-        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session, reading.schedule, handlers);
+        separate ? { ...separation(item, prior, Date.now(), thread.id), run: false, sameMinute: false, space: 12 } : gap,
+        session, reading.schedule, handlers);
       runs.set(entry.card, { paint, key: false });
       paint(false);
+      if (entry.placement || entry.marker) {
+        paintMoveMarker(entry, item.author_id === views.reader ? 'You' : nameOf(messageWriter(item)), handlers?.revealMoved);
+        if (entry.marker) moved.push(entry);
+      }
 
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
       while (before && !before.matches('.message-card')) before = before.nextElementSibling;
       previous = item;
     }
+    placeMoveMarkers(host, items, moved, cards);
     // Preserve focused controls when a newer Ask arrives or history fills in.
     const questions = doc.getElementById('thread-asks');
     let next = questions.firstElementChild;
@@ -17209,7 +17292,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
   function range({ expanded, hidden, thread, total }) {
     if (expanded || !hidden.size) return '';
     const held = thread.messages.filter(item => hidden.has(item.id));
-    const start = held[0].sent_ms, end = held.at(-1).sent_ms;
+    const start = messageTime(held[0], thread.id), end = messageTime(held.at(-1), thread.id);
     // A sparse preview can name the opener without supplying the
     // other end of the interval. Never infer an omitted timestamp.
     if (held[0].id !== thread.id && total !== thread.messages.length) return '';
@@ -17335,7 +17418,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
     states.clear();
   }, { once: true });
 
-  return (current, opening, target, page) => {
+  function render(current, opening, target, page) {
     views = current;
     const groups = new Map();
     for (const card of host.querySelectorAll('.message-card')) {
@@ -17367,7 +17450,14 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
       draw(state, 'update', undefined, pending);
     }
     single.finish(pending);
+  }
+  render.reveal = id => {
+    const state = states.get(host.dataset.threadId);
+    if (!state?.cards?.get(id)?.hidden) return;
+    state.expanded = true;
+    draw(state, 'press');
   };
+  return render;
 }
 
 // Knowledge has one history entry within the visit. Keep the reader and its
@@ -19915,6 +20005,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
+    revealMoved: id => fold.reveal(id),
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };

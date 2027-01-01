@@ -1,8 +1,9 @@
 import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
 import { delegationLabel, messageWriter } from '../../web/message-attribution.mjs';
 import { outsideOwner } from '../../web/outside-agent.mjs';
+import { compareReplyPositions } from '../../web/stack-order.mjs';
 import { askFor, showAsk } from './feed-ask.mjs';
-import { drawLine, mountThreads } from './threads.mjs';
+import { drawLine, messageTime, mountThreads, movedReply } from './threads.mjs';
 import { observeReading } from './reading.mjs';
 import { mountCover } from './cover.mjs';
 import { drawWords } from './words.mjs';
@@ -49,10 +50,10 @@ export function bylineDetail(item, nameOf) {
   return details.join(', ');
 }
 
-export function separation(item, previous, now) {
-  const sent = item.sent_ms;
-  const day = !previous || dayStart(sent) !== dayStart(previous.sent_ms) ? calendarDay(sent, now) : '';
-  const minutes = previous ? Math.max(0, Math.floor((sent - previous.sent_ms) / 60000)) : 0;
+export function separation(item, previous, now, root) {
+  const sent = messageTime(item, root), prior = messageTime(previous, root);
+  const day = !previous || dayStart(sent) !== dayStart(prior) ? calendarDay(sent, now) : '';
+  const minutes = previous ? Math.max(0, Math.floor((sent - prior) / 60000)) : 0;
   const wait = minutes < 60 ? '' : Math.floor(minutes / 60) + ' hr' +
     (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' later';
   // Separate changes in attribution or privacy even for the same writer.
@@ -60,7 +61,7 @@ export function separation(item, previous, now) {
     item.author_id === previous.author_id && messageWriter(item) === messageWriter(previous) &&
     Boolean(item.whisper) === Boolean(previous.whisper) && item.outside === previous.outside &&
     item.outside_owner === previous.outside_owner;
-  const sameMinute = run && Math.floor(sent / 60000) === Math.floor(previous.sent_ms / 60000);
+  const sameMinute = run && Math.floor(sent / 60000) === Math.floor(prior / 60000);
   const space = !previous ? 6 : day || wait ? 58 : minutes < 2 ? (run ? 5 : 12)
     : minutes < 10 ? 22 : minutes < 30 ? 34 : 48;
   return { day, wait, run, sameMinute, space };
@@ -104,8 +105,8 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   const own = item.author_id === reader;
   const writer = messageWriter(item);
   const ask = item.question && handlers ? askFor(item, reader, nameOf(writer)) : null;
-  // Give each open question a byline for its jump back to the card.
-  if (ask && gap.run) gap = { ...gap, run: false, sameMinute: false };
+  // Show the author on a moved reply even if its new neighbours share a byline.
+  if ((ask || entry.placement) && gap.run) gap = { ...gap, run: false, sameMinute: false };
   // Paint the same visit membership as the divider. Receipt eligibility
   // still comes from the original record, never from this presentation.
   const unread = !own && !item.removal && !item.withheld && entry.counted;
@@ -125,8 +126,9 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
   if (day.textContent !== gap.day) day.textContent = gap.day;
-  if (entry.sent !== item.sent_ms) {
-    entry.sent = item.sent_ms;
+  const sent = entry.placement?.at_ms ?? item.sent_ms;
+  if (entry.sent !== sent) {
+    entry.sent = sent;
     time.dateTime = new Date(entry.sent).toISOString();
     time.textContent = hours.format(entry.sent);
     link.title = date.format(entry.sent) + ' · ' + time.textContent;
@@ -163,7 +165,8 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
      item.question?.state === 'answered');
   const askStyle = ask && JSON.stringify(ask);
   const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
+    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview,
+    entry.placement ? item.sent_ms : null]);
   if (entry.style === style && entry.body === item.body &&
       (keepReceipt || !entry.answered && entry.askStyle === askStyle)) return;
   if (!keepReceipt) {
@@ -184,8 +187,64 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session, onExpanded, name);
+    entry.retire = drawWords(entry.words, item, session, onExpanded, name,
+      entry.placement ? hours.format(item.sent_ms) : '');
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
+  }
+}
+
+function paintMoveMarker(entry, name, jump) {
+  const { item, card, placement } = entry;
+  if (!placement) {
+    entry.marker?.remove();
+    entry.marker = null;
+    return;
+  }
+  if (!entry.marker) {
+    const doc = card.ownerDocument;
+    const marker = doc.createElement('div');
+    marker.className = 'message-moved';
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Go to it';
+    button.onclick = () => {
+      if (!card.isConnected) return;
+      jump?.(item.id);
+      card.tabIndex = -1;
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    };
+    marker.append(doc.createElement('time'), doc.createElement('span'), button);
+    entry.marker = marker;
+  }
+  const [time, text] = entry.marker.children;
+  const old = new Date(placement.previous_ms).toISOString();
+  if (time.dateTime !== old) {
+    time.dateTime = old;
+    time.textContent = hours.format(placement.previous_ms);
+  }
+  const caption = name + ' edited this message. It’s now at ' + hours.format(placement.at_ms);
+  if (text.textContent !== caption) text.textContent = caption;
+}
+
+function placeMoveMarkers(host, items, moved, cards) {
+  if (!moved.length) return;
+  // Paint backwards so multiple markers in the same interval can keep
+  // their order and their existing focused controls across refreshes.
+  moved.sort((a, b) => compareReplyPositions(b.placement.previous, a.placement.previous));
+  let index = items.length - 1, lastCard, lastMarker;
+  for (const { marker, placement } of moved) {
+    while (index >= 0) {
+      const item = items[index];
+      const current = cards.get(item.id).placement?.position ?? [item.seq, 0];
+      if (compareReplyPositions(placement.previous, current) >= 0) break;
+      index--;
+    }
+    const card = cards.get(items[index + 1]?.id)?.card ?? null;
+    const before = card === lastCard ? lastMarker : card;
+    if (marker.parentElement !== host || marker.nextElementSibling !== before) host.insertBefore(marker, before);
+    lastCard = card;
+    lastMarker = marker;
   }
 }
 
@@ -200,6 +259,7 @@ export function mountCards(host, signal, session, onRead, handlers) {
   function retire(entry) {
     entry.releaseAsk?.();
     entry.retire?.();
+    entry.marker?.remove();
   }
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) retire(entry);
@@ -224,6 +284,7 @@ export function mountCards(host, signal, session, onRead, handlers) {
       cards.delete(id);
     }
     const now = Date.now();
+    const moved = [];
     let before = host.querySelector('.message-card'), previous;
     for (const item of items) {
       let entry = cards.get(item.id);
@@ -232,8 +293,9 @@ export function mountCards(host, signal, session, onRead, handlers) {
         cards.set(item.id, entry);
       }
       entry.item = item;
+      entry.placement = movedReply(item, thread.id);
       entry.counted = thread.boundary.ids.has(item.id) || thread.boundary.later.has(item.id);
-      const gap = separation(item, previous, now);
+      const gap = separation(item, previous, now, thread.id);
       if (thread.newAt === item.id) {
         if (!entry.line) {
           entry.line = doc.createElement('div');
@@ -243,7 +305,7 @@ export function mountCards(host, signal, session, onRead, handlers) {
         // History can distinguish a complete run from sparse previews.
         const wait = gap.wait;
         thread.drawNew = count => {
-          drawLine(entry.line, count, thread.readTo, wait);
+          drawLine(entry.line, count, thread.readTo, wait, thread.editedOnly && count === thread.count);
           thread.showCount(count);
         };
         if (!gap.day) gap.space = 34;
@@ -253,15 +315,21 @@ export function mountCards(host, signal, session, onRead, handlers) {
         entry.line = null;
       }
       const paint = (separate, prior) => paintRow(entry, item, views.reader, nameOf,
-        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session, reading.schedule, handlers);
+        separate ? { ...separation(item, prior, Date.now(), thread.id), run: false, sameMinute: false, space: 12 } : gap,
+        session, reading.schedule, handlers);
       runs.set(entry.card, { paint, key: false });
       paint(false);
+      if (entry.placement || entry.marker) {
+        paintMoveMarker(entry, item.author_id === views.reader ? 'You' : nameOf(messageWriter(item)), handlers?.revealMoved);
+        if (entry.marker) moved.push(entry);
+      }
 
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
       while (before && !before.matches('.message-card')) before = before.nextElementSibling;
       previous = item;
     }
+    placeMoveMarkers(host, items, moved, cards);
     // Preserve focused controls when a newer Ask arrives or history fills in.
     const questions = doc.getElementById('thread-asks');
     let next = questions.firstElementChild;

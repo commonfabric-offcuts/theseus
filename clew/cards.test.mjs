@@ -50,3 +50,13 @@ test('new attribution, privacy or retraction ends a run', () => {
   assert.equal(bylineDetail({ outside: true }), 'outside');
   assert.equal(bylineDetail({ author_id: 'reader', writer_id: 'sol', whisper: true }, id => id), 'for reader, whisper');
 });
+
+test('display spacing uses the move time without changing the opener time', () => {
+  const root = 'opener';
+  const opener = { ...message(now), id: root, edit_placement: { root_id: root, at_ms: now + 180000 } };
+  const moved = { ...message(now + 1000, 'sol'), id: 'reply',
+    edit_placement: { root_id: root, at_ms: now + 180000 } };
+  assert.equal(separation(moved, opener, now, root).space, 22);
+  assert.equal(separation(message(now + 180500, 'sol'), moved, now, root).sameMinute, true);
+  assert.equal(separation(moved, opener, now, 'other').space, 12);
+});

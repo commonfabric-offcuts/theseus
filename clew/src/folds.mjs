@@ -1,5 +1,6 @@
 import { dayStart, watchDays } from '../../web/times.mjs';
 import { restoreByline } from './cards.mjs';
+import { messageTime } from './threads.mjs';
 import { foldLabel, historyGroup, watchTotal } from './fold-state.mjs';
 import { mountSingleFolds } from './single-fold.mjs';
 
@@ -54,7 +55,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
   function range({ expanded, hidden, thread, total }) {
     if (expanded || !hidden.size) return '';
     const held = thread.messages.filter(item => hidden.has(item.id));
-    const start = held[0].sent_ms, end = held.at(-1).sent_ms;
+    const start = messageTime(held[0], thread.id), end = messageTime(held.at(-1), thread.id);
     // A sparse preview can name the opener without supplying the
     // other end of the interval. Never infer an omitted timestamp.
     if (held[0].id !== thread.id && total !== thread.messages.length) return '';
@@ -180,7 +181,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
     states.clear();
   }, { once: true });
 
-  return (current, opening, target, page) => {
+  function render(current, opening, target, page) {
     views = current;
     const groups = new Map();
     for (const card of host.querySelectorAll('.message-card')) {
@@ -212,5 +213,12 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       draw(state, 'update', undefined, pending);
     }
     single.finish(pending);
+  }
+  render.reveal = id => {
+    const state = states.get(host.dataset.threadId);
+    if (!state?.cards?.get(id)?.hidden) return;
+    state.expanded = true;
+    draw(state, 'press');
   };
+  return render;
 }

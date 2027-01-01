@@ -61,6 +61,39 @@
 .message-face[data-tone="y"] { background: var(--face-y); }
 .message-name { min-width: 0; color: var(--ink); }
 .message-detail { color: var(--read); font-weight: 400; }
+.message-moved {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-block: 12px 4px;
+  color: var(--read);
+  font-size: 13.5px;
+  line-height: 22px;
+}
+.message-moved time {
+  position: absolute;
+  inset-inline-start: -77px;
+  width: 62px;
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.message-moved button {
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 760px) {
+  .message-moved time { position: static; width: auto; }
+  .message-moved button { min-height: 44px; }
+}
 .message-words {
   box-sizing: border-box;
   width: fit-content;
