@@ -11456,15 +11456,20 @@ function threadList(doc, signal, session, preview) {
     const hands = byHands(all.values());
     const suggestion = hands && nextForYou(all.values(), active);
     schedule(nextHandCheck(all.values(), Date.now()));
-    if (expanded?.replace) {
-      // A new opening supersedes both parts of the previous snapshot,
-      // including on Retry. Keep unmatched links available until refill.
+    // During a refill, keep the last painted rows where they are.
+    // The new opening always wins. After a failure retain only links,
+    // including on Retry, until a successful page supplies fresh facts.
+    const refilling = expanded?.replace && !expanded.unconfirmed;
+    if (expanded?.replace && layout) {
       const pending = [];
-      for (const rows of [expanded.opening, expanded.rows]) for (const row of rows ?? []) {
+      for (const group of layout) for (const row of group.items) {
         if (all.has(row.id)) continue;
-        const slot = slotOnly(row);
-        all.set(row.id, slot);
-        pending.push(slot);
+        if (refilling) all.set(row.id, row);
+        else {
+          const slot = slotOnly(row);
+          all.set(row.id, slot);
+          pending.push(slot);
+        }
       }
       if (hands && pending.length) hands.push({ group: 'Additional threads', items: pending });
     }
@@ -11483,7 +11488,7 @@ function threadList(doc, signal, session, preview) {
     const held = targets.filter(node => all.has(session.threadRows.get(node).id));
     // An insertion or change in another group can move this target too.
     // Switching to or from calendar headings also moves the held row.
-    const holdingRows = Boolean(layout && held.length);
+    const holdingRows = Boolean(layout && (held.length || refilling));
     deferred = holdingRows;
     if (deferred) {
       layout = heldGroups(layout, all);
@@ -11558,13 +11563,13 @@ function threadList(doc, signal, session, preview) {
   // A refresh starts from the new cursor, but keeps the entire visible
   // snapshot until all previously requested pages can be swapped together.
   // In particular, a focused row may cross the first page boundary.
-  async function load(group, refresh = false, opening) {
+  async function load(group, refresh = false) {
     const last = pages.get(group);
     if (last?.loading && !refresh) return;
     const replace = refresh || last?.replace;
     const depth = last?.depth ?? 0;
     const page = { rows: last?.rows ?? [], next: last?.next, loading: true, depth,
-      replace, opening: last?.opening ?? opening };
+      replace, unconfirmed: last?.unconfirmed };
     pages.set(group, page);
     if (!refresh) paint();
     try {
@@ -11587,6 +11592,7 @@ function threadList(doc, signal, session, preview) {
     } catch {
       if (signal.aborted || pages.get(group) !== page) return;
       page.error = true;
+      page.unconfirmed = replace;
       page.loading = false;
     }
     paint();
@@ -11629,7 +11635,7 @@ function threadList(doc, signal, session, preview) {
   }, { once: true });
   return (next, rows, id, displayName) => {
     nameOf = displayName;
-    const changed = views !== next, previous = items;
+    const changed = views !== next;
     views = next;
     active = id;
     items = rows;
@@ -11643,7 +11649,7 @@ function threadList(doc, signal, session, preview) {
       const totals = shelfTotals(counts);
       for (const group of pages.keys()) {
         if (group === 'Open' ? more || includeKept : (opened.get(group) || !active) && totals[group])
-          void load(group, true, group === 'Open' ? previous : undefined);
+          void load(group, true);
         else pages.delete(group);
       }
       if (includeKept && !pages.has('Open')) void load('Open', true);

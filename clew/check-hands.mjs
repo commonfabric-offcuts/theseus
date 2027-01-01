@@ -59,6 +59,55 @@ async function exercise(browser, origin, width, post, mode) {
     }, data.named);
   }
   try {
+    if (mode === 'delayed') {
+      await open(data.done);
+      await overview();
+      const older = row(data.older), more = find(board + ' [data-more=Open]');
+      await press(more);
+      await older.locator('.message-face').waitFor();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => document.activeElement?.blur());
+      const position = () => older.evaluate(node => {
+        let heading = node;
+        while (heading && !heading.matches('[data-group], h4')) heading = heading.previousElementSibling;
+        return [heading?.firstChild.data, [...node.parentNode.children].indexOf(node),
+          node.querySelector('.message-face')?.textContent, node.querySelector('strong').textContent];
+      });
+      const before = await position();
+      assert.equal(before[0], 'In their hands');
+      assert(before[2]);
+      // Hold only the continuation. A matching opening must still win.
+      await page.evaluate(() => {
+        const send = window.fetch;
+        window.fetch = (url, init) => {
+          if (!String(url).endsWith('/api/view') || JSON.parse(init.body).name !== 'topic_dossiers') return send(url, init);
+          return new Promise(resolve => {
+            window.finishRefill = fail => {
+              delete window.finishRefill;
+              resolve(fail ? new Response('{}') : send(url, init));
+            };
+          });
+        };
+      });
+      await post('answer');
+      await page.waitForFunction(() => !!window.finishRefill);
+      await row(data.named).filter({ hasText: 'worker answered' }).waitFor();
+      assert.deepEqual(await position(), before);
+      await picture('more-pending');
+      await page.evaluate(() => window.finishRefill(true));
+      await more.filter({ hasText: 'Retry' }).waitFor();
+      const failed = await position();
+      assert.equal(failed[0], 'Additional threads');
+      assert(!failed[2] && !failed[3]);
+      await press(more);
+      await page.waitForFunction(() => !!window.finishRefill);
+      assert.deepEqual(await position(), failed);
+      await page.evaluate(() => window.finishRefill(false));
+      await older.locator('.message-face').waitFor();
+      assert.equal((await position())[0], 'In their hands');
+      assert.deepEqual(visits.failures(), []);
+      return { mode, width, passed: true };
+    }
     if (mode === 'refusal') {
       await open(data.done);
       await overview();
@@ -466,7 +515,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat', 'edge-flat', 'group-flat']) {
+    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat', 'edge-flat', 'group-flat', 'delayed']) {
       const result = await exercise(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);

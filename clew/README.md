@@ -174,8 +174,12 @@ the reader moves away. The plain topic page appends arrivals after its
 own saved rows without a heading. A switch to or from calendar headings waits for
 the same release. Counts update immediately, but new preview lines wait.
 A cleared preview leaves its space until then. During a refill, matching
-rows take the new opening’s ownership immediately, even if the later page
-fails. While an Open page remains unread, a missing row can have moved
+rows take the new opening’s ownership immediately. Other loaded rows
+keep their last confirmed places and labels while the page loads. If
+the refill fails, they keep only their links under Additional threads
+until a successful read, including during Retry.
+
+While an Open page remains unread, a missing row can have moved
 to the next page. A hover or keyboard hold keeps its place and link,
 clearing its old holder, Ask, unread count and preview. A successful
 last page removes filed rows even during a hold. Leaving the row restores
