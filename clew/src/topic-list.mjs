@@ -231,11 +231,13 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       } catch (error) {
         if (!signal.aborted) {
           // A newer toggle already queued another pass for all open folders.
+          const transient = readFailure(error).kind === 'retry';
+          if (revision !== disclosure && transient) return;
           if (revision === disclosure) openings.clear();
           const missing = painted && snapshot.disclosure !== disclosure && present();
           // Only a transient failure of an unfinished opening needs a
           // wake-up. Another refresh, a close or a new visit supersedes it.
-          if (missing && readFailure(error).kind === 'retry') retry = setTimeout(refresh, 3000);
+          if (missing && transient) retry = setTimeout(refresh, 3000);
           else failed(error);
         }
       } finally {

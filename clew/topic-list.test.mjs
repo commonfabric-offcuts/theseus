@@ -283,3 +283,36 @@ test('opening and closing a sibling keeps the first folder busy through a queued
   assert.deepEqual(paints.at(-1)[0].filter(item => item.id).map(item => item.id), ['walks-child', 'pier-child']);
   assert.deepEqual(errors, []);
 });
+
+test('a late refusal of a closed folder does not show Retry while the queued pass waits', async () => {
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  const queued = Promise.withResolvers(), resume = Promise.withResolvers();
+  let hold = false;
+  const { list, paints, errors } = setup({
+    async page({ folder_id }) {
+      if (!folder_id) return { items: [], folders: [{ id: 'walks', name: 'Walks', parent_id: null }] };
+      started.resolve();
+      await gate.promise;
+      return { error: { code: 'SERVER_BUSY' } };
+    },
+    async changes(windows) {
+      if (hold) {
+        queued.resolve();
+        await resume.promise;
+      }
+      return { windows: windows.map(w => windowPage(w)), topics: [] };
+    },
+  });
+  await list.show('w');
+  const opening = list.toggle('walks');
+  await started.promise;
+  hold = true;
+  list.toggle('walks');
+  gate.resolve();
+  await queued.promise;
+  assert.deepEqual(errors, []);
+  assert.equal(paints.at(-1)[0][0].expanded, false);
+  resume.resolve();
+  await opening;
+  assert.deepEqual(errors, []);
+});
