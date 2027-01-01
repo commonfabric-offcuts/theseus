@@ -4,7 +4,7 @@ from collections import Counter
 from copy import deepcopy
 from unittest.mock import patch
 
-from aim_next import conversation
+from aim_next import conversation, thread_hands
 from aim_next.contract import LIMITS, Refusal, _json
 from aim_next.message_edit import plain
 from reader_fixture import ReaderCase
@@ -70,11 +70,23 @@ class TopicMessageBudgetCase(ReaderCase):
         )
         for name, args in views:
             trimmed = []
+            page_hands = thread_hands.page_hands
+            ownership = {}
+
+            def capture_hands(*args, **kwargs):
+                # The reserve covers every candidate, even roots the trim drops.
+                states = page_hands(*args, **kwargs)
+                ownership.clear()
+                ownership.update(states)
+                return states
 
             def release_425(answer, limit, **scope):
                 size = len(answer["items"])
                 self.assertTrue(any(item.get("attachments") for item in answer["items"]))
                 reserve = 4096 if scope["preview_ids"] is not None else 0
+                if name == "topic_dossiers":
+                    self.assertTrue(ownership)
+                    reserve += sum(len(_json(state).encode("utf-8")) for state in ownership.values())
                 if name == "topic_opening":
                     self.assertLessEqual(limit, LIMITS["summary_utf8_bytes"] - reserve)
                 else:
@@ -83,7 +95,8 @@ class TopicMessageBudgetCase(ReaderCase):
                 trimmed.append(size - len(answer["items"]))
 
             with self.subTest(name=name, request=args):
-                with patch.object(conversation, "_trim_topic_messages", side_effect=release_425):
+                with patch.object(thread_hands, "page_hands", capture_hands), \
+                        patch.object(conversation, "_trim_topic_messages", side_effect=release_425):
                     expected = self.read(name, **args)
                 actual = self.read(name, **args)
                 self.assertNotIn("error", expected, expected.get("error"))
