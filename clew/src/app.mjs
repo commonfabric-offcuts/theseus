@@ -347,7 +347,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
-    notice.failed();
+    notice.failed(error);
   };
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows,
@@ -574,7 +574,9 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
+  let tooLarge = false;
+  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+    tooLarge ? 'This topic is too large to load. Go back or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
@@ -610,7 +612,10 @@ function connectionNote(note) {
     retry.hidden = !topicFailed || (floating && waiting);
     topics.hidden = !listFailed || (floating && (waiting || topicFailed));
     if (!floating && topicFailed) status.textContent = failure();
-    if (showing === next) return;
+    if (showing === next) {
+      if (next === retry) note.firstChild.data = failure();
+      return;
+    }
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
@@ -639,7 +644,8 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
-    failed() {
+    failed(error) {
+      tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
       render();
     },
