@@ -60,7 +60,7 @@ function choices(item, card, root, actor, inReader) {
   return [
     [...filing, option('close-thread', 'Close', '⌘→')],
     [option('rename', 'Rename'), { ...option('pin', 'Pin'), disabled: true }],
-    [{ text: 'Open in', submenu: [where] }, link],
+    [where.length === 1 ? option('tab', 'Open in a tab') : { text: 'Open in', submenu: [where] }, link],
     [{ text: 'More', submenu: more }],
   ];
 }

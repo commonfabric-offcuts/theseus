@@ -727,6 +727,7 @@ html { overflow-anchor: none; }
   background: transparent;
 }
 .clew-menu button { display: flex; align-items: center; flex: 1; }
+.clew-menu[data-switching] .menu-panel { pointer-events: none; }
 .menu-next, .menu-hint { margin-left: auto; color: var(--read); }
 .menu-choices { padding-inline: 14px 6px; }
 .menu-label { flex: 0 0 63px; color: var(--read); }

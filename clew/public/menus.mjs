@@ -1575,8 +1575,9 @@ function presentMenu({ anchor, label, excerpt, groups, choose, current, point, c
         button.setAttribute('aria-haspopup', 'menu');
         button.setAttribute('aria-expanded', 'false');
       }
-      if (submenu || back) {
-        const hint = make('span', 'menu-next', back || '▸');
+      if (back) button.setAttribute('aria-label', 'Back to the thread menu');
+      if (submenu) {
+        const hint = make('span', 'menu-next', '›');
         hint.setAttribute('aria-hidden', 'true');
         button.append(hint);
       }
@@ -1611,11 +1612,12 @@ function presentMenu({ anchor, label, excerpt, groups, choose, current, point, c
   }
   const main = build(groups);
   menu.append(header, main.panel);
-  let { buttons } = main, parent;
+  let { buttons } = main, parent, unlock;
   if (!buttons.length) return;
   const close = (restore = false) => {
     if (signal.aborted) return;
     controller.abort();
+    win.clearTimeout(unlock);
     menu.remove();
     closed();
     anchor.removeAttribute('aria-expanded');
@@ -1639,16 +1641,21 @@ function presentMenu({ anchor, label, excerpt, groups, choose, current, point, c
   // Keep the original buttons alive offscreen. A late Pin confirmation
   // still belongs to this thread while its second level is open.
   function show(view, name, selected) {
+    // The bottom of a filed thread's sheet can put Trash exactly where
+    // More was. Keep the frame still and absorb a second press on it.
+    menu.style.height ||= menu.getBoundingClientRect().height + 'px';
+    menu.dataset.switching = '';
+    win.clearTimeout(unlock);
+    unlock = win.setTimeout(() => { delete menu.dataset.switching; }, 300);
     menu.setAttribute('aria-label', name);
     menu.replaceChildren(header, view.panel);
     buttons = view.buttons;
     menu.scrollTop = 0;
-    position();
     focus(selected);
   }
   function enter(button) {
     const { text, submenu } = submenus.get(button);
-    const view = build([[{ text: 'Back', back: text }], ...submenu]);
+    const view = build([[{ text: '‹ ' + text, back: true }], ...submenu]);
     parent = button;
     parent.setAttribute('aria-expanded', 'true');
     show(view, text, view.buttons[1]);
@@ -1659,6 +1666,9 @@ function presentMenu({ anchor, label, excerpt, groups, choose, current, point, c
     button.setAttribute('aria-expanded', 'false');
     show(main, label, button);
   }
+  menu.addEventListener('pointerdown', event => {
+    if (menu.hasAttribute('data-switching')) event.preventDefault();
+  });
   menu.addEventListener('click', event => {
     const button = event.target.closest('button:enabled');
     if (button) activate(button);
@@ -1668,6 +1678,9 @@ function presentMenu({ anchor, label, excerpt, groups, choose, current, point, c
     const enabled = buttons;
     const at = enabled.indexOf(doc.activeElement);
     const key = event.key;
+    // Enter moves focus into the submenu on keydown. Its auto-repeat
+    // must not choose the newly focused command.
+    if (event.repeat && key === 'Enter') return event.preventDefault();
     if (key === 'Tab') return close(true);
     if (key === 'Escape') {
       event.preventDefault();
@@ -1703,15 +1716,13 @@ function presentMenu({ anchor, label, excerpt, groups, choose, current, point, c
   const dialog = anchor.closest('dialog[open]');
   (dialog ?? doc.body).append(menu);
   dialog?.addEventListener('close', () => close(), { once: true, signal });
-  function position() {
-    if (win.matchMedia('(max-width: 760px)').matches) return;
+  if (!win.matchMedia('(max-width: 760px)').matches) {
     const rect = anchor.getBoundingClientRect();
     const left = point?.x ?? rect.right - menu.offsetWidth;
     const top = point?.y ?? rect.bottom;
     menu.style.left = Math.max(8, Math.min(left, win.innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.style.top = Math.max(8, Math.min(top, win.innerHeight - menu.offsetHeight - 8)) + 'px';
   }
-  position();
   focus(buttons[0]);
   function confirm(key, text) {
     const { buttons } = main;
@@ -2202,7 +2213,7 @@ function choices(item, card, root, actor, inReader) {
   return [
     [...filing, option('close-thread', 'Close', '⌘→')],
     [option('rename', 'Rename'), { ...option('pin', 'Pin'), disabled: true }],
-    [{ text: 'Open in', submenu: [where] }, link],
+    [where.length === 1 ? option('tab', 'Open in a tab') : { text: 'Open in', submenu: [where] }, link],
     [{ text: 'More', submenu: more }],
   ];
 }

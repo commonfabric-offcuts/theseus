@@ -23,7 +23,7 @@ async function openThreadMenu(page) {
   // Filling the draft can reveal the sticky heading at the next paint.
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   await page.locator(threadActions).press('Enter');
-  await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
+  if (page.viewportSize().width > 760) await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
 }
 
 // Decorate only the synthetic projection. Retain the real IDs, draft keys,
@@ -509,7 +509,6 @@ async function phone(browser, origin) {
     await openThreadMenu(page);
     await onlyTab();
     await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
     await page.locator('.message-card').first().evaluate(el => { el.tabIndex = -1; el.focus(); });
     await page.keyboard.press('Shift+F10');
     await onlyTab();
@@ -593,9 +592,7 @@ async function check(browser, origin, width) {
     assert(Math.abs(await center('#held .held-title') - await center('#bring-back')) <= 1.5);
     await photo(child, 'scrolled');
     await child.locator('#window-actions').click();
-    await child.getByRole('menuitem', { name: 'Open in', exact: true }).click();
     await child.locator('[role=menu] [data-command=tab]').waitFor();
-    await child.keyboard.press('Escape');
     await child.keyboard.press('Escape');
     await child.locator('[role=menu]').waitFor({ state: 'hidden' });
     await box(child).fill(draft + ' Yes.');

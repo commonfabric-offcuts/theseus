@@ -44,13 +44,17 @@ async function check(browser, origin, width, before) {
     }), 'The menu must fit and keep its touch targets.');
   };
   const errors = [];
+  let filed = false;
   page.on('pageerror', error => errors.push(error.message));
   // Exercise both move destinations even when the fixture reader lacks
   // permission. No command is sent from this decorated projection.
   await page.route(origin + '/api/view', async route => {
     if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
     const response = await route.fetch(), json = await response.json();
-    for (const message of json.feed.items) if (message.stack_position) message.stack_position.can_move = true;
+    for (const message of json.feed.items) if (message.stack_position) {
+      message.stack_position.can_move = true;
+      if (filed) Object.assign(message.stack_position, { below: true, aside_keep: false, aside_done: true });
+    }
     await route.fulfill({ response, json });
   });
   try {
@@ -58,6 +62,35 @@ async function check(browser, origin, width, before) {
     await page.locator('#reply[data-journal=ready] textarea').waitFor();
     await page.evaluate(() => document.fonts.ready);
     await title.waitFor();
+    // A second press where More was must never dispatch the command now
+    // under the pointer. A filed thread has one fewer row. On desktop put
+    // the menu against the lower edge, where the same overlap is possible.
+    async function repeatPress() {
+      await page.evaluate(() => {
+        window.menuOpens = [];
+        window.open = url => { window.menuOpens.push(url); };
+      });
+      if (phone) {
+        const { width, height } = await title.boundingBox();
+        await title.tap({ position: { x: width - 12, y: height / 2 } });
+      } else await title.dispatchEvent('contextmenu', { clientX: 1080, clientY: 894 });
+      await item(filed ? 'Reopen' : 'Mark done').waitFor();
+      const frame = await menu.boundingBox();
+      const box = await item('More').boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      if (phone) {
+        await page.touchscreen.tap(x, y);
+        await page.touchscreen.tap(x, y);
+      } else await page.mouse.dblclick(x, y);
+      assert.deepEqual(await page.evaluate(() => window.menuOpens), []);
+      assert.deepEqual(await menu.boundingBox(), frame);
+      await item('Back to the thread menu').waitFor();
+      assert.equal(await menu.locator(':focus').getAttribute('data-command'), 'cover');
+      await press('Escape');
+      assert(await item('More').evaluate(b => b === document.activeElement));
+      await press('Escape');
+    }
+    if (!before) await repeatPress();
     let previous;
     for (const way of ['dots', 'context']) {
       if (way === 'dots') {
@@ -71,8 +104,9 @@ async function check(browser, origin, width, before) {
       const actions = await commands();
       if (way === 'dots') await photo(before ? 'before' : 'after');
       if (!before) {
-        assert.deepEqual(await groups(), [['Mark done', 'Archive', 'Close'], ['Rename', 'Pin'], ['Open in', 'Copy link'], ['More']]);
-        for (const name of ['Open in', 'More']) {
+        assert.deepEqual(await groups(), [['Mark done', 'Archive', 'Close'], ['Rename', 'Pin'], [phone ? 'Open in a tab' : 'Open in', 'Copy link'], ['More']]);
+        for (const name of phone ? ['More'] : ['Open in', 'More']) {
+          const frame = await menu.boundingBox();
           const parent = item(name);
           assert.equal(await parent.getAttribute('aria-haspopup'), 'menu');
           if (way === 'dots') await pick(parent);
@@ -80,16 +114,16 @@ async function check(browser, origin, width, before) {
             await parent.focus();
             await press('ArrowRight');
           }
-          await item('Back').waitFor();
+          await item('Back to the thread menu').waitFor();
           await fits();
           actions.push(...await commands());
-          const destinations = phone ? ['Tab'] : ['Window', 'Tab'];
-          assert.deepEqual(await groups(), name === 'Open in' ? [['Back'], destinations] :
-            [['Back'], ['Refresh the cover', 'File to wiki…'], ['New topic…', 'Another…', 'Above', 'Below', 'Up', 'Down'], ['Move to Trash']]);
-          assert.equal(await menu.locator(':focus').getAttribute('data-command'), name === 'More' ? 'cover' : phone ? 'tab' : 'window');
+          assert.deepEqual(await menu.boundingBox(), frame);
+          assert.deepEqual(await groups(), name === 'Open in' ? [['‹ Open in'], ['Window', 'Tab']] :
+            [['‹ More'], ['Refresh the cover', 'File to wiki…'], ['New topic…', 'Another…', 'Above', 'Below', 'Up', 'Down'], ['Move to Trash']]);
+          assert.equal(await menu.locator(':focus').getAttribute('data-command'), name === 'More' ? 'cover' : 'window');
           if (way === 'dots') {
             await photo(name === 'More' ? 'more' : 'open');
-            await pick(item('Back'));
+            await pick(item('Back to the thread menu'));
           } else await press(name === 'More' ? 'Escape' : 'ArrowLeft');
           assert(await parent.evaluate(b => b === document.activeElement));
         }
@@ -102,6 +136,21 @@ async function check(browser, origin, width, before) {
       assert(await title.evaluate(el => el === document.activeElement));
     }
     if (!before) {
+      // A held Enter opens one level and stops. A fresh Enter can still
+      // select a row immediately, including during the pointer guard.
+      await title.press('Shift+F10');
+      for (const name of phone ? ['More'] : ['More', 'Open in']) {
+        await item(name).focus();
+        await page.keyboard.down('Enter');
+        await page.keyboard.down('Enter');
+        await page.keyboard.up('Enter');
+        assert.equal(await menu.count(), 1, 'Held Enter on ' + name + ' selected a command');
+        assert.equal(await menu.locator(':focus').getAttribute('data-command'), name === 'More' ? 'cover' : 'window');
+        await press('Home');
+        await press('Enter');
+        assert(await item(name).evaluate(b => b === document.activeElement));
+      }
+      await press('Escape');
       // The summary can arrive while its Pin button is offscreen. It must
       // update the original row without dismissing or stealing focus.
       await page.evaluate(() => {
@@ -119,7 +168,7 @@ async function check(browser, origin, width, before) {
       await page.waitForFunction(() => window.confirmPin != null);
       await press('End');
       await press('Enter');
-      await item('Back').waitFor();
+      await item('Back to the thread menu').waitFor();
       await page.evaluate(() => window.confirmPin());
       await page.waitForFunction(button => !button.hasAttribute('aria-disabled'), pin);
       assert.equal(await menu.locator(':focus').getAttribute('data-command'), 'cover');
@@ -127,6 +176,11 @@ async function check(browser, origin, width, before) {
       assert(await pin.evaluate(button => button.isConnected));
       assert(await item('More').evaluate(button => button === document.activeElement));
       await press('Escape');
+      filed = true;
+      await page.reload();
+      await page.locator('#reply[data-journal=ready] textarea').waitFor();
+      await title.waitFor();
+      await repeatPress();
     }
     assert.deepEqual(errors, []);
     return previous;
@@ -148,8 +202,15 @@ async function run(path, before) {
       try {
         for (const width of [1440, 390]) {
           const actions = await check(browser, origin, width, before);
-          results.push(actions);
           console.log(JSON.stringify({ before, engine: engine.name(), version: browser.version(), width, builds, actions }));
+          // Compare the original IDs and shortcuts after allowing only
+          // the direct Tab label requested for a single destination.
+          if (before && width === 390) {
+            const tab = actions.find(action => action[0] === 'tab');
+            assert.equal(tab[1], 'Tab');
+            tab[1] = 'Open in a tab';
+          }
+          results.push(actions);
         }
       } finally { await browser.close(); }
     }

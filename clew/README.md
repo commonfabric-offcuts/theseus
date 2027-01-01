@@ -583,9 +583,11 @@ Shift-F10 while it has focus. On a phone, press and hold a thread or
 topic row to open its menu. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
 The thread menu puts filing, Close, Rename and Pin first. Open in lists
-the available destinations. More holds cover refresh, wiki filing, moves,
-joins and Trash. Tap either submenu or press Right to enter. Back, Left
-or Escape returns to the parent button. Escape again closes the menu.
+Window and Tab when both are available. Otherwise, Open in a tab opens
+it directly. More holds cover refresh, wiki filing, moves, joins and Trash.
+Tap a submenu or press Right to enter. The frame stays in place and absorbs
+repeat taps for 300 ms. The first row, Left or Escape returns to the parent
+button. Escape again closes the menu.
 The phone sheet has a caption for the selected item and omits Window.
 
 With focus on a message, Return or R starts a reply, Space opens Reader
