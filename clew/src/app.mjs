@@ -397,6 +397,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+    pinnedSource: item => pins?.watches(item),
+    pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
     selection, signal, changed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });

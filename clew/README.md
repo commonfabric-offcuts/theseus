@@ -615,8 +615,9 @@ navigation bar. The topic and thread lists stay available on desktop.
 Every topic visit reads the pin summary after first paint, including the
 topic home and threads without a public reply target. The side list uses
 only the name and a source timestamp when available. It reserves no space
-for old results. Opening Pinned rechecks the summary before loading
-bodies. The most recently selected row gets focus, including on Forward.
+for old results. Opening Pinned shows the current visit’s cached pieces
+immediately while it rechecks the summary. The most recently selected
+row gets focus, including on Forward.
 For an edited message the heading shows the last edit and the caption gives
 the original send time. The caption reveals changes when available.
 Keep beside the chat still opens the full piece beside the reader.
@@ -625,6 +626,19 @@ Run `node clew/check-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` using the
 loopback helper and browser settings below. The check exercises both
 browsers at 390, 1280 and 1728 px. Set `CLEW_CONTROL=1` with the previous
 checkout to reproduce the modal and missing home and read-only summaries.
+
+Clew asks for pin hits on the private change cursor. Topic reloads also
+invalidate the summary because they can skip the rest of the window.
+A burst shares a background read. Each piece keeps its own button and
+body until changed content is ready. Covers, threads and wiki pages
+have no body revision in the summary, so an ambiguous hit rechecks
+open pieces of the affected kind. Leaving the topic releases the cache.
+
+Run `node clew/check-live-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"`
+to check remote edits, focus and scroll, Add, cached reopening, failed
+refreshes, simultaneous changes, unpinning and retraction in Chromium
+and WebKit at 390 and 1280 px. Set `CLEW_PICTURES` to an existing
+directory for before and after desktop pictures.
 
 ## Team list
 

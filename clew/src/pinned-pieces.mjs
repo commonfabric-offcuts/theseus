@@ -2,7 +2,23 @@ import { checkedView } from '../../web/freshness.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
 import { pinContent, pinTarget } from './pin-content.mjs';
-import { pinKey, pinTime } from './pins-load.mjs';
+import { pinKey, pinHeading, syncPins } from './pins-load.mjs';
+
+// Counts, waits and unread badges aren't part of a Clew pin's body.
+// Core supplies an edit time for messages and a revision for Notebook
+// pages. Three kinds need a body comparison on an ambiguous signal.
+function contentKey(pin) {
+  return JSON.stringify([pin.root_id, pin.revision, pin.edited_ms, pin.sent_ms, pin.title,
+    pin.link_seq, pin.url, pin.gone, pin.moved, pin.destination, pin.agent_writer,
+    pin.attachment, pin.latest_attachment, pin.update_message]);
+}
+const wikiHits = new Set(['pin_workspace', 'knowledge_page', 'linked_knowledge']);
+function recheck(kind, hits) {
+  if (kind === 'wiki_page') return hits.has('reload') || [...hits].some(hit => wikiHits.has(hit));
+  if (kind === 'cover') return hits.has('reload') || hits.has('acts');
+  if (kind === 'dossier') return [...hits].some(hit => !wikiHits.has(hit) && hit !== 'memory');
+  return false;
+}
 
 const attempts = new Map();
 let style;
@@ -35,9 +51,9 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     return button;
   };
   const live = () => current() && page.dataset.topic === topicId;
-  const read = async (name, args, readSignal = signal) => checkedView(
-    await api.view(name, args, { signal: readSignal, whileBusy: live }), bootstrap.instance_id);
-  let pins = [], besidePin, behind, choosing;
+  const read = async (name, args, readSignal = signal, readClass) => checkedView(
+    await api.view(name, args, { signal: readSignal, whileBusy: live, readClass }), bootstrap.instance_id);
+  let pins = [], besidePin, besideCard, behind, choosing;
   const holder = doc.getElementById('topic-views'), feed = tabs.querySelector('.open-feed');
   const host = doc.getElementById('pins-gallery');
   const header = make('header', 'pins-heading'), toolbar = make('div', 'pins-bar');
@@ -78,7 +94,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
 
   function clearSide(focus) {
     if (side.hidden) return;
-    besidePin = null;
+    besidePin = besideCard = null;
     reset(sideContent);
     place.paint(() => {
       side.hidden = true;
@@ -89,7 +105,10 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
 
   function showBeside(pin, nextFocus) {
     if (!desktop.matches || !live()) return;
-    if (!host.hidden) return close(() => showBeside(pin, nextFocus));
+    if (!host.hidden) return close(() => {
+      const current = pins.find(piece => pinKey(piece) === pinKey(pin));
+      if (current && !current.gone && !current.moved) showBeside(current, nextFocus);
+    });
     besidePin = pinKey(pin);
     if (page.hasAttribute('data-cover-side')) page.querySelector('#cover-side button')?.click();
     reset(sideContent);
@@ -97,13 +116,22 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       side.hidden = false;
       page.dataset.pinsBeside = '';
     });
-    switches.replaceChildren(...pins.filter(piece => pinKey(piece) !== besidePin && !piece.gone && !piece.moved)
-      .map(piece => click(piece.title || 'Pinned piece', event => showBeside(piece, event.currentTarget))));
-    const item = card(pin, 'side');
+    updateSwitches();
+    const item = besideCard = card(pin, 'side');
     sideContent.append(item.node);
     void item.open();
     if (nextFocus) item.node.querySelector('.pins-piece-name').focus({ preventScroll: true });
     else showThreads.focus({ preventScroll: true });
+  }
+
+  function updateSwitches() {
+    syncPins(switches, pins.filter(pin => pinKey(pin) !== besidePin && !pin.gone && !pin.moved), (pin, row) => {
+      const button = row ?? click('', null);
+      const label = pin.title || 'Pinned piece';
+      if (button.textContent !== label) button.textContent = label;
+      button.onclick = event => showBeside(pin, event.currentTarget);
+      return button;
+    });
   }
 
   function sourceButton(pin) {
@@ -121,17 +149,16 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     }, 'pins-piece-name');
     node.dataset.pin = pinKey(pin);
     line.append(title);
-    const time = pinTime(pin, doc);
-    if (time) line.append(time);
+    pinHeading(line, title, pin);
     node.append(line);
     details.hidden = true;
     title.setAttribute('aria-expanded', 'false');
     node.append(details, controls);
-    let request, dispose, frameWatcher, reveal;
+    let request, pending, dispose, frameWatcher, reveal, version, latest = pin, retry = false;
     const cardStatus = make('p', 'pins-status');
     cardStatus.setAttribute('role', 'status');
     node.append(cardStatus);
-    function close() {
+    function releaseBody() {
       request?.abort();
       request = null;
       frameWatcher?.disconnect();
@@ -139,26 +166,64 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       delete details.dataset.loadingFrame;
       dispose?.();
       dispose = null;
+    }
+    function close() {
+      pending?.abort();
+      pending = null;
+      releaseBody();
       details.replaceChildren();
       details.hidden = true;
       title.setAttribute('aria-expanded', 'false');
       controls.querySelector('.topic-pin-update')?.remove();
     }
-    async function open() {
-      if (!live() || request) return;
-      const operation = request = new AbortController();
-      const active = () => live() && node.isConnected && request === operation && !operation.signal.aborted;
+    function patch(next, hits) {
+      const changed = contentKey(latest) !== contentKey(next);
+      latest = next;
+      if (!retry && !recheck(next.kind, hits)) {
+        if (!changed && pending) return;
+        if (contentKey(pin) === contentKey(next)) {
+          if (changed) {
+            pending?.abort();
+            pending = null;
+          }
+          return;
+        }
+      }
+      if (details.hidden) {
+        pin = next;
+        pinHeading(line, title, pin);
+      } else void open(next);
+    }
+    async function open(next) {
+      if (!live() || !next && (request || pending)) return;
+      const background = Boolean(next);
+      next ??= latest;
+      pending?.abort();
+      retry = false;
+      const operation = pending = new AbortController();
+      const active = () => live() && node.isConnected && !operation.signal.aborted &&
+        (pending === operation || request === operation);
       const readSignal = AbortSignal.any([signal, operation.signal]);
       details.hidden = false;
       title.setAttribute('aria-expanded', 'true');
       const feedback = make('p', 'pins-status', 'Loading…');
       feedback.setAttribute('role', 'status');
-      details.replaceChildren(feedback);
+      if (!request) details.replaceChildren(feedback);
       try {
-        const piece = await pinContent({ doc, pin, topicId, workspaceId, session,
-          read: (name, args) => read(name, args, readSignal), alive: active, signal: readSignal });
+        const piece = await pinContent({ doc, pin: next, topicId, workspaceId, session,
+          read: (name, args) => read(name, args, readSignal, background ? 'background' : undefined),
+          alive: active, signal: readSignal });
         if (!active()) { piece?.dispose?.(); return; }
         if (!piece) return;
+        const same = request && piece.version != null && piece.version === version && contentKey(pin) === contentKey(next);
+        if (same) { operation.abort(); return; }
+        // Commit heading and body together. The last good content and its
+        // controls remain live until this replacement has actually arrived.
+        releaseBody();
+        request = operation;
+        version = piece.version;
+        pin = next;
+        pinHeading(line, title, pin);
         dispose = piece.dispose;
         details.replaceChildren(...piece.nodes);
         if (details.querySelector('iframe.html-frame')) {
@@ -181,12 +246,19 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
           frameWatcher.observe(details, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
           finish();
         }
-        if (piece.update) {
-          const update = pinUpdateButton(doc, piece.update, pin.kind === 'cover', null, active);
-          if (update) controls.prepend(update);
-        }
+        const old = controls.querySelector('.topic-pin-update');
+        const update = piece.update && pinUpdateButton(doc, piece.update, pin.kind === 'cover', old, active);
+        if (!update) old?.remove();
+        else if (!old) controls.prepend(update);
       } catch (error) {
-        if (active()) explain(error, feedback);
+        if (active()) {
+          // Retry on the next confirmation even if this kind has no
+          // body revision in the summary. Keep the old copy usable.
+          retry = true;
+          if (!request) explain(error, feedback);
+        }
+      } finally {
+        if (pending === operation) pending = null;
       }
     }
     if (!pin.gone && !pin.moved && size === 'large' && desktop.matches) {
@@ -197,7 +269,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     const unpin = click('Unpin', () => void setPin(pin, false, unpin, cardStatus));
     controls.append(unpin);
     node.addEventListener('pin-close', close);
-    return { node, open };
+    return { node, open, patch, get pin() { return pin; } };
   }
 
   // Only the open page and the explicitly chosen side card need bodies.
@@ -207,7 +279,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
   const visible = new IntersectionObserver(entries => {
     for (const { isIntersecting, target } of entries) {
       const item = cards.get(target.dataset.pin);
-      if (!isIntersecting || item?.node !== target) continue;
+      if (host.hidden || !isIntersecting || item?.node !== target) continue;
       visible.unobserve(target);
       void item.open();
     }
@@ -220,20 +292,53 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     item.node.scrollIntoView({ block: 'center' });
     item.node.querySelector('.pins-piece-name').focus({ preventScroll: true });
   }
-  function update(pieces) {
+  const deferred = new Set();
+  function retire(node) {
+    visible.unobserve(node);
+    cards.delete(node.dataset.pin);
+    release(node);
+    node.remove();
+  }
+  // Core omits a message's sent time after withdrawal or removal. Never
+  // retain the previously readable body while checking its replacement.
+  function retired(old, pin) {
+    return !pin || pin.moved !== old.moved || pin.gone !== old.gone || pin.root_id !== old.root_id ||
+      pin.destination?.id !== old.destination?.id || pin.kind === 'message' && pin.sent_ms !== old.sent_ms;
+  }
+  function update(pieces, hits = new Set()) {
     pins = pieces;
+    if (besidePin) {
+      const selected = pins.find(pin => pinKey(pin) === besidePin);
+      if (retired(besideCard.pin, selected)) clearSide(host.hidden && side.contains(doc.activeElement));
+      else {
+        besideCard.patch(selected, hits);
+        updateSwitches();
+      }
+    }
+    for (const kind of hits) deferred.add(kind);
+    // Never cache a retired piece or keep its controls after a move.
+    const next = new Map(pins.map(pin => [pinKey(pin), pin]));
+    for (const [key, item] of cards) {
+      const pin = next.get(key);
+      if (retired(item.pin, pin) || host.hidden && item.pin.title !== pin.title &&
+          ['cover', 'dossier'].includes(pin.kind)) retire(item.node);
+    }
     if (host.hidden) return;
     add.disabled = false;
-    tell(pins.length ? '' : 'Nothing pinned here yet.');
-    reset(grid);
-    visible.disconnect();
-    cards.clear();
-    for (const pin of pins) {
+    if (status.textContent === 'Opening…' || status.textContent === 'Nothing pinned here yet.' || !pins.length) {
+      tell(pins.length ? '' : 'Nothing pinned here yet.');
+    }
+    syncPins(grid, pins, (pin, node) => {
+      if (node) {
+        cards.get(node.dataset.pin).patch(pin, deferred);
+        return node;
+      }
       const item = card(pin, 'large');
-      grid.append(item.node);
       cards.set(item.node.dataset.pin, item);
       visible.observe(item.node);
-    }
+      return item.node;
+    });
+    deferred.clear();
   }
 
   async function setPin(pin, pinned, button, feedback = status) {
@@ -322,7 +427,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     title.textContent = doc.getElementById('topic-title').textContent;
     summary.textContent = holder.querySelector('.topic-summary').textContent;
   }
-  function show() {
+  function show(cached) {
     updateTopic();
     title.id = 'pins-topic-title';
     // Reserve the exact height of the tabs while the feed remains mounted.
@@ -340,8 +445,11 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     host.hidden = false;
     host.scrollTop = 0;
     feed.focus({ preventScroll: true });
-    add.disabled = true;
-    tell('Opening…');
+    if (cached) update(cached);
+    else {
+      add.disabled = true;
+      tell('Opening…');
+    }
   }
 
   function hide() {
@@ -358,9 +466,6 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     entry.disabled = false;
     entry.removeAttribute('aria-current');
     entry.setAttribute('aria-expanded', 'false');
-    visible.disconnect();
-    cards.clear();
-    reset(grid);
     closeAdd();
   }
   desktop.addEventListener('change', () => { if (!desktop.matches) clearSide(false); }, { signal });
@@ -371,6 +476,9 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
   signal.addEventListener('abort', () => {
     hide();
     cover.disconnect();
+    visible.disconnect();
+    cards.clear();
+    reset(grid);
     reset(sideContent);
     host.replaceChildren();
     side.remove();

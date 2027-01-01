@@ -2243,6 +2243,32 @@ function pinTime(pin, doc) {
   return time;
 }
 
+// Delete retired keys first. Removing one pin must not detach the next
+// button (and its focus), or move a retained iframe through the document.
+function syncPins(parent, pieces, patch) {
+  const rows = new Map([...parent.children].map(row => [row.dataset.pin, row]));
+  const keys = new Set(pieces.map(pinKey));
+  for (const [key, row] of rows) if (!keys.has(key)) row.remove();
+  let next = parent.firstElementChild;
+  for (const pin of pieces) {
+    const key = pinKey(pin), row = patch(pin, rows.get(key));
+    if (row !== next) {
+      row.dataset.pin = key;
+      parent.insertBefore(row, next);
+    }
+    next = row.nextElementSibling;
+  }
+}
+
+function pinHeading(row, name, pin) {
+  const title = pin.title || (pin.gone ? 'Link removed' : 'Pinned piece');
+  if (name.textContent !== title) name.textContent = title;
+  const old = row.querySelector('time'), time = pinTime(pin, row.ownerDocument);
+  if (!time) old?.remove();
+  else if (!old) row.append(time);
+  else if (old.dateTime !== time.dateTime || old.title !== time.title) old.replaceWith(time);
+}
+
 // The rail needs only the summary. Keep body readers and media out of the
 // first visit, even when the desktop has room to show every saved pin.
 function offerPins(page, signal, session, actions) {
@@ -2257,31 +2283,62 @@ function offerPins(page, signal, session, actions) {
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   let summary, reading, owner, selected, view, afterClose;
 
-  function paint(pieces) {
-    summary = pieces;
-    entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
-    list.replaceChildren(...pieces.map(pin => {
-      const row = doc.createElement('button'), name = doc.createElement('span');
-      row.type = 'button';
-      row.className = 'pin-row';
-      row.dataset.pin = pinKey(pin);
-      name.textContent = pin.title || (pin.gone ? 'Link removed' : 'Pinned piece');
-      row.append(name);
-      const time = pinTime(pin, doc);
-      if (time) row.append(time);
-      return row;
-    }));
-    rail.dispatchEvent(new Event('pins-layout'));
-    view?.update(pieces);
+  const dirty = new Set(), notebookIds = new Set();
+  let timer;
+  function refresh(hits) {
+    if (!current()) return;
+    for (const kind of hits) dirty.add(kind);
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (current()) void readSummary(true, true).catch(() => {});
+    }, 100);
   }
-  function readSummary(fresh = false) {
+
+  function paint(pieces) {
+    const countChanged = summary?.length !== pieces.length;
+    if (countChanged) entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
+    const previous = new Map(summary?.map(pin => [pinKey(pin), pin]));
+    let layout = countChanged;
+    syncPins(list, pieces, (pin, row) => {
+      if (!row) {
+        row = doc.createElement('button');
+        row.type = 'button';
+        row.className = 'pin-row';
+        row.append(doc.createElement('span'));
+      }
+      const old = previous.get(pinKey(pin));
+      if (!old || old.title !== pin.title || old.gone !== pin.gone ||
+          old.sent_ms !== pin.sent_ms || old.edited_ms !== pin.edited_ms) {
+        pinHeading(row, row.firstElementChild, pin);
+        layout = true;
+      }
+      return row;
+    });
+    // A deleted page is absent from the summary but can be restored
+    // under its saved identity. Remember only IDs, for this visit.
+    for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
+    summary = pieces;
+    if (layout) rail.dispatchEvent(new Event('pins-layout'));
+    view?.update(pieces, dirty);
+  }
+  function readSummary(fresh = false, background = false) {
     if (reading && !fresh) return reading;
+    clearTimeout(timer);
+    timer = null;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: owner ? undefined : 'background', whileBusy: current }).then(answer => {
-      if (!current() || reading !== pending) return;
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(answer => {
+      if (!current()) return;
+      if (reading !== pending) return reading;
       const result = checkedView(answer, bootstrap.instance_id);
       if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
       paint(result.pins);
+      if (!timer) dirty.clear();
+    }).catch(error => {
+      // The first opening may be waiting on a rail request superseded
+      // by a live refresh. Only the current request can fail that open.
+      if (reading === pending) throw error;
+      return reading;
     }).finally(() => { if (reading === pending) reading = null; });
     return reading = pending;
   }
@@ -2336,10 +2393,17 @@ function offerPins(page, signal, session, actions) {
         view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
           load: () => readSummary(true), searchSignal: () => owner.signal });
       }
-      view.show();
-      // The rail may have been painted long before the reader opened Pinned.
-      await readSummary();
-      if (owner === visit && selected) view.focus(selected);
+      view.show(summary);
+      if (summary) {
+        if (selected) view.focus(selected);
+        // Never let a late refresh move focus or close the cached page.
+        void readSummary(false, true).catch(() => {});
+      } else {
+        await readSummary();
+        if (owner !== visit) return;
+        if (!summary) throw Error('Couldn’t confirm pinned pieces.');
+        if (selected) view.focus(selected);
+      }
     } catch {
       if (owner === visit) close(() => { get('reader-status').textContent = 'Couldn’t open pinned pieces. Try again.'; });
     } finally {
@@ -2381,12 +2445,31 @@ function offerPins(page, signal, session, actions) {
   });
   signal.addEventListener('abort', () => {
     cancel();
+    clearTimeout(timer);
     hide();
     rail.hidden = entry.hidden = true;
     entry.textContent = 'Pinned';
     list.replaceChildren();
   }, { once: true });
-  return { updateTopic: () => view?.updateTopic(), restoreEntry() {
+  // Topic Notebook changes name the page. A linked wiki fact can
+  // identify only its workspace, even on the private change cursor.
+  function watches(item) {
+    const { resource_kind: kind, resource_id: id } = item;
+    if (!['memory', 'knowledge_page', 'linked_knowledge'].includes(kind)) return false;
+    if (!summary && reading) {
+      // The opening snapshot might predate this page change. Check its
+      // identity once we know which pages the reader actually pinned.
+      void reading.then(() => {
+        if (summary && current() && watches(item)) refresh([kind]);
+      }).catch(() => {});
+      return false;
+    }
+    if (kind === 'memory') return notebookIds.has(id);
+    if (kind === 'knowledge_page') return summary?.some(pin => pin.kind === 'wiki_page' && pin.id === id);
+    if (kind === 'linked_knowledge' && id === actions.workspaceId) return summary?.some(pin => pin.kind === 'wiki_page');
+    return false;
+  }
+  return { refresh, watches, updateTopic: () => view?.updateTopic(), restoreEntry() {
     if (history.state?.clewPins) void open(history.state.clewPins.key, true);
     else if (owner) hide();
     else return false;
@@ -10460,26 +10543,32 @@ function workingSet(views, count) {
 // through the reader's private scope without moving the topic version.
 // Advance the pair only after both windows finish. On a relevant change,
 // the next confirmed opening itself supplies both new checkpoints.
-function followOpening(api, bootstrap, live, topicId, signal) {
+function followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinnedSource) {
+  const windowFor = cursor => ({ scope: cursor.scope, cursor,
+    ...(pinsChanged && cursor.scope.kind === 'actor' && { pin_topic: topicId }) });
   const read = args => api.view('changes', args, { readClass: 'background', signal });
   const batch = live && changeWindows(live, bootstrap, read);
   return async ({ cursors, version, ids }) => {
-    const next = [];
+    const next = [], hits = new Set();
     try {
-      const pages = await batch?.(cursors.map(cursor => ({ scope: cursor.scope, cursor })));
+      const pages = await batch?.(cursors.map(windowFor));
       for (let cursor of cursors) {
         const { scope } = cursor;
         for (;;) {
           signal.throwIfAborted();
           const page = pages?.(cursor) ?? scopedChangesPage(
-            await read({ scope, cursor, limit: 50 }), bootstrap, scope, cursor);
+            await read({ ...windowFor(cursor), limit: 50 }), bootstrap, scope, cursor);
+          for (const item of page.items) {
+            if (item.pin_hit === true || pinnedSource?.(item)) hits.add(item.resource_kind);
+            if (item.resource_kind === 'pin_workspace' && item.resource_id === topicId) hits.add('pin_workspace');
+          }
           if (scope.kind === 'topic') {
             if (page.items.some(item => ['topic', 'workspace'].includes(item.resource_kind)) ||
                 !page.has_more && page.covered_versions.topic !== version) return null;
           } else if (page.items.some(({ resource_id: id, resource_kind: kind }) =>
             // The editor owns draft receipts. Clew displays no note or
             // saved-reply marker ("yours") in its feed or thread lists.
-            !['draft', 'dossier_draft', 'yours'].includes(kind) &&
+            !['draft', 'dossier_draft', 'yours', 'pin_workspace'].includes(kind) &&
             (id === topicId || ids.has(id) || kind === 'edit_placement' && id.startsWith(topicId + '/')))) return null;
           if (!page.has_more) {
             next.push(page.checkpoint);
@@ -10488,6 +10577,7 @@ function followOpening(api, bootstrap, live, topicId, signal) {
           cursor = page.continuation;
         }
       }
+      if (hits.size && !signal.aborted) pinsChanged?.(hits);
       return next;
     } catch (error) {
       if (readFailure(error).kind === 'resync') return null;
@@ -10498,8 +10588,8 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
-  const follow = followOpening(api, bootstrap, live, topicId, signal);
+function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, pinsChanged, pinnedSource, read = readTopicOpening }) {
+  const follow = followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinnedSource);
   let state;
   async function update() {
     if (signal.aborted) return;
@@ -10519,6 +10609,9 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
     }, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
+    // A reload can skip the entire private window, or advance past its
+    // right edge. Invalidate after the new snapshot, even on a resync.
+    if (!initial) pinsChanged?.(new Set(['reload']));
     if (state && opening.commit <= state.commit) return;
     const views = admitOpening(bootstrap, topicId, opening);
     // The current visit can show a confirmed contiguous arrival while we
@@ -14858,7 +14951,7 @@ const coverTarget = cover => ({ type: 'cover', first: !writtenCover(cover), id: 
 function pinUpdateButton(doc, target, isCover, existing, current) {
   const request = refreshRequest(doc, isCover ? coverTarget(target) : messageTarget(target));
   if (!request) return null;
-  const button = doc.createElement('button');
+  const button = existing ?? doc.createElement('button');
   button.type = 'button';
   button.className = 'topic-pin-update';
   button.dataset.coverRefresh = request.key;
@@ -20017,6 +20110,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+    pinnedSource: item => pins?.watches(item),
+    pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
     selection, signal, changed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
@@ -20393,4 +20488,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { faceTone as $, reactionsOf as A, thumbed as B, orderOf as C, arrangeItems as D, moved as E, toSave as F, same$1 as G, rememberReturn as H, openWindow as I, pendingReturn as J, threadId as K, rails as L, menuRouteHash as M, dossierMenuRoute as N, dayStart as O, nextDayStart as P, spokenTime as Q, imageTypes as R, fileAttachmentType as S, fileDigest as T, shownTime as U, writtenLink as V, actorName as W, mountMentions as X, messagePreview as Y, watchDays as Z, initials as _, mountAsk as a, actorChoice as a0, sourcePosition as a1, rangeOf as a2, drawWords as a3, mountReply as a4, fenceOpen as a5, fenceEnd as a6, opaquePersonId as a7, paintActorChoice as a8, appendOutside as a9, unconfirmed as aA, timingCall as aB, pngPicture as aC, shownSize as aD, fileSize as aE, fileGlyph as aF, afterPaint as aG, RuntimeAuthority as aH, actorId as aI, nameForId as aJ, markSeatEnded as aa, sourceSpan as ab, atomicLinkSpan as ac, inlineSpanAt as ad, listIndentColumns as ae, hasBlockMarker as af, parseBlocks as ag, caretRangeOf as ah, cells as ai, paintEdges as aj, inheritSourceSpan as ak, markSourceDecoration as al, drawnText as am, caretPosition as an, rejectedPaste as ao, WRITING_FIELDS as ap, RecoveryJournal as aq, imageBarrier as ar, editorKey as as, restoreEditor as at, Editor as au, EditorSession as av, Uploads as aw, WaitingWrites as ax, isBusy as ay, SharedReadTiming as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, formatNodes as n, literalHTMLNodes as o, pinKey as p, quoteLinePrefix as q, reloader as r, pinTime as s, timeNode as t, pinUpdateButton as u, glyph as v, attemptOf as w, mayReact as x, reactionChips as y, label as z };
+export { initials as $, label as A, reactionsOf as B, thumbed as C, orderOf as D, arrangeItems as E, moved as F, toSave as G, same$1 as H, rememberReturn as I, openWindow as J, pendingReturn as K, threadId as L, rails as M, menuRouteHash as N, dossierMenuRoute as O, dayStart as P, nextDayStart as Q, spokenTime as R, imageTypes as S, fileAttachmentType as T, fileDigest as U, shownTime as V, writtenLink as W, actorName as X, mountMentions as Y, messagePreview as Z, watchDays as _, mountAsk as a, faceTone as a0, actorChoice as a1, sourcePosition as a2, rangeOf as a3, drawWords as a4, mountReply as a5, fenceOpen as a6, fenceEnd as a7, opaquePersonId as a8, paintActorChoice as a9, SharedReadTiming as aA, unconfirmed as aB, timingCall as aC, pngPicture as aD, shownSize as aE, fileSize as aF, fileGlyph as aG, afterPaint as aH, RuntimeAuthority as aI, actorId as aJ, nameForId as aK, appendOutside as aa, markSeatEnded as ab, sourceSpan as ac, atomicLinkSpan as ad, inlineSpanAt as ae, listIndentColumns as af, hasBlockMarker as ag, parseBlocks as ah, caretRangeOf as ai, cells as aj, paintEdges as ak, inheritSourceSpan as al, markSourceDecoration as am, drawnText as an, caretPosition as ao, rejectedPaste as ap, WRITING_FIELDS as aq, RecoveryJournal as ar, imageBarrier as as, editorKey as at, restoreEditor as au, Editor as av, EditorSession as aw, Uploads as ax, WaitingWrites as ay, isBusy as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, formatNodes as n, literalHTMLNodes as o, pinKey as p, quoteLinePrefix as q, reloader as r, syncPins as s, timeNode as t, pinHeading as u, pinUpdateButton as v, glyph as w, attemptOf as x, mayReact as y, reactionChips as z };

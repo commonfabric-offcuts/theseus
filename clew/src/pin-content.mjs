@@ -126,7 +126,8 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
       row.textContent = fact.words || fact.value || fact.subject || '';
       if (row.textContent) list.append(row);
     }
-    return { nodes: list.childNodes.length ? [list] : [doc.createTextNode(next_cursor ? 'Open wiki for facts.' : 'No facts yet.')] };
+    return { version: JSON.stringify([items.map(f => f.words || f.value || f.subject), Boolean(next_cursor)]),
+      nodes: list.childNodes.length ? [list] : [doc.createTextNode(next_cursor ? 'Open wiki for facts.' : 'No facts yet.')] };
   }
 
   const single = pin.kind !== 'dossier', id = pin.kind === 'cover' ? pin.root_id : pin.id;
@@ -135,18 +136,21 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
   if (!Array.isArray(view.items) || view.topic_id != null && view.topic_id !== topicId) throw Error('This thread is unavailable.');
   const items = view.items.filter(item => visibleMessage(item, topicId) &&
     item.stack_position?.root_id === pin.root_id && (!single || item.id === id));
-  if (!items.length) throw Error('This pin is no longer readable.');
+  // A confirmed empty view retires the old words. A failed request
+  // still throws above and leaves the previous, usable body in place.
+  const unavailable = () => ({ nodes: [doc.createTextNode('This pin is no longer readable.')], version: 'unavailable' });
+  if (!items.length) return unavailable();
   const head = items.find(item => item.id === id);
   if (pin.kind === 'cover') {
     const position = head?.stack_position;
     const cover = position?.cover ?? head?.acts?.cover;
     const revision = position?.cover_revision ?? head?.acts?.cover_revision;
-    if (!cover) throw Error('This cover is unavailable.');
+    if (!cover) return unavailable();
     const nodes = coverWords(doc, cover.stands ?? '', cover);
     for (const section of cover.sections ?? []) nodes.push(...coverWords(doc, section.text ?? '', cover));
     const writer = cover.writer ?? cover.by;
     const update = pin.agent_writer === writer && writer !== bootstrap.actor ? { ...cover, root_id: id, revision } : null;
-    return { nodes, update };
+    return { nodes, update, version: revision };
   }
   const nodes = [];
   for (const item of items) {
@@ -181,5 +185,7 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     messageDetails(words, message, session);
     nodes.push(words);
   }
-  return { nodes, update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
+  const version = single ? undefined : JSON.stringify(items.map(item =>
+    [item.id, item.revision, item.edited_ms, item.struck, item.attachments]));
+  return { nodes, version, update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
 }
