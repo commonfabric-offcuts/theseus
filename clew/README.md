@@ -149,8 +149,10 @@ changes can reload affected pages. Counts update from projections. A reorder
 waits for the pointer to leave. The list never reads message history to count
 arrivals.
 
-Only unread topic and thread names use bold. A waiting Ask keeps its own
-badge. The open name stays in ink, with the connector on desktop and a
+Only unread topic and thread names use bold. After a receipt, the next
+opening uses regular weight for a read title. The visit’s divider and
+arrival count stay in place. A waiting Ask keeps its own badge. The open
+name stays in ink, with the connector on desktop and a
 tint on the phone’s open topic. The writing and loading labels use regular
 weight. Set `CLEW_PICTURES` when running `check-outcomes.mjs` to capture
 the read, unread and other-row cases at 390 and 1280 px.

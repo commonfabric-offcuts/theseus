@@ -429,11 +429,11 @@
   text-overflow: ellipsis;
 }
 #all-threads span { grid-row: 1; }
-#all-threads strong { grid-column: 3; grid-row: 1; font-size: 13px; font-weight: 600; }
+#all-threads strong { grid-column: 3; grid-row: 1; font-size: 13px; font-weight: 400; color: var(--ink); }
 #all-threads strong:empty { display: none; }
 #all-threads p { margin: 0 0 5px; grid-column-end: -1; font-size: 15px; }
 #all-threads [aria-current] span { color: var(--ink); }
-#all-threads .fresh span, #all-threads strong { color: var(--ink); font-weight: 650; }
+#all-threads .fresh span, #all-threads .fresh strong { color: var(--ink); font-weight: 650; }
 #all-threads .rail-more { margin-block: 16px; min-height: 44px; color: var(--read); }
 #past-list { display: none; }
 @media (max-width: 1199px) {

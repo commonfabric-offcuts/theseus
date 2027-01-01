@@ -6,7 +6,7 @@ const ink = 'rgb(243, 244, 241)';
 
 // Hold the opening and outline projections steady across receipts. A waiting
 // Ask, a selected row and an unread row are independent states.
-export async function checkRowWeights(browser, { origin, lemon, water }, width) {
+export async function checkRowWeights(browser, { origin, lemon, water }, width, post) {
   const phone = width === 390;
   for (const state of ['read', 'unread', 'other']) {
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
@@ -24,16 +24,18 @@ export async function checkRowWeights(browser, { origin, lemon, water }, width) 
       await page.screenshot({ path: join(process.env.CLEW_PICTURES,
         [browser.browserType().name(), width, 'weight', state, name].join('-') + '.png') });
     };
-    const unread = state === 'unread' ? lemon : state === 'other' ? water : null;
+    let unread = state === 'unread' ? lemon : state === 'other' ? water : null;
     try {
       await page.route(origin + '/api/view', async route => {
-        const { name } = route.request().postDataJSON();
-        if (name !== 'workspace_topics' && name !== 'topic_opening') return route.continue();
+        const { name, args } = route.request().postDataJSON();
+        // A receipt can patch the same rows from the live projection.
+        const patch = name === 'changes' && args?.project;
+        if (!patch && name !== 'workspace_topics' && name !== 'topic_opening') return route.continue();
         const response = await route.fetch(), json = await response.json();
         if (name === 'topic_opening') {
           for (const item of json.feed.items) item.unread = item.id === unread;
         } else {
-          for (const item of json.items) {
+          for (const item of patch ? json.topics : json.items) {
             if (item.id === 'orchard') item.unread = Number(!!unread);
             if (item.id === 'harbor') {
               item.unread = Number(state === 'other');
@@ -103,6 +105,29 @@ export async function checkRowWeights(browser, { origin, lemon, water }, width) 
       assert.deepEqual(await style('#day-list a[aria-current=page] span'), selected);
       assert.equal((await style('#day-list' + other))[1], second);
       await picture('threads');
+      if (state === 'unread') {
+        // A receipt clears the selected name's emphasis within this visit.
+        // Deliver another thread's reply to refresh the same open lists.
+        const divider = row('#messages .new-line span');
+        assert.equal(await divider.textContent(), '1 new');
+        unread = water;
+        await post('water');
+        await row('#day-list a.fresh[data-thread-id="' + water + '"]').waitFor();
+        assert.deepEqual(await style('#day-list a[aria-current=page] span'), [ink, '400']);
+        assert.deepEqual(await style('#day-list' + other), [ink, '650']);
+        assert.equal(await row('#day-list a[aria-current=page] strong').textContent(), '1 new');
+        assert.deepEqual(await style('#day-list a[aria-current=page] strong'), [ink, '400']);
+        assert.equal(await divider.textContent(), '1 new');
+        await picture('receipt');
+        await press('#back-to-thread');
+        await row('#all-threads').waitFor({ state: 'hidden' });
+        if (!phone) {
+          assert.deepEqual(await style('#current-thread span'), [ink, '400']);
+          assert.deepEqual(await style('#threads' + other), [ink, '650']);
+          assert.deepEqual(await style(topic + ' span'), [ink, '650']);
+          await picture('receipt-rails');
+        }
+      }
       assert.deepEqual(visits.failures(), []);
       console.log(JSON.stringify({ engine: browser.browserType().name(), width, state, weights: true }));
     } finally { await page.close(); }

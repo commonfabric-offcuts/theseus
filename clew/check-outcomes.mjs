@@ -469,15 +469,18 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) await checkRowWeights(browser, seed, width);
+    const post = async action => {
+      host.stdin.write(action + '\n');
+      return JSON.parse((await lines.next()).value);
+    };
     for (const width of [1440,1280,390]) {
       await checkOutline(browser, seed, width);
-      const result = await exercise(browser, seed, width, async topic => {
-        host.stdin.write(topic + '\n');
-        return JSON.parse((await lines.next()).value);
-      });
+      const result = await exercise(browser, seed, width, post);
       console.log(JSON.stringify({ engine:engine.name(), version:browser.version(), ...result }));
     }
+    // These cases add replies to water. Keep the original two-message
+    // fixture intact for every navigation check above.
+    for (const width of [1280, 390]) await checkRowWeights(browser, seed, width, post);
   } finally {
     await browser?.close();
     if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');

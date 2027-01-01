@@ -77,6 +77,8 @@ def main():
                                                "addressees": ["reader"]}, {"topic_id": data["east"]})
                 counts = board.view("workspace_counts", {"workspace_ids": ["east"]})["items"][0]
                 result = counts["wait_counts"]["questions"]
+            elif action == "water":
+                result = board.post("orchard", "Please check the soil again.", data["water"], ["reader"])
             elif action == "thread":
                 board.post("orchard", "New planting advice.", data["lemon"])
                 result = True

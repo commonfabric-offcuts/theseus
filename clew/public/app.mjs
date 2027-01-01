@@ -11573,7 +11573,8 @@ function threadList(doc, signal, session, preview) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
     }
-    node.classList.toggle('fresh', row.count > 0);
+    // Keep and archived pages report only their current unread count.
+    node.classList.toggle('fresh', row.hasUnread ?? (row.count > 0));
     return node;
   }
   function heading(label, count, expanded, wide = false) {
@@ -11637,7 +11638,7 @@ function threadList(doc, signal, session, preview) {
     for (const row of expanded?.rows ?? []) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
-      else all.set(row.id, { ...old, count: row.count, arrivals: '' });
+      else all.set(row.id, { ...old, hasUnread: row.hasUnread, count: row.count, arrivals: '' });
     }
     const groups = byDay(all.values(), Date.now());
     for (const { group, items: rows } of groups) {
@@ -14394,7 +14395,9 @@ function threadsOf(views) {
       openerTitle(head);
     const fresh = messages.filter(item => item.unread === true && !item.removal && !item.withheld && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
-    return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
+    // The divider keeps the visit's arrivals after a read receipt. Row
+    // emphasis follows only the messages still unread in this opening.
+    return { id: dossier, messages, newest, title: name || excerpt || 'Thread', hasUnread: fresh.length > 0,
       get cover() { return stackCover(group, { alone: true, provenance: true }); },
       newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
   });
@@ -14441,7 +14444,8 @@ function threadRow(group, sizes, reader) {
   const [time, arrivals] = threadInfo(group, sizes).split('\n');
   const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
   const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
-  return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+  return { id: group.id, title: group.title, newest: group.newest, waiting, hasUnread: group.hasUnread,
+    count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
 // Only keep display fields from additional pages. They never join the

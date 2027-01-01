@@ -71,7 +71,8 @@ export function threadList(doc, signal, session, preview) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
     }
-    node.classList.toggle('fresh', row.count > 0);
+    // Keep and archived pages report only their current unread count.
+    node.classList.toggle('fresh', row.hasUnread ?? (row.count > 0));
     return node;
   }
   function heading(label, count, expanded, wide = false) {
@@ -135,7 +136,7 @@ export function threadList(doc, signal, session, preview) {
     for (const row of expanded?.rows ?? []) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
-      else all.set(row.id, { ...old, count: row.count, arrivals: '' });
+      else all.set(row.id, { ...old, hasUnread: row.hasUnread, count: row.count, arrivals: '' });
     }
     const groups = byDay(all.values(), Date.now());
     for (const { group, items: rows } of groups) {

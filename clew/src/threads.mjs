@@ -53,7 +53,9 @@ export function threadsOf(views) {
       openerTitle(head);
     const fresh = messages.filter(item => item.unread === true && !item.removal && !item.withheld && item.author_id !== views.reader);
     const first = messages.indexOf(fresh[0]);
-    return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
+    // The divider keeps the visit's arrivals after a read receipt. Row
+    // emphasis follows only the messages still unread in this opening.
+    return { id: dossier, messages, newest, title: name || excerpt || 'Thread', hasUnread: fresh.length > 0,
       get cover() { return stackCover(group, { alone: true, provenance: true }); },
       newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
   });
@@ -100,7 +102,8 @@ function threadRow(group, sizes, reader) {
   const [time, arrivals] = threadInfo(group, sizes).split('\n');
   const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
   const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
-  return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+  return { id: group.id, title: group.title, newest: group.newest, waiting, hasUnread: group.hasUnread,
+    count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
 // Only keep display fields from additional pages. They never join the
