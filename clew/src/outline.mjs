@@ -274,6 +274,11 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       link?.setAttribute('aria-current', 'page');
       if (link && !pointing) link.scrollIntoView({ block: 'nearest' });
     }
+    if (id && link && !get('clew').dataset.topic) {
+      const name = link.firstChild.textContent;
+      text(get('topic-title'), name);
+      document.title = name + ' · Clew';
+    }
     join(link);
   }
   function order(items) {
@@ -309,6 +314,13 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
+    waiting(value) {
+      const failure = get('topics-failure');
+      const words = value ? session.openingRetryWords : 'Couldn’t refresh your topics.';
+      failure.firstChild.nodeValue = words + ' ';
+      if (value) retry.setAttribute('aria-disabled', 'false');
+      listFailed(value);
+    },
     paint(items, name, hasMore) {
       creation.workspace(name ? list.id : null);
       const previous = new Map(choices.map(item => [key(item), item]));
@@ -373,7 +385,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
   });
   retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
@@ -398,11 +410,6 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         directory.select(summary);
         return list.show(summary);
       }
-      if (selected) {
-        const name = selected.firstChild.textContent;
-        text(get('topic-title'), name);
-        document.title = name + ' · Clew';
-      }
       if (!id) {
         get('messages').removeAttribute('aria-busy');
         text(get('reader-status'), links.size ? 'Choose a topic.' : '');
@@ -420,11 +427,12 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
     close, reveal,
     show(id) {
+      if (!id) return list.show();
       reading = id;
       directory.select(id);
       if (list.id === id) breadcrumb();
       return list.show(id);
     },
-    refresh: list.refresh,
+    refresh: list.refresh, retryOpening: list.retryOpening,
   };
 }

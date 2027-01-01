@@ -114,6 +114,7 @@ button:enabled, a[href] { cursor: pointer; }
 }
 #reader-status { color: var(--read); font-size: 14px; }
 #reader-status:empty { margin: 0; }
+#clew[data-opening-retry] > #reader-status { display: inline-block; margin-inline-end: 12px; }
 
 /* Low specificity so richer rows can own their layout when mounted. */
 :where(.message-card) { margin-block: 0 25px; }

@@ -528,3 +528,39 @@ test('Retry goes directly to the opening even at the same commit and reports cur
   assert.equal(painted.length, 1);
   assert.equal(confirmations, 2);
 });
+
+
+test('a queued live refresh preserves the terminal opening error and an explicit Retry starts fresh', async () => {
+  const denied = Object.assign(new Error('denied'), { code: 'FORBIDDEN' });
+  const response = Promise.withResolvers();
+  let calls = 0;
+  const { refresh, painted } = setup(async (_api, _bootstrap, _topic, options) => {
+    assert.equal(options.singleRead, true);
+    return ++calls === 1 ? response.promise : opening();
+  }, { openingRetries: () => ({ read: run => run(), retry: () => false }) });
+  const initial = refresh();
+  assert.equal(refresh(), initial);
+  const refused = assert.rejects(initial, error => error === denied);
+  response.reject(denied);
+  await refused;
+  assert.equal(calls, 1);
+  assert.deepEqual(painted, []);
+  await refresh();
+  assert.equal(calls, 1);
+  await refresh.foreground();
+  assert.equal(calls, 2);
+  assert.equal(painted.length, 1);
+});
+
+
+test('an opening still retries once after successful reader renewal', async () => {
+  const refusal = Object.assign(new Error('renewal required'), { renewal: Promise.resolve(true) });
+  let calls = 0;
+  const { refresh, painted } = setup(async () => {
+    if (++calls === 1) throw refusal;
+    return opening();
+  }, { openingRetries: () => ({ read: run => run(), retry: () => false }) });
+  await refresh();
+  assert.equal(calls, 2);
+  assert.equal(painted.length, 1);
+});

@@ -38,6 +38,7 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
     // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.
     const code = error.details?.error?.code ?? error.code;
+    if (options?.propagateOpeningErrors) throw error;
     if (code === 'DATABASE_BUSY') {
       api.openingTiming?.busyFallback?.();
       return null;
