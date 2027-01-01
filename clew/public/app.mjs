@@ -2500,7 +2500,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, listVersion, controller, version = 0;
+  let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
     if (!controller) controller = new AbortController();
@@ -2579,7 +2579,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     try {
       if (full) {
         const items = [], seen = new Set();
-        const observed = live?.outcomes, reading = api.viewVersion;
+        const observed = live?.outcomes;
         let cursor, order;
         do {
           const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
@@ -2597,7 +2597,6 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         if (current !== version) return;
         rows = arrangeItems(items, order);
         stamp = observed;
-        listVersion = reading;
         paint();
       } else if (badges) {
         const updates = new Map();
@@ -2651,7 +2650,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   function clear() {
     version++;
     controller?.abort();
-    controller = rows = members = selected = stamp = listVersion = null;
+    controller = rows = members = selected = stamp = null;
     needList = needCounts = needPeople = false;
     retry.hidden = people.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
@@ -2662,12 +2661,11 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   return {
     clear, select,
     async first() { await load(); return rows?.[0]; },
-    async lookup(id) {
+    async lookup(id, fromFirst) {
       if (!rows || needList) await load();
-      else if (selected || listVersion !== api.viewVersion) {
-        // A new cursor can skip a follow change if a switch cancelled the
-        // last poll. On a bare visit, reuse first()'s counts unless a live
-        // change invalidated them while we were choosing the first outcome.
+      else if (!fromFirst) {
+        // A switch may have cancelled the only poll that saw a follow
+        // change. Only first() loaded these rows under this visit’s cursor.
         needCounts = true;
         void load();
       }
@@ -2824,7 +2822,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let beforeList, more, disclosure = 0, painted = false;
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -2833,7 +2831,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     const info = async () => {
       // The directory already loads outcome names and conversation IDs.
       // Reuse it on opening so the pinned row costs no extra request.
-      const listed = !checkpoints && await lookup?.(workspace);
+      const listed = !checkpoints && await lookup?.(workspace, Boolean(beforeList));
       signal.throwIfAborted();
       const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
       if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
@@ -2882,8 +2880,17 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         await expand(next, row.id);
       }
     }
+    async function baseline(scopes) {
+      const windows = scopes.map(scope => ({ scope }));
+      const answer = await read('changes', { windows, limit });
+      return scopes.map((scope, i) => scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
+    }
     async function update() {
+      const actor = { kind: 'actor', id: bootstrap.actor };
       if (!workspace) {
+        // On /clew/ the directory chooses the first workspace. Start tracking
+        // private changes before its count snapshot, even if Live arrives late.
+        if (first) [beforeList] = await baseline([actor]);
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
         signal.throwIfAborted();
         if (!choice) return paint([], '', false);
@@ -2894,13 +2901,10 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       if (!checkpoints) {
         // Obtain a baseline before loading, so a commit during either read
         // is covered by the queued refresh, even across a topic switch.
-        const windows = [{ scope: { kind: 'workspace', id: workspace } },
-          { scope: { kind: 'actor', id: bootstrap.actor } }];
-        const answer = await read('changes', { windows, limit });
-        const baseline = windows.map(({ scope }, i) =>
-          scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
+        const scope = { kind: 'workspace', id: workspace };
+        saved = await baseline(beforeList ? [scope] : [scope, actor]);
+        if (beforeList) saved.push(beforeList);
         next = await initial();
-        saved = baseline;
       } else {
         let cursors = checkpoints;
         const finished = [];
@@ -2942,6 +2946,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       if (revision !== disclosure) return;
       changes?.(observed);
       checkpoints = saved;
+      beforeList = null;
       if (more === requestedMore) more = undefined;
       recent.delete(workspace);
       recent.set(workspace, { snapshot: next, checkpoints });

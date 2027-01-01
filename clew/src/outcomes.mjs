@@ -16,7 +16,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   const retry = get('retry-outcomes'), name = get('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, listVersion, controller, version = 0;
+  let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
     if (!controller) controller = new AbortController();
@@ -95,7 +95,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
     try {
       if (full) {
         const items = [], seen = new Set();
-        const observed = live?.outcomes, reading = api.viewVersion;
+        const observed = live?.outcomes;
         let cursor, order;
         do {
           const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
@@ -113,7 +113,6 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
         if (current !== version) return;
         rows = arrangeItems(items, order);
         stamp = observed;
-        listVersion = reading;
         paint();
       } else if (badges) {
         const updates = new Map();
@@ -167,7 +166,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   function clear() {
     version++;
     controller?.abort();
-    controller = rows = members = selected = stamp = listVersion = null;
+    controller = rows = members = selected = stamp = null;
     needList = needCounts = needPeople = false;
     retry.hidden = people.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
@@ -178,12 +177,11 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   return {
     clear, select,
     async first() { await load(); return rows?.[0]; },
-    async lookup(id) {
+    async lookup(id, fromFirst) {
       if (!rows || needList) await load();
-      else if (selected || listVersion !== api.viewVersion) {
-        // A new cursor can skip a follow change if a switch cancelled the
-        // last poll. On a bare visit, reuse first()'s counts unless a live
-        // change invalidated them while we were choosing the first outcome.
+      else if (!fromFirst) {
+        // A switch may have cancelled the only poll that saw a follow
+        // change. Only first() loaded these rows under this visit’s cursor.
         needCounts = true;
         void load();
       }

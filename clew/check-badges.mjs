@@ -69,6 +69,24 @@ async function check(browser, origin, width) {
     // Let the real commit reach For you, but delay the projected rail poll
     // until navigating away has retired its workspace.
     await page.addInitScript(() => {
+      // Delay delivery only in this tab. The server, the other tab and the
+      // HTTP responses still see the real commit in their original order.
+      let paused = [];
+      window.resumeLive = () => {
+        const events = paused;
+        paused = null;
+        for (const deliver of events) deliver();
+      };
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', event => {
+            if (!paused) return;
+            event.stopImmediatePropagation();
+            paused.push(() => this.dispatchEvent(new MessageEvent('message', { data: event.data })));
+          });
+        }
+      };
       const send = window.fetch;
       window.fetch = async function(url, init) {
         const request = String(url).endsWith('/api/view') && JSON.parse(init.body);
@@ -87,7 +105,8 @@ async function check(browser, origin, width) {
       };
     });
     // A bare visit discovers its first outcome before baselining changes.
-    // Neither it nor a direct visit should fetch the same counts twice.
+    // Count only the cold reads. Hold Live until the sample ends because
+    // opening the thread can itself change the reader's unread marks.
     for (const path of ['/clew/', '/clew/?topic=orchard']) {
       const reads = [];
       const trace = request => {
@@ -102,6 +121,7 @@ async function check(browser, origin, width) {
       page.off('request', trace);
       console.log(JSON.stringify({ engine, width, path, reads }));
       assert.deepEqual(reads, ['workspaces']);
+      await page.evaluate(() => window.resumeLive());
     }
     const reader = await page.locator('#clew').elementHandle();
     await compare('initial', false);
@@ -124,19 +144,23 @@ async function check(browser, origin, width) {
       assert(await reader.evaluate(node => node.isConnected));
     }
     // A visit with no outcome in its URL reads the directory first.
-    // Commit after the list snapshot but before the first actor baseline.
+    // Commit after its list snapshot. Deliver Live on either side of the
+    // first workspace baseline, including when that baseline saw the commit.
     await page.addInitScript(() => { window.delayList = true; });
-    for (const followed of [true, false]) {
+    for (const late of [true, false]) for (const followed of [true, false]) {
       await page.goto(origin + '/clew/');
       await page.locator('body[data-held]').waitFor({ state: 'attached' });
       const waiting = count => page.locator('#for-you-waiting').filter({ hasText: count }).waitFor({ state: 'attached' });
       await waiting(followed ? '1' : '2');
+      if (!late) await page.evaluate(() => window.resumeLive());
       await setFollowed(followed);
-      await waiting(followed ? '2' : '1');
+      if (!late) await waiting(followed ? '2' : '1');
       await page.evaluate(() => window.releaseRail());
       const first = page.locator('#outcome-name[data-workspace-id]');
       await first.waitFor({ state: 'attached' });
-      await compare(followed ? 'follow-opening' : 'unfollow-opening', followed,
+      if (late) await page.evaluate(() => window.resumeLive());
+      const phase = (followed ? 'follow' : 'unfollow') + (late ? '-late' : '-opening');
+      await compare(phase, followed,
         (await first.getAttribute('data-workspace-id')) !== 'w');
     }
     assert.deepEqual(errors, []);

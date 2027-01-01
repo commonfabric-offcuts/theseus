@@ -74,7 +74,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let beforeList, more, disclosure = 0, painted = false;
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -83,7 +83,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     const info = async () => {
       // The directory already loads outcome names and conversation IDs.
       // Reuse it on opening so the pinned row costs no extra request.
-      const listed = !checkpoints && await lookup?.(workspace);
+      const listed = !checkpoints && await lookup?.(workspace, Boolean(beforeList));
       signal.throwIfAborted();
       const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
       if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
@@ -132,8 +132,17 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         await expand(next, row.id);
       }
     }
+    async function baseline(scopes) {
+      const windows = scopes.map(scope => ({ scope }));
+      const answer = await read('changes', { windows, limit });
+      return scopes.map((scope, i) => scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
+    }
     async function update() {
+      const actor = { kind: 'actor', id: bootstrap.actor };
       if (!workspace) {
+        // On /clew/ the directory chooses the first workspace. Start tracking
+        // private changes before its count snapshot, even if Live arrives late.
+        if (first) [beforeList] = await baseline([actor]);
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
         signal.throwIfAborted();
         if (!choice) return paint([], '', false);
@@ -144,13 +153,10 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       if (!checkpoints) {
         // Obtain a baseline before loading, so a commit during either read
         // is covered by the queued refresh, even across a topic switch.
-        const windows = [{ scope: { kind: 'workspace', id: workspace } },
-          { scope: { kind: 'actor', id: bootstrap.actor } }];
-        const answer = await read('changes', { windows, limit });
-        const baseline = windows.map(({ scope }, i) =>
-          scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
+        const scope = { kind: 'workspace', id: workspace };
+        saved = await baseline(beforeList ? [scope] : [scope, actor]);
+        if (beforeList) saved.push(beforeList);
         next = await initial();
-        saved = baseline;
       } else {
         let cursors = checkpoints;
         const finished = [];
@@ -192,6 +198,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       if (revision !== disclosure) return;
       changes?.(observed);
       checkpoints = saved;
+      beforeList = null;
       if (more === requestedMore) more = undefined;
       recent.delete(workspace);
       recent.set(workspace, { snapshot: next, checkpoints });
