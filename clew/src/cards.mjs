@@ -202,7 +202,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
     entry.retire = drawWords(entry.words, item, session, onExpanded, name);
-    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
+    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, item, ask, session, handlers);
   }
 }
 

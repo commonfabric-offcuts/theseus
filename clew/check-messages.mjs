@@ -1,5 +1,6 @@
 // Only on the synthetic orchard. Keep the real opening, IDs and sequence
 // numbers, supplying predictable times and words for the layout comparison.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { join } from 'node:path';
@@ -32,6 +33,7 @@ async function sample(route, story) {
   if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
   const response = await route.fetch();
   const json = await response.json();
+  json.feed = expandPositions(json.feed);
   const items = [...json.feed.items].sort((a, b) => a.seq - b.seq);
   assert(items.length >= samples.length);
   const entries = story ? run : samples;

@@ -8,6 +8,7 @@ import { timingCall } from '../../web/action-timing.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
+import { refreshQueue } from './refresh.mjs';
 import { waitingCount } from './waiting-count.mjs';
 import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
@@ -24,6 +25,8 @@ import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
+import { teamAskWords } from './feed-ask.mjs';
+import { paintAskWords, showSuggested } from './ask.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
@@ -106,6 +109,7 @@ async function openForYou() {
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
       panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
+      snoozed: () => readWaitingCount('foreground'),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -356,7 +360,10 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
-    notice.failed();
+    notice.failed(error);
+    // A refused first opening has no after-paint callback to start the list.
+    if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
+        readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows,
@@ -403,13 +410,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
-    failed: error => { if (denied(error)) expired(); } });
+    refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, confirmed, preview(views, opening) {
+    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -456,7 +463,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
-      cancelPendingSearch,
+      cancelPendingSearch, paintAskWords, showSuggested,
+      teamAskWords: row => teamAskWords(row, currentMessages, topicId, bootstrap.actor),
       openMessage(topic, message, asReply) {
         const url = new URL('/clew/', location.href);
         url.searchParams.set('topic', topic);
@@ -592,7 +600,9 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
+  let tooLarge = false;
+  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+    tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
@@ -628,7 +638,10 @@ function connectionNote(note) {
     retry.hidden = !topicFailed || (floating && waiting);
     topics.hidden = !listFailed || (floating && (waiting || topicFailed));
     if (!floating && topicFailed) status.textContent = failure();
-    if (showing === next) return;
+    if (showing === next) {
+      if (next === retry) note.firstChild.data = failure();
+      return;
+    }
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
@@ -657,7 +670,8 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
-    failed() {
+    failed(error) {
+      tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
       render();
     },
@@ -701,6 +715,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.refreshes = refreshQueue(session.api);
   session.sendClock = sendClock(session, life.signal, build);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;

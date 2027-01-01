@@ -287,7 +287,8 @@ class MediaCase(ReaderCase):
         self.ready("appended", data, content_type="image/png")
         sent = self.send("Original", attachments=[{"id": "initial-a"}, {"id": "initial-b"}])
         message_id = sent["id"]
-        original = self.source({"kind": "message", "id": message_id})["attachments"]
+        # The trigger protects saved bytes, before read-time image measurements.
+        original = json.loads(self.sql("SELECT attachments FROM messages WHERE id=?", (message_id,))[0][0])
         appended = dict(original[0], id="appended")
         update = "UPDATE messages SET attachments=? WHERE id=?"
         schema_before, schema_after, *_ = next(
