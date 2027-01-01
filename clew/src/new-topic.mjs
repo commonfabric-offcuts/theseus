@@ -91,15 +91,14 @@ export function mountNewTopic(session, signal, openTopic, refresh) {
       dismiss();
       workspace = id;
       button.hidden = !id;
-      const piece = session.newTopicReturn;
-      if (id && piece?.workspace === id) {
-        delete session.newTopicReturn;
-        if (matchMedia('(max-width: 1199px)').matches) document.querySelector('#phone-nav [aria-controls=topic-panel]').click();
-        button.click();
-        field.value = piece.nameDraft;
-        choices.value = piece.folder ? 'folder' : 'topic';
-        paint();
-      }
+    },
+    restore(piece) {
+      if (!workspace || workspace !== piece.workspace || !form.hidden) return;
+      if (matchMedia('(max-width: 1199px)').matches) document.querySelector('#phone-nav [aria-controls=topic-panel]').click();
+      button.click();
+      field.value = piece.nameDraft;
+      choices.value = piece.folder ? 'folder' : 'topic';
+      paint();
     },
   };
 }

@@ -33,7 +33,15 @@ function warmPieces(doc, signal) {
 
 // This tab has one active Clew visit. Lazy readers pass stable identifiers,
 // never a URL, a command to retry, or a copy of the reply text.
-let failed;
+let failed, gesture = 0;
+
+// Capture who requested a view before starting a slow import. A later
+// press can open a different view without changing the current thread.
+function latestPress(signal) {
+  const start = gesture;
+  return () => !signal.aborted && start === gesture;
+}
+
 function pieceFailed(name, signal, detail = {}) {
   if (!signal.aborted) failed?.({ name, ...detail }, signal);
 }
@@ -72,8 +80,9 @@ function watchPieces(page, session, signal, keep) {
     note.className = 'piece-failure';
     note.setAttribute('role', 'alert');
     const text = doc.createElement('span');
-    text.textContent = updated ? 'Clew was updated. Reload to open ' + piece.name + '.' :
-      'Couldn’t open ' + piece.name + '. Try again.';
+    const label = piece.name === 'Menu' ? 'the menu' : piece.name === 'Picture' ? 'the picture' : piece.name;
+    text.textContent = updated ? 'Clew was updated. Reload to open ' + label + '.' :
+      'Couldn’t open ' + label + '. Try again.';
     note.append(text);
     if (updated) {
       const reload = doc.createElement('button');
@@ -83,7 +92,9 @@ function watchPieces(page, session, signal, keep) {
         if (!valid() || reload.disabled || session.api.peopleChecking) return;
         reload.disabled = true;
         try {
-          if (!await keep() || !valid() || session.api.peopleChecking) {
+          const saved = await keep();
+          if (!saved || !valid() || session.api.peopleChecking) {
+            if (!saved && valid()) text.textContent = 'Couldn’t keep your draft. Check it, then press Reload.';
             reload.disabled = false;
             return;
           }
@@ -111,7 +122,9 @@ function watchPieces(page, session, signal, keep) {
   };
   // The next gesture supersedes a pending check as well as an old prompt.
   const outside = event => {
-    if (!current || current.note.contains(event.target) || event.key === 'Tab') return;
+    if (event.key === 'Tab' || current?.note.contains(event.target)) return;
+    gesture++;
+    if (!current) return;
     if (event.key !== 'Escape' && event.target.closest?.('textarea, [contenteditable=true]')) return;
     clear();
   };
@@ -353,15 +366,14 @@ function mountNewTopic(session, signal, openTopic, refresh) {
       dismiss();
       workspace = id;
       button.hidden = !id;
-      const piece = session.newTopicReturn;
-      if (id && piece?.workspace === id) {
-        delete session.newTopicReturn;
-        if (matchMedia('(max-width: 1199px)').matches) document.querySelector('#phone-nav [aria-controls=topic-panel]').click();
-        button.click();
-        field.value = piece.nameDraft;
-        choices.value = piece.folder ? 'folder' : 'topic';
-        paint();
-      }
+    },
+    restore(piece) {
+      if (!workspace || workspace !== piece.workspace || !form.hidden) return;
+      if (matchMedia('(max-width: 1199px)').matches) document.querySelector('#phone-nav [aria-controls=topic-panel]').click();
+      button.click();
+      field.value = piece.nameDraft;
+      choices.value = piece.folder ? 'folder' : 'topic';
+      paint();
     },
   };
 }
@@ -3562,6 +3574,13 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (!current) get$1('messages').removeAttribute('aria-busy');
     },
   });
+  async function showRail(id, returning) {
+    // The selected outcome can differ from the topic in the reading column.
+    const workspace = returning?.piece.workspace ?? id;
+    if (workspace) directory.select(workspace);
+    await list.show(workspace);
+    if (returning?.current()) creation.restore(returning.piece);
+  }
   retry.addEventListener('click', () => {
     if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
   }, { signal });
@@ -3577,7 +3596,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       menus.topics(choices);
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
-    select(id, summary) {
+    select(id, summary, returning) {
       creation.dismiss();
       close();
       current = id;
@@ -3585,8 +3604,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       mark(id);
       if (summary) {
         reading = summary;
-        directory.select(summary);
-        return list.show(summary);
+        return showRail(summary, returning);
       }
       if (selected) {
         const name = selected.firstChild.textContent;
@@ -3596,7 +3614,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (!id) {
         get$1('messages').removeAttribute('aria-busy');
         text$3(get$1('reader-status'), links.size ? 'Choose a topic.' : '');
-        return list.show();
+        return showRail(null, returning);
       }
     },
     clear() {
@@ -3609,11 +3627,10 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       listFailed(false);
     },
     close, reveal,
-    show(id) {
+    show(id, returning) {
       reading = id;
-      directory.select(id);
       if (list.id === id) breadcrumb();
-      return list.show(id);
+      return showRail(id, returning);
     },
     refresh: list.refresh,
   };
@@ -19761,18 +19778,19 @@ async function openForYou() {
   if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
       session.api.peopleChecking || !visit) return;
   const { signal } = visit;
+  const requested = latestPress(signal);
   forYouButton.setAttribute('aria-busy', 'true');
   try {
     const module = await import('./for-you.mjs');
-    signal.throwIfAborted();
+    if (!requested()) return;
     forYou = await module.openForYou({
-      parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
+      requested, parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
       updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
     });
   } catch {
-    if (!signal.aborted) pieceFailed('For you', signal);
+    if (requested()) pieceFailed('For you', signal);
   } finally {
     forYouButton.removeAttribute('aria-busy');
   }
@@ -20083,7 +20101,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   }
   const returning = takeReturn(bootstrap);
   if (returning?.writing) write = true;
-  if (returning?.piece.name === 'New topic') session.newTopicReturn = returning.piece;
+  const creation = returning?.piece.name === 'New topic'
+    ? { piece: returning.piece, current: latestPress(signal) } : null;
   watchPieces(page, session, signal, async () => {
     if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) return false;
     rememberPlace?.();
@@ -20096,7 +20115,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   status.textContent = '';
   const summary = !topicId && query.get('outcome');
   if (summary) page.dataset.summary = summary;
-  outline.select(topicId, summary);
+  outline.select(topicId, summary, creation);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -20224,7 +20243,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       if (closed?.result || session.windowView) menus.start();
-      if (!session.windowView) outline.show(views.topic.workspace_id);
+      if (!session.windowView) outline.show(views.topic.workspace_id, creation);
       if (returning && (!returning.thread || returning.thread === thread?.id)) {
         void reopen(returning.piece, room, menus, signal);
       }

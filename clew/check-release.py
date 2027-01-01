@@ -38,6 +38,7 @@ def main():
             file.write("\n/* second release */\n")
         after = load(public, content_urls=False)
         assert after.stamp != before.stamp
+        board.command("workspace.create", {"id": "east", "title": "East pier", "team": ["reader"]})
         root = board.roots["orchard"]
         files = attachments(board, {"attachments": 1, "pictures": 1, "attachment_bytes": 8192}, "owner")
         board.post("orchard", "Orchard map\n\n![Map](attachment:" + files[0]["id"] + ")", root, attachments=files)

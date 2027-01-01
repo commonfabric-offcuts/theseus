@@ -33,6 +33,7 @@ test('Reload waits for a successful save, then restores once without overwriting
   const reload = page.notes[0].children[1];
   await reload.onclick();
   assert.equal(reload.disabled, false);
+  assert.equal(page.notes[0].children[0].textContent, 'Couldn’t keep your draft. Check it, then press Reload.');
   assert.deepEqual(history.state, { place: 25 });
   assert(!page.reloaded);
   saved = true;

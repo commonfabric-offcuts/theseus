@@ -1,5 +1,5 @@
 import { warmPieces } from './pieces.mjs';
-import { pieceFailed, reopen, takeReturn, watchPieces } from './recovery.mjs';
+import { latestPress, pieceFailed, reopen, takeReturn, watchPieces } from './recovery.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
@@ -96,18 +96,19 @@ async function openForYou() {
   if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
       session.api.peopleChecking || !visit) return;
   const { signal } = visit;
+  const requested = latestPress(signal);
   forYouButton.setAttribute('aria-busy', 'true');
   try {
     const module = await import('./for-you.mjs');
-    signal.throwIfAborted();
+    if (!requested()) return;
     forYou = await module.openForYou({
-      parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
+      requested, parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
       updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
     });
   } catch {
-    if (!signal.aborted) pieceFailed('For you', signal);
+    if (requested()) pieceFailed('For you', signal);
   } finally {
     forYouButton.removeAttribute('aria-busy');
   }
@@ -418,7 +419,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   }
   const returning = takeReturn(bootstrap);
   if (returning?.writing) write = true;
-  if (returning?.piece.name === 'New topic') session.newTopicReturn = returning.piece;
+  const creation = returning?.piece.name === 'New topic'
+    ? { piece: returning.piece, current: latestPress(signal) } : null;
   watchPieces(page, session, signal, async () => {
     if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) return false;
     rememberPlace?.();
@@ -431,7 +433,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   status.textContent = '';
   const summary = !topicId && query.get('outcome');
   if (summary) page.dataset.summary = summary;
-  outline.select(topicId, summary);
+  outline.select(topicId, summary, creation);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -559,7 +561,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       if (closed?.result || session.windowView) menus.start();
-      if (!session.windowView) outline.show(views.topic.workspace_id);
+      if (!session.windowView) outline.show(views.topic.workspace_id, creation);
       if (returning && (!returning.thread || returning.thread === thread?.id)) {
         void reopen(returning.piece, room, menus, signal);
       }

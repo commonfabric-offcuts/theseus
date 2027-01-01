@@ -106,8 +106,36 @@ async function exercise(browser, engine, width, mode, name) {
     }
     const title = ['New orchard', engine, width, mode].join(' ');
     if (name === 'New topic') {
+      // Keep reading Orchard while creating a folder in another outcome.
+      if (mode === 'early') {
+        await press(get('[data-outcome=east]'));
+        await get('#outcome-name[data-workspace-id=east]').waitFor({ state: 'attached' });
+      }
       await press(get('#new-topic'));
+      if (mode === 'early') await press(get('#topic-form [value=folder] + span'));
       await get('#topic-name').fill(title);
+    }
+    if (mode === 'superseded') {
+      // The other view opens while For you is waiting on its first file.
+      const held = page.waitForRequest('**/for-you.mjs');
+      const release = Promise.withResolvers();
+      await page.route('**/for-you.mjs', async route => {
+        await release.promise;
+        await route.fulfill({ status: 404, body: '' });
+      });
+      await press(get(button));
+      await held;
+      await focus();
+      await page.keyboard.press('Space');
+      await get(views.Reader[1]).waitFor();
+      release.resolve();
+      await get('#for-you[aria-busy]').waitFor({ state: 'detached' });
+      await page.waitForLoadState('networkidle');
+      assert.equal(await prompt.count(), 0);
+      assert(await get(views.Reader[1]).isVisible());
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({ engine, width, mode, name, phone }));
+      return;
     }
     if (mode === 'transient') await change('before ' + (name === 'Pinned' ? 'pinned-pieces' : 'team') + '.css');
     else await change('after');
@@ -130,7 +158,8 @@ async function exercise(browser, engine, width, mode, name) {
       assert.equal(await prompt.count(), 0);
     } else {
       await prompt.waitFor();
-      assert.equal(await prompt.locator('span').textContent(), 'Clew was updated. Reload to open ' + (name === 'Space' ? 'Reader' : name) + '.');
+      const label = { Space: 'Reader', Menu: 'the menu', Picture: 'the picture' }[name] ?? name;
+      assert.equal(await prompt.locator('span').textContent(), 'Clew was updated. Reload to open ' + label + '.');
       assert.equal(await page.evaluate(() => performance.timeOrigin), old[0]);
       assert(rejected.some(url => url.includes('/b/' + board.before + '/')));
       const reload = prompt.getByRole('button', { name: 'Reload' });
@@ -148,7 +177,11 @@ async function exercise(browser, engine, width, mode, name) {
       await get(opened).first().waitFor();
       assert.notEqual(await page.evaluate(() => performance.timeOrigin), old[0]);
       assert((await get('script[type=module]').getAttribute('src')).includes(board.after));
-      if (name === 'New topic') assert.equal(await get('#topic-name').inputValue(), title);
+      if (name === 'New topic') {
+        assert.equal(await get('#topic-name').inputValue(), title);
+        assert(await get('#topic-form [value=folder]').isChecked());
+        assert.equal(await get('#outcome-name').getAttribute('data-workspace-id'), 'east');
+      }
       if (name === 'Summary') await page.goBack();
       await ready.waitFor({ state: 'attached' });
       assert.equal(await ready.inputValue(), 'My unsent reply for ' + name);
@@ -196,6 +229,7 @@ try {
         for (const name of names) {
           const modes = ['early'];
           if (!CLEW_CONTROL) modes.push('warm');
+          if (!CLEW_CONTROL && name === 'For you') modes.push('superseded');
           if (!CLEW_CONTROL && ['Team', 'Pinned'].includes(name)) modes.push('transient');
           for (const mode of modes) {
             try { await exercise(browser, engine.name(), width, mode, name); }

@@ -1,6 +1,14 @@
 // This tab has one active Clew visit. Lazy readers pass stable identifiers,
 // never a URL, a command to retry, or a copy of the reply text.
-let failed;
+let failed, gesture = 0;
+
+// Capture who requested a view before starting a slow import. A later
+// press can open a different view without changing the current thread.
+export function latestPress(signal) {
+  const start = gesture;
+  return () => !signal.aborted && start === gesture;
+}
+
 export function pieceFailed(name, signal, detail = {}) {
   if (!signal.aborted) failed?.({ name, ...detail }, signal);
 }
@@ -39,8 +47,9 @@ export function watchPieces(page, session, signal, keep) {
     note.className = 'piece-failure';
     note.setAttribute('role', 'alert');
     const text = doc.createElement('span');
-    text.textContent = updated ? 'Clew was updated. Reload to open ' + piece.name + '.' :
-      'Couldn’t open ' + piece.name + '. Try again.';
+    const label = piece.name === 'Menu' ? 'the menu' : piece.name === 'Picture' ? 'the picture' : piece.name;
+    text.textContent = updated ? 'Clew was updated. Reload to open ' + label + '.' :
+      'Couldn’t open ' + label + '. Try again.';
     note.append(text);
     if (updated) {
       const reload = doc.createElement('button');
@@ -50,7 +59,9 @@ export function watchPieces(page, session, signal, keep) {
         if (!valid() || reload.disabled || session.api.peopleChecking) return;
         reload.disabled = true;
         try {
-          if (!await keep() || !valid() || session.api.peopleChecking) {
+          const saved = await keep();
+          if (!saved || !valid() || session.api.peopleChecking) {
+            if (!saved && valid()) text.textContent = 'Couldn’t keep your draft. Check it, then press Reload.';
             reload.disabled = false;
             return;
           }
@@ -78,7 +89,9 @@ export function watchPieces(page, session, signal, keep) {
   };
   // The next gesture supersedes a pending check as well as an old prompt.
   const outside = event => {
-    if (!current || current.note.contains(event.target) || event.key === 'Tab') return;
+    if (event.key === 'Tab' || current?.note.contains(event.target)) return;
+    gesture++;
+    if (!current) return;
     if (event.key !== 'Escape' && event.target.closest?.('textarea, [contenteditable=true]')) return;
     clear();
   };
