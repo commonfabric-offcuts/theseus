@@ -139,7 +139,7 @@ class HTTPReadAdmissionTests(unittest.TestCase):
     def queued(self, read_class, count):
         eventually(lambda: self.admission().snapshot()[read_class]["waiting"] == count)
 
-    def test_bootstrap_preserves_version_one_admission_contract(self):
+    def test_bootstrap_advertises_actual_fixed_partition(self):
         status, body = self.request(path="/api/bootstrap")
         self.assertEqual(status, 200)
         expected = {"version": 1, "header": "X-AIM-Read-Class",
@@ -665,7 +665,11 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
     def test_foreground_queue_limit_is_eight_waiters(self):
         self.assert_queue_bound("foreground", 8, 5.0)
 
-    def test_background_queue_limit_is_sixteen_waiters(self):
+    def test_background_queue_limit_is_two_waiters(self):
+        # This is the version 1 client contract even when the server has extra space.
+        self.assertEqual(self.admission.capability()["background"]["max_waiters"], 2)
+
+    def test_sixteen_background_waiters_expire_at_half_a_second(self):
         self.assert_queue_bound("background", 16, 0.5)
 
 
