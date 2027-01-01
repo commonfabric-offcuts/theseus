@@ -217,7 +217,8 @@ async function checkBubble(browser, origin, width) {
       key + ' should focus and light row ' + n);
   }
   async function picture(n, name) {
-    const ink = await words(n).evaluate(el => {
+    const ink = await words(n).evaluate(words => {
+      const el = words.closest('.with-fold') ?? words;
       const style = getComputedStyle(el), rect = el.getBoundingClientRect();
       return [style.outlineStyle, style.outlineWidth, style.outlineOffset,
         rect.left >= 4 && rect.right <= innerWidth - 4 && rect.top >= 4 && rect.bottom <= innerHeight - 4];
