@@ -335,3 +335,26 @@ test('More paints its page while another folder is still waiting and neither ove
   assert(visible.includes('child') && visible.includes('next'));
   assert.deepEqual(errors, []);
 });
+
+test('closed folders can be found from a deep link or a previously loaded topic without another read', async () => {
+  const { list, reads } = setup({
+    page({ folder_id }) {
+      if (folder_id) return { items: folder_id === 'inner' ? [{ ...row('b'), home: 'inner' }] : [] };
+      return { items: [row()], selected_home: { topic_id: 'deep', home: 'inner' },
+        folders: [{ id: 'outer', parent_id: null, name: 'Garden' },
+          { id: 'inner', parent_id: 'outer', name: 'Notes' }] };
+    },
+  });
+  await list.show('w');
+  assert.deepEqual(list.ancestors('deep').map(folder => folder.id), ['inner', 'outer']);
+  assert.equal(list.path('deep'), 'w / Garden / Notes');
+  assert.deepEqual(list.ancestors('a'), []);
+  assert.equal(reads(), 1);
+  await list.toggle('outer');
+  await list.toggle('inner');
+  list.toggle('outer');
+  assert.deepEqual(list.ancestors('b').map(folder => folder.id), ['inner', 'outer']);
+  assert.equal(reads(), 3);
+  list.clear();
+  assert.deepEqual(list.ancestors('deep'), []);
+});

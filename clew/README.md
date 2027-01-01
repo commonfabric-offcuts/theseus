@@ -289,6 +289,7 @@ node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-quiet-refresh.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-folder-refresh.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-folder-keys.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
@@ -436,7 +437,18 @@ they are off screen and scrolling has stopped for 250 ms.
 
 The session listens once for the shared pane keys. Left and Right move among
 visible topics, messages and other threads. Up, Down, Home and End stay in
-the focused list. The outline returns to the current topic. The feed returns
+the focused list, including folders and More topics at every level.
+Right opens a folder, then moves to its first child. Left closes an open
+folder or moves to the parent. Return and Space toggle a folder. Left from
+messages returns to the current topic or the closed folder containing it.
+More topics keeps focus while loading. When the last page arrives, focus
+moves to its first new topic if the button still had focus.
+
+Run `node clew/check-folder-keys.mjs "$FIXTURE" "$SCRATCH"` to check the
+keyboard path and a live arrival at 1280 pixels in Chromium and WebKit.
+Set `CLEW_PICTURES` to save the closed, open and nested focus rings.
+
+The feed returns
 to the lit message, the last focused one, the oldest unread or a visible row.
 Up and Down move from the message lit by a click or tap. The light and
 keyboard ring follow the same bubble. X folds or reopens that message.

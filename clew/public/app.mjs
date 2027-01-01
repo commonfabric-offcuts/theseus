@@ -3143,6 +3143,20 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         }
       }
     }
+    function ancestors(id) {
+      if (!id || !snapshot) return [];
+      let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
+      for (const level of snapshot.levels.values()) {
+        if (level.rows.has(id)) {
+          home = level.rows.get(id).home;
+          break;
+        }
+      }
+      const path = [];
+      // Parent links were validated by folderTree, including the depth cap.
+      for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.push(row);
+      return path;
+    }
     replace();
     return { retire() {
         pass.abort();
@@ -3151,19 +3165,10 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       }, refresh, get id() { return workspace; },
       retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
+      ancestors,
       path(id) {
         if (!snapshot) return '';
-        let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
-        for (const level of snapshot.levels.values()) {
-          if (level.rows.has(id)) {
-            home = level.rows.get(id).home;
-            break;
-          }
-        }
-        const path = [];
-        // Parent links were validated by folderTree, including the depth cap.
-        for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
-        return [snapshot.title, ...path].join(' / ');
+        return [snapshot.title, ...ancestors(id).reverse().map(row => row.name)].join(' / ');
       },
       more(id) { return press({ more: id }); },
       toggle(id) {
@@ -3207,6 +3212,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       current = start(workspace);
       return current.refresh();
     },
+    ancestors: id => current?.ancestors(id) ?? [],
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
     retry: () => current?.retry(),
@@ -3461,8 +3467,12 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   function paintMore(button) {
     const id = button.dataset.more ?? null;
     const paging = loading?.some(action => action.more === id) ?? false;
-    button.disabled = paging;
+    // Keep keyboard focus while the page is in flight, just like Retry.
+    button.setAttribute('aria-disabled', String(paging));
     text$3(button, paging ? 'Loading…' : 'More topics');
+  }
+  function loadMore(button) {
+    if (button.getAttribute('aria-disabled') !== 'true') void list.more(button.dataset.more);
   }
   function paintCounts() {
     const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
@@ -3495,7 +3505,8 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       selected?.removeAttribute('aria-current');
       selected = link;
       link?.setAttribute('aria-current', 'page');
-      if (link && !pointing) link.scrollIntoView({ block: 'nearest' });
+      if (link && !pointing && !rail.contains(document.activeElement) && document.activeElement !== more)
+        link.scrollIntoView({ block: 'nearest' });
     }
     join(link);
   }
@@ -3528,7 +3539,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     pointing = false;
     pending = null;
     if (button.dataset.folder) void list.toggle(button.dataset.folder);
-    if (button.dataset.more && !button.disabled) void list.more(button.dataset.more);
+    if (button.dataset.more) loadMore(button);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
@@ -3541,6 +3552,17 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       });
       menus?.topics(choices);
       const ids = new Set(items.map(key));
+      // When the last page replaces a focused More button, follow its
+      // first new topic at that level. Never follow a request after focus left.
+      const focus = document.activeElement;
+      const level = focus?.dataset.more;
+      const leaving = focus === more ? !hasMore : level && rail.contains(focus) && !ids.has('m:' + level);
+      let replacement;
+      if (leaving) {
+        const siblings = items.filter(item => item.id && item.parentFolder === level);
+        replacement = siblings.find(item => !links.has(key(item))) ?? siblings.at(-1) ??
+          items.find(item => item.folder && item.folder.id === level) ?? items[0];
+      }
       for (const [id, link] of links) if (!ids.has(id)) {
         link.remove();
         links.delete(id);
@@ -3558,6 +3580,10 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
           rail.append(link);
         }
         link.style.setProperty('--depth', String(item.depth ?? 0));
+        // An alias belongs to its rendered parent, which may differ from its home.
+        const parent = item.folder?.parent_id ?? item.parentFolder ?? item.more;
+        if (parent) link.dataset.parentFolder = parent;
+        else delete link.dataset.parentFolder;
         if (item.folder) {
           link.dataset.folder = item.folder.id;
           link.setAttribute('aria-expanded', String(item.expanded));
@@ -3579,6 +3605,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       pending = pointing ? items : null;
       if (!pointing) order(items);
       mark(current);
+      if (replacement) links.get(key(replacement)).focus();
       if (!current && !get$1('clew').dataset.summary) {
         text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
         get$1('messages').removeAttribute('aria-busy');
@@ -3604,7 +3631,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   retry.addEventListener('click', () => {
     if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
-  more.addEventListener('click', () => list.more(), { signal });
+  more.addEventListener('click', () => loadMore(more), { signal });
   return {
     get workspace() { return list.id; },
     summaryCounts(id, collect) {
@@ -3648,6 +3675,12 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       listFailed(false);
     },
     close, reveal,
+    topicFolder() {
+      for (const folder of list.ancestors(current)) {
+        const button = links.get('f:' + folder.id);
+        if (button?.getAttribute('aria-expanded') === 'false') return button;
+      }
+    },
     show(id) {
       reading = id;
       directory.select(id);
@@ -16815,10 +16848,11 @@ function teamPage(page, signal, session, actions) {
 // Use the rendered rows. No topic opening, history read or write is tied to
 // focus. Links keep their native Return and the page's guarded click path.
 const topics = '#outline a[data-topic-id]';
+const outline$1 = topics + ', #outline button[data-folder], #outline button[data-more], #more-topics';
 const card = '#messages > .message-card[data-id]';
 const messages$1 = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a';
 const threads = '#threads a[data-thread-id], #day-list a[data-thread-id], #latest a';
-const columns = [topics, messages$1, threads];
+const columns = [outline$1, messages$1, threads];
 
 function shown(node) {
   return node && !node.closest('[hidden], [inert], [aria-hidden="true"], :disabled') &&
@@ -16883,8 +16917,9 @@ function mountKeys(page, signal, actions) {
   function enter(selector) {
     actions?.reveal?.(page.querySelector(selector));
     const rows = Array.from(page.querySelectorAll(selector));
-    if (selector === topics) {
-      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ?? rows.find(shown);
+    if (selector === outline$1) {
+      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ??
+        actions?.topicFolder?.() ?? rows.find(shown);
     }
     if (selector === threads) {
       return rows.find(row => row.dataset.threadId === lastThread && shown(row)) ?? rows.find(shown);
@@ -16921,6 +16956,19 @@ function mountKeys(page, signal, actions) {
     }
     let next;
     if (action === 'left' || action === 'right') {
+      if (column === 0 && (action === 'left' || !row.matches(topics))) {
+        event.preventDefault();
+        const { folder, parentFolder } = row.dataset;
+        const left = action === 'left';
+        const expanded = row.getAttribute('aria-expanded') === 'true';
+        if (folder && (left ? expanded : !expanded)) row.click();
+        else if (left ? parentFolder : folder) {
+          const rows = Array.from(page.querySelectorAll(outline$1));
+          move(rows.find(child => (left ? child.dataset.folder === parentFolder :
+            child.dataset.parentFolder === folder) && shown(child)));
+        }
+        return;
+      }
       const list = row.closest('#all-threads');
       if (list && action === 'left') {
         event.preventDefault();
@@ -16944,7 +16992,7 @@ function mountKeys(page, signal, actions) {
         const lit = page.querySelector(card + '.lit');
         next = shown(lit) ? step(Array.from(page.querySelectorAll(selector)), lit, action) ?? lit : enter(selector);
       } else next = step(Array.from(page.querySelectorAll(selector)), row, action);
-      if (onPage && !next) next = enter(topics);
+      if (onPage && !next) next = enter(outline$1);
     }
     if (!next || !move(next)) return;
     event.preventDefault();
@@ -19252,7 +19300,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       else closeSearch();
     }
   }, { signal, capture: true });
-  mountKeys(page, signal, { navigate, reveal: outline.reveal });
+  mountKeys(page, signal, { navigate, reveal: outline.reveal, topicFolder: outline.topicFolder });
   forYouButton.addEventListener('click', openForYou, { signal });
   const off = session.live?.listen(event => {
     const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);

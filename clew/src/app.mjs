@@ -838,7 +838,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       else closeSearch();
     }
   }, { signal, capture: true });
-  mountKeys(page, signal, { navigate, reveal: outline.reveal });
+  mountKeys(page, signal, { navigate, reveal: outline.reveal, topicFolder: outline.topicFolder });
   forYouButton.addEventListener('click', openForYou, { signal });
   const off = session.live?.listen(event => {
     const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);

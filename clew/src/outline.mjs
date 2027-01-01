@@ -246,8 +246,12 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   function paintMore(button) {
     const id = button.dataset.more ?? null;
     const paging = loading?.some(action => action.more === id) ?? false;
-    button.disabled = paging;
+    // Keep keyboard focus while the page is in flight, just like Retry.
+    button.setAttribute('aria-disabled', String(paging));
     text(button, paging ? 'Loading…' : 'More topics');
+  }
+  function loadMore(button) {
+    if (button.getAttribute('aria-disabled') !== 'true') void list.more(button.dataset.more);
   }
   function paintCounts() {
     const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
@@ -280,7 +284,8 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       selected?.removeAttribute('aria-current');
       selected = link;
       link?.setAttribute('aria-current', 'page');
-      if (link && !pointing) link.scrollIntoView({ block: 'nearest' });
+      if (link && !pointing && !rail.contains(document.activeElement) && document.activeElement !== more)
+        link.scrollIntoView({ block: 'nearest' });
     }
     join(link);
   }
@@ -313,7 +318,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     pointing = false;
     pending = null;
     if (button.dataset.folder) void list.toggle(button.dataset.folder);
-    if (button.dataset.more && !button.disabled) void list.more(button.dataset.more);
+    if (button.dataset.more) loadMore(button);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
@@ -326,6 +331,17 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       });
       menus?.topics(choices);
       const ids = new Set(items.map(key));
+      // When the last page replaces a focused More button, follow its
+      // first new topic at that level. Never follow a request after focus left.
+      const focus = document.activeElement;
+      const level = focus?.dataset.more;
+      const leaving = focus === more ? !hasMore : level && rail.contains(focus) && !ids.has('m:' + level);
+      let replacement;
+      if (leaving) {
+        const siblings = items.filter(item => item.id && item.parentFolder === level);
+        replacement = siblings.find(item => !links.has(key(item))) ?? siblings.at(-1) ??
+          items.find(item => item.folder && item.folder.id === level) ?? items[0];
+      }
       for (const [id, link] of links) if (!ids.has(id)) {
         link.remove();
         links.delete(id);
@@ -343,6 +359,10 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
           rail.append(link);
         }
         link.style.setProperty('--depth', String(item.depth ?? 0));
+        // An alias belongs to its rendered parent, which may differ from its home.
+        const parent = item.folder?.parent_id ?? item.parentFolder ?? item.more;
+        if (parent) link.dataset.parentFolder = parent;
+        else delete link.dataset.parentFolder;
         if (item.folder) {
           link.dataset.folder = item.folder.id;
           link.setAttribute('aria-expanded', String(item.expanded));
@@ -364,6 +384,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       pending = pointing ? items : null;
       if (!pointing) order(items);
       mark(current);
+      if (replacement) links.get(key(replacement)).focus();
       if (!current && !get('clew').dataset.summary) {
         text(get('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
         get('messages').removeAttribute('aria-busy');
@@ -389,7 +410,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   retry.addEventListener('click', () => {
     if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
-  more.addEventListener('click', () => list.more(), { signal });
+  more.addEventListener('click', () => loadMore(more), { signal });
   return {
     get workspace() { return list.id; },
     summaryCounts(id, collect) {
@@ -433,6 +454,12 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       listFailed(false);
     },
     close, reveal,
+    topicFolder() {
+      for (const folder of list.ancestors(current)) {
+        const button = links.get('f:' + folder.id);
+        if (button?.getAttribute('aria-expanded') === 'false') return button;
+      }
+    },
     show(id) {
       reading = id;
       directory.select(id);

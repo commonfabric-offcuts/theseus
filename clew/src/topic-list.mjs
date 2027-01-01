@@ -312,6 +312,20 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
         }
       }
     }
+    function ancestors(id) {
+      if (!id || !snapshot) return [];
+      let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
+      for (const level of snapshot.levels.values()) {
+        if (level.rows.has(id)) {
+          home = level.rows.get(id).home;
+          break;
+        }
+      }
+      const path = [];
+      // Parent links were validated by folderTree, including the depth cap.
+      for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.push(row);
+      return path;
+    }
     replace();
     return { retire() {
         pass.abort();
@@ -320,19 +334,10 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
       }, refresh, get id() { return workspace; },
       retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
+      ancestors,
       path(id) {
         if (!snapshot) return '';
-        let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
-        for (const level of snapshot.levels.values()) {
-          if (level.rows.has(id)) {
-            home = level.rows.get(id).home;
-            break;
-          }
-        }
-        const path = [];
-        // Parent links were validated by folderTree, including the depth cap.
-        for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
-        return [snapshot.title, ...path].join(' / ');
+        return [snapshot.title, ...ancestors(id).reverse().map(row => row.name)].join(' / ');
       },
       more(id) { return press({ more: id }); },
       toggle(id) {
@@ -376,6 +381,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
       current = start(workspace);
       return current.refresh();
     },
+    ancestors: id => current?.ancestors(id) ?? [],
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
     retry: () => current?.retry(),

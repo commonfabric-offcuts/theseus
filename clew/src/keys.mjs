@@ -3,10 +3,11 @@ import { keyAction } from '../../web/pane-keys.mjs';
 // Use the rendered rows. No topic opening, history read or write is tied to
 // focus. Links keep their native Return and the page's guarded click path.
 const topics = '#outline a[data-topic-id]';
+const outline = topics + ', #outline button[data-folder], #outline button[data-more], #more-topics';
 const card = '#messages > .message-card[data-id]';
 const messages = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a';
 const threads = '#threads a[data-thread-id], #day-list a[data-thread-id], #latest a';
-const columns = [topics, messages, threads];
+const columns = [outline, messages, threads];
 
 function shown(node) {
   return node && !node.closest('[hidden], [inert], [aria-hidden="true"], :disabled') &&
@@ -71,8 +72,9 @@ export function mountKeys(page, signal, actions) {
   function enter(selector) {
     actions?.reveal?.(page.querySelector(selector));
     const rows = Array.from(page.querySelectorAll(selector));
-    if (selector === topics) {
-      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ?? rows.find(shown);
+    if (selector === outline) {
+      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ??
+        actions?.topicFolder?.() ?? rows.find(shown);
     }
     if (selector === threads) {
       return rows.find(row => row.dataset.threadId === lastThread && shown(row)) ?? rows.find(shown);
@@ -109,6 +111,19 @@ export function mountKeys(page, signal, actions) {
     }
     let next;
     if (action === 'left' || action === 'right') {
+      if (column === 0 && (action === 'left' || !row.matches(topics))) {
+        event.preventDefault();
+        const { folder, parentFolder } = row.dataset;
+        const left = action === 'left';
+        const expanded = row.getAttribute('aria-expanded') === 'true';
+        if (folder && (left ? expanded : !expanded)) row.click();
+        else if (left ? parentFolder : folder) {
+          const rows = Array.from(page.querySelectorAll(outline));
+          move(rows.find(child => (left ? child.dataset.folder === parentFolder :
+            child.dataset.parentFolder === folder) && shown(child)));
+        }
+        return;
+      }
       const list = row.closest('#all-threads');
       if (list && action === 'left') {
         event.preventDefault();
@@ -132,7 +147,7 @@ export function mountKeys(page, signal, actions) {
         const lit = page.querySelector(card + '.lit');
         next = shown(lit) ? step(Array.from(page.querySelectorAll(selector)), lit, action) ?? lit : enter(selector);
       } else next = step(Array.from(page.querySelectorAll(selector)), row, action);
-      if (onPage && !next) next = enter(topics);
+      if (onPage && !next) next = enter(outline);
     }
     if (!next || !move(next)) return;
     event.preventDefault();
