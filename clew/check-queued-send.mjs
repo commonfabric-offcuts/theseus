@@ -166,7 +166,11 @@ async function exercise(browser, width, scenario) {
       }
     }
     if (scenario.startsWith('reload')) {
+      // Recover a visibly queued draft after publication, with its receipt
+      // still withheld. Reload alone must never resume the intent to send.
+      await status.filter({ hasText: 'Sends when your picture is ready' }).waitFor();
       assert(await page.evaluate(() => window.recorded));
+      none();
       await page.addInitScript(() => {
         const fetch = window.fetch.bind(window);
         window.fetch = async (url, options) => {
