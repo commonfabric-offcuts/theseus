@@ -192,7 +192,7 @@ async function exercise(browser, seed, width, post) {
       const css = getComputedStyle(line), rect = line.getBoundingClientRect();
       return [line.textContent, css.fontSize, css.fontWeight, rect.left === label.left, rect.top >= label.bottom];
     });
-    assert.deepEqual(info.slice(0, 3), ['2 new','13px', phone ? '650' : '600']);
+    assert.deepEqual(info.slice(0, 3), ['2 new','13px','650']);
     if (!phone) assert.deepEqual(info.slice(3), [true,true]);
     for (const [group, id] of Object.entries(retired)) {
       const header = (phone ? '#past-list' : '#threads') + ' [data-group="' + group + '"]';
