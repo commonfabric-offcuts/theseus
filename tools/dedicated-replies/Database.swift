@@ -187,6 +187,8 @@ struct FirstFault: Codable {
 }
 
 struct GroupBoundary: Codable {
+    // Only fresh approval can reset this flag. Ordinary text stays unchanged.
+    var imagesStopped: Bool?
     let boundary: Int64
     let activation: Int64
     let identifier: String

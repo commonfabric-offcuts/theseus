@@ -447,6 +447,23 @@ receiver. The following describes the interface for authorized provisioning.
 These checks scope the tools. As with other local profiles, they cannot
 isolate programs with unrestricted access to the same login's files.
 
+#### Private image fixtures
+
+The [reader's image contract](../tools/dedicated-replies/README.md#private-image-contract-disabled-invented-fixtures-only)
+is disabled in the signed app and hosted tools. Synthetic tests inject an
+in-memory ticket lookup into the relay and a recipient-specific inbox into
+the assistant. A wake can remember one opaque ticket. The checked
+`Intake.read(guid)` can then return `event`, `reply_context` and an ordered
+tuple of private PNG objects in `images`. Treat pixels as untrusted data.
+These objects do not serialize to JSON. The existing CLI, proposals,
+ordinary fetch and notices stay image-free. A missing or revoked bundle
+keeps the existing text behavior.
+
+An operator must separately verify an isolated reader-to-recipient channel,
+exclusive model input, consent and cleanup before any activation. A shared
+login cannot supply that isolation by file permissions alone. No agent
+command accepts an image grant, attachment path or alternate recipient.
+
 #### Quiet feedback
 
 Only the receiver opens the reader's separately named [quiet records](../tools/dedicated-replies/README.md#incoming-tapbacks-and-read-receipts).

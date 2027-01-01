@@ -11,7 +11,7 @@ private func bytes(_ row: OpaquePointer, _ column: Int32, limit: Int) -> Data? {
     return Data(bytes: pointer, count: size)
 }
 
-private func string(_ row: OpaquePointer, _ column: Int32, limit: Int) -> String? {
+func string(_ row: OpaquePointer, _ column: Int32, limit: Int) -> String? {
     guard sqlite3_column_type(row, column) == SQLITE_TEXT,
           let raw = bytes(row, column, limit: limit) else { return nil }
     return String(data: raw, encoding: .utf8)
@@ -45,6 +45,7 @@ final class Messages {
     private let association: String
     private let emoji: String
     private let receipts: Bool
+    private var candidateCounts = [[String]: Int]()
     private var approvedRows = [Int64: GroupPolicy]()
     let identity: String
     let high: Int64
@@ -169,6 +170,7 @@ final class Messages {
             }
             guard valid, handles.count >= 2, handles.contains(policy.handle) else { return }
             handles.sort()
+            candidateCounts[handles, default: 0] += 1
             let key = GroupPolicy.key(chat, handles)
             let item = Candidate(digest: key, display_name: string(row, 3, limit: recordLimit),
                                  first_seen_ms: now, guid: chat, identifier: identifier, members: handles)
@@ -287,6 +289,27 @@ final class Messages {
         guard let words = try body(id, placeholder: true) else { return nil }
         return Event(v: sender == nil ? 1 : 2, guid: guid, alias: alias, from: sender,
                      generation: policy.generation, sent_ms: sent, text: words)
+    }
+
+    // Discovery covers unapproved twins too. Once the observed chat or
+    // membership lapses, returning with the old policy cannot restore images.
+    func reconcileImages(_ policy: Policy, _ state: inout Checkpoint) -> Set<String> {
+        var active = Set<String>()
+        for group in policy.groups ?? [] {
+            guard approvedRows.values.contains(where: { $0.digest == group.digest }),
+                  candidateCounts[group.members.values.sorted()] == 1,
+                  state.groups?[group.digest]?.imagesStopped != true else {
+                state.groups?[group.digest]?.imagesStopped = true
+                continue
+            }
+            active.insert(group.alias)
+        }
+        return active
+    }
+
+    func stageImages(_ channel: ImageChannel, _ event: Event, row: Int64, policy: Policy,
+                     file: stat, data: Data, verify: () throws -> Void) throws {
+        try channel.stage(event, row, policy, db, dir, file, data, verify: verify)
     }
 
     private var textConditions: String {

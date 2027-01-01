@@ -86,6 +86,7 @@ private func lease(_ dir: Directory, _ enabled: Bool, _ generation: Int64, _ now
 }
 
 final class Reader {
+    var imageChannel: ImageChannel?
     let paths: Locations
     let clock: () -> Int64
     let validateGroup: () throws -> Void
@@ -212,6 +213,7 @@ final class Reader {
                                        activation: activation, boundary: messages.high, checked: now,
                                        cursor: messages.high, high: messages.high, active: true, read_ns: 0)
                 state.reconcileGroups(policy)
+                _ = messages.reconcileImages(policy, &state)
                 try store.save(state)
                 #if OFFLINE
                 interruptFixture("after_activation_save")
@@ -245,6 +247,8 @@ final class Reader {
             let continuing = state.reconcileGroups(policy)
             try spool.sweep(discard: skip, continuing: continuing)
             try discover(messages)
+            // A lapse seen during text-only rollback also retires image consent.
+            let imageGroups = messages.reconcileImages(policy, &state)
             if skip {
                 state.activation = snapshotTime
                 state.boundary = messages.high
@@ -277,7 +281,16 @@ final class Reader {
                 }
                 if let event = candidate {
                     try verify(messages)
-                    if try !spool.publish(event, row: id) { break }
+                    let published = try spool.publish(event, row: id) { [imageChannel] file, data in
+                        if let imageChannel, event.v == 1 || imageGroups.contains(event.alias) {
+                            try verify(messages)
+                            try messages.stageImages(imageChannel, event, row: id, policy: policy,
+                                                     file: file, data: data, verify: { try verify(messages) })
+                            // Optional media failures must not skip the publication check.
+                            try verify(messages)
+                        }
+                    }
+                    if !published { break }
                     #if OFFLINE
                     interruptFixture("after_event")
                     #endif

@@ -142,10 +142,12 @@ def _decision(db, binding, guid, digest):
 class Intake:
     """Both local entry points use an explicit authority-bound profile."""
 
-    def __init__(self, profile, spool):
+    def __init__(self, profile, spool, *, image_ticket=None, images=None):
         self.store = profile.store()
         self.actor = profile.actor_id
         self.spool = spool
+        self.image_ticket = image_ticket
+        self.images = images
 
     def _read(self, role, read):
         def query(db):
@@ -203,6 +205,12 @@ class Intake:
                     notice["direct"] = True
                     from .imessage_chats import wake_scope
                     notice.update(wake_scope(db))
+                    # Only a pre-existing private bundle can accompany this wake.
+                    # The lookup is in-memory and returns no sender or image data.
+                    if self.image_ticket is not None:
+                        ticket = self.image_ticket(guid, binding["assistant"], stamp)
+                        if ticket:
+                            notice["image_ticket"] = ticket
                 _record(self.store, db, self.actor, WAKE, dict(binding, source_guid=guid), notice, affected)
                 return True
             pin = _metadata(db, PIN + guid)
@@ -264,7 +272,15 @@ class Intake:
         return self._fetch(guid, include_context=False)
 
     def read(self, guid):
-        return self._fetch(guid, include_context=True)
+        try:
+            payload = self._fetch(guid, include_context=True)
+        except (Refusal, OSError, ValueError):
+            if self.images is not None and isinstance(guid, str):
+                self.images.discard(guid, self.actor)
+            raise
+        if self.images is not None and "images" not in payload:
+            self.images.discard(guid, self.actor)
+        return payload
 
     def _fetch(self, guid, *, include_context):
         from .imessage_reply import read_context
@@ -300,7 +316,58 @@ class Intake:
         # read that supplies attribution and audience enables a group reply.
         if route and not ready and ("group" not in route or include_context):
             self._confirm_read(guid, stamp, digest, route)
+        if include_context and route and self.images is not None:
+            pictures = self._pictures(event, stamp, digest, route)
+            # A lost lease invalidates even a fallback to text.
+            require(self.spool.stamp(guid) == stamp)
+            if pictures:
+                return dict(event=event, reply_context=read_context(guid, route, feedback), images=pictures)
         return payload
+
+    def _pictures(self, event, stamp, digest, route):
+        import hashlib
+        from . import imessage_chats
+        from .imessage_reply import event_route
+
+        guid = event["guid"]
+
+        def current(db, binding):
+            wake = _wake(db, binding, guid)
+            pin = _metadata(db, PIN + guid)
+            require(wake and wake["stamp"] == stamp and pin and not pin["quarantined"]
+                    and pin["digest"] == digest and pin.get("reply_ready")
+                    and event_route(self.store, db, binding, wake, event) == route)
+            ticket = wake.get("image_ticket")
+            if not ticket or _decision(db, binding, guid, digest) or route.get("ambiguous"):
+                return None
+            if "group" in route:
+                chat = imessage_chats._chat(db, event["alias"])
+                return ticket, chat["digest"], chat["applied_ms"]
+            return ticket, hashlib.sha256(route["recipient"].encode()).hexdigest(), 0
+
+        grant = self._read("assistant", current)
+        if not grant:
+            return None
+        ticket, scope, applied = grant
+        # Text approval may outlive the observed membership. Require a
+        # continuous reader candidate, even between two relay scans.
+        check = None
+        if "group" in route:
+            try:
+                first_seen, check = self.spool.image_candidate(scope, stamp["generation"])
+                applied = max(applied, first_seen)
+            except (Refusal, OSError, ValueError, RecursionError):
+                return None
+        pictures = self.images.open(self.actor, event, stamp, digest, ticket, scope, applied)
+        if pictures and self._read("assistant", current) == grant:
+            if check:
+                try:
+                    check()
+                except (Refusal, OSError):
+                    return None
+            if self.images.ticket(guid, self.actor, stamp) == grant[0]:
+                return pictures
+        return None
 
     def process(self, guid, *, destination=None, propose=None):
         """Trusted consumer only. The proposal writer must use the supplied transaction.
@@ -342,6 +409,8 @@ class Intake:
         # Also reconcile a lost answer when the reader already consumed the file.
         _, result = self._read("assistant", inspect)
         require(result)
+        if self.images is not None:
+            self.images.discard(guid, self.actor)
         try:
             stamp, _ = self._checked("assistant", guid)
         except FileNotFoundError:

@@ -10,12 +10,14 @@ import plistlib
 import shutil
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import uuid
+import zlib
 
 OUT = Path(sys.argv.pop(1)).resolve()
 STREAMS = [base64.b64decode(s) for s in (OUT / "streams").read_text().splitlines()]
@@ -1136,6 +1138,305 @@ class Intake(unittest.TestCase):
             self.append(filename)
         self.tick("ready")
         self.assertEqual({key: event["text"] for key, event in self.records().items()}, keys)
+
+    def image_setup(self):
+        self.originals = {}
+        self.images = directory(self.source.parent / "Attachments", 0o700)
+        self.db.execute("""CREATE TABLE attachment (filename TEXT, mime_type TEXT, is_outgoing INTEGER DEFAULT 0,
+                         is_sticker INTEGER DEFAULT 0, transfer_state INTEGER DEFAULT 5)""")
+        self.group = self.group_chat()
+        self.configure(alias="synthetic", groups=[GROUP])
+        self.activate()
+        self.png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        direct = dict(token="one", generation=1, assistant="agent-a", account=ACCOUNT, chat=CHAT, identifier=HANDLE,
+                      participants=[HANDLE], since_ms=self.now, boundary=0, third_party_agreement=True)
+        group = dict(direct, token="two", participants=sorted([HANDLE, MATE]), chat=GROUP["chat"],
+                     identifier=GROUP["identifier"])
+        self.grants = {"synthetic": direct, GROUP["alias"]: group}
+
+    def attach_image(self, key, name, data=None, mime="image/png"):
+        if data is not None:
+            write(self.images / name, data, 0o600)
+        # Invented provenance ledger, independent of the Messages tables.
+        # Attest only an original fixture write with one exclusive claim.
+        source = self.images / name
+        if source.is_file():
+            info = source.stat()
+            sec, nsec = divmod(info.st_ctime_ns, 10**9)
+            version = f"{info.st_dev}:{info.st_ino}:{sec}:{nsec}"
+            self.originals[version] = key if data is not None and version not in self.originals else ""
+        path = "~/Library/Messages/Attachments/" + name
+        with self.db:
+            item = self.db.execute("INSERT INTO attachment(filename,mime_type) VALUES(?,?)", (path, mime)).lastrowid
+            self.db.execute("INSERT INTO message_attachment_join SELECT ROWID,? FROM message WHERE guid=?", (item, key))
+
+    def image_tick(self, **options):
+        self.now += 100
+        # Anonymous, private descriptor for the synthetic broker. Stdout stays status-only.
+        with tempfile.TemporaryFile(dir=self.root) as channel:
+            env = dict(os.environ, FIXTURE_IMAGES=json.dumps(self.grants), IMAGE_FD=str(channel.fileno()),
+                       FIXTURE_ORIGINALS=json.dumps(self.originals), **options)
+            result = subprocess.run([OUT / "fixture", str(self.now)], cwd=self.root, env=env,
+                                    pass_fds=(channel.fileno(),), capture_output=True, timeout=30)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"ready\n", b""))
+            channel.seek(0)
+            return [json.loads(line) for line in channel]
+
+    def test_images_direct_and_group_through_checked_read(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+        repo = Path(__file__).resolve().parents[3]
+        with patch.object(sys, "path", [str(repo), str(repo / "tests"), *sys.path]):
+            import test_imessage_chats as fixture
+            from aim_next.imessage_images import Grant, ImageInbox
+            from aim_next.imessage_intake import Intake
+            from aim_next.profile import read_binding
+            from tools import imessage_reply_spool
+
+        self.image_setup()
+        core = fixture.ChatCase()
+        self.addCleanup(core.doCleanups)
+        with patch.object(fixture, "ADDRESS", HANDLE):
+            core.setUp()
+        core.spool = replace(core.spool, root=self.queue.parent, group=self.queue.stat().st_gid)
+        core.receiver = core.intake(fixture.RELAY)
+        with patch.object(fixture.chats, "_now_ms", lambda: self.now), \
+                patch.object(imessage_reply_spool, "_now_ms", lambda: self.now):
+            core.scan()
+            pending = core.approve(core.chats()[0])
+            core.apply(pending)
+            self.approve(dict(GROUP, since_ms=pending["at_ms"]))
+            self.tick("ready", metadata=True)
+            key = self.append(None)
+            group = self.append("look", chats=self.group, handle_id=2)
+            caption = self.append("look")
+            only = self.append(None, chats=self.group, handle_id=2)
+            jpeg = subprocess.check_output([OUT / "fixture", "public.jpeg"], cwd=self.root)
+            heic = subprocess.check_output([OUT / "fixture", "public.heic"], cwd=self.root)
+            self.assertIn(b"Private Marker", jpeg)
+            self.attach_image(key, "a", self.png)
+            self.attach_image(group, "b", self.png)
+            self.attach_image(group, "c", jpeg, "image/jpeg")
+            self.attach_image(caption, "d", jpeg, "image/jpeg")
+            self.attach_image(caption, "e", self.png)
+            self.attach_image(only, "f", heic, "image/heic")
+            packets = self.image_tick()
+            self.assertEqual([p["guid"] for p in packets], [key, group, caption, only])
+            self.assertEqual(self.image_tick(), [])
+            self.assertEqual(self.records()[key]["text"], "[Attachment not shown]")
+            self.assertEqual(self.records()[group]["text"], "look")
+            box = ImageInbox(fixture.ASSISTANT, clock=lambda: self.now)
+            box.authorize([Grant("one", "synthetic", hashlib.sha256(HANDLE.encode()).hexdigest(), 1,
+                                 self.grants["synthetic"]["since_ms"]),
+                           Grant("two", GROUP["alias"], GROUP["digest"], 1, pending["at_ms"])])
+            relay = Intake(read_binding(core.profile(fixture.RELAY)), core.spool, image_ticket=box.ticket)
+            reader = Intake(read_binding(core.profile(fixture.ASSISTANT)), core.spool, images=box)
+            for packet in packets:
+                event = packet["guid"]
+                self.assertTrue(box.stage(packet))
+                relay.receive(event)
+                relay.receive(event)
+                for _ in range(2):
+                    result = reader.read(event)
+                    self.assertEqual(result["event"], self.records()[event])
+                    sizes = [(int.from_bytes(img.data[16:20], "big"), int.from_bytes(img.data[20:24], "big"))
+                             for img in result["images"]]
+                    self.assertEqual(sizes, {key: [(1, 1)], group: [(1, 1), (48, 80)],
+                                             caption: [(48, 80), (1, 1)], only: [(48, 80)]}[event])
+                    for img in result["images"]:
+                        self.assertNotIn(b"Private Marker", img.data)
+                    self.assertEqual(result["reply_context"]["sender_id"],
+                                     "owner" if event in (key, caption) else None)
+                    self.assertTrue(result["images"][0].data.startswith(b"\x89PNG"))
+                self.assertNotIn("images", core.read_tool(event, ok=True))
+                self.assertTrue(reader.process(event)["skipped"])
+            self.assertEqual(box.queued_bytes, 0)
+            self.tick("ready")
+            self.assertEqual(self.records(), {})
+
+    def test_images_recovery_never_upgrades_a_text_reservation(self):
+        self.image_setup()
+        for route in [(1,), self.group]:
+            key = self.append("text", chats=route)
+            self.attach_image(key, key, self.png)
+            self.tick(None, stop="after_reservation")
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+            self.assertEqual(self.records()[key]["text"], "text")
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+
+    def test_images_count_limit_and_text_only_rollback(self):
+        self.image_setup()
+        for route in [(1,), self.group]:
+            key = self.append(None, chats=route)
+            for i in range(4):
+                self.attach_image(key, key + str(i), self.png)
+            packet, = self.image_tick()
+            self.assertEqual(packet["guid"], key)
+            self.assertEqual(len(packet["images"]), 4)
+            self.assertEqual(len(packet["sha256"]), 4)
+            self.grants, original = {}, self.grants
+            off = self.append("rollback", chats=route)
+            self.attach_image(off, off, self.png)
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+            self.grants = original
+            self.tick("ready")
+            self.assertEqual(self.records()[off]["text"], "rollback")
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+
+    def test_images_opt_in_and_source_guards(self):
+        self.image_setup()
+        for changes in [dict(generation=2), dict(account="other"), dict(third_party_agreement=False),
+                        dict(participants=[]), dict(chat="other"), dict(boundary=1000), dict(since_ms=self.now+5000)]:
+            saved = self.grants
+            self.grants = {alias: dict(grant, **changes) for alias, grant in saved.items()}
+            for route in [(1,), self.group]:
+                key = self.append(None, chats=route)
+                self.attach_image(key, key, self.png)
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+            self.grants = saved
+        excluded = self.append(None)
+        self.attach_image(excluded, excluded, self.png)
+        self.assertEqual(self.image_tick(EXCLUDED_GUID=excluded, NO_IMAGE_LOOKUP="1"), [])
+        self.assertEqual(len(self.records()), 15)
+        before = self.records()
+        for route in [(3,), (4,), (5,), self.group_chat(chat=OTHER["chat"], identifier="second")]:
+            key = self.append(None, chats=route)
+            self.attach_image(key, key, self.png)
+        for fields in [dict(handle_id=2), dict(is_from_me=1), dict(date_edited=1), dict(date_retracted=1)]:
+            key = self.append(None, **fields)
+            self.attach_image(key, key, self.png)
+        self.db.execute("DELETE FROM chat_handle_join WHERE chat_id=? AND handle_id=2", self.group)
+        key = self.append(None, chats=self.group)
+        self.attach_image(key, key, self.png)
+        self.assertEqual(self.image_tick(METADATA_ONLY="1", NO_IMAGE_LOOKUP="1"), [])
+        self.assertEqual(self.records(), before)
+
+    def test_images_require_fresh_approval_after_membership_returns(self):
+        self.image_setup()
+        self.db.execute("DELETE FROM chat_handle_join WHERE chat_id=? AND handle_id=2", self.group)
+        self.db.commit()
+        self.assertEqual(self.image_tick(), [])
+        self.db.execute("INSERT INTO chat_handle_join VALUES(?,2)", self.group)
+        key = self.append(None, chats=self.group)
+        self.attach_image(key, key, self.png)
+        self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+        self.approve(dict(GROUP, since_ms=self.now))
+        self.grants[GROUP["alias"]].update(since_ms=self.now, token="renewed")
+        self.tick("ready")
+        key = self.append(None, chats=self.group)
+        self.attach_image(key, key, self.png)
+        self.assertEqual([p["guid"] for p in self.image_tick()], [key])
+
+    def test_images_text_only_tick_still_observes_membership_loss(self):
+        self.image_setup()
+        self.db.execute("DELETE FROM chat_handle_join WHERE chat_id=? AND handle_id=2", self.group)
+        self.db.commit()
+        self.tick("ready", metadata=True)
+        self.db.execute("INSERT INTO chat_handle_join VALUES(?,2)", self.group)
+        key = self.append("same members again", chats=self.group)
+        self.attach_image(key, key, self.png)
+        self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+        self.assertEqual(self.records()[key]["text"], "same members again")
+
+    def test_images_revoke_during_first_decode_stops_batch(self):
+        self.image_setup()
+        key = self.append("caption")
+        for name in ("a", "b"):
+            self.attach_image(key, name, self.png)
+        self.assertEqual(self.image_tick(REVOKE_DURING_DECODE="1"), [])
+        self.assertEqual(self.records()[key]["text"], "caption")
+
+    def test_images_ambiguous_group_never_looks_up_attachments(self):
+        self.image_setup()
+        self.group_chat(chat=OTHER["chat"], identifier="second")
+        key = self.append("first", chats=self.group)
+        self.attach_image(key, "one", self.png)
+        self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+        self.assertEqual(self.records()[key]["text"], "first")
+
+    def test_images_shared_file_in_excluded_chat_keeps_only_text(self):
+        self.image_setup()
+        first = self.append(None)
+        other = self.append(None, chats=(4,))
+        self.attach_image(first, "shared", self.png)
+        self.attach_image(other, "shared")
+        self.assertEqual(self.image_tick(), [])
+        self.assertEqual(list(self.records()), [first])
+
+    def test_images_alternate_file_spelling_and_replacement_require_provenance(self):
+        self.image_setup()
+        original = self.append(None)
+        other = self.append(None, chats=(4,))
+        self.attach_image(original, "original", self.png)
+        self.attach_image(other, "./original")
+        swapped = self.append(None, chats=self.group)
+        self.attach_image(swapped, "replacement", self.png)
+        write(self.images / "new", self.png, 0o600)
+        os.replace(self.images / "new", self.images / "replacement")
+        self.assertEqual(self.image_tick(), [])
+        self.assertEqual(set(self.records()), {original, swapped})
+
+    def test_images_byte_and_pixel_boundaries(self):
+        self.image_setup()
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        def mono(width, height):
+            header = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
+            bitmap = bytes((1 + (width + 7) // 8) * height)
+            return (self.png[:8] + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bitmap))
+                    + chunk(b"IEND", b""))
+
+        edge = self.append(None)
+        self.attach_image(edge, "wide", mono(8192, 1))
+        for width, height in [(8193, 1), (8000, 4001)]:
+            key = self.append(None, chats=self.group)
+            self.attach_image(key, key, mono(width, height))
+        self.assertEqual([p["guid"] for p in self.image_tick()], [edge])
+        # An ignorable private PNG chunk reaches the byte boundary without
+        # making the bitmap or the private output large.
+        padding = bytes((8 << 20) - len(self.png) - 12)
+        padded = self.png[:-12] + chunk(b"paDd", padding) + self.png[-12:]
+        self.assertEqual(len(padded), 8 << 20)
+        for count, route in [(2, self.group), (3, (1,))]:
+            key = self.append("caption", chats=route)
+            self.attach_image(key, key + "a", padded)
+            self.attach_image(key, key + "b", padded)
+            if count == 3:
+                self.attach_image(key, key + "c", self.png)
+            packets = self.image_tick()
+            self.assertEqual([len(p["images"]) for p in packets], [2] if count == 2 else [])
+            self.assertEqual(self.records()[key]["text"], "caption")
+
+    def test_images_refuse_whole_set_keep_caption_or_placeholder(self):
+        self.image_setup()
+        write(self.images / "valid", self.png, 0o600)
+        (self.images / "link").symlink_to(self.images / "valid")
+        os.link(self.images / "valid", self.images / "hard")
+        write(self.images.parent / "outside", self.png, 0o600)
+        (self.images / "dir").symlink_to(self.images.parent)
+        with (self.images / "large").open("wb") as output:
+            output.truncate(8 * 1024 * 1024 + 1)
+        for route in [(1,), self.group]:
+            for name, data, mime in [("missing", None, "image/png"), ("../outside", None, "image/png"),
+                                     ("dir/outside", None, "image/png"), ("hard", None, "image/png"),
+                                     ("link", None, "image/png"), ("large", None, "image/png"),
+                                     ("text", b"not an image", "image/png"), ("wrong", self.png, "image/jpeg"),
+                                     ("other", self.png, "application/octet-stream")]:
+                key = self.append(None, chats=route)
+                self.attach_image(key, name, data, mime)
+            key = self.append("caption", chats=route)
+            self.attach_image(key, key, self.png)
+            self.attach_image(key, "missing")
+            key = self.append("five", chats=route)
+            for i in range(5):
+                self.attach_image(key, key + str(i), self.png)
+            self.assertEqual(self.image_tick(), [])
+        texts = [record["text"] for record in self.records().values()]
+        self.assertEqual(texts.count("[Attachment not shown]"), 18)
+        self.assertEqual(texts.count("caption"), 2)
+        self.assertEqual(texts.count("five"), 2)
 
     def test_attachment_text_and_placeholder_in_approved_chats(self):
         self.approve(GROUP)

@@ -23,7 +23,7 @@ mkdir -p "$app/Contents/MacOS"
 /bin/cp Info.plist "$app/Contents/Info.plist"
 /usr/bin/xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -O -warnings-as-errors \
     -module-cache-path "${TMPDIR:-/tmp}/theseus-replies-swift" $define \
-    Files.swift Database.swift Text.swift Messages.swift Spool.swift Reader.swift main.swift \
+    Files.swift Database.swift Text.swift Images.swift Messages.swift Spool.swift Reader.swift main.swift \
     -o "$app/Contents/MacOS/TheseusReplies"
 /usr/bin/codesign --sign "$signing" --options runtime --timestamp=none "$app"
 /usr/bin/codesign --verify --strict --verbose=2 "$app"
