@@ -105,16 +105,17 @@ function connector(rail, signal) {
     const y = row && row.top + row.height / 2;
     if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
         start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
-    const end = current.firstChild.getBoundingClientRect().right + 9;
+    const label = current.firstChild.getBoundingClientRect();
     const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
     // Turn beyond the row edge so the vertical line clears other rows’ menus.
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, row.left + (summary ? -9 : 23)) +
-      ' ' + route(end, y, box.right + 4, top, head.left - 10);
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) +
+      ' ' + route(label.right + 9, y, box.right + 4, top, head.left - 10);
   }
   function threadPath() {
     const box = panel.getBoundingClientRect();
     if (!box.width || !get('all-threads').hidden || get('clew').dataset.summary) return;
     const composing = panel.closest('[data-new-thread]');
+    if (!composing && name.hidden) return;
     const clip = composing ? box : get('threads').getBoundingClientRect();
     const from = firstLine(composing ? draft : held.hidden ? name : heldTitle);
     const to = firstLine(composing ? writing : active.firstElementChild);
@@ -328,7 +329,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
           if (item.folder || item.more) {
             link = document.createElement('button');
             link.type = 'button';
-            link.className = 'rail-heading';
+            if (item.more) link.className = 'rail-heading';
           } else link = makeLink(item.id);
           links.set(id, link);
           rail.append(link);

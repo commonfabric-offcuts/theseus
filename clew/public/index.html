@@ -109,8 +109,14 @@
         </div>
       </div>
     </div>
+    <section id="topic-list" hidden aria-labelledby="topic-title">
+      <nav id="topic-active" aria-label="Active threads"></nav>
+      <p id="topic-finished" hidden>Everything here is done</p>
+      <button type="button" id="topic-new" aria-controls="reply">New thread</button>
+      <div id="topic-past"></div>
+    </section>
     <div id="thread-head">
-      <button type="button" id="close-thread" aria-label="Close thread" aria-controls="all-threads" hidden></button>
+      <button type="button" id="close-thread" aria-label="Close thread" aria-keyshortcuts="Meta+ArrowRight" aria-controls="topic-list" hidden></button>
       <h2 id="thread-title" tabindex="0" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" hidden></h2>
     </div>
     <div id="thread-people" hidden></div>
@@ -154,6 +160,17 @@
   </template>
   <template id="reply-controls">
     <div class="reply-to">To <strong></strong></div>
+    <div class="reply-alternate" hidden>
+      <span data-other-label aria-live="polite"></span>
+      <button type="button" data-show-other>Show it</button>
+      <button type="button" data-check-draft>Check again</button>
+      <div data-other-card hidden>
+        <div data-other-text dir="auto" tabindex="0"></div>
+        <button type="button" data-copy-other>Copy</button>
+        <button type="button" data-next-copy hidden>Next draft</button>
+        <button type="button" data-close-other>Close</button>
+      </div>
+    </div>
     <div class="reply-box">
       <textarea id="inline-writing-body" rows="2" aria-label="Write a reply" placeholder="Write a reply…"></textarea>
       <div class="reply-files"></div>
@@ -166,6 +183,9 @@
     </div>
     <div class="reply-feedback">
       <span role="status"></span>
+      <button type="button" data-view-sent hidden>View sent thread</button>
+      <button type="button" data-copy-own hidden>Copy my text</button>
+      <button type="button" data-recover-draft hidden>Check session</button>
       <button type="button" data-check hidden>Check send</button>
     </div>
   </template>
