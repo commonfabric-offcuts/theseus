@@ -15319,11 +15319,10 @@ async function openAttachment(control, { name, size, read, current, notice, down
 
 // Keep the timestamp and its link separate from the change control. Core
 // only supplies a comparison when this reader actually saw an older text.
-function editMark(after, item, redraw, firstSent = '') {
+function editMark(after, item, redraw, caption = 'Edited') {
   if (!after || !(item.edited_ms || item.struck || item.revision > 1)) return;
   const mark = after.ownerDocument.createElement(item.struck ? 'button' : 'span');
   mark.className = 'message-edited';
-  const caption = firstSent ? 'Edited, first sent ' + firstSent : 'Edited';
   mark.textContent = caption;
   if (item.struck) {
     mark.type = 'button';
@@ -15644,7 +15643,7 @@ function paint(host, item, session, showChanges) {
 
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-function drawWords(host, item, session, onExpanded, stamp, firstSent) {
+function drawWords(host, item, session, onExpanded, stamp, editCaption) {
   let more, shown = false;
   let retire = paint(host, item, session, shown);
   function redraw(next) {
@@ -15654,7 +15653,7 @@ function drawWords(host, item, session, onExpanded, stamp, firstSent) {
     if (item.preview) host.append(more);
     onExpanded?.();
   }
-  const edited = editMark(stamp, item, redraw, firstSent);
+  const edited = editMark(stamp, item, redraw, editCaption);
   function dispose() {
     edited?.remove();
     retire();
@@ -15695,6 +15694,7 @@ function drawWords(host, item, session, onExpanded, stamp, firstSent) {
 
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date$1 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+let shortDate;
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
@@ -15720,6 +15720,22 @@ function calendarDay(sent, now) {
   if (nextDayStart(sent) === today) return 'Yesterday';
   const year = new Date(sent).getFullYear();
   return dayFormat.format(sent).replace(',', '') + (year === new Date(now).getFullYear() ? '' : ' ' + year);
+}
+
+function editTime(ms, columnTime) {
+  const time = hours.format(ms);
+  if (dayStart(ms) === dayStart(columnTime)) return time;
+  shortDate ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+  const format = new Date(ms).getFullYear() === new Date(columnTime).getFullYear() ? shortDate : date$1;
+  return format.format(ms) + ', ' + time;
+}
+
+function editCaption(item, placement) {
+  const columnTime = placement?.at_ms ?? item.sent_ms;
+  const latest = item.edited_ms;
+  let label = latest && latest !== placement?.at_ms ? 'Edited ' + editTime(latest, columnTime) : 'Edited';
+  if (placement) label += ', first sent ' + editTime(item.sent_ms, columnTime);
+  return label;
 }
 
 function bylineDetail(item, nameOf) {
@@ -15850,7 +15866,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   const askStyle = ask && JSON.stringify(ask);
   const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
     item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview,
-    entry.placement ? item.sent_ms : null]);
+    entry.placement?.at_ms ?? null]);
   if (entry.style === style && entry.body === item.body &&
       (keepReceipt || !entry.answered && entry.askStyle === askStyle)) return;
   if (!keepReceipt) {
@@ -15872,7 +15888,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
     entry.retire = drawWords(entry.words, item, session, onExpanded, name,
-      entry.placement ? hours.format(item.sent_ms) : '');
+      revised ? editCaption(item, entry.placement) : undefined);
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
   }
 }

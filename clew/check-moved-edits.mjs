@@ -40,14 +40,15 @@ async function sample(route, story) {
       struck: null, edited_ms: null, edit_placement: null });
   });
   opener.revision = 2;
+  opener.sent_ms = new Date(time(30)).setDate(new Date().getDate() - 1);
   opener.edited_ms = time(37);
   own.revision = moved.revision = 2;
-  own.edited_ms = time(35, 45);
+  own.edited_ms = time(40);
   moved.edited_ms = time(36);
   moved.struck = { revision: 1, cuts: [], added: [{ start: 0, end: 12 }] };
-  for (const [item, offset] of [[own, 1], [moved, 2]]) {
+  for (const [item, offset, at_ms] of [[own, 1, time(35, 45)], [moved, 2, time(36)]]) {
     item.edit_placement = { root_id: opener.id, previous: [item.seq, 0], previous_ms: item.sent_ms,
-      position: [last.seq, offset], at_ms: item.edited_ms };
+      position: [last.seq, offset], at_ms };
   }
   story.items = items;
   story.meta = { instance_id: feed.instance_id, membership_revision: feed.membership_revision,
@@ -77,16 +78,23 @@ async function verify(browser, origin, width) {
     assert.equal(await markers.last().evaluate(row => row.nextElementSibling.dataset.id), last.id);
     assert.match(await markers.first().innerText(), /1:32 PM.*edited this message\. It’s now at 1:36 PM/s);
     assert.equal(await card(opener).locator('.message-link').textContent(), '1:30 PM');
-    assert.equal(await card(opener).locator('.message-edited').textContent(), 'Edited');
+    const editDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(opener.edited_ms);
+    assert.equal(await card(opener).locator('.message-edited').textContent(), 'Edited ' + editDay + ', 1:37 PM');
     assert.equal(await card(moved).locator('.message-link').textContent(), '1:36 PM');
     assert.equal(await card(moved).locator('.message-edited').textContent(), 'Edited, first sent 1:32 PM');
-    assert.equal(await card(own).locator('.message-link time').getAttribute('datetime'), new Date(own.edited_ms).toISOString());
-    assert.equal(await card(own).locator('.message-edited').innerText(), 'Edited, first sent 1:35 PM');
+    assert.equal(await card(own).locator('.message-link time').getAttribute('datetime'), new Date(own.edit_placement.at_ms).toISOString());
+    assert.equal(await card(own).locator('.message-edited').innerText(), 'Edited 1:40 PM, first sent 1:35 PM');
     assert.equal(await card(moved).locator('.new-line small').innerText(), 'edited since you read it');
     if (CLEW_CAPTURE_DIR) {
-      if (phone) await markers.first().evaluate(row => row.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      if (phone) await markers.first().evaluate(row => {
+        row.scrollIntoView({ block: 'start', behavior: 'instant' });
+        row.ownerDocument.defaultView.scrollBy({ top: -62, behavior: 'instant' });
+      });
       else await markers.first().scrollIntoViewIfNeeded();
-      await page.screenshot({ path: join(CLEW_CAPTURE_DIR, browser.browserType().name() + '-moved-' + width + '.png') });
+      const picture = name => join(CLEW_CAPTURE_DIR, browser.browserType().name() + '-' + name + '-' + width + '.png');
+      await page.screenshot({ path: picture('moved') });
+      await card(opener).screenshot({ path: picture('edited-in-place') });
+      await card(own).screenshot({ path: picture('edited-again') });
     }
     const jump = markers.first().getByRole('button', { name: 'Go to it' });
     if (phone) await jump.tap();
