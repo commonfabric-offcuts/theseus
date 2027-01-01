@@ -152,7 +152,10 @@ arrivals.
 Outcome badges use the same waiting count as For you. When the reader
 unfollows an outcome, only Asks with no one to take them over count toward
 its badge. The topics inside still show their own Asks. The badge check
-uses a second tab to follow and unfollow twice while the reader stays put.
+uses a second tab to follow and unfollow while the reader stays put and
+again while switching outcomes. When the new outcome starts with a fresh
+change cursor, Clew refreshes cached counts in the background so it can
+catch a follow change missed during the switch.
 
 Selecting a topic keeps its name in line with its neighbors. On desktop
 the connector stops 9 px before the name. Each folder level steps in 14 px

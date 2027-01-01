@@ -179,6 +179,13 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
     async first() { await load(); return rows?.[0]; },
     async lookup(id) {
       if (!rows || needList) await load();
+      else {
+        // The rail just baselined a new actor cursor. It may have skipped
+        // a follow change when the previous outcome's poll was cancelled.
+        // Reuse the names immediately and reconcile cached badges in parallel.
+        needCounts = true;
+        void load();
+      }
       return rows?.find(row => row.id === id);
     },
     changed(keys) {
