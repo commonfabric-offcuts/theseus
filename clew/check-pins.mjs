@@ -1,0 +1,234 @@
+// Functional checks on a disposable loopback board. No timings or speed verdict.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const [fixture, scratch, checkout = fileURLToPath(new URL('../', import.meta.url))] = process.argv.slice(2);
+const { AIM_CHROME, AIM_PLAYWRIGHT_CORE } = process.env;
+assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
+  '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
+const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
+
+async function exercise(engine, browser, width) {
+  const dir = await mkdtemp(join(scratch, 'pins-'));
+  const host = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('./check-pins.py', import.meta.url)),
+    fixture, checkout, dir], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const exited = once(host, 'exit');
+  const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
+  const phone = width === 390, control = process.env.CLEW_CONTROL === '1';
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 980 },
+    hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+  page.setDefaultTimeout(6500);
+  const find = css => page.locator(css), entry = find('#open-pins'), gallery = find('#pins-gallery');
+  const rows = find('#pins-list .pin-row'), cards = gallery.locator('.pins-card');
+  const press = el => phone ? el.tap() : el.click();
+  const focus = el => el.evaluate(node => document.activeElement === node);
+  const wait = css => find(css).waitFor({ state: 'attached' });
+  const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  const capture = async name => {
+    if (!process.env.CLEW_PICTURES) return;
+    await frame();
+    await page.screenshot({ path: join(process.env.CLEW_PICTURES, [engine.name(), width, name].join('-') + '.png') });
+  };
+  const errors = [], assets = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', req => { if (/\/pinned-pieces\.(mjs|css)(\?|$)/.test(req.url())) assets.push(req.url()); });
+  try {
+    const { origin, instance, edited, thread, private: whisper, pins } = JSON.parse((await lines.next()).value);
+    assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+    assert.match(instance, /^synthetic-/);
+    const address = origin + '/clew/?topic=orchard';
+    await page.addInitScript(() => {
+      const send = window.fetch;
+      const test = window.testPins = { reads: [], previews: [] };
+      window.fetch = async function(url, init) {
+        if (String(url).endsWith('/api/view')) {
+          const { name, args } = JSON.parse(init.body);
+          if (name === 'topic_pins') {
+            test.reads.push(document.querySelector('#clew')?.dataset.topic);
+            if (window.failPins) return Response.json({ recorded: false, error: { code: 'FORBIDDEN' } }, { status: 403 });
+          }
+          if (name === 'topic_messages' && args.window_snapshot && args.message_ids)
+            test.previews.push(...args.message_ids);
+        }
+        return send.call(this, url, init);
+      };
+    });
+    const counts = count => entry.filter({ hasText: 'Pinned ' + count }).waitFor({ state: 'attached' });
+    const hidden = () => gallery.waitFor({ state: 'hidden' });
+    const open = async () => {
+      await press(entry);
+      await gallery.locator('.topic-tabs [aria-current=page]#open-pins').waitFor();
+      await cards.first().waitFor();
+    };
+    const topic = async id => {
+      if (phone) await press(find('.clew-phone-nav:visible [aria-controls=topic-panel]'));
+      await press(find('#outline a[data-topic-id="' + id + '"]'));
+      await wait('#clew[data-topic="' + id + '"]');
+    };
+    const readOnly = async () => {
+      if (phone) await press(find('.clew-phone-nav:visible [aria-controls=all-threads]'));
+      const next = find((phone ? '#day-list' : '#threads') + ' a[data-thread-id="' + whisper + '"]');
+      await press(next);
+      await page.waitForURL(url => url.searchParams.get('message') === whisper);
+      await wait('#reply[data-journal=read-only]');
+      await hidden();
+    };
+    const home = async () => {
+      await press(find('#close-thread'));
+      await find('#topic-list:visible').waitFor();
+      assert.equal(await find('#messages .message-card, #reply textarea').count(), 0);
+      assert.equal(await find('#reply').getAttribute('data-journal'), null);
+    };
+    const active = () => gallery.locator('.topic-tabs .open-feed');
+    await page.goto(address + '&message=' + thread);
+    await wait('#reply[data-journal=ready]');
+    await counts(5);
+    await frame();
+    if (control) {
+      await press(entry);
+      await find('dialog.pins-gallery[open]').waitFor();
+      assert(await find('dialog.pins-gallery').evaluate(el => el.matches(':modal')));
+      await page.keyboard.press('Escape');
+      await hidden();
+      await readOnly();
+      await frame();
+      assert.equal(await entry.textContent(), 'Pinned');
+      await home();
+      await frame();
+      assert.equal(await entry.textContent(), 'Pinned');
+      assert.deepEqual(await page.evaluate(() => window.testPins.reads), ['orchard']);
+      console.log(JSON.stringify({ engine: engine.name(), width, modal: true, missingReadOnly: true, missingHome: true }));
+      return;
+    }
+    assert.deepEqual(assets, []);
+    assert.deepEqual(await page.evaluate(() => window.testPins), { reads: ['orchard'], previews: [] });
+    assert.equal(await rows.count(), 5);
+    const times = pins.map(pin => pin.kind === 'message' ? new Date(pin.edited_ms ?? pin.sent_ms).toISOString() : null);
+    assert.notEqual(pins[0].edited_ms, pins[0].pinned_ms);
+    const stamps = list => list.evaluateAll(nodes => nodes.map(node => node.querySelector('time')?.dateTime ?? null));
+    assert.deepEqual(await stamps(rows), times);
+    assert.deepEqual(await rows.locator('span').allTextContents(), pins.map(pin => pin.title));
+    assert.equal(await rows.locator(':not(span, time)').count(), 0);
+    await page.evaluate(async () => { await document.fonts.ready; scrollTo(0, 0); });
+    if (!phone) {
+      assert(await rows.evaluateAll(nodes => nodes.every(row =>
+        row.scrollWidth === row.clientWidth && row.firstChild.scrollHeight <= row.firstChild.clientHeight + 1)));
+      await capture('five');
+      await press(rows.first());
+      await cards.first().locator('table').waitFor();
+      assert(await focus(cards.first().locator('.pins-piece-name')));
+      await press(cards.first().getByText('Keep beside the chat'));
+      await find('.pins-beside table').waitFor();
+      await press(find('.pins-beside button').first());
+      await find('.pins-beside').waitFor({ state: 'hidden' });
+    }
+    await open();
+    await cards.first().locator('table').waitFor();
+    assert.deepEqual(await stamps(cards), times);
+    assert.equal(await cards.first().getAttribute('data-pin'), JSON.stringify(['message', edited, null]));
+    assert(await cards.evaluateAll(nodes => nodes.every(node => {
+      const title = node.querySelector('.pins-piece-name');
+      return title.scrollWidth <= title.clientWidth + 1;
+    })));
+    assert.equal(await find('dialog[open]').count(), 0);
+    assert.equal(await gallery.getByText(/pinned pieces?$/i).count(), 0);
+    assert(await focus(active()));
+    assert.equal(await gallery.evaluate(el => el.scrollWidth), await gallery.evaluate(el => el.clientWidth));
+    await capture('pinned');
+    const search = phone ? gallery.locator('[aria-haspopup=dialog]') : find('#clew-search');
+    await press(search);
+    await find('dialog[aria-label=Search][open]').waitFor();
+    await page.keyboard.press('Escape');
+    await find('dialog[aria-label=Search]').waitFor({ state: 'hidden' });
+    await press(active());
+    await hidden();
+    await entry.focus();
+    await page.evaluate(() => scrollTo(0, 80));
+    await frame();
+    const offset = await page.evaluate(() => scrollY);
+    assert(offset > 0);
+    await page.keyboard.press('Enter');
+    await active().waitFor();
+    await page.keyboard.press('Escape');
+    await hidden();
+    await frame();
+    assert(await focus(entry));
+    assert.equal(await page.evaluate(() => scrollY), offset);
+    await page.goForward();
+    await active().waitFor();
+    await page.goBack();
+    await hidden();
+    assert(await focus(entry));
+    for (const [tab, target] of [['.open-team', '#team-list'], ['[data-knowledge]', '#knowledge']]) {
+      await open();
+      await press(gallery.locator(tab));
+      await find(target + ' .topic-tabs').waitFor();
+      await hidden();
+      await press(entry);
+      await active().waitFor();
+      await press(active());
+      await hidden();
+    }
+    await open();
+    await readOnly();
+    await counts(5);
+    await open();
+    await press(active());
+    await hidden();
+    await home();
+    await counts(5);
+    await open();
+    await topic('trail');
+    await counts(1);
+    await hidden();
+    assert.equal(await rows.count(), 1);
+    if (!phone) await capture('one');
+
+    // Keep this document and its layout cache across both return visits.
+    host.stdin.write('reduce\n');
+    assert.equal(JSON.parse((await lines.next()).value).length, 1);
+    await topic('orchard');
+    await counts(1);
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.first().locator('span').textContent(), pins[0].title);
+    const height = () => find('#pins-list').evaluate(el => el.getBoundingClientRect().height);
+    if (!phone) assert.equal(await height(), await rows.first().evaluate(el => el.getBoundingClientRect().height));
+    await open();
+    assert.equal(await cards.count(), 1);
+    await topic('trail');
+    await counts(1);
+    await page.evaluate(() => { window.failPins = true; window.testPins.reads = []; });
+    await topic('orchard');
+    await page.waitForFunction(() => window.testPins.reads.includes('orchard'));
+    await frame();
+    assert.equal(await height(), 0);
+    assert.equal(await entry.textContent(), 'Pinned');
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), width, tap: phone,
+      rail: !phone, edited: true, revisit: true, tabs: true, search: true, history: true, offset, home: true, readOnly: true, gap: 0 }));
+  } catch (error) {
+    console.error({ errors, assets, url: page.url(), test: await page.evaluate(() => window.testPins),
+      status: await find('#reader-status').textContent(), focus: await page.evaluate(() => document.activeElement.outerHTML.slice(0, 160)) });
+    await capture('failure');
+    throw error;
+  } finally {
+    await page.close();
+    if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');
+    const [code] = await exited;
+    assert.equal(code, 0);
+    assert.deepEqual(await readdir(dir), []);
+    await rmdir(dir);
+  }
+}
+for (const engine of [chromium, webkit]) {
+  const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+  try {
+    for (const width of [1280,390,1728]) await exercise(engine, browser, width);
+  } finally { await browser.close(); }
+}

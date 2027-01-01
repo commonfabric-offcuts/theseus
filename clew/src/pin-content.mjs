@@ -5,7 +5,6 @@ import { timeNode } from '../../web/times.mjs';
 import { formatNodes, formatWords } from '../../web/message-format.mjs';
 import { releaseChart } from '../../web/release-chart.mjs';
 
-export const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
 export const attachmentPin = kind => kind === 'picture' || kind === 'file';
 
 export function pinTarget(topic_id, pin) {

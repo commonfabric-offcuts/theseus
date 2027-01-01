@@ -373,12 +373,12 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
   await press(room.locator('.room-back'));
   await top();
   await press(page.locator('[data-pins=large]:visible').first());
-  const gallery = page.locator('dialog.pins-gallery[open]');
+  const gallery = page.locator('section.pins-gallery:visible');
   const pinned = gallery.locator('.pin-words');
   await pinned.waitFor();
   await verify(pinned, 'pin');
   await print(gallery.locator('.pins-card').nth(1).locator('.message-file'));
-  await press(gallery.getByText('Open the topic here', { exact: true }));
+  await press(gallery.locator('.open-feed'));
   await gallery.waitFor({ state: 'hidden' });
   assert.equal(pdfReads.length, 5);
   if (width === 1440) {
