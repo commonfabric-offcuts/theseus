@@ -17,7 +17,7 @@ function windowPage({ scope, cursor }, items = [], through = 10, more = false) {
       after_seq: items.at(-1).seq } : null };
 }
 
-function setup({ changes, page, busy = () => {} } = {}) {
+function setup({ changes, page, selected, busy = () => {} } = {}) {
   const calls = [], paints = [], errors = [];
   const api = { async view(name, args, options) {
     calls.push({ name, args, options });
@@ -29,7 +29,7 @@ function setup({ changes, page, busy = () => {} } = {}) {
     if (args.project && changes) return reply(await changes(args.windows));
     return reply({ windows: args.windows.map(w => windowPage(w)), topics: [] });
   } };
-  const list = topicList({ api, bootstrap, busy, paint: (...args) => paints.push(args),
+  const list = topicList({ api, bootstrap, busy, selected, paint: (...args) => paints.push(args),
     failed(error) { if (error) errors.push(error); } });
   return { list, calls, paints, errors, reads: () => calls.filter(call => call.name === 'workspace_topics').length };
 }
@@ -357,4 +357,46 @@ test('closed folders can be found from a deep link or a previously loaded topic 
   assert.equal(reads(), 3);
   list.clear();
   assert.deepEqual(list.ancestors('deep'), []);
+});
+
+test('same-outcome Search finds an unopened home without replacing loaded pages or accepting a late selection', async () => {
+  let selected = 'harbor';
+  const held = Promise.withResolvers();
+  const { list, calls, errors, reads, paints } = setup({
+    selected: () => selected,
+    async page({ selected_topic_id: id, cursor }) {
+      if (cursor) return { items: [row('last')] };
+      if (id === 'late') await held.promise;
+      return { items: [row('harbor')], next_cursor: 'next',
+        selected_home: { topic_id: id, home: id === 'harbor' ? null : 'garden' },
+        folders: [{ id: 'garden', parent_id: null, name: 'Garden' }] };
+    },
+  });
+  await list.show('w');
+  await list.more();
+  selected = 'last';
+  await list.show('w');
+  assert.equal(reads(), 2, 'a loaded row needs no read');
+  selected = 'trail';
+  await list.show('w');
+  assert.equal(list.path('trail'), 'w / Garden');
+  assert.equal(reads(), 3);
+  const read = calls.at(-1);
+  assert.equal(read.options.readClass, 'background');
+  assert.deepEqual(read.args, { workspace_id: 'w', limit: 1, scope: 'root',
+    order_scope: 'level', selected_topic_id: 'trail' });
+  await list.show('w');
+  assert.equal(reads(), 3);
+  selected = 'late';
+  const pending = list.show('w');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads(), 4);
+  selected = 'trail';
+  await list.show('w');
+  held.resolve();
+  await pending;
+  assert.equal(list.path('trail'), 'w / Garden');
+  assert.deepEqual(list.ancestors('late'), []);
+  assert.deepEqual(paints.at(-1)[0].filter(item => item.id).map(item => item.id), ['harbor', 'last']);
+  assert.deepEqual(errors, []);
 });

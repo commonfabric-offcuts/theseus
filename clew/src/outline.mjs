@@ -242,7 +242,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary, loading;
+  let menus, choices = [], summary, loading, returnAfterHome;
   function paintMore(button) {
     const id = button.dataset.more ?? null;
     const paging = loading?.some(action => action.more === id) ?? false;
@@ -385,6 +385,11 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (!pointing) order(items);
       mark(current);
       if (replacement) links.get(key(replacement)).focus();
+      if (returnAfterHome && !list.locating) {
+        const resume = returnAfterHome;
+        returnAfterHome = null;
+        resume();
+      }
       if (!current && !get('clew').dataset.summary) {
         text(get('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
         get('messages').removeAttribute('aria-busy');
@@ -402,6 +407,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       retry.setAttribute('aria-disabled', String(active && !retryable));
     },
     failed(error) {
+      if (error) returnAfterHome = null;
       if (error && expired(error)) return;
       listFailed(Boolean(error));
       if (!current) get('messages').removeAttribute('aria-busy');
@@ -423,6 +429,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
     select(id, summary) {
+      returnAfterHome = null;
       creation.dismiss();
       close();
       current = id;
@@ -445,6 +452,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       }
     },
     clear() {
+      returnAfterHome = null;
       close();
       choices = [];
       menus?.topics(choices);
@@ -454,7 +462,13 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       listFailed(false);
     },
     close, reveal,
-    topicFolder() {
+    topicFolder(resume) {
+      // A Search result can open before its containing folder is known.
+      // Defer this Left instead of sending it to the first unrelated row.
+      if (list.locating) {
+        returnAfterHome = resume;
+        return false;
+      }
       for (const folder of list.ancestors(current)) {
         const button = links.get('f:' + folder.id);
         if (button?.getAttribute('aria-expanded') === 'false') return button;

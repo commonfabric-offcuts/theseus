@@ -73,8 +73,11 @@ export function mountKeys(page, signal, actions) {
     actions?.reveal?.(page.querySelector(selector));
     const rows = Array.from(page.querySelectorAll(selector));
     if (selector === outline) {
+      const from = doc.activeElement;
       return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ??
-        actions?.topicFolder?.() ?? rows.find(shown);
+        actions?.topicFolder?.(() => {
+          if (!signal.aborted && doc.activeElement === from && move(enter(outline))) remember(from);
+        }) ?? rows.find(shown);
     }
     if (selector === threads) {
       return rows.find(row => row.dataset.threadId === lastThread && shown(row)) ?? rows.find(shown);
@@ -157,6 +160,7 @@ export function mountKeys(page, signal, actions) {
       } else next = step(Array.from(page.querySelectorAll(selector)), row, action);
       if (onPage && !next) next = enter(outline);
     }
+    if (next === false) return event.preventDefault(); // waiting for the selected home
     if (!next || !move(next)) return;
     event.preventDefault();
     remember(row);
