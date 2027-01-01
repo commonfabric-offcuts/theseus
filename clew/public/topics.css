@@ -540,6 +540,21 @@
 #pins-rail [data-pins="small"] { padding-inline: 6px; margin-inline-start: -6px; }
 #pins-rail [data-pins="small"] { color: var(--ink); font-weight: 650; }
 
+#pins-rail .pin-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding-block: 4px;
+  text-align: start;
+}
+.pin-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--read); }
+.pin-row:is(:hover, :focus) span { color: var(--ink); }
+.pin-row time { flex: none; margin-inline-start: auto; white-space: nowrap; font-size: 13px; }
+.pin-row:hover span { text-decoration: underline; text-underline-offset: 4px; }
+#pins-rail button:focus-visible { outline-offset: -2px; }
+
 /* The tabs scroll away under the sticky title. Both views use one row. */
 #clew[data-topic] #topic-title { margin-bottom: 4px; }
 #clew:not([data-topic]) #topic-views, #clew[data-thread-window] #topic-views { display: none; }

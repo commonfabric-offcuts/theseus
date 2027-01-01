@@ -1,5 +1,6 @@
 // Native menu and keyboard checks against a disposable board. The optional checkout
 // lets the same driver demonstrate the missing behavior on its parent.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -33,6 +34,7 @@ async function decorate(context, origin) {
     const { name, args } = route.request().postDataJSON();
     if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
     const response = await route.fetch(), json = await response.json();
+    json.feed = expandPositions(json.feed);
     const items = json.feed.items;
     const root = items.at(-1).stack_position.root_id;
     const cover = { root_id: root, by: 'owner', at_ms: new Date().setHours(9, 21, 0, 0),

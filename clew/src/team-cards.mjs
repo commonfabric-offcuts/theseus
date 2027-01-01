@@ -17,7 +17,7 @@ function loadStyle(doc, href, signal) {
 // owns the visit, scroll position, actions and palette around those cards.
 export async function openTeamCards(host, options) {
   const { api, bootstrap, topicId, workspace, signal, checkedView, showForYou,
-    openMessage, close, backFocus, actionCurrent } = options;
+    openMessage, close, backFocus, actionCurrent, fullAppPath } = options;
   const doc = host.ownerDocument;
   const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking && actionCurrent();
   if (!/^[a-f0-9]+$/.test(bootstrap.build)) throw new Error('Team build could not be confirmed.');
@@ -135,6 +135,47 @@ export async function openTeamCards(host, options) {
     },
     wheelhouse: true,
   });
+  // Adapt only this Clew visit. The shared renderer retains the controls,
+  // their answer handlers and the expanded state of previously mounted rows.
+  const paintAsks = cards.messages.paintAsks.bind(cards.messages);
+  cards.messages.paintAsks = (entry, value) => {
+    const section = paintAsks(entry, value);
+    if (!section) return section;
+    const rows = new Map([...section.querySelectorAll('[data-agent-card-ask]')]
+      .map(article => [article.dataset.agentCardAsk, article]));
+    for (const item of value.asks_you.items) {
+      const { wait } = item;
+      const article = rows.get(wait.ask_id);
+      const prompt = article?.querySelector('.agent-card-ask-words');
+      if (!prompt) continue;
+      const card = doc.createElement('div');
+      card.className = 'clew-ask';
+      options.paintAskWords(card, options.teamAskWords(item));
+      prompt.replaceWith(card);
+      const actions = article.querySelector('.agent-card-ask-actions');
+      card.append(actions);
+      const group = actions.querySelector('.ask-choice-group');
+      if (!group) continue;
+      group.setAttribute('aria-label', card.querySelector('.clew-ask-question')?.textContent || 'Choices');
+      const buttons = [...group.querySelectorAll('button[data-option]')];
+      options.showSuggested(buttons, buttons.findIndex(button => button.dataset.option === wait.default));
+      if (group.querySelector('.clew-ask-alternatives')) {
+        // Team's arrow keys otherwise follow the original option order,
+        // including hidden choices, and skip the new disclosure button.
+        group.addEventListener('keydown', event => {
+          const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
+          if (!step) return;
+          const visible = [...group.querySelectorAll('button:not(:disabled, [hidden])')];
+          const index = visible.indexOf(event.target);
+          if (index < 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          visible[(index + step + visible.length) % visible.length].focus();
+        }, { capture: true });
+      }
+    }
+    return section;
+  };
   const page = new TeamPage({
     host: cardHost, workspace, read, send, bootstrap, cards, current, backHost: cardHost,
     reload: () => update(),
@@ -188,11 +229,13 @@ export async function openTeamCards(host, options) {
   // links in Clew, and leave other destinations available beside the draft.
   cardHost.addEventListener('click', event => {
     const link = event.target.closest('a[href]');
-    if (!link) return;
+    // File tiles with a preview own their click, even though their href is a source message.
+    if (!link || link.target || link.onclick || event.defaultPrevented) return;
     const url = new URL(link.getAttribute('href'), doc.location.origin);
-    if (url.origin !== doc.location.origin || !['/', '/clew/'].includes(url.pathname)) return;
+    if (url.origin !== doc.location.origin || !['/', '/clew/', '/clew'].includes(url.pathname)) return;
     const linkedTopic = url.searchParams.get('topic'), message = url.searchParams.get('message');
-    if (linkedTopic && !url.searchParams.has('view')) {
+    const path = fullAppPath(url);
+    if (linkedTopic && !path && !url.searchParams.has('view')) {
       if (url.pathname === '/') {
         const href = new URL('/clew/', doc.location.origin);
         href.searchParams.set('topic', linkedTopic);
@@ -202,12 +245,12 @@ export async function openTeamCards(host, options) {
       if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       if (current()) openMessage(linkedTopic, message, false);
-    } else if (url.pathname === '/') {
-      link.href = url.href;
+    } else if (path || url.pathname === '/') {
+      link.href = path || url.href;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
     }
-  }, { signal });
+  }, { signal, capture: true });
   signal.addEventListener('abort', () => {
     configureAskChoices(null);
     configureCoverAnswers(null);

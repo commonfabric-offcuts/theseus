@@ -51,10 +51,12 @@ async function check(browser, origin, width, before) {
   await page.route(origin + '/api/view', async route => {
     if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
     const response = await route.fetch(), json = await response.json();
-    for (const message of json.feed.items) if (message.stack_position) {
-      message.stack_position.can_move = true;
-      if (filed) Object.assign(message.stack_position, { below: true, aside_keep: false, aside_done: true });
-    }
+    const decorate = position => {
+      position.can_move = true;
+      if (filed) Object.assign(position, { below: true, aside_keep: false, aside_done: true });
+    };
+    for (const position of Object.values(json.feed.positions ?? {})) decorate(position);
+    for (const message of json.feed.items) if (message.stack_position) decorate(message.stack_position);
     await route.fulfill({ response, json });
   });
   try {

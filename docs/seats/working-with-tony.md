@@ -20,6 +20,12 @@ you are answering. Address the reply to the author of the request.
 Keep a private request in its existing private channel. Report what changed
 and what the requester can verify there.
 
+## Asking a person
+
+1. The first sentence of an Ask is the question itself, ending in "?", in 120 characters or fewer.
+2. Then at most three short facts, one per choice where that helps.
+3. No "@name" at the start, since the card already says who's asked.
+
 ## Observe, Orient, Decide, Act
 
 - **Observe** with a Tell. `--tells tony "Both fixes passed review."`

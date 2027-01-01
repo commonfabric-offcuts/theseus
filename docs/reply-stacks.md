@@ -409,6 +409,16 @@ Reads:
   retained dossier position once, including its cover. Named reads return all
   requested messages or refuse the batch. The page can retry an oversized
   batch in smaller groups and keeps the same admission checks.
+- A bootstrap that offers `read_formats.topic_feed_positions` lets Clew send
+  `position_format: "root-table-v1"` on `topic_opening` and `topic_dossiers`.
+  The older `read_formats.dossier_positions` covers only `topic_messages` and
+  `stack_positions`. Without a request the server keeps positions inline.
+  The table belongs to the opening's `feed` or the standalone dossier page.
+  It contains only roots referenced on that page. Each row carries its
+  `stack_position_ref` and a root can use `acts.cover_ref` for the same cover.
+  Core counts the shared bytes once before trimming. A sparse page can still
+  return inline positions when that fits more rows. Clew expands either form
+  before choosing a thread or following either cursor.
 - `message_acts {topic_id, cursor?, limit?}` pages the topic's messages that
   have any act, newest first, with `version`, the newest act the reader hears
   of. An older server can still refresh loaded messages this way.
@@ -707,6 +717,13 @@ Each stored pin has `kind`, `id` and `pinned_ms`. A Notebook pin
 uses the item ID, a wiki pin uses the wiki page ID (`kp-…`) and a Link pin
 uses the original sequence as a decimal string. All other pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
+
+For a readable local message pin, the summary also includes the message's
+`sent_ms` and latest `edited_ms` (null until edited). Moved, withdrawn and
+retracted placeholders omit these times. Clew uses the latest edit or the
+original send for messages, and the page edit time for Notebook pages.
+When no source time is available it omits the time. The pin's own
+`pinned_ms` records when it was saved and still determines pin order.
 
 The Pinned section of the right rail uses the same `topic_pins` response
 as the Feed. It lists only visible, local dossiers and messages in the open

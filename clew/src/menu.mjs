@@ -1,3 +1,5 @@
+import { rails } from './menu-targets.mjs';
+
 // No menu nodes, per-row listeners, or menu data until the user opens one.
 // Each invocation owns its listeners and the identity it was opened on.
 export function presentMenu({ anchor, label, excerpt, groups, choose, current, point, closed, restoreTo = anchor }) {
@@ -118,9 +120,13 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
     button.setAttribute('aria-expanded', 'false');
     show(main, label, button);
   }
-  menu.addEventListener('pointerdown', event => {
+  // WebKit can send a compatibility mousedown after a canceled pointerdown.
+  // Neither press should take focus from the newly opened menu.
+  const guardPress = event => {
     if (menu.hasAttribute('data-switching')) event.preventDefault();
-  });
+  };
+  menu.addEventListener('pointerdown', guardPress);
+  menu.addEventListener('mousedown', guardPress);
   menu.addEventListener('click', event => {
     const button = event.target.closest('button:enabled');
     if (button) activate(button);
@@ -163,19 +169,40 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
   doc.addEventListener('pointerdown', outside, { signal, capture: true });
   doc.addEventListener('focusin', outside, { signal });
   win.addEventListener('resize', () => close(true), { signal });
-  doc.addEventListener('wheel', outside, { signal, passive: true });
+  if (anchor.matches(rails)) {
+    // Ignore wheel momentum against a stationary topic or thread.
+    const origin = anchor.getBoundingClientRect();
+    doc.addEventListener('scroll', event => {
+      if (!event.target.contains(anchor)) return;
+      const rect = anchor.getBoundingClientRect();
+      if (rect.left !== origin.left || rect.top !== origin.top) close();
+    }, { signal, capture: true });
+  } else {
+    // A focused message menu keeps earlier history expanded while the
+    // reader scrolls. Preserve explicit wheel dismissal outside the menu.
+    doc.addEventListener('wheel', outside, { signal, passive: true });
+  }
   anchor.setAttribute('aria-expanded', 'true');
   const dialog = anchor.closest('dialog[open]');
   (dialog ?? doc.body).append(menu);
   dialog?.addEventListener('close', () => close(), { once: true, signal });
-  if (!win.matchMedia('(max-width: 760px)').matches) {
+  function position() {
+    if (win.matchMedia('(max-width: 760px)').matches) return;
     const rect = anchor.getBoundingClientRect();
     const left = point?.x ?? rect.right - menu.offsetWidth;
     const top = point?.y ?? rect.bottom;
     menu.style.left = Math.max(8, Math.min(left, win.innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.style.top = Math.max(8, Math.min(top, win.innerHeight - menu.offsetHeight - 8)) + 'px';
   }
+  position();
   focus(buttons[0]);
+  function unverified() {
+    const note = make('div', 'menu-notice', 'Couldn’t verify changes. Reopen the menu to try again.');
+    note.setAttribute('role', 'status');
+    menu.prepend(note);
+    position();
+    if (doc.activeElement?.hasAttribute('aria-disabled')) focus(buttons.find(b => !b.hasAttribute('aria-disabled')));
+  }
   function confirm(key, text) {
     const { buttons } = main;
     const button = buttons.find(b => b.dataset.command === key);
@@ -190,5 +217,5 @@ export function presentMenu({ anchor, label, excerpt, groups, choose, current, p
     button.textContent = text;
     button.removeAttribute('aria-disabled');
   }
-  return { close, confirm, get open() { return !signal.aborted; }, current };
+  return { close, confirm, unverified, signal, topic: !!anchor.dataset.topicId, get open() { return !signal.aborted; }, current };
 }

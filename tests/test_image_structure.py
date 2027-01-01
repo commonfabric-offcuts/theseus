@@ -14,6 +14,10 @@ from test_media import MediaCase
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
+def image_fixture(name):
+    return (Path(__file__).parent / 'fixtures' / 'media' / name).read_bytes()
+
+
 def png_chunk(kind, payload):
     encoded = kind + payload
     return struct.pack(">I", len(payload)) + encoded + struct.pack(">I", zlib.crc32(encoded) & 0xffffffff)
@@ -63,7 +67,7 @@ class ImageStructureCase(MediaCase):
         for name in ('screen.png', 'sixteen.png', 'palette.png', 'animated.png',
                      'progressive.jpg', 'multipicture.jpg', 'extended.webp', 'animated.webp'):
             with self.subTest(name=name):
-                data = (Path(__file__).parent / 'fixtures' / 'media' / name).read_bytes()
+                data = image_fixture(name)
                 content_type = 'image/' + ('jpeg' if name.endswith('.jpg') else name.rsplit('.', 1)[1])
                 media_id = 'variant-' + name.replace('.', '-')
                 envelope = self.begin(media_id, data, content_type=content_type)
