@@ -283,18 +283,19 @@ async function exercise(engine, browser, width) {
       check(title === (i === 3 ? eta : heading), 'full edited title', [i, title]);
       const details = piece.locator('.pins-details');
       check(!(await details.innerText()).includes('Final visit'), 'title appears only once', i);
-      if (i === 0 || i === 3) {
+      if (i >= 4) check(await details.locator('.md-quote').count() === 0, 'omit long preface', i);
+      if (i === 0 || i >= 3) {
         const values = await piece.locator('.md-table-wrap ~ .md-p').allTextContents();
         check(values.some(value => value.trim() === correction), 'correction stays below table', values);
       }
       if (i === 2) check((await details.innerText()).includes('Tomorrow at noon.'), 'keep second line');
-      if (i === 3) {
+      if (i === 3 || i === 4) {
         await piece.evaluate(node => {
           const shelf = node.closest('.pins-gallery');
           const top = shelf.querySelector('.pins-heading').getBoundingClientRect().bottom;
           shelf.scrollTop += node.getBoundingClientRect().top - top - 12;
         });
-        await capture('pin-eta');
+        await capture(i === 3 ? 'pin-eta' : 'pin-long-quote');
       }
     }
     assert.deepEqual(errors, []);

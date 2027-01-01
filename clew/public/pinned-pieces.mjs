@@ -1252,22 +1252,26 @@ async function attachmentContent(doc, pin, api, instance, alive, signal) {
 const hasPreface = nodes => nodes[0]?.classList?.contains('md-quote') &&
   nodes.slice(1).some(node => node.textContent.trim());
 
-// Core's summary has at most 180 code points. Only the opening line
-// can complete it, even if a later paragraph also matches.
+// Core takes a 512-character excerpt before dropping the quote, so
+// even a short summary can be clipped or just the fallback “Message”.
+// Only the opening line can complete it, never a later correction.
 function messageTitle(content, summary) {
+  const quoted = hasPreface(content);
+  if (quoted) content.shift();
   const first = content[0];
   if (!first?.matches?.('.md-p, .md-heading')) return;
   const text = first.textContent.trim();
   const line = text.split('\n', 1)[0].trim().replace(/\s+/g, ' ');
   // Core strips Markdown marks before truncating, even a literal tilde
   // in an ETA. Compare that form but show the original rendered line.
-  if (!summary) return;
-  const matches = value => value === summary ||
-    (value.startsWith(summary) && Array.from(summary).length === 180);
-  if (!matches(line)) {
+  if (!line || !summary) return;
+  // A quote can leave only part of a Markdown heading marker in the
+  // excerpt. The first rendered heading is already an explicit title.
+  const clipped = quoted && (summary === 'Message' || first.classList.contains('md-heading'));
+  if (!clipped && !line.startsWith(summary)) {
     const plain = line.replace(/[`*~]/g, '')
       .replace(/(?<![\p{L}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu, '');
-    if (!matches(plain.trim().replace(/\s+/g, ' '))) return;
+    if (!plain.trim().replace(/\s+/g, ' ').startsWith(summary)) return;
   }
   // A plain title cannot replace a working link. If the paragraph
   // continues, cut only at a literal newline and keep the source offsets.
@@ -1368,10 +1372,7 @@ async function pinContent({ doc, pin, topicId, workspaceId, session, read, alive
     const words = doc.createElement('div');
     words.className = 'pin-words';
     const content = prose(doc, source.body ?? '');
-    if (pin.kind === 'message') {
-      if (hasPreface(content)) content.shift();
-      fullTitle = messageTitle(content, pin.title);
-    }
+    if (pin.kind === 'message') fullTitle = messageTitle(content, pin.title);
     const message = { ...item, ...source, id: item.id };
     const body = doc.createElement('div');
     body.append(...content);

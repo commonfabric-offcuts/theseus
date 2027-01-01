@@ -76,7 +76,11 @@ def main():
                 for body in (f"## {heading}\n\n{FOUR}\n\n{correction}",
                              f"> Plan?\n\n## {heading}\n\n{FOUR}",
                              f"**{heading}**\nTomorrow at noon.\n\n{FOUR}",
-                             f"## {eta}\n\n{FOUR}\n\n{correction}"):
+                             f"## {eta}\n\n{FOUR}\n\n{correction}",
+                             f"> {'Q' * 401}\n\n## {heading}\n\n{FOUR}\n\n{correction}",
+                             f"> {'Q' * 401}\n\n{heading}\n\n{FOUR}\n\n{correction}",
+                             f"> {'Q' * 507}\n\n## {heading}\n\n{FOUR}\n\n{correction}",
+                             f"> {'Q' * 550}\n\n{heading}\n\n{FOUR}\n\n{correction}"):
                     mid = pin("Early draft", actor="reader")
                     board.command("message.edit", {"body": body}, {"message_id": mid},
                                   {"message_revision": 1}, actor="reader")
