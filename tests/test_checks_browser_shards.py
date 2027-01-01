@@ -15,8 +15,8 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from tests.legacy_browser_steps import prior_browser_steps
-from tools import browser_parts, unit_shards as check_plan, release_check
+from tests.legacy_browser_steps import prior_browser_steps, replay_browser_inventory
+from tools import browser_parts, known_reds, unit_shards as check_plan, release_check
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/checks.yml'
@@ -204,11 +204,14 @@ class BrowserShards(unittest.TestCase):
             return ended.exception.code, summary, json.loads(printed.getvalue()), plan
 
     def test_a_misspelled_historical_mode_cannot_create_a_step(self):
-        current = release_check.REQUIRED
-        for name in ("ligth", "reader-mutation", "webkit-colour"):
-            with self.subTest(name=name), self.assertRaises(KeyError):
-                prior_browser_steps(self, "rail", name)
-            self.assertEqual(release_check.REQUIRED, current)
+        current = release_check.REQUIRED, release_check.NATIVE_STEPS, dict(known_reds.NATIVE)
+        for name in ("ligth", "reader-mutation", "webkit-colour", "health"):
+            for pair in (("rail", name), (name, "rail")):
+                with self.subTest(pair=pair):
+                    with self.assertRaises(KeyError) as error:
+                        prior_browser_steps(self, *pair)
+                    self.assertEqual(error.exception.args, (name,))
+                    self.assertEqual((release_check.REQUIRED, release_check.NATIVE_STEPS, known_reds.NATIVE), current)
 
     def test_a_half_never_reports_the_entire_browser_mode(self):
         # Replay the earlier split plan without putting old modes in live Checks.
@@ -233,7 +236,7 @@ class BrowserShards(unittest.TestCase):
 
     def cancellation(self):
         fixture = json.loads((ROOT / 'tests/fixtures/cancelled-browser-44099688612.json').read_text())
-        prior_browser_steps(self, *(name[7:] for name in fixture['steps']))
+        replay_browser_inventory(self, fixture['steps'])
         return fixture
 
     def logged_results(self):

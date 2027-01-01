@@ -2077,7 +2077,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         return run
 
     def test_a_composer_step_whose_run_ended_is_taken(self):
-        prior_browser_steps(self, 'compose')
+        prior_browser_steps(self, COMPOSE_STEP[7:])
         self.candidate_fails((COMPOSE_STEP, self.COMPOSED))
         self.listing((COMPOSE_STEP, RED_CASE, self.live_summary("live-check", (COMPOSE_STEP, self.COMPOSED))))
         self.planned(FakeHost(self.config), known_reds=self.known)
@@ -2085,7 +2085,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
                          [(COMPOSE_STEP, RED_CASE)])
 
     def test_a_composer_step_whose_run_did_not_attest_its_end_is_refused(self):
-        prior_browser_steps(self, 'compose')
+        prior_browser_steps(self, COMPOSE_STEP[7:])
         # Cleanup closes the composer's browsers and writes native.json however its run ended; only these fields say
         # whether every planned phase ran and its fixture exited 0, with no signal.
         five = COMPOSE_PHASES[:5]
@@ -2599,7 +2599,7 @@ class DeployRefusesKnownRedsPolicy(PolicyRepository, KnownRedsFiles, DeployCase)
                            "live commit" % (RED_STEP, RED_CASE, POLICY, path))
 
     def test_a_live_compose_run_from_before_its_end_record_counts_when_it_names_the_case_failed_and_closed(self):
-        prior_browser_steps(self, 'compose')
+        prior_browser_steps(self, COMPOSE_STEP[7:])
         self.candidate_fails((COMPOSE_STEP, dict(more=self.END)))
         self.listing((COMPOSE_STEP, RED_CASE, self.live_summary("live-check", (COMPOSE_STEP, dict(more=self.BEFORE_END)))))
         self.planned(self.bare_host(), known_reds=self.known)
@@ -2607,7 +2607,7 @@ class DeployRefusesKnownRedsPolicy(PolicyRepository, KnownRedsFiles, DeployCase)
         self.assertEqual((taken["step"], taken["case"], taken["taken_by"]), (COMPOSE_STEP, RED_CASE, "live"))
 
     def test_an_old_compose_run_that_did_not_close_its_browser_or_fail_the_case_is_refused(self):
-        prior_browser_steps(self, 'compose')
+        prior_browser_steps(self, COMPOSE_STEP[7:])
         for live, words in ((dict(more=self.BEFORE_END, closed=False), "the live %s: the browser did not close" % COMPOSE_STEP),
                             (dict(more=self.BEFORE_END, failed=("another case",)), "nor among the cases that failed")):
             with self.subTest(words):
@@ -2617,7 +2617,7 @@ class DeployRefusesKnownRedsPolicy(PolicyRepository, KnownRedsFiles, DeployCase)
                 self.refused_known(self.bare_host(), words)
 
     def test_the_candidates_own_compose_run_still_needs_its_end_record(self):
-        prior_browser_steps(self, 'compose')
+        prior_browser_steps(self, COMPOSE_STEP[7:])
         # Only the live run may come from before the record: the candidate's harness writes it.
         self.candidate_fails((COMPOSE_STEP, dict(more=self.BEFORE_END)))
         self.listing((COMPOSE_STEP, RED_CASE, self.live_summary("live-check", (COMPOSE_STEP, dict(more=self.BEFORE_END)))))

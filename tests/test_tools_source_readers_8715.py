@@ -16,7 +16,7 @@ import tempfile
 import unittest
 import zipfile
 
-from tests.legacy_browser_steps import prior_browser_steps
+from tests.legacy_browser_steps import replay_browser_inventory
 from tools import base_move as b, ci_known_reds as ci, continuation_envelope as ce, release_check as check
 
 
@@ -270,7 +270,7 @@ class FrozenReaders(unittest.TestCase):
 
     def test_actual52_step_red_reconciliation_both_trains(self):
         # Replay the pinned 52-step inventory independently of the steps that ran.
-        prior_browser_steps(self, *(name[7:] for name in self.inventories[45] if name.startswith('native-')))
+        replay_browser_inventory(self, self.inventories[45])
         self.assertEqual(len(check.REQUIRED), 52)
         for train, red_count, browser_count in ((45, 171, 2483), (46, 200, 2655)):
             with self.subTest(train=train):

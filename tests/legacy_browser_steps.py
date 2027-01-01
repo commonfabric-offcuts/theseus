@@ -29,7 +29,8 @@ _RETIRED = {
 
 def prior_browser_steps(test, *names):
     """Add only the fixture's historical modes for the lifetime of one test."""
-    extra = {'native-' + name: _RETIRED[name] for name in names if 'native-' + name not in check.REQUIRED}
+    historical = {'native-' + name: _RETIRED[name] for name in names}
+    extra = {name: step for name, step in historical.items() if name not in check.REQUIRED}
     if not extra:
         return
     for patch in (mock.patch.object(check, 'NATIVE_STEPS', check.NATIVE_STEPS + tuple(extra.values())),
@@ -37,3 +38,11 @@ def prior_browser_steps(test, *names):
                   mock.patch.dict(known_reds.NATIVE, extra)):
         patch.start()
         test.addCleanup(patch.stop)
+
+
+def replay_browser_inventory(test, steps):
+    """A receipt can contain both active and retired steps. Replay its exact names."""
+    required = [name for name in steps if name.startswith("native-")]
+    prior_browser_steps(test, *(name[7:] for name in required if name not in check.REQUIRED))
+    test.assertLessEqual(set(steps), set(check.REQUIRED))
+    test.assertLessEqual(set(required), set(known_reds.NATIVE))
