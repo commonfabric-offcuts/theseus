@@ -91,6 +91,14 @@ async function exercise(browser, width, scenario) {
       await page.keyboard.press('Enter');
       await page.keyboard.type('can you');
       await page.waitForFunction(() => Boolean(window.roster));
+    } else if (scenario === 'undo') {
+      // Seed an existing draft outside native Undo. WebKit can group fill
+      // with the next keystroke and Chromium splits typing at whitespace.
+      await field.focus();
+      await field.evaluate((el, text) => {
+        el.value = text;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }, words);
     } else if (words) await field.fill(words);
     else await press(field);
     assert.equal(await field.inputValue(), words);
@@ -212,10 +220,12 @@ async function exercise(browser, width, scenario) {
       else if (scenario === 'add') await paste(field);
       else if (scenario === 'remove') await press(remove);
       else if (scenario === 'recipients') { await field.fill('@fern can you'); await field.fill(words); }
-      else {
-        await page.keyboard.type(' More');
-        if (scenario === 'undo') { await field.press('Meta+z'); assert.equal(await field.inputValue(), words); }
-      }
+      else if (scenario === 'undo') {
+        await page.keyboard.type('x');
+        assert.equal(await field.inputValue(), words + 'x');
+        await field.press('Meta+z');
+        assert.equal(await field.inputValue(), words);
+      } else await page.keyboard.type(' More');
       await status.filter({ hasText: 'Not sent. Press Send when you’re ready.' }).waitFor({ state: 'attached' });
       assert.equal(await send.getAttribute('aria-busy'), null);
       if (scenario === 'edit') await shot('stopped');
