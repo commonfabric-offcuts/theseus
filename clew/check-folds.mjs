@@ -1,4 +1,5 @@
 // All IDs, words, dates and counts below belong to this isolated browser.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { dotBytes, dotPicture } from './check-words.mjs';
@@ -94,6 +95,7 @@ export async function checkFolds(browser, origin) {
         }
         if (name !== 'topic_opening') return route.continue();
         const response = await route.fetch(), json = await response.json();
+        json.feed = expandPositions(json.feed);
         const feed = json.feed, first = feed.items[0];
         destination ??= feed.items.reduce((a, b) => a.seq > b.seq ? a : b).id;
         instance = feed.instance_id;

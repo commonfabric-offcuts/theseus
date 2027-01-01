@@ -1,5 +1,6 @@
 // Exercise the real source formatter and media verification with a tiny local
 // PNG. No external link or attachment URL should be visited by a message.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -52,6 +53,7 @@ export async function checkWords(browser, origin) {
       const response = await route.fetch();
       const json = await response.json();
       instance = json.instance_id;
+      json.feed = expandPositions(json.feed);
       const sorted = [...json.feed.items].sort((a, b) => a.seq - b.seq);
       const [other, first] = sorted;
       Object.assign(other, { body: '[> Approval required](' + address + ') for Tuesday.\n\nLater words.', reply_to: null,

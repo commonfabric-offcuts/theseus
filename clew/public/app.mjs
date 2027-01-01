@@ -5982,12 +5982,33 @@ function isPeopleSessionChange(event) {
   return event.key === null || event.key === notice$1 || Boolean(event.key?.startsWith(pendingPrefix));
 }
 
+// Older servers offer position tables on message reads alone. Follow the
+// separate feed offer on every authenticated bootstrap, including renewals.
+class ClewApi extends Api {
+  adoptReadFormats(answer) {
+    super.adoptReadFormats(answer);
+    const formats = answer?.read_formats?.topic_feed_positions;
+    this.packFeeds = Boolean(answer?.instance_id && answer.actor && !answer.error &&
+      Array.isArray(formats) && formats.includes(POSITION_FORMAT));
+  }
+
+  view(name, args = {}, options) {
+    if (name !== 'topic_opening' && name !== 'topic_dossiers') return super.view(name, args, options);
+    const query = this.packFeeds && !Object.hasOwn(args, 'position_format')
+      ? { ...args, position_format: POSITION_FORMAT } : args;
+    const read = super.view(name, query, options);
+    if (name === 'topic_dossiers') return read.then(expandPositions);
+    return read.then(answer => answer?.feed && !answer.error
+      ? { ...answer, feed: expandPositions(answer.feed) } : answer);
+  }
+}
+
 // Only the authenticated listener can establish a reader. Never carry the
 // old reader's DOM, live connection or writer across a change of identity.
 async function connect({ token, signal, refresh, reading, expired, cover, reconnecting, timing }) {
   if (!token) throw Error('Missing session.');
   const marker = readPeopleSessionMarker(window);
-  const makeApi = token => new Api(token, (url, options) => {
+  const makeApi = token => new ClewApi(token, (url, options) => {
     if (!options.headers?.['X-AIM-Read-Cause']) return fetch(url, options);
     return fetch(url, { ...options, headers: { ...options.headers, 'X-AIM-Page': 'clew' } });
   });
@@ -6008,6 +6029,7 @@ async function connect({ token, signal, refresh, reading, expired, cover, reconn
   class ClewRenewal extends SessionRenewal {
     confirm(answer, token, change) {
       const result = super.confirm(answer, token, change);
+      if (result === 'current') api.adoptReadFormats(answer);
       if (result) confirmed = answer.clew_build;
       return result;
     }
