@@ -10,6 +10,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+from tests.legacy_browser_steps import prior_browser_steps
 from tools import native, release_check
 
 CHROME = "/x" + release_check.CHROME_SUFFIX
@@ -65,6 +66,7 @@ class Main(unittest.TestCase):
         return code, out.getvalue()
 
     def test_runs_one_mode_with_its_case_filter(self):
+        prior_browser_steps(self, "colors")
         out = self.base / "run"
         code, printed = self.main("--out", str(out), "colors", "rendering")
         self.assertEqual(code, 0, printed)
@@ -72,6 +74,7 @@ class Main(unittest.TestCase):
         self.assertEqual(argv, [release_check.PERSISTENCE, CHROME, str(out / "evidence"), "--colors", "rendering"])
 
     def test_a_webkit_mode_gets_playwright_core_and_a_chrome_mode_does_not(self):
+        prior_browser_steps(self, "webkit-colors", "colors", "compose")
         with mock.patch.dict(os.environ), \
                 mock.patch.object(release_check, "playwright_path", return_value="/stub/playwright-core") as found:
             os.environ.pop("AIM_PLAYWRIGHT_CORE", None)
@@ -95,17 +98,27 @@ class Main(unittest.TestCase):
             self.assertEqual(json.loads((out / "evidence" / "playwright.json").read_text()), "/stub/playwright-core")
 
     def test_a_failed_case_exits_one_and_is_listed(self):
+        prior_browser_steps(self, "openings")
         code, printed = self.main("--out", str(self.base / "run"), "openings", "bad")
         self.assertEqual(code, 1)
         self.assertIn("FAILED case\n    2 ('focus', 'reader')", printed)
 
     def test_a_persistence_case_without_its_lines_on_the_log_fails_and_is_listed(self):
+        prior_browser_steps(self, "navigation", "openings")
         code, printed = self.main("--out", str(self.base / "run"), "navigation", "no-lines")
         self.assertEqual(code, 1, printed)
         self.assertIn("FAILED case lines: case 'case': no start line in the step's log where it began", printed)
         # Another harness writes no case lines and is not held to them.
         code, printed = self.main("--out", str(self.base / "openings"), "openings", "no-lines")
         self.assertEqual(code, 0, printed)
+
+    def test_retired_fixture_modes_stay_out_of_the_real_parser(self):
+        for name in ("colors", "webkit-colors", "compose", "navigation", "openings"):
+            with self.subTest(name=name):
+                with self.assertRaises(SystemExit) as refused:
+                    self.main("--out", str(self.base / name), name)
+                self.assertEqual(refused.exception.code, 2)
+                self.assertFalse((self.base / name).exists())
 
     def test_refusals(self):
         self.assertEqual(self.main("--out", "relative", "journal")[0], 2)
