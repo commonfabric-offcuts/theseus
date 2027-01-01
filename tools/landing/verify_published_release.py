@@ -21,7 +21,7 @@ from aim_next.ordinary_landing import (  # noqa: E402
 )
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
-from release_group import require_group_archive, verify_carry, verify_premerge_packet  # noqa: E402
+from release_group import require_group_archive, verify_carry, verify_premerge_packet, verify_source_archives  # noqa: E402
 from released_evidence_archive import regular_file, sync_directory  # noqa: E402
 
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -302,6 +302,8 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record, tr
                             'The carry parents must be the approved head followed by the live predecessor')
                 elif len(parents) > 1:
                     single_freeze(recorder, record, spec, rows[0]['item'], original)
+            if spec.get('kind', 'ordinary') == 'ordinary':
+                startup_archive_carry.require_unsealed_allowed(live, original, base, source)
             try:
                 expected = clean_merge(base, original)
             except subprocess.CalledProcessError as error:
@@ -322,19 +324,14 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record, tr
                 'The group does not contain all recorded carries')
         archives = comparison.get('startup_archives', {})
         group_archive = comparison.get('group_startup_archive')
-        require(isinstance(archives, dict) and set(archives) <= {str(member['number']) for member in sources},
-                'The startup archive receipts must name group members')
         if 'offer' in packet or archives or 'group_startup_archive' in comparison:
             verify_premerge_packet(packet, spec)
         if 'group_startup_archive' in spec:
             require(spec['group_startup_archive'] == group_archive,
                     'The group specification startup archive differs from the saved comparison')
-        verified = {}
+        verified = verify_source_archives(live, base, sources, archives)
         for row, member in zip(rows, sources):
-            number = str(member['number'])
-            if number in archives:
-                verified[number] = startup_archive_carry.verify(
-                    live, member['frozen_head'], base, member['carry'], archives[number])
+            if str(member['number']) in verified:
                 continue
             try:
                 expected = clean_merge(base, member['frozen_head'])

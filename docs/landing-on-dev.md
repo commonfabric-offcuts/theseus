@@ -68,23 +68,41 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
-### Ordinary carries with an archive conflict
+### Ordinary carries with generated files
 
-When `web/startup-modules.json.gz` is the sole conflict, the carry tool
-regenerates it from the merged Git blobs with the live predecessor's pinned
-bundler and runs `bundle.mjs --check`. It compares every other path with
-Git's merge of the approved source and Live. The `startup_archive` receipt
-in `SPEC.json` records the approved head, live base, carry, pinned bundler
-tree, module digest and archive SHA-256. The landing and publication verifier
-recheck that receipt against the exact commits and rerun the bundle check.
-The carry saves a staged receipt before pushing so an interrupted push can
-resume the same commit. An ordinary group comparison retains the receipts
-of its individual generated archive carries for publication verification.
+Rebuild all 17 Clew bundles when one side changes `clew/` and another
+changes `clew/` or `web/`, even on a clean Git merge. Clew imports shared
+web modules. Compare the approved head and newer Live with their common
+base, or each group member with Live. Only the 17 exact paths in `startup_archive_carry.CLEW`
+with the generation header qualify. A conflict in a stylesheet, `boot.js`,
+a source module or any other hand-written file still stops preparation.
+The startup archive is regenerated only on a conflict in
+`web/startup-modules.json.gz`. Changes to `clew/bundle.mjs` or
+`tools/web-bundle/` must ship separately.
 
-The original Audit verdict and the usual Node comparison authorize this
-carry. A source conflict or a failed bundle check stops automatic carry
-preparation and follows the existing review path. An explicit `RESOLVER`
-continues to select manual resolution.
+The builder copies the exact Git blobs for `web/`, `tools/web-bundle/`,
+`clew/src/` and `clew/bundle.mjs` to an isolated directory. Both builds
+share one `npm ci`. The startup archive must pass `bundle.mjs --check`.
+Clew starts with an empty output directory. Every other path and mode
+must match Git's merge.
+
+The existing `startup_archive` receipt in `SPEC.json` binds the approved
+head, Live base, carry and pinned bundler tree. It includes the archive and
+module digests when rebuilding the archive, and a `clew_sha256` map from
+each of the 17 paths to its SHA-256 when rebuilding Clew. The carry saves
+the receipt before pushing so an interrupted push can resume the same
+commit. Before restoring or pushing a saved carry, the kit checks its receipt.
+Regenerate older carries that lack a required proof. Group admission and
+resume check each member even when the group has its own proof.
+Landing and publication reconstruct the expected paths from the
+parents, rebuild Clew and compare every byte and recorded digest. A failed
+check stops the carry. The original Audit verdict and the usual Node
+comparison authorize automatic regeneration. Source conflicts still
+follow the reviewed merge path, including when using an explicit `RESOLVER`.
+
+To check a trusted Live commit in two clean directories, set
+`CLEW_REBUILD_BASE` to its full hash when running
+`test_ordinary_merge_trains_kit.LiveClewBuildTest` with Node and npm available.
 
 ### Ordinary groups
 
@@ -95,21 +113,21 @@ Create their group
 folder with `tools/landing/new_folder.sh FIRST-SECOND`. In its specification,
 keep the two numbers and source piece IDs in the same order. Set `piece`
 to the first source piece and fill in the landing topic, release number, PR,
-title, file count, live base, candidate and tree. Merge the two exact carries
-in that order. If the startup archive is the sole conflict, run the following
-command from the in-progress group merge checkout before committing that merge.
+title, file count, live base, candidate and tree. For a manual two-member group, merge the
+two exact carries in order with `--no-commit`. Run the following command
+before committing if one carry changed `clew/` and the other changed
+`clew/` or `web/`, or if the startup archive conflicts. The automatic
+group builder performs this step once after folding all members.
 
 ```sh
 /usr/bin/python3 -I /path/to/landing-kit/startup_archive_carry.py prepare-group FIRST_CARRY SECOND_CARRY LIVE
 ```
 
-The command regenerates and stages the archive with the bundler pinned by
-Live. All other paths must match Git's merge. The sealed group comparison
-records `group_startup_archive` with the archive and module digests, the
-bundler tree, the ordered carries, the live base, and the compared commit and
-tree. Admission and publication both check the packed contents with the
-pinned bundler and bind the digest of the committed archive. A source
-conflict or mismatched packed contents stops the group. Prepare one release dossier for
+The command stages the rebuilt files. The sealed comparison keeps individual
+carry receipts in `startup_archives` and binds the group digests, bundler
+tree, ordered carries, Live base, compared commit and tree under
+`group_startup_archive`. Admission and publication verify the same proof.
+Prepare one release dossier for
 the group, one card per item, and a merge body with both Pipeline numbers.
 
 Run the group command directly.
@@ -198,7 +216,7 @@ kinds, the cited Ship must be the last independent Audit decision for
 that item and round on either the frozen head or the carry, up to and
 including deployment. The verifier refuses later edits to the cited verdict
 and records the message ID, revision and carry under `resolution` before
-cleanup. Startup archive receipts retain their separate verification path.
+cleanup. Generated file receipts retain their separate verification path.
 
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
