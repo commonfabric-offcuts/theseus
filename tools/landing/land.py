@@ -129,6 +129,10 @@ def before_merge(attempt):
             raise RuntimeError('The group pull request or release predecessor changed before merge admission')
         group_offer, comparison = read_group_offer()
         packet = {'offer': group_offer, 'comparison': comparison}
+        from verify_published_release import premerge_resolutions
+        resolutions = premerge_resolutions(WT, Recorder(SETTINGS), SPEC, packet)
+        if resolutions:
+            packet['resolutions'] = resolutions
         path = OUT / 'GROUP-PREMERGE.json'
         if attempt > 1 and json.loads(path.read_text()) != packet:
             raise RuntimeError('The group choice changed before the merge retry')
