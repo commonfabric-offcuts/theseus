@@ -252,6 +252,7 @@ async function check(browser, width, { origin, instance, ask, second: original, 
       gate.resolve();
       await card(preview).waitFor();
       assert.equal(await groups.first().getAttribute('data-outcome-id'), 'w-elsewhere');
+      await counts(2);
       assert.equal(await dialog.locator('.for-you-waiting article[data-message]:visible').count(), 1);
     }
     assert.deepEqual(errors, []);

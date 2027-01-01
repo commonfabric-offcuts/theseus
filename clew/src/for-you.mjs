@@ -165,7 +165,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     total.textContent = count ? ' ' + count : '';
     empty.hidden = count !== 0;
     updateWaitCount(count);
-    showWaits(counts);
+    showWaits(counts, pendingRows.length === count);
     for (const [id, group] of outcomes) group.count.textContent = String(counts.get(id) ?? 0);
   }
 
@@ -551,8 +551,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     pendingRows = items;
     count = result.total;
     counts = new Map();
-    if (!local) for (const id of rail.keys()) counts.set(id, 0);
-    else counts.set(workspace, 0);
+    if (local) counts.set(workspace, 0);
     let previous;
     for (const [id, rows] of groups) {
       let section = outcomes.get(id);
