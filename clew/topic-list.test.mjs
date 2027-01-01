@@ -243,3 +243,43 @@ for (const after of ['wait', 'close', 'retire', 'forbidden']) {
     }
   });
 }
+
+test('opening and closing a sibling keeps the first folder busy through a queued refresh', async () => {
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  const second = Promise.withResolvers(), resume = Promise.withResolvers();
+  let first = true;
+  const { list, paints, errors } = setup({ async page({ folder_id }) {
+    if (!folder_id) return { items: [], folders: [
+      { id: 'walks', name: 'Walks', parent_id: null },
+      { id: 'pier', name: 'West dock', parent_id: null },
+    ] };
+    if (folder_id === 'walks' && first) {
+      first = false;
+      started.resolve();
+      await gate.promise;
+      return { error: { code: 'SERVER_BUSY' } };
+    }
+    if (folder_id === 'pier') {
+      second.resolve();
+      await resume.promise;
+    }
+    return { items: [row(folder_id + '-child')] };
+  } });
+  const loading = () => paints.at(-1)[0].filter(item => item.loading).map(item => item.folder.id);
+  await list.show('w');
+  const opening = list.toggle('walks');
+  await started.promise;
+  list.toggle('pier');
+  assert.deepEqual(loading(), ['walks', 'pier']);
+  list.toggle('pier');
+  assert.deepEqual(loading(), ['walks']);
+  list.toggle('pier');
+  gate.resolve();
+  await second.promise;
+  assert.deepEqual(loading(), ['walks', 'pier']);
+  resume.resolve();
+  await opening;
+  assert.deepEqual(loading(), []);
+  assert.deepEqual(paints.at(-1)[0].filter(item => item.id).map(item => item.id), ['walks-child', 'pier-child']);
+  assert.deepEqual(errors, []);
+});

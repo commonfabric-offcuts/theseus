@@ -51,9 +51,10 @@ async function exercise(browser, { origin }, width, post) {
             test.failures++;
             return refuse();
           }
-          if (test.hold === args.folder_id && test.hold) {
+          if (test.hold?.includes(args.folder_id)) {
             const result = await send.call(this, url, init);
-            await new Promise(resolve => { test.release = resolve; });
+            test.gate ??= new Promise(resolve => { test.release = resolve; });
+            await test.gate;
             test.returned = true;
             return result;
           }
@@ -123,13 +124,28 @@ async function exercise(browser, { origin }, width, post) {
     await ready('flowers');
     await show();
     assert.deepEqual(await values(), ['1', 'Ask', '']);
-    await page.evaluate(id => { window.badges.hold = id; }, walks);
+    await page.evaluate(ids => { window.badges.hold = ids; }, [walks, pier]);
     await turn();
     assert.equal(await folder(walks).getAttribute('aria-expanded'), 'true');
     assert.equal(await folder(walks).getAttribute('aria-busy'), 'true');
     assert.equal(await badge(walks).textContent(), '1');
     await page.waitForFunction(() => !!window.badges.release);
     await waitBadge(walks, 'Loading…');
+    await press(folder(pier));
+    for (const id of [walks, pier]) {
+      assert.equal(await folder(id).getAttribute('aria-expanded'), 'true');
+      assert.equal(await folder(id).getAttribute('aria-busy'), 'true');
+    }
+    assert.equal(await badge(walks).textContent(), 'Loading…');
+    await waitBadge(pier, 'Loading…');
+    assert.deepEqual(await values(), ['Loading…', 'Loading…', '']);
+    if (process.env.CLEW_PICTURES) await page.screenshot({
+      path: join(process.env.CLEW_PICTURES, [browser.browserType().name(), width, 'siblings'].join('-') + '.png'),
+    });
+    await press(folder(pier));
+    assert.equal(await folder(pier).getAttribute('aria-busy'), null);
+    assert.equal(await folder(walks).getAttribute('aria-busy'), 'true');
+    assert.deepEqual(await values(), ['Loading…', 'Ask', '']);
     await turn();
     assert.equal(await folder(walks).getAttribute('aria-expanded'), 'false');
     assert.equal(await folder(walks).getAttribute('aria-busy'), null);
@@ -192,7 +208,7 @@ async function exercise(browser, { origin }, width, post) {
       assert(call.painted);
     }
     assert.deepEqual(errors, []);
-    return { width, badges: await values(), other: await other.textContent(), focus: true, alias: true, late: true, omitted: true, refused: true };
+    return { width, badges: await values(), other: await other.textContent(), focus: true, siblings: true, alias: true, late: true, omitted: true, refused: true };
   } catch (error) {
     console.error(JSON.stringify({ errors, state: await page.evaluate(() => window.badges), rows: await find('#outline').textContent() }));
     throw error;
