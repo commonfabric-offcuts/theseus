@@ -164,12 +164,12 @@ async function exercise(browser, { origin }, width, post) {
     assert.deepEqual(await values(), ['1', 'Ask', '']);
     await page.evaluate(() => { window.badges.mode = 'refuse'; });
     await post('arrival');
-    await page.waitForFunction(() => window.badges.refused >= 4);
+    await page.waitForFunction(() => window.badges.refused >= 5);
     await frame();
     assert.deepEqual(await values(), ['1', 'Ask', '']);
     await page.evaluate(() => { window.badges.mode = null; });
-    await post('arrival');
     await waitBadge(walks, '2');
+    assert(await find('#retry-outcomes').isHidden());
     const calls = await page.evaluate(() => window.badges.calls);
     assert(calls.some(c => c.args.folder_counts && c.args.workspace_ids.includes('east')));
     for (const call of calls.filter(c => c.args.folder_counts)) {

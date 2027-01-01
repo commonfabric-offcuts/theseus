@@ -1,5 +1,5 @@
 import { afterPaint } from '../../web/after-paint.mjs';
-import { checkedView } from '../../web/freshness.mjs';
+import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { reloader } from '../../web/live.mjs';
 import { folderCounts } from '../../web/outline-folders.mjs';
@@ -140,6 +140,7 @@ export function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choos
     const full = !rows || needList;
     const badges = needCounts;
     const target = visible?.ready ? visible : null;
+    let awaitingFolders = target && (full || badges);
     needList = needCounts = false;
     try {
       if (full) {
@@ -165,6 +166,7 @@ export function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choos
         if (visible && !seen.has(visible.id)) painted(null);
         stamp = observed;
         paint();
+        awaitingFolders = false;
         if (target && visible === target) void readFolders(target);
       } else if (badges) {
         const updates = new Map(), order = rows.map(row => row.id);
@@ -181,6 +183,7 @@ export function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choos
           if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
             throw Error('Invalid outcome counts.');
           if (folders) accept(target, page, sequence);
+          awaitingFolders = false;
           for (const row of page.items) updates.set(row.id, row);
         }
         if (current !== version) return;
@@ -200,6 +203,12 @@ export function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choos
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
+      // The topic cursor may already cover the arrival. Don't require
+      // another event, or a directory retry, to reveal it in a closed folder.
+      if (awaitingFolders && visible === target && readFailure(error).kind === 'retry') {
+        void readFolders(target);
+        if (!full) return;
+      }
       retry.hidden = false;
     }
   });

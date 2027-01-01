@@ -4028,6 +4028,7 @@ function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choose, move
     const full = !rows || needList;
     const badges = needCounts;
     const target = visible?.ready ? visible : null;
+    let awaitingFolders = target && (full || badges);
     needList = needCounts = false;
     try {
       if (full) {
@@ -4053,6 +4054,7 @@ function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choose, move
         if (visible && !seen.has(visible.id)) painted(null);
         stamp = observed;
         paint();
+        awaitingFolders = false;
         if (target && visible === target) void readFolders(target);
       } else if (badges) {
         const updates = new Map(), order = rows.map(row => row.id);
@@ -4069,6 +4071,7 @@ function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choose, move
           if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
             throw Error('Invalid outcome counts.');
           if (folders) accept(target, page, sequence);
+          awaitingFolders = false;
           for (const row of page.items) updates.set(row.id, row);
         }
         if (current !== version) return;
@@ -4088,6 +4091,12 @@ function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choose, move
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
+      // The topic cursor may already cover the arrival. Don't require
+      // another event, or a directory retry, to reveal it in a closed folder.
+      if (awaitingFolders && visible === target && readFailure(error).kind === 'retry') {
+        void readFolders(target);
+        if (!full) return;
+      }
       retry.hidden = false;
     }
   });

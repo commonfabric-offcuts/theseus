@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Api } from '../web/api.mjs';
 import { mountOutcomes, waiting } from './src/outcomes.mjs';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -15,7 +16,8 @@ async function setup(t) {
     setAttribute() {}, removeAttribute() {}, addEventListener() {}, scrollIntoView() {},
     insertBefore() {}, remove() {}, replaceChildren() {},
   });
-  globalThis.document = { getElementById: element, createElement: element };
+  const retry = element();
+  globalThis.document = { getElementById: id => id === 'retry-outcomes' ? retry : element(), createElement: element };
   globalThis.window = { requestAnimationFrame: fn => frames.push(fn), setTimeout: fn => tasks.push(fn) };
   t.after(() => { delete globalThis.window; delete globalThis.document; });
   const bootstrap = { instance_id: 'here', limits: { page_max: 2 } };
@@ -42,7 +44,7 @@ async function setup(t) {
     tasks.splice(0).forEach(fn => fn());
     await turn();
   };
-  return { directory, paint, calls, replies, session, optionsSeen };
+  return { directory, paint, calls, replies, session, optionsSeen, api, retry };
 }
 
 test('first paint precedes counts and only the first batch gets the folder flag', async t => {
@@ -119,6 +121,24 @@ test('a busy first count retries quietly and cannot hold or replace a new batch'
   assert.equal(directory.counts('b').get('parent').unread, 3);
 });
 
+test('the first count survives four server refusals without another event or a directory warning', async t => {
+  const { directory, paint, api, retry } = await setup(t);
+  const requests = [], pauses = [];
+  const transport = new Api('fixture', async (_, init) => {
+    requests.push(JSON.parse(init.body));
+    if (requests.length <= 4)
+      return Response.json({ recorded: false, error: { code: 'SERVER_BUSY' } }, { status: 503 });
+    return Response.json({ instance_id: 'here', items: [{ id: 'a' }], folder_counts: { a: { parent: total(4) } } });
+  }, async ms => { pauses.push(ms); });
+  api.view = transport.view.bind(transport);
+  await paint('a');
+  assert.equal(requests.length, 5);
+  assert(requests.every(r => r.name === 'workspace_counts' && r.args.folder_counts));
+  assert.equal(pauses.length, 4);
+  assert.equal(retry.hidden, true);
+  assert.equal(directory.counts('a').get('parent').unread, 4);
+});
+
 test('an older batch cannot replace a newer folder-only update', async t => {
   const { directory, paint, replies } = await setup(t);
   await paint('a');
@@ -132,3 +152,24 @@ test('an older batch cannot replace a newer folder-only update', async t => {
   await turn();
   assert.equal(directory.counts('a').get('inside').unread, 4);
 });
+
+for (const view of ['workspace_counts', 'workspaces']) {
+  test('a refused ' + view + ' update recovers a blank folder without another event', async t => {
+    const { directory, paint, calls, replies, api, retry, optionsSeen } = await setup(t);
+    replies.push({ folder_counts: { b: {} } }, { folder_counts: { b: { inside: total(1) } } });
+    await paint('b');
+    assert.equal(directory.counts('b').size, 0);
+    const original = api.view;
+    api.view = async name => {
+      assert.equal(name, view);
+      api.view = original;
+      return { error: { code: 'SERVER_BUSY' } };
+    };
+    directory.changed([{ resource_kind: view === 'workspaces' ? 'workspace' : 'delivery' }]);
+    await turn();
+    assert.deepEqual(calls, [flagged('b'), flagged('b')]);
+    assert.equal(optionsSeen.at(-1).quietBusy, true);
+    assert.equal(directory.counts('b').get('inside').unread, 1);
+    assert.equal(retry.hidden, view === 'workspace_counts');
+  });
+}

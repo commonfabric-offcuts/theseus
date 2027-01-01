@@ -121,6 +121,7 @@ async function exercise(browser, { origin, conversation, ask, latest }, width, p
     await find('#summary h2:last-of-type + a[href$="' + arrival + '"]').waitFor();
     await press('#summary h2:last-of-type + a');
     await ready('tools');
+    assert.equal(await find('#outline [data-folder][aria-expanded=false] small').textContent(), '1');
     assert.equal(new URL(page.url()).searchParams.get('message'), arrival);
     await attached('.message-card[data-id="' + arrival + '"]');
     await page.goBack();
