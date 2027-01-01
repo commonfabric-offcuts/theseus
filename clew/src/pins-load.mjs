@@ -12,6 +12,32 @@ export function pinTime(pin, doc) {
   return time;
 }
 
+// Delete retired keys first. Removing one pin must not detach the next
+// button (and its focus), or move a retained iframe through the document.
+export function syncPins(parent, pieces, patch) {
+  const rows = new Map([...parent.children].map(row => [row.dataset.pin, row]));
+  const keys = new Set(pieces.map(pinKey));
+  for (const [key, row] of rows) if (!keys.has(key)) row.remove();
+  let next = parent.firstElementChild;
+  for (const pin of pieces) {
+    const key = pinKey(pin), row = patch(pin, rows.get(key));
+    if (row !== next) {
+      row.dataset.pin = key;
+      parent.insertBefore(row, next);
+    }
+    next = row.nextElementSibling;
+  }
+}
+
+export function pinHeading(row, name, pin) {
+  const title = pin.title || (pin.gone ? 'Link removed' : 'Pinned piece');
+  if (name.textContent !== title) name.textContent = title;
+  const old = row.querySelector('time'), time = pinTime(pin, row.ownerDocument);
+  if (!time) old?.remove();
+  else if (!old) row.append(time);
+  else if (old.dateTime !== time.dateTime || old.title !== time.title) old.replaceWith(time);
+}
+
 // The rail needs only the summary. Keep body readers and media out of the
 // first visit, even when the desktop has room to show every saved pin.
 export function offerPins(page, signal, session, actions) {
@@ -26,31 +52,62 @@ export function offerPins(page, signal, session, actions) {
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   let summary, reading, owner, selected, view, afterClose;
 
-  function paint(pieces) {
-    summary = pieces;
-    entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
-    list.replaceChildren(...pieces.map(pin => {
-      const row = doc.createElement('button'), name = doc.createElement('span');
-      row.type = 'button';
-      row.className = 'pin-row';
-      row.dataset.pin = pinKey(pin);
-      name.textContent = pin.title || (pin.gone ? 'Link removed' : 'Pinned piece');
-      row.append(name);
-      const time = pinTime(pin, doc);
-      if (time) row.append(time);
-      return row;
-    }));
-    rail.dispatchEvent(new Event('pins-layout'));
-    view?.update(pieces);
+  const dirty = new Set(), notebookIds = new Set();
+  let timer;
+  function refresh(hits) {
+    if (!current()) return;
+    for (const kind of hits) dirty.add(kind);
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (current()) void readSummary(true, true).catch(() => {});
+    }, 100);
   }
-  function readSummary(fresh = false) {
+
+  function paint(pieces) {
+    const countChanged = summary?.length !== pieces.length;
+    if (countChanged) entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
+    const previous = new Map(summary?.map(pin => [pinKey(pin), pin]));
+    let layout = countChanged;
+    syncPins(list, pieces, (pin, row) => {
+      if (!row) {
+        row = doc.createElement('button');
+        row.type = 'button';
+        row.className = 'pin-row';
+        row.append(doc.createElement('span'));
+      }
+      const old = previous.get(pinKey(pin));
+      if (!old || old.title !== pin.title || old.gone !== pin.gone ||
+          old.sent_ms !== pin.sent_ms || old.edited_ms !== pin.edited_ms) {
+        pinHeading(row, row.firstElementChild, pin);
+        layout = true;
+      }
+      return row;
+    });
+    // A deleted page is absent from the summary but can be restored
+    // under its saved identity. Remember only IDs, for this visit.
+    for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
+    summary = pieces;
+    if (layout) rail.dispatchEvent(new Event('pins-layout'));
+    view?.update(pieces, dirty);
+  }
+  function readSummary(fresh = false, background = false) {
     if (reading && !fresh) return reading;
+    clearTimeout(timer);
+    timer = null;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: owner ? undefined : 'background', whileBusy: current }).then(answer => {
-      if (!current() || reading !== pending) return;
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(answer => {
+      if (!current()) return;
+      if (reading !== pending) return reading;
       const result = checkedView(answer, bootstrap.instance_id);
       if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
       paint(result.pins);
+      if (!timer) dirty.clear();
+    }).catch(error => {
+      // The first opening may be waiting on a rail request superseded
+      // by a live refresh. Only the current request can fail that open.
+      if (reading === pending) throw error;
+      return reading;
     }).finally(() => { if (reading === pending) reading = null; });
     return reading = pending;
   }
@@ -105,10 +162,17 @@ export function offerPins(page, signal, session, actions) {
         view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
           load: () => readSummary(true), searchSignal: () => owner.signal });
       }
-      view.show();
-      // The rail may have been painted long before the reader opened Pinned.
-      await readSummary();
-      if (owner === visit && selected) view.focus(selected);
+      view.show(summary);
+      if (summary) {
+        if (selected) view.focus(selected);
+        // Never let a late refresh move focus or close the cached page.
+        void readSummary(false, true).catch(() => {});
+      } else {
+        await readSummary();
+        if (owner !== visit) return;
+        if (!summary) throw Error('Couldn’t confirm pinned pieces.');
+        if (selected) view.focus(selected);
+      }
     } catch {
       if (owner === visit) close(() => { get('reader-status').textContent = 'Couldn’t open pinned pieces. Try again.'; });
     } finally {
@@ -150,12 +214,31 @@ export function offerPins(page, signal, session, actions) {
   });
   signal.addEventListener('abort', () => {
     cancel();
+    clearTimeout(timer);
     hide();
     rail.hidden = entry.hidden = true;
     entry.textContent = 'Pinned';
     list.replaceChildren();
   }, { once: true });
-  return { updateTopic: () => view?.updateTopic(), restoreEntry() {
+  // Topic Notebook changes name the page. A linked wiki fact can
+  // identify only its workspace, even on the private change cursor.
+  function watches(item) {
+    const { resource_kind: kind, resource_id: id } = item;
+    if (!['memory', 'knowledge_page', 'linked_knowledge'].includes(kind)) return false;
+    if (!summary && reading) {
+      // The opening snapshot might predate this page change. Check its
+      // identity once we know which pages the reader actually pinned.
+      void reading.then(() => {
+        if (summary && current() && watches(item)) refresh([kind]);
+      }).catch(() => {});
+      return false;
+    }
+    if (kind === 'memory') return notebookIds.has(id);
+    if (kind === 'knowledge_page') return summary?.some(pin => pin.kind === 'wiki_page' && pin.id === id);
+    if (kind === 'linked_knowledge' && id === actions.workspaceId) return summary?.some(pin => pin.kind === 'wiki_page');
+    return false;
+  }
+  return { refresh, watches, updateTopic: () => view?.updateTopic(), restoreEntry() {
     if (history.state?.clewPins) void open(history.state.clewPins.key, true);
     else if (owner) hide();
     else return false;
