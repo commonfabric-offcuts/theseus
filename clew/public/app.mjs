@@ -618,7 +618,9 @@ const POSITION_FORMAT = 'root-table-v1';
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const copy$4 = value => JSON.parse(JSON.stringify(value));
-const refused = () => { throw Error('The dossier positions could not be confirmed.'); };
+const refused = () => {
+  throw Object.assign(Error('The dossier positions could not be confirmed.'), { code: 'INVALID_DOSSIER_POSITIONS' });
+};
 const offeredPositionFormat = answer =>
   Array.isArray(answer?.read_formats?.dossier_positions) &&
   answer.read_formats.dossier_positions.includes(POSITION_FORMAT) ? POSITION_FORMAT : null;
@@ -627,7 +629,8 @@ function expandPositions(answer) {
   if (!object(answer) || answer.error) return answer;
   if (!own(answer, 'position_format')) {
     // A complete legacy answer is a valid fallback, never a partial reference.
-    if (own(answer, 'positions') || answer.items?.some(row => own(row, 'stack_position_ref') || own(row?.acts ?? {}, 'cover_ref'))) refused();
+    if (own(answer, 'positions') || answer.items != null && (!Array.isArray(answer.items) ||
+        answer.items.some(row => !object(row) || own(row, 'stack_position_ref') || own(row.acts ?? {}, 'cover_ref')))) refused();
     return answer;
   }
   if (answer.position_format !== POSITION_FORMAT || !object(answer.positions) || !Array.isArray(answer.items)) refused();
@@ -5090,7 +5093,15 @@ async function readTopicOpening(api, bootstrap, topicId, options, dismissals, me
     const args = { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) };
     if (messageId !== null) args.message_id = messageId;
     answer = checkedView(await displayView(api, 'topic_opening', args, options), bootstrap.instance_id);
+    // A reader with its own recovery policy must see refusals before
+    // confirmation turns an unusable snapshot into a plain null.
+    if (options?.propagateOpeningErrors) {
+      for (const part of [answer.header, answer.feed, answer.topic_changes, answer.actor_changes, answer.landing]) {
+        if (part?.error) checkedView(part, bootstrap.instance_id);
+      }
+    }
   } catch (error) {
+    if (options?.propagateOpeningErrors) throw error;
     // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.
     const code = error.details?.error?.code ?? error.code;
@@ -10600,20 +10611,60 @@ class TopicViews {
   }
 }
 
+// A busy server, broken connection or access refusal is not evidence
+// that the combined view is unusable. Keep the original retry/guard path.
+function unusable(error) {
+  if (!error || error.status >= 500 || [401, 403, 404, 429].includes(error.status) || error.renewal) return false;
+  return ['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW',
+    'INVALID_DOSSIER_POSITIONS'].includes(readFailure(error).code) ||
+    error.status === 200 && error.cause instanceof SyntaxError;
+}
+
+// These reads do not share a transaction. Start BOTH windows before
+// asking for content. The next Live or polling pass replays from here,
+// including private deliveries between the feed read and its arrival.
+async function ordinaryOpening(api, bootstrap, topicId, options) {
+  const read = async (name, args) => checkedView(await api.view(name, args, options), bootstrap.instance_id);
+  const baseline = async scope => scopedChangesPage(await read('changes', { scope, limit: 50 }), bootstrap, scope);
+  const [topic, actor] = await Promise.all([
+    baseline({ kind: 'topic', id: topicId }), baseline({ kind: 'actor', id: bootstrap.actor }),
+  ]);
+  options.signal.throwIfAborted();
+  const header = await read('topic', { topic_id: topicId });
+  if (header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||
+      typeof header.topic.workspace_id !== 'string' || !Number.isSafeInteger(header.topic.version) ||
+      header.summary?.topic_id !== topicId ||
+      !Array.isArray(header.participants)) throw invalidOpening('Invalid topic header.');
+  options.signal.throwIfAborted();
+  const feed = await read('topic_dossiers', { topic_id: topicId, limit: 8 });
+  if (!Number.isSafeInteger(feed.commit_seq) || feed.commit_seq < 0 ||
+      feed.relevant_versions?.topic !== header.topic.version || !Array.isArray(feed.dossiers) ||
+      feed.dossiers.length > 8 || !Array.isArray(feed.items) || feed.items.length > bootstrap.limits.page_max ||
+      feed.items.some(item => item?.topic_id !== topicId) ||
+      feed.next_cursor != null && (!Array.isArray(feed.next_cursor) || !feed.dossiers.length) ||
+      feed.dossiers.some(row => !row?.root_id || typeof row.root_id !== 'string' ||
+        row.message_cursor != null && (!Number.isSafeInteger(row.message_cursor) || row.message_cursor < 1))) {
+    throw invalidOpening('Invalid topic feed.');
+  }
+  return { header, feed, commit: feed.commit_seq, checkpoint: topic.checkpoint, actorCheckpoint: actor.checkpoint };
+}
+
+const invalidOpening = message => Object.assign(Error(message), { code: 'INVALID_FRESHNESS_VIEW' });
+
 // A topic opening is a sparse set of dossier previews. Its dossier cursor
 // cannot be used as a cursor for a contiguous topic_messages read.
 function admitOpening(bootstrap, topicId, opening) {
   const page = opening?.feed;
   if (!page || opening.header.topic.id !== topicId || page.topic_id !== topicId ||
       !Number.isSafeInteger(page.newest_seq) || page.newest_seq < 0 ||
-      page.items.some(item => item.seq > page.newest_seq)) throw Error('Invalid topic opening.');
+      page.items.some(item => item.seq > page.newest_seq)) throw invalidOpening('Invalid topic opening.');
   // The opening can already contain more than eight separate runs
   // (opener, six attention previews and two recent replies). Use the
   // same 300-record ceiling as subsequent sparse thread pages.
   const views = new TopicViews({ instanceId: bootstrap.instance_id, reader: bootstrap.actor,
     topicId, window: () => ({ maxRuns: TOPIC_RECORD_BUDGET }) });
   if (!views.messagesPage({ ...page, next_cursor: null }, { initial: true, sparse: true, draw: false })) {
-    throw Error('Could not admit this topic.');
+    throw invalidOpening('Could not admit this topic.');
   }
   // A sparse preview can prove a lower bound without reading old replies.
   views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
@@ -10685,8 +10736,11 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
   changed, prepare, preview, pinsChanged, pinnedSource, confirmed, read = readTopicOpening }) {
   let state;
-  async function update({ signal }, direct) {
+  async function update(owner, direct) {
+    const { signal } = owner;
     if (signal.aborted) return;
+    if (owner.refusal) throw owner.refusal;
+    owner.recovering = false;
     const initial = !state;
     const account = api?.peopleCheckVersion;
     const options = initial || direct ? { signal, readClass: 'foreground' } : passiveRead(signal);
@@ -10699,33 +10753,56 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
         return;
       }
     }
-    const opening = await read(api, bootstrap, topicId, initial || direct ? {
-      ...options, retryBusy: 'opening', whileBusy: () => !signal.aborted,
-    } : options, undefined, messageId);
+    let opening, views;
+    try {
+      opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
+        ...(initial || direct ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
+      }, undefined, messageId);
+    } catch (error) {
+      if (!unusable(error)) throw error;
+    }
     if (signal.aborted) return;
-    if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
+    if (Number.isSafeInteger(opening?.commit) && opening.commit >= 0) {
+      try { views = admitOpening(bootstrap, topicId, opening); }
+      catch { /* The sparse preview did not pass message admission. */ }
+    }
+    const fallback = !views;
+    if (fallback) {
+      owner.recovering = true;
+      opening = await ordinaryOpening(api, bootstrap, topicId, options);
+      if (signal.aborted) return;
+      views = admitOpening(bootstrap, topicId, opening);
+    }
     // A reload can skip the entire private window, or advance past its
     // right edge. Invalidate after the new snapshot, even on a resync.
     if (!initial) pinsChanged?.(new Set(['reload']));
-    if (state && opening.commit <= state.commit) return;
-    const views = admitOpening(bootstrap, topicId, opening);
+    if (state && opening.commit < state.commit) return;
+    if (state && opening.commit === state.commit) {
+      // An ordinary read's baselines can predate a delivery already
+      // reflected in its feed. Retire them even when no repaint is due.
+      state.cursors = [opening.checkpoint, opening.actorCheckpoint];
+      return;
+    }
     // The current visit can show a confirmed contiguous arrival while we
     // re-read held cards. Neither checkpoint moves until the full update.
-    if (!initial && preview && !api.signedOut && !api.peopleChecking && account === api.peopleCheckVersion) {
+    if (!fallback && !initial && preview && !api.signedOut && !api.peopleChecking && account === api.peopleCheckVersion) {
       preview(views, opening);
     }
     // A selected reply stays in the sparse set, even when it has aged
     // out of the preview. Only the initial deep link moves the viewport.
     const pinned = messageId || (!initial || views.threadCounts?.open !== 0) && selection?.id;
-    if (pinned && !views.messages.has(pinned)) {
+    // The ordinary feed has no landing proof. Confirm the link even
+    // when a preview happens to contain a card with the requested ID.
+    if (pinned && ((fallback && messageId) || !views.messages.has(pinned))) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
         options), bootstrap.instance_id);
       if (signal.aborted) return;
       if (!messageId && page.items?.length === 0) {
         selection.remember(null);
-      } else if (page.items?.length !== 1 || page.items[0].id !== pinned ||
-          !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
-          !views.messages.has(pinned)) throw Error('This message is unavailable.');
+      } else if (page.items?.length !== 1 || page.items[0]?.id !== pinned ||
+          page.items[0].topic_id !== topicId ||
+          !views.messages.has(pinned) && !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
+          !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
     if (prepare) await prepare(views, initial, options);
     if (signal.aborted || state && opening.commit <= state.commit) return;
@@ -10740,11 +10817,16 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
       try { await update(owner, direct); }
       catch (error) {
         // Only retry once, after the same reader has been confirmed.
-        if (signal.aborted || !error.renewal || !await error.renewal) throw error;
+        if (signal.aborted || owner.recovering || !error.renewal || !await error.renewal) throw error;
         await update(owner, direct);
       }
       if (!signal.aborted) confirmed?.();
     } catch (error) {
+      // A refused recovery must not restart on every Live echo.
+      // Explicit Retry creates a new owner with fresh reads.
+      const { kind, code } = readFailure(error);
+      const denied = ['authority', 'forbidden', 'reconnect'].includes(kind) || code === 'NOT_FOUND' || error?.status === 404;
+      if (owner.recovering && unusable(error) || (!state || owner.recovering) && denied) owner.refusal = error;
       if (!signal.aborted) throw error;
     }
   }
@@ -20204,7 +20286,10 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
-    notice.failed();
+    notice.failed(error);
+    // A refused first opening has no after-paint callback to start the list.
+    if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
+        readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows,
@@ -20431,7 +20516,9 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
+  let tooLarge = false;
+  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+    tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
@@ -20467,7 +20554,10 @@ function connectionNote(note) {
     retry.hidden = !topicFailed || (floating && waiting);
     topics.hidden = !listFailed || (floating && (waiting || topicFailed));
     if (!floating && topicFailed) status.textContent = failure();
-    if (showing === next) return;
+    if (showing === next) {
+      if (next === retry) note.firstChild.data = failure();
+      return;
+    }
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
@@ -20496,7 +20586,8 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
-    failed() {
+    failed(error) {
+      tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
       render();
     },

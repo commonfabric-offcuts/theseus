@@ -3,7 +3,9 @@ export const POSITION_FORMAT = 'root-table-v1';
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const copy = value => JSON.parse(JSON.stringify(value));
-const refused = () => { throw Error('The dossier positions could not be confirmed.'); };
+const refused = () => {
+  throw Object.assign(Error('The dossier positions could not be confirmed.'), { code: 'INVALID_DOSSIER_POSITIONS' });
+};
 export const offeredPositionFormat = answer =>
   Array.isArray(answer?.read_formats?.dossier_positions) &&
   answer.read_formats.dossier_positions.includes(POSITION_FORMAT) ? POSITION_FORMAT : null;
@@ -12,7 +14,8 @@ export function expandPositions(answer) {
   if (!object(answer) || answer.error) return answer;
   if (!own(answer, 'position_format')) {
     // A complete legacy answer is a valid fallback, never a partial reference.
-    if (own(answer, 'positions') || answer.items?.some(row => own(row, 'stack_position_ref') || own(row?.acts ?? {}, 'cover_ref'))) refused();
+    if (own(answer, 'positions') || answer.items != null && (!Array.isArray(answer.items) ||
+        answer.items.some(row => !object(row) || own(row, 'stack_position_ref') || own(row.acts ?? {}, 'cover_ref')))) refused();
     return answer;
   }
   if (answer.position_format !== POSITION_FORMAT || !object(answer.positions) || !Array.isArray(answer.items)) refused();
