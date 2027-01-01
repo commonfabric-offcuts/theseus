@@ -167,6 +167,15 @@ class VerifyPublishedRelease(unittest.TestCase):
         with self.assertRaisesRegex(verification.Refused, 'startup-app.mjs differs'):
             self.verify(folder)
 
+    def test_clean_group_refuses_extra_resolution_proof(self):
+        folder = self.source(group=True)
+        path = folder / 'GROUP-PREMERGE.json'
+        packet = json.loads(path.read_text())
+        for extra in ({'498': {}}, {'500': {}}, []):
+            self.write(path, dict(packet, resolutions=extra))
+            with self.subTest(extra=extra), self.assertRaisesRegex(verification.Refused, 'saved group resolutions'):
+                self.verify(folder)
+
     def test_wrong_map_is_refused_even_when_the_entry_and_stamp_match(self):
         folder = self.source(group=True)
         imports, responses = self.serve()
@@ -198,39 +207,130 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.git('checkout', '--detach', '-q', carry)
         self.git('merge', '-q', '--no-ff', '-m', 'Group both carries', second)
         source, tree = self.git('rev-parse', 'HEAD'), self.git('rev-parse', 'HEAD^{tree}')
-        review_id = 'm-carry-review'
-        rows = [{'item': 498, 'approved_head': frozen, 'review': review_id},
+        source_id, carry_id = 'm-' + 'a' * 32, 'm-' + 'b' * 32
+        original = {'message_id': source_id, 'revision': 1}
+        resolution = {'message_id': carry_id, 'revision': 1}
+        reviews = {'source': original, 'resolution': resolution}
+        rows = [{'item': 498, 'approved_head': frozen, 'review': carry_id},
                 {'item': 499, 'approved_head': second, 'review': 'm-guide-review'}]
-        sources = [{'number': 498, 'frozen_head': frozen, 'carry': carry,
-                    'audit': {'message_id': review_id, 'revision': 2}},
-                   {'number': 499, 'frozen_head': second, 'carry': second}]
-        spec = {'base': base, 'source': source, 'tree': tree, 'source_piece_ids': ['a', 'b']}
-        record = {'measurements': {'train': {'kind': 'ordinary', 'group_head': source, 'items': rows}}}
+        approval = {'at_ms': 5, 'seq': 25}
+        sources = [{'number': 498, 'piece_id': 'a', 'frozen_head': frozen, 'carry': carry, 'base': base,
+                    'observation': {'freeze_revision': 2, 'approval': approval}, 'audit': dict(resolution)},
+                   {'number': 499, 'piece_id': 'b', 'frozen_head': second, 'carry': second,
+                    'audit': {'message_id': 'm-guide-review', 'revision': 1}}]
+        spec = {'base': base, 'source': source, 'tree': tree, 'source_piece_ids': ['a', 'b'],
+                'items': [498, 499], 'kind': 'ordinary', 'release': 1300, 'group_reviews': {'498': reviews}}
+        train = {'kind': 'ordinary', 'ordinary_group': True, 'merge_commit': 'c' * 40, 'merged_tree': tree, 'items': rows}
+        record = {'measurements': {'train': dict(train, group_head=source)}, 'commit': train['merge_commit'],
+                  'previous': base, 'release': 1300, 'deployed_ms': 10}
         comparison = {'status': 'passed', 'base_commit': base, 'candidate_commit': source,
                       'tree': tree, 'sources': sources}
         digest = hashlib.sha256(verification._json_bytes(comparison)).hexdigest()
-        packet = {'comparison': comparison, 'offer': {'comparison_sha256': digest}}
-        self.write(self.work / 'GROUP-PREMERGE.json', packet)
-        review = {'author_kind': 'agent', 'revision': 2,
-                  'body': f'> Reviewed the carry.\n\n(codex) ship — item 498, round 1 at {carry}\n'}
-        recorded_review = Mock()
-        recorded_review.view.return_value = review
+        packet = {'comparison': comparison, 'offer': {'comparison_sha256': digest, 'items': [498, 499],
+                  'source_piece_ids': ['a', 'b'], 'base': base, 'head': source, 'recipient': 'lead'}}
+        freeze = dict(head_commit=frozen, by='freezer', at_ms=1, judged=False, piece_revision=2)
+        piece = dict(kind='piece', id='a', items=[498], approval=approval, freeze=freeze, topic={'id': 'source-topic'},
+                     stages_so_far=[dict(stage_id='review', left_ms=5, left_outcome='approved', round=1)])
+        release = dict(kind='release', commit=record['commit'], items=[498, 499], source_piece_ids=['a', 'b'])
+        messages = {}
+        for seq, (mid, head) in enumerate(((source_id, frozen), (carry_id, carry)), 1):
+            messages[mid] = dict(source_ref={'kind': 'message', 'id': mid}, author_kind='agent', author='independent',
+                                 topic_id='source-topic', version=1, current_revision=1, revision=1, sent_ms=seq * 3,
+                                 seq=seq * 2, body=f'> Reviewed.\n\n(codex) ship — item 498, round 1 at {head}\n')
+        later = []
 
-        verification.check_approved_tree(self.live, self.work, spec, rows, frozen, recorded_review, record)
-        recorded_review.view.assert_called_once_with('source', {'source_ref': {'kind': 'message', 'id': review_id}})
-        review['revision'] = 3
-        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
-            verification.check_approved_tree(self.live, self.work, spec, rows, frozen, recorded_review, record)
-        sources[0]['audit']['revision'] = 3
-        self.write(self.work / 'GROUP-PREMERGE.json', packet)
-        with self.assertRaisesRegex(verification.Refused, 'saved group comparison no longer matches'):
-            verification.check_approved_tree(self.live, self.work, spec, rows, frozen, recorded_review, record)
-        sources[0]['audit']['revision'] = 2
-        self.write(self.work / 'GROUP-PREMERGE.json', packet)
-        review['revision'] = 2
-        review['body'] = f'(codex) ship — item 498, round 1 at {frozen}\n'
-        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
-            verification.check_approved_tree(self.live, self.work, spec, rows, frozen, recorded_review, record)
+        def view(name, args):
+            if name == 'source':
+                return messages[args['source_ref']['id']]
+            if name == 'pipeline_item':
+                return {'item': dict(number=498, pieces=[piece, release] if not piece['items'] else [piece])}
+            if name == 'role_stations':
+                actors = ['independent', 'builder', 'landing', 'freezer', 'lead', 'former', 'second']
+                return {'holders': [{'actor_id': actor} for actor in actors],
+                        'stations': {'audit': list(range(len(actors))), 'build': [4]}}
+            if name == 'workspace':
+                return {'workspace': {'coordinator_id': 'lead'}}
+            if name == 'pipeline_clock':
+                return {'record': {'lane': 'builder', 'lanes': [{'lane': 'former'}]}}
+            self.assertEqual(name, 'topic_messages')
+            self.assertEqual(args['topic_id'], 'source-topic')
+            return {'items': [m for m in later if m['seq'] > args['cursor']], 'next_cursor': None}
+
+        reader = Mock(settings={'workspace': 'work', 'seat': 'landing'}, view=view)
+
+        def admit():
+            return verification.premerge_resolutions(self.live, reader, spec, packet)
+
+        def publish():
+            self.write(self.work / 'GROUP-PREMERGE.json', packet)
+            return verification.check_approved_tree(self.live, self.work, spec, rows, frozen, reader, record, train)
+
+        proofs = admit()
+        self.assertEqual(proofs, admit())
+        self.assertEqual(proofs['498']['source'], original)
+        self.assertEqual(proofs['498']['resolution'], resolution)
+        self.assertEqual(proofs['498']['tree'], self.git('rev-parse', carry + '^{tree}'))
+        failure = 'needs Audit approval of its exact carry'
+        for invalid in ({'500': {}}, []):
+            with patch.dict(comparison, startup_archives=invalid):
+                sealed = hashlib.sha256(verification._json_bytes(comparison)).hexdigest()
+                with patch.dict(packet['offer'], comparison_sha256=sealed), \
+                        self.assertRaisesRegex(verification.Refused, 'receipts must name group members'):
+                    admit()
+        # A resealed comparison alone cannot turn a conflict into a generated archive.
+        with patch.dict(comparison, startup_archives={'498': {}}), patch.dict(spec, group_reviews={}):
+            sealed = hashlib.sha256(verification._json_bytes(comparison)).hexdigest()
+            with patch.dict(packet['offer'], comparison_sha256=sealed):
+                for _ in range(2):
+                    with self.assertRaisesRegex(verification.Refused, 'startup archive for item 498'):
+                        admit()
+        for invalid in ({}, {'498': {'source': original}}, {'498': {'source': original, 'resolution': original}}):
+            with patch.dict(spec, group_reviews=invalid), self.assertRaisesRegex(verification.Refused, failure):
+                admit()
+        for actor in ('builder', 'landing', 'freezer', 'lead', 'former', 'other'):
+            for mid in messages:
+                with self.subTest(actor=actor, mid=mid), patch.dict(messages[mid], author=actor), \
+                        self.assertRaisesRegex(verification.Refused, failure):
+                    admit()
+        for mid in messages:
+            for changes in (dict(author_kind='person'), dict(topic_id='elsewhere'), dict(revision=2),
+                            dict(current_revision=2), dict(edited_ms=12), dict(removal=True), dict(whisper=True),
+                            dict(withheld=True), dict(withdrawal=True), dict(struck=True), dict(sent_ms=0),
+                            dict(body='Ship the merge please'), dict(body=messages[mid]['body'].replace('498', '499')),
+                            dict(body=messages[mid]['body'].replace('round 1', 'round 2')),
+                            dict(body=messages[mid]['body'].replace('ship', 'hold')),
+                            dict(body=messages[source_id if mid == carry_id else carry_id]['body'])):
+                with self.subTest(mid=mid, changes=changes), patch.dict(messages[mid], changes), \
+                        self.assertRaisesRegex(verification.Refused, failure):
+                    admit()
+        with patch.dict(packet['offer'], recipient='independent'), self.assertRaisesRegex(verification.Refused, failure):
+            admit()
+        for head, seq, sent in ((frozen, 3, 5), (frozen, 5, 9), (carry, 5, 9)):
+            later.append(dict(author_id='second', sent_ms=sent, seq=seq, body=f'(codex) hold — item 498, round 1 at {head}'))
+            with self.assertRaisesRegex(verification.Refused, failure):
+                admit()
+            later.clear()
+        piece['items'] = []
+        with self.assertRaisesRegex(verification.Refused, failure):
+            publish()
+        packet['resolutions'] = proofs
+        self.assertEqual(publish(), {'group_resolutions': proofs})
+        self.assertEqual(publish(), {'group_resolutions': proofs})
+        with patch.dict(messages[carry_id], sent_ms=11), self.assertRaisesRegex(verification.Refused, failure):
+            publish()
+        for target, key in ((packet, 'resolutions'), (spec, 'group_reviews')):
+            with patch.dict(target, {key: []}), self.assertRaisesRegex(verification.Refused, 'must be keyed by item'):
+                publish()
+        with patch.dict(proofs, {'499': proofs['498']}), self.assertRaisesRegex(verification.Refused, 'saved group resolutions'):
+            publish()
+        with patch.dict(proofs['498'], tree=tree), self.assertRaisesRegex(verification.Refused, failure):
+            publish()
+        with patch.dict(record, release=1293), patch.dict(spec, release=1293), \
+                self.assertRaisesRegex(verification.Refused, failure):
+            publish()
+        with patch.dict(sources[0]['audit'], revision=3), \
+                self.assertRaisesRegex(verification.Refused, 'saved group comparison no longer matches'):
+            publish()
 
     def single_carry(self, *, clean=False, reverse_carry=False, reverse_release=False, ordinary=False, extra=False):
         # Release 1221 shape: first merge Live into the reviewed head, then
