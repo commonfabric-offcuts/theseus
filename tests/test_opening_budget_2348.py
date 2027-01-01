@@ -183,8 +183,10 @@ class OpeningBudget(StackCase):
         self.assertEqual([d["root_id"] for d in page["dossiers"]], [root, self.opening["id"]])
         first = page["dossiers"][0]
         self.assertEqual(first["reply_total"], len(replies))
+        self.assertIsNotNone(first["message_cursor"])
         history = self.store.view("owner", "topic_messages",
                                   {"topic_id": "t1", "dossier_id": root, "cursor": first["message_cursor"]})
+        self.assertNotIn("error", history)
         older = [i["id"] for i in history["items"] if i["id"] != root]
         recent = [i["id"] for i in page["items"] if i["id"] in replies]
         self.assertEqual(older + recent, replies)
