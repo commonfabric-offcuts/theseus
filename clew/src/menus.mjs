@@ -9,6 +9,7 @@ import { menuActions } from './menu-actions.mjs';
 import { closeThread, threadWindows } from './thread-window.mjs';
 export { windowView } from './thread-window.mjs';
 
+const again = request => request?.completion === 'unchanged' && request.expires_ms > Date.now();
 const option = (key, text, shortcut) => ({ key, text, shortcut });
 const row = (label, ...options) => ({ label, options });
 const available = item => item && !item.removal && !item.withheld && !item.withdrawal &&
@@ -39,7 +40,7 @@ function choices(item, card, root, actor, inReader) {
     return [
       [option('star', item.acts?.starred ? 'Unstar' : 'Star'),
         !item.whisper && option('reply', 'Reply', 'R'),
-        other && item.author_kind === 'agent' && option('update', 'Ask for update'),
+        other && item.author_kind === 'agent' && option('update', again(item.acts?.message_refresh) ? 'Ask again' : 'Ask for update'),
         other && option('unread', 'Mark unread'),
         !inReader && option('fold', card.dataset.foldLines ? 'Open message' : 'Fold', 'X')],
       [!item.whisper && row('Quote in', option('Start a new dossier', 'This topic'), option('Start a topic from this', 'New topic')),
@@ -51,7 +52,7 @@ function choices(item, card, root, actor, inReader) {
   const filing = state ? [option('reopen', state.label)] :
     [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→')];
   return [
-    [option('rename', 'Rename'), option('cover', 'Refresh the cover')],
+    [option('rename', 'Rename'), option('cover', again(item.acts?.cover_refresh ?? item.stack_position?.cover?.refresh) ? 'Ask again' : 'Refresh the cover')],
     [{ ...option('pin', 'Pin'), disabled: true }, row('Open in', ...where)],
     [(item.stack_position?.can_move || item.dossier?.can_move) && !item.whisper && row('Move to', option('Move dossier to a new topic', 'New topic…'), option('Move to topic…', 'Another…')),
       row('Join', option('join-up', 'Above'), option('join-down', 'Below')),
@@ -285,6 +286,9 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
     dismiss, invoke: open, finish,
+    askAgain(id, key, revision) {
+      return actions.message({ id, revision, acts: { cover_revision: revision } }, key, messages);
+    },
     more(event, card) { open(event, null, card); },
     light: bar.show,
     controls: bar.update,

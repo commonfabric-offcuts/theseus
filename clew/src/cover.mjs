@@ -101,14 +101,15 @@ function draw(surface, content, cover, credit, request, selected, remember) {
     paint();
   };
   paint();
+  return paint;
 }
 
-export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
+export function mountCover(doc, signal, { api, bootstrap, refresh, place, statusLine }) {
   const surface = doc.getElementById('thread-cover');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
   const topic = held.querySelector('.held-topic'), name = held.querySelector('.held-title');
   const position = coverPosition(doc, signal, place, surface, held, name, title);
-  let active, selected, key;
+  let active, selected, key, statusKey, paintRequest;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
@@ -144,7 +145,8 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   const clear = () => {
     observer?.disconnect();
     position.inline();
-    active = key = selected = undefined;
+    active = key = selected = statusKey = paintRequest = undefined;
+    statusLine.cover(surface, null, null);
     held.hidden = surface.hidden = true;
     position.describe();
     topic.textContent = name.firstChild.textContent = '';
@@ -166,12 +168,28 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     }
     if (topic.textContent !== topicTitle) topic.textContent = topicTitle;
     if (name.firstChild.textContent !== thread.title) name.firstChild.textContent = thread.title;
-    const cover = thread.cover;
+    // A request for the first cover can arrive before there's any text.
+    const head = thread.messages[0];
+    const source = head.stack_position?.cover_refresh ? head.stack_position : head.id === active && head.acts;
+    const cover = thread.cover ?? (source?.cover_refresh && {
+      revision: source.cover_revision, refresh: source.cover_refresh, refresh_revision: source.cover_refresh_revision,
+    });
+    const root = cover?.root_id ?? active;
     const credit = cover?.by && nameOf(cover.by);
-    const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
+    const nextKey = cover && JSON.stringify([root, cover.revision, credit, cover.at_ms,
       cover.stands, cover.birth, cover.sections]);
-    if (nextKey === key) return;
+    const nextStatus = cover && JSON.stringify([cover.refresh_revision, cover.refresh]);
+    if (nextKey === key && nextStatus === statusKey) return;
+    statusKey = nextStatus;
+    const request = cover && refreshRequest(doc, { type: 'cover', id: root, revision: cover.revision,
+      refresh: cover.refresh, refresh_revision: cover.refresh_revision });
+    if (nextKey === key && paintRequest) {
+      paintRequest();
+      statusLine.cover(surface, root, cover);
+      return;
+    }
     key = nextKey;
+    paintRequest = undefined;
     // Only restore a control from this cover. A live edit must never
     // take focus from the reply, or carry it across a thread change.
     const focus = surface.contains(doc.activeElement) ? doc.activeElement : null;
@@ -179,16 +197,12 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     const scroll = viewport.scrollTop;
     surface.replaceChildren();
     surface.hidden = true;
-    if (!cover) return position.describe();
-    const content = coverContent(cover);
-    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
-      position.describe();
-      return;
+    const content = cover && coverContent(cover);
+    if (content && (content.kind || content.done || content.stands || content.now || content.next || content.tabs.length)) {
+      paintRequest = draw(surface, content, cover, credit, request, selected, key => { selected = key; });
     }
-    const request = refreshRequest(doc, { type: 'cover', id: cover.root_id ?? active, revision: cover.revision,
-      refresh: cover.refresh, refresh_revision: cover.refresh_revision });
-    draw(surface, content, cover, credit, request, selected, key => { selected = key; });
-    surface.hidden = false;
+    statusLine.cover(surface, root, cover);
+    surface.hidden = !surface.childElementCount;
     viewport.scrollTop = scroll;
     if (focus) {
       const target = focus.matches('.cover-refresh') ? surface.querySelector('.cover-refresh:enabled')

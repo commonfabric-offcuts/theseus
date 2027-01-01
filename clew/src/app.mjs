@@ -20,6 +20,7 @@ import { knowledgePage } from './knowledge-load.mjs';
 import { teamPage } from './team-load.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
+import { refreshLines } from './refresh-status.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
@@ -393,11 +394,12 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
     message: actor => writer?.message(actor), navigate: href => navigate(href),
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+  const statusLine = refreshLines(signal, bootstrap.actor, () => room.views.participants, menus.askAgain);
+  const paint = mountCards(messages, signal, { ...session, statusLine, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
   });
-  const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
+  const room = { ...session, statusLine, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
@@ -430,7 +432,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     knowledge?.topic(views.topic);
     pins?.updateTopic();
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) pins = offerPins(page, signal, session, {
+    if (initial && !session.windowView) pins = offerPins(page, signal, { ...session, statusLine }, {
       topicId, workspaceId: views.topic.workspace_id, place, mountPhoneNav, cancelPendingSearch, dismissMenus,
       navigate(topic, message) {
         const destination = new URL('/clew/', location.href);

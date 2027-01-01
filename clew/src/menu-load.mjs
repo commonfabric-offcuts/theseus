@@ -198,6 +198,13 @@ export function mountMenus(page, signal, session, actions) {
   if (ready) mount(ready);
   return {
     start, dismiss,
+    async askAgain(button, id, key, revision) {
+      start();
+      await loading;
+      if (current() && button.isConnected && !button.closest('[hidden], [inert]')) {
+        return live?.askAgain(id, key, revision);
+      }
+    },
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;

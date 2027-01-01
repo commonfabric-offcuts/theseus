@@ -69,11 +69,15 @@ export function offerPins(page, signal, session, actions) {
     if (countChanged) entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
     const previous = new Map(summary?.map(pin => [pinKey(pin), pin]));
     let layout = countChanged;
-    syncPins(list, pieces, (pin, row) => {
+    syncPins(list, pieces, (pin, host) => {
+      let row = host?.firstElementChild;
       if (!row) {
+        host = doc.createElement('div');
         row = doc.createElement('button');
+        host.append(row);
         row.type = 'button';
         row.className = 'pin-row';
+        row.dataset.pin = pinKey(pin);
         row.append(doc.createElement('span'));
       }
       const old = previous.get(pinKey(pin));
@@ -82,7 +86,8 @@ export function offerPins(page, signal, session, actions) {
         pinHeading(row, row.firstElementChild, pin);
         layout = true;
       }
-      return row;
+      session.statusLine.pin(host, pin);
+      return host;
     });
     // A deleted page is absent from the summary but can be restored
     // under its saved identity. Remember only IDs, for this visit.

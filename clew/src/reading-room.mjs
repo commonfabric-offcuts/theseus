@@ -391,6 +391,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
     if (!same() || !item) return;
     const all = cards(), index = all.findIndex(m => m.id === item.id);
     if (index < 0) return;
+    room.statusLine.message(pane, all[index]);
     up.disabled = Boolean(edit) || index <= 0 && !room.paging.gap(item.id, -1);
     down.disabled = Boolean(edit) || index >= all.length - 1 && !room.paging.gap(item.id, 1);
     position.hidden = room.paging.sparse;
