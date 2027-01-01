@@ -110,6 +110,9 @@ export async function checkRowWeights(browser, { origin, lemon, water }, width, 
         // Deliver another thread's reply to refresh the same open lists.
         const divider = row('#messages .new-line span');
         assert.equal(await divider.textContent(), '1 new');
+        const retained = '#current-thread strong';
+        assert.equal(await row(retained).textContent(), '1 new');
+        assert.deepEqual(await style(retained), [ink, '650']);
         unread = water;
         await post('water');
         await row('#day-list a.fresh[data-thread-id="' + water + '"]').waitFor();
@@ -121,12 +124,31 @@ export async function checkRowWeights(browser, { origin, lemon, water }, width, 
         await picture('receipt');
         await press('#back-to-thread');
         await row('#all-threads').waitFor({ state: 'hidden' });
+        assert.equal(await row(retained).textContent(), '1 new');
+        assert.deepEqual(await style(retained), [ink, '400']);
+        assert.deepEqual(await style('#threads a[data-thread-id="' + water + '"] strong'), [ink, '650']);
         if (!phone) {
           assert.deepEqual(await style('#current-thread span'), [ink, '400']);
           assert.deepEqual(await style('#threads' + other), [ink, '650']);
           assert.deepEqual(await style(topic + ' span'), [ink, '650']);
           await picture('receipt-rails');
         }
+        await press('#close-thread');
+        const fresh = '#topic-active a[data-thread-id="' + water + '"] strong';
+        const read = '#topic-active a[data-thread-id="' + lemon + '"] strong';
+        await row(fresh).waitFor();
+        assert.deepEqual(await style(fresh), [ink, '650']);
+        assert.deepEqual(await style(read), [ink, '400']);
+        const ask = await row(fresh).evaluate(label => {
+          const copy = label.cloneNode();
+          copy.classList.add('ask');
+          copy.textContent = 'Ask';
+          label.after(copy);
+          try { return getComputedStyle(copy).fontWeight; }
+          finally { copy.remove(); }
+        });
+        assert.equal(ask, '700');
+        await picture('topic-list');
       }
       assert.deepEqual(visits.failures(), []);
       console.log(JSON.stringify({ engine: browser.browserType().name(), width, state, weights: true }));

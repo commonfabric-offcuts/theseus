@@ -234,7 +234,7 @@
 #threads strong, #topic-list strong {
   grid-column: 1;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--ink);
   line-height: 18px;
 }
@@ -253,6 +253,7 @@
   color: var(--read);
 }
 #threads .fresh, #topic-list .fresh { color: var(--ink); font-weight: 650; }
+#threads .fresh strong, #topic-list .fresh strong { font-weight: 650; }
 #more-topics, .panel-back, .clew-phone-nav > button {
   border: none;
   background: none;
