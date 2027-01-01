@@ -96,8 +96,9 @@ Regenerate older carries that lack a required proof. Group admission and
 resume check each member even when the group has its own proof.
 Landing and publication reconstruct the expected paths from the
 parents, rebuild Clew and compare every byte and recorded digest. A failed
-check stops the carry. Source conflicts still follow the reviewed merge
-path, including when using an explicit `RESOLVER`.
+check stops the carry. The original Audit verdict and the usual Node
+comparison authorize automatic regeneration. Source conflicts still
+follow the reviewed merge path, including when using an explicit `RESOLVER`.
 
 To check a trusted Live commit in two clean directories, set
 `CLEW_REBUILD_BASE` to its full hash when running
@@ -113,10 +114,10 @@ folder with `tools/landing/new_folder.sh FIRST-SECOND`. In its specification,
 keep the two numbers and source piece IDs in the same order. Set `piece`
 to the first source piece and fill in the landing topic, release number, PR,
 title, file count, live base, candidate and tree. For a manual two-member group, merge the
-two exact carries in order with `--no-commit`. When both touched Clew or
-the startup archive conflicts, run the following command from the group
-checkout before committing. The automatic group builder performs this
-step once after folding all members.
+two exact carries in order with `--no-commit`. Run the following command
+before committing if one carry changed `clew/` and the other changed
+`clew/` or `web/`, or if the startup archive conflicts. The automatic
+group builder performs this step once after folding all members.
 
 ```sh
 /usr/bin/python3 -I /path/to/landing-kit/startup_archive_carry.py prepare-group FIRST_CARRY SECOND_CARRY LIVE
