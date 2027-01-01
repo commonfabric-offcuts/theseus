@@ -96,7 +96,7 @@ async function openForYou() {
   if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
       session.api.peopleChecking || !visit) return;
   const { signal } = visit;
-  const requested = latestPress(signal);
+  const requested = latestPress(signal, forYouButton);
   forYouButton.setAttribute('aria-busy', 'true');
   try {
     const module = await import('./for-you.mjs');

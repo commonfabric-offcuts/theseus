@@ -1,12 +1,12 @@
 // This tab has one active Clew visit. Lazy readers pass stable identifiers,
 // never a URL, a command to retry, or a copy of the reply text.
-let failed, gesture = 0;
+let failed, gesture = 0, lastButton;
 
 // Capture who requested a view before starting a slow import. A later
 // press can open a different view without changing the current thread.
-export function latestPress(signal) {
+export function latestPress(signal, opener) {
   const start = gesture;
-  return () => !signal.aborted && start === gesture;
+  return () => !signal.aborted && (start === gesture || Boolean(opener && lastButton === opener));
 }
 
 export function pieceFailed(name, signal, detail = {}) {
@@ -90,13 +90,16 @@ export function watchPieces(page, session, signal, keep) {
   // The next gesture supersedes a pending check as well as an old prompt.
   const outside = event => {
     if (event.key === 'Tab' || current?.note.contains(event.target)) return;
+    // A second activation on the same busy button still wants its view.
+    const activate = event.type === 'pointerdown' || event.key === 'Enter' || event.key === ' ';
+    lastButton = activate ? event.target.closest?.('button') : null;
     gesture++;
     if (!current) return;
     if (event.key !== 'Escape' && event.target.closest?.('textarea, [contenteditable=true]')) return;
     clear();
   };
   for (const type of ['pointerdown', 'keydown']) doc.addEventListener(type, outside, { signal, capture: true });
-  signal.addEventListener('abort', () => { failed = undefined; clear(); }, { once: true });
+  signal.addEventListener('abort', () => { failed = lastButton = undefined; clear(); }, { once: true });
 }
 
 // Only reopen a view. In particular never resubmit New, edit text, toggle

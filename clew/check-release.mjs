@@ -115,24 +115,33 @@ async function exercise(browser, engine, width, mode, name) {
       if (mode === 'early') await press(get('#topic-form [value=folder] + span'));
       await get('#topic-name').fill(title);
     }
-    if (mode === 'superseded') {
-      // The other view opens while For you is waiting on its first file.
+    if (mode === 'superseded' || mode === 'repeat') {
+      // Hold the same file through either a second activation or a new view.
       const held = page.waitForRequest('**/for-you.mjs');
       const release = Promise.withResolvers();
       await page.route('**/for-you.mjs', async route => {
         await release.promise;
-        await route.fulfill({ status: 404, body: '' });
+        if (mode === 'repeat') await route.continue();
+        else await route.fulfill({ status: 404, body: '' });
       });
-      await press(get(button));
-      await held;
-      await focus();
-      await page.keyboard.press('Space');
-      await get(views.Reader[1]).waitFor();
-      release.resolve();
+      const activate = key => phone ? get(button).tap() : get(button).press(key);
+      try {
+        await activate('Enter');
+        await held;
+        if (mode === 'repeat') await activate('Space');
+        else {
+          await focus();
+          await page.keyboard.press('Space');
+          await get(views.Reader[1]).waitFor();
+        }
+      } finally { release.resolve(); }
       await get('#for-you[aria-busy]').waitFor({ state: 'detached' });
-      await page.waitForLoadState('networkidle');
+      if (mode === 'repeat') await get(opened).waitFor();
+      else {
+        await page.waitForLoadState('networkidle');
+        assert(await get(views.Reader[1]).isVisible());
+      }
       assert.equal(await prompt.count(), 0);
-      assert(await get(views.Reader[1]).isVisible());
       assert.deepEqual(errors, []);
       console.log(JSON.stringify({ engine, width, mode, name, phone }));
       return;
@@ -229,7 +238,7 @@ try {
         for (const name of names) {
           const modes = ['early'];
           if (!CLEW_CONTROL) modes.push('warm');
-          if (!CLEW_CONTROL && name === 'For you') modes.push('superseded');
+          if (!CLEW_CONTROL && name === 'For you') modes.push('superseded', 'repeat');
           if (!CLEW_CONTROL && ['Team', 'Pinned'].includes(name)) modes.push('transient');
           for (const mode of modes) {
             try { await exercise(browser, engine.name(), width, mode, name); }
