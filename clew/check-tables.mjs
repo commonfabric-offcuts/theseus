@@ -185,8 +185,13 @@ async function exercise(engine, browser, width) {
     }
     const prose = await card(data.prose).locator('.message-bubble').boundingBox();
     check(close(prose.width, phone ? reply.width * .88 : normal), 'prose beside a compact table', prose.width);
-    const fence = await card(data.fence).locator('.message-bubble').boundingBox();
-    check(close(fence.width, phone ? reply.width * .88 : normal), 'long code beside compact table', fence.width);
+    for (const id of [data.fence, data.quotedFence]) {
+      const bubble = card(id).locator('.message-bubble');
+      const fence = await bubble.boundingBox();
+      if (id === data.quotedFence) await bubble.locator('.md-quote .md-fence').waitFor();
+      check(close(fence.width, phone ? reply.width * .88 : normal), 'long code beside compact table', fence.width);
+      check(fence.x >= reply.x - 1 && fence.x + fence.width <= reply.x + reply.width + 1, 'code bounds', fence);
+    }
     const intro = card(data.intro), toggle = intro.locator('.message-fold');
     const preview = await intro.locator('.message-bubble').boundingBox();
     assert.equal(await intro.getAttribute('data-fold-lines'), 'intro');
@@ -269,20 +274,28 @@ async function exercise(engine, browser, width) {
       }
     }
     host.stdin.write('titles\n');
-    const {ids, heading, correction} = JSON.parse((await lines.next()).value);
+    const {ids, heading, eta, correction} = JSON.parse((await lines.next()).value);
     for (const [i, id] of ids.entries()) {
       const piece = gallery.locator('.pins-card[data-pin*="' + id + '"]');
       await piece.scrollIntoViewIfNeeded();
       await piece.locator('table').waitFor();
       const title = await piece.locator('.pins-piece-name').textContent();
-      check(title === heading, 'full edited title', [i, title]);
+      check(title === (i === 3 ? eta : heading), 'full edited title', [i, title]);
       const details = piece.locator('.pins-details');
       check(!(await details.innerText()).includes('Final visit'), 'title appears only once', i);
-      if (!i) {
+      if (i === 0 || i === 3) {
         const values = await piece.locator('.md-table-wrap ~ .md-p').allTextContents();
         check(values.some(value => value.trim() === correction), 'correction stays below table', values);
       }
       if (i === 2) check((await details.innerText()).includes('Tomorrow at noon.'), 'keep second line');
+      if (i === 3) {
+        await piece.evaluate(node => {
+          const shelf = node.closest('.pins-gallery');
+          const top = shelf.querySelector('.pins-heading').getBoundingClientRect().bottom;
+          shelf.scrollTop += node.getBoundingClientRect().top - top - 12;
+        });
+        await capture('pin-eta');
+      }
     }
     assert.deepEqual(errors, []);
   } catch (error) {

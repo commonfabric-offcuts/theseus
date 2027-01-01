@@ -92,7 +92,16 @@ function messageTitle(content, summary) {
   if (!first?.matches?.('.md-p, .md-heading')) return;
   const text = first.textContent.trim();
   const line = text.split('\n', 1)[0].trim().replace(/\s+/g, ' ');
-  if (!line || Array.from(line).slice(0, 180).join('') !== summary) return;
+  // Core strips Markdown marks before truncating, even a literal tilde
+  // in an ETA. Compare that form but show the original rendered line.
+  if (!summary) return;
+  const matches = value => value === summary ||
+    (value.startsWith(summary) && Array.from(summary).length === 180);
+  if (!matches(line)) {
+    const plain = line.replace(/[`*~]/g, '')
+      .replace(/(?<![\p{L}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu, '');
+    if (!matches(plain.trim().replace(/\s+/g, ' '))) return;
+  }
   // A plain title cannot replace a working link. If the paragraph
   // continues, cut only at a literal newline and keep the source offsets.
   if (!first.querySelector('a')) {

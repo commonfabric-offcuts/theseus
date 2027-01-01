@@ -42,6 +42,8 @@ def main():
         prose = board.post("orchard", "Please leave the gate clear for the maintenance team. " * 5
                            + "\n\n" + TWO, thread, actor="reader")
         fence = board.post("orchard", "```\n" + "order " * 40 + "\n```\n\n" + TWO, thread, actor="reader")
+        quoted_fence = board.post("orchard", "> ```\n> " + "order " * 40 + "\n> ```\n\n" + TWO,
+                                  thread, actor="reader")
         intro = board.post("orchard", "This week’s plan\n\nCheck the orchard.\n\n" + FOUR, thread)
         wide = board.post("orchard", "Parts inventory\n\n| Part | Quantity |\n| --- | --- |\n| "
                           + "A" * 112 + " | 12 |", thread, actor="reader")
@@ -50,7 +52,7 @@ def main():
         mixed = board.post("orchard", TWO + "\n\n" + quoted, thread, actor="reader")
         print(json.dumps(dict(quote=quote, mixed=mixed, origin=server.origin, instance=board.instance, thread=thread, title=title,
                               saved=saved, plain=plain, two=two, four=four, wide=wide, prose=prose,
-                              fence=fence, intro=intro)), flush=True)
+                              fence=fence, quotedFence=quoted_fence, intro=intro)), flush=True)
         for line in sys.stdin:
             if line.strip() == "stop":
                 return
@@ -68,16 +70,18 @@ def main():
             if line.strip() == "titles":
                 prefix = "January status " * 13
                 heading = prefix + "Final visit"
+                eta = "ETA ~1–2 h " + heading
                 correction = prefix + "Correction after the table"
                 ids = []
                 for body in (f"## {heading}\n\n{FOUR}\n\n{correction}",
                              f"> Plan?\n\n## {heading}\n\n{FOUR}",
-                             f"**{heading}**\nTomorrow at noon.\n\n{FOUR}"):
+                             f"**{heading}**\nTomorrow at noon.\n\n{FOUR}",
+                             f"## {eta}\n\n{FOUR}\n\n{correction}"):
                     mid = pin("Early draft", actor="reader")
                     board.command("message.edit", {"body": body}, {"message_id": mid},
                                   {"message_revision": 1}, actor="reader")
                     ids.append(mid)
-                print(json.dumps(dict(ids=ids, heading=heading, correction=correction)), flush=True)
+                print(json.dumps(dict(ids=ids, heading=heading, eta=eta, correction=correction)), flush=True)
                 continue
             if line.strip() != "add":
                 raise ValueError("Unknown command")

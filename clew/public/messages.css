@@ -145,7 +145,7 @@
      floor at the reply edge, where the table can wrap or scroll. */
   .message-card.with-table { container-type: inline-size; }
   .message-card.with-table .message-bubble { min-width: min-content; }
-  .message-card.with-table .message-words > :is(.md-fence, .md-image, .message-picture) {
+  .message-card.with-table .message-words :is(.md-fence, .md-image, .message-picture) {
     box-sizing: border-box;
     max-width: calc(min(600px, 100cqi - 108px) - 2 * var(--bubble-inset));
   }
