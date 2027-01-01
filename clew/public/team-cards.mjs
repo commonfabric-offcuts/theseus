@@ -52,7 +52,10 @@ async function openTeamCards(host, options) {
     const roster = initial => request(name, { ...args, topic_id: topicId }, 'foreground', initial);
     const topic = initial => request('topic', { topic_id: topicId }, 'foreground', initial);
     const [header, answer] = !painted && opening
-      ? await opening.read(async () => [await roster(true), await topic(true)])
+      ? await opening.read(async () => {
+          const answer = await roster(true);
+          return [await topic(true), answer];
+        })
       : await Promise.all([topic(false), roster(false)]);
     if (header.topic.id !== topicId || answer.topic_id !== topicId ||
         header.topic.workspace_id !== workspace || answer.workspace_id !== workspace)

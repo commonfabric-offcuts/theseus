@@ -138,6 +138,11 @@ async function exercise(browser, { origin, instance }, width) {
     await Promise.all([orchard, trail, harbor, team].map(page => page.close()));
 
     const [denied, signedOut, leave, slow, renewed] = await Promise.all(Array.from({ length: 5 }, tab));
+    // Token sessions renew from the root shell and People sessions check
+    // bootstrap first. Neither endpoint can renew a genuinely signed-out tab.
+    await signedOut.route(origin + '/', route => route.fulfill({
+      contentType: 'text/html', body: '<meta name="theseus-sign-in" content="required">',
+    }));
     let authenticated = false;
     await signedOut.route(origin + '/api/bootstrap', route => {
       if (!authenticated) { authenticated = true; return route.continue(); }
