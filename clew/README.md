@@ -268,6 +268,7 @@ node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-picture-recovery.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-queued-send.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
@@ -360,6 +361,12 @@ Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
 styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.
+
+The queued Send check holds uploads in each writing surface and checks
+the first button change, cancellation, retry and a lost receipt on reload.
+Set `CLEW_PICTURES` for the 390 and 1280 px waiting and recovery states.
+On a combined build with mention choices, set `CLEW_ROSTER=1` for both
+completion orders and a changed and restored name.
 
 The picture recovery check uses a second page to hold the writer’s Web Lock
 while a reply reloads. It compares the selected image with the frozen and

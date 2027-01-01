@@ -21,7 +21,7 @@ function setup(count = 1, roster) {
     uploads.adding.set(id, gate.promise);
   }
   const view = new AbortController(), sent = [];
-  const queue = queuedSend({ editor, uploads, signal: view.signal, current: () => !view.signal.aborted,
+  const queue = queuedSend({ editor, uploads, signal: view.signal, view: () => !view.signal.aborted && view,
     changed() { queue.observe(); }, mentions: roster && {
       async whenChecked(send, version) {
         const before = version();
@@ -153,5 +153,62 @@ test('an unknown confirmation is checked once on reload, only an explicit retry 
       await recoverPicture(uploads, entry, true);
       assert.deepEqual(calls, ['check a', 'retry a']);
     }
+  }
+});
+
+test('a recorded begin refusal wins over the retry flag from an operation lookup', async () => {
+  const attempt = { phase: 'begin-unknown' };
+  const entry = { selection_id: 'picture', attempts: [attempt], choice: 0 };
+  await recoverPicture({
+    selected: () => true,
+    async check() {
+      attempt.phase = 'refused';
+      attempt.retry_allowed = true;
+      attempt.begin_response = { recorded: true, status: 'rejected' };
+    },
+    retry() { assert.fail('replayed a recorded refusal'); },
+  }, entry, true);
+});
+
+test('removing the picture while checking prevents both association and retry', async () => {
+  const { editor, uploads } = setup();
+  const [entry] = uploads.current(), gate = Promise.withResolvers(), begun = Promise.withResolvers();
+  entry.choice = 0;
+  const attempt = { role: 'image', phase: 'publish-unknown', publish_operation_id: 'op', media_id: 'media',
+    content_type: entry.file.type };
+  entry.attempts.push(attempt);
+  uploads.adding.clear();
+  uploads.registry.cancelSave = uploads.registry.schedule = uploads.registry.changed = () => {};
+  uploads.journal = { transition: async (_, snapshot, mutate) => mutate() };
+  uploads.api = { view: () => { begun.resolve(); return gate.promise; } };
+  uploads.retry = () => assert.fail('retried a removed picture');
+  const recovery = recoverPicture(uploads, entry, true);
+  await begun.promise;
+  await uploads.remove(entry.selection_id);
+  const result = { instance_id: 'test', state: 'ready', inline: true, media_revision: 2, media_id: 'media',
+    content_type: entry.file.type };
+  gate.resolve({ instance_id: 'test', operation_id: 'op', kind: 'media.publish', recorded: true, status: 'committed', result });
+  await recovery;
+  assert.equal(entry.ready_descriptor.media_id, 'media');
+  assert.deepEqual(uploads.current(), []);
+  assert.deepEqual(editor.draft.attachments, []);
+});
+
+test('the quiet line appears only during a long transfer and disappears for the roster wait', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const count of [1, 2]) {
+    const roster = Promise.withResolvers();
+    const { queue, press, finish } = setup(count, roster);
+    const complete = press();
+    t.mock.timers.tick(999);
+    assert.equal(queue.message, '');
+    t.mock.timers.tick(1);
+    assert.equal(queue.message, count === 1 ? 'Sends when your picture is ready' : 'Sends when your pictures are ready');
+    for (let i = 0; i < count; i++) finish(i);
+    await new Promise(resolve => setImmediate(resolve));
+    assert(queue.waiting);
+    assert.equal(queue.message, '');
+    roster.resolve(true);
+    await complete;
   }
 });

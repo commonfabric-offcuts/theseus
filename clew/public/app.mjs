@@ -711,7 +711,7 @@ const POSITION_FORMAT = 'root-table-v1';
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const copy$4 = value => JSON.parse(JSON.stringify(value));
-const refused = () => { throw Error('The dossier positions could not be confirmed.'); };
+const refused$1 = () => { throw Error('The dossier positions could not be confirmed.'); };
 const offeredPositionFormat = answer =>
   Array.isArray(answer?.read_formats?.dossier_positions) &&
   answer.read_formats.dossier_positions.includes(POSITION_FORMAT) ? POSITION_FORMAT : null;
@@ -720,28 +720,28 @@ function expandPositions(answer) {
   if (!object(answer) || answer.error) return answer;
   if (!own(answer, 'position_format')) {
     // A complete legacy answer is a valid fallback, never a partial reference.
-    if (own(answer, 'positions') || answer.items?.some(row => own(row, 'stack_position_ref') || own(row?.acts ?? {}, 'cover_ref'))) refused();
+    if (own(answer, 'positions') || answer.items?.some(row => own(row, 'stack_position_ref') || own(row?.acts ?? {}, 'cover_ref'))) refused$1();
     return answer;
   }
-  if (answer.position_format !== POSITION_FORMAT || !object(answer.positions) || !Array.isArray(answer.items)) refused();
+  if (answer.position_format !== POSITION_FORMAT || !object(answer.positions) || !Array.isArray(answer.items)) refused$1();
   const used = new Set(), rows = answer.items.map(row => {
-    if (!object(row) || typeof (row.id ?? row.message_id) !== 'string' || !(row.id ?? row.message_id) || own(row, 'stack_position') || typeof row.stack_position_ref !== 'string' || !row.stack_position_ref) refused();
+    if (!object(row) || typeof (row.id ?? row.message_id) !== 'string' || !(row.id ?? row.message_id) || own(row, 'stack_position') || typeof row.stack_position_ref !== 'string' || !row.stack_position_ref) refused$1();
     const root = row.stack_position_ref;
-    if (!own(answer.positions, root)) refused();
+    if (!own(answer.positions, root)) refused$1();
     const position = answer.positions[root];
     if (!object(position) || position.root_id !== root || !own(position, 'cover') ||
-        position.cover !== null && (!object(position.cover) || position.cover.root_id !== root)) refused();
+        position.cover !== null && (!object(position.cover) || position.cover.root_id !== root)) refused$1();
     used.add(root);
     const expanded = { ...row, stack_position: copy$4(position) };
     delete expanded.stack_position_ref;
     if (object(row.acts) && own(row.acts, 'cover_ref')) {
-      if (row.acts.cover_ref !== root || row.id !== root || own(row.acts, 'cover') || position.cover === null) refused();
+      if (row.acts.cover_ref !== root || row.id !== root || own(row.acts, 'cover') || position.cover === null) refused$1();
       expanded.acts = { ...row.acts, cover: copy$4(position.cover) };
       delete expanded.acts.cover_ref;
     }
     return expanded;
   });
-  if (Object.keys(answer.positions).some(root => !used.has(root))) refused();
+  if (Object.keys(answer.positions).some(root => !used.has(root))) refused$1();
   const expanded = { ...answer, items: rows };
   delete expanded.positions;
   delete expanded.position_format;
@@ -16756,6 +16756,7 @@ const stopped = 'Not sent. Press Send when you’re ready.';
 // Only an active upload can relax the ordinary Send guard. A refused paste,
 // a lost receipt or an unsupported picture still requires a decision.
 function pictureWork(uploads) {
+  if (!uploads.adding.size && !uploads.running.size) return null;
   const work = uploads.selectionWork();
   return work && work.selections.every(e => e.association || imageTypes.has(e.file?.type)) ? work : null;
 }
@@ -16763,7 +16764,7 @@ function pictureWork(uploads) {
 // One queue per mounted writer. Never save a request to send in the journal.
 // The first association can apply an offered address on a picture-only draft.
 // As in Reader, subtract just those edits so even an edit followed by Undo counts.
-function queuedSend({ editor, uploads, signal, current, changed, mentions }) {
+function queuedSend({ editor, uploads, signal, view, changed, mentions }) {
   const version = () => editor.localVersion - editor.draft.attachments.length;
   let request, message = '';
   function finish(reason) {
@@ -16780,7 +16781,7 @@ function queuedSend({ editor, uploads, signal, current, changed, mentions }) {
   function observe() {
     if (!request) return;
     const { work } = request;
-    if (!current() || version() !== request.version || !work.unchanged()) return cancel();
+    if (!request.view || view() !== request.view || version() !== request.version || !work.unchanged()) return cancel();
     // A failed transfer can resolve normally. Stop as soon as one is
     // stranded, even while a different picture or name is still pending.
     if (work.selections.some(e => !e.association &&
@@ -16794,7 +16795,7 @@ function queuedSend({ editor, uploads, signal, current, changed, mentions }) {
     message = '';
     const work = pictureWork(uploads);
     if (!work) return mentions ? mentions.whenChecked(send, () => editor.localVersion) : send();
-    const entry = request = { work, version: version() };
+    const entry = request = { work, version: version(), view: view() };
     entry.timer = setTimeout(() => {
       if (request !== entry || !uploads.pending()) return;
       message = work.selections.length === 1 ? 'Sends when your picture is ready' : 'Sends when your pictures are ready';
@@ -16828,13 +16829,20 @@ function uncertain(entry) {
   return ['begin-unknown', 'publish-unknown'].includes(entry.attempts[entry.choice]?.phase);
 }
 
+// The shared checker can set retry_allowed after finding the begin
+// receipt. A recorded refusal is final even if that flag is set.
+function refused(attempt) {
+  return [attempt?.begin_response, attempt?.publish_response].some(
+    receipt => receipt?.recorded === true && receipt.status !== 'committed');
+}
+
 // A lost response may already be a successful publication. Look it up first.
 // A reload only checks. Only an explicit retry may continue the same operation.
 async function recoverPicture(uploads, entry, retry) {
   const id = entry.selection_id;
   const attempt = entry.attempts[entry.choice];
-  if (uncertain(entry) && !attempt.retry_allowed) await uploads.check(id);
-  if (!retry || !uploads.selected(entry) || entry.ready_descriptor) return;
+  if (uncertain(entry) && (!retry || !attempt.retry_allowed)) await uploads.check(id);
+  if (!retry || !uploads.selected(entry) || entry.ready_descriptor || refused(attempt)) return;
   if (entry.bytes_state === 'memory-only' || attempt?.retry_allowed ||
       ['captured', 'prepared', 'begun'].includes(attempt?.phase) ||
       attempt?.phase === 'refused' && (attempt.publish_response ?? attempt.begin_response)?.recorded === false) {
@@ -17493,8 +17501,10 @@ async function mountReply(host, options) {
   const recipients = find('.reply-to strong');
   const shortcut = send.querySelector('span');
   const queue = queuedSend({ editor, uploads, signal, changed,
-    current: () => field.isConnected && host.hasAttribute('data-writing') &&
-      !host.closest('[hidden], dialog:not([open])') && !field.readOnly && !composing });
+    // Reader can borrow the same reply box and return it to the thread.
+    view: () => field.isConnected && host.hasAttribute('data-writing') && !field.readOnly && !composing &&
+      !host.closest('[hidden], dialog:not([open])') && host.parentElement,
+  });
   const drafts = draftNotice(session, options, find, changed, failed, schedule);
   if (newThread) {
     field.rows = 3;
@@ -17547,12 +17557,14 @@ async function mountReply(host, options) {
       const entry = uploads.find(row.id), attempt = entry.attempts[entry.choice];
       if (checking.has(row.id) && !uploads.running.has(row.id)) {
         row.text = entry.file.name + ' · Checking the picture…';
-        row.actions = [];
+        row.actions = row.actions.filter(action => action.method === 'remove');
       } else if (row.needsAttention && !entry.ready_descriptor && attempt?.role === 'image' &&
           !entry.local_error && attempt.phase !== 'authority-blocked' &&
-          !(attempt.phase === 'refused' && (attempt.publish_response ?? attempt.begin_response)?.recorded)) {
+          !refused(attempt)) {
         row.text = entry.file.name + ' · Couldn’t upload your picture.';
         row.actions = [{ method: 'recover', label: 'Try again' }, { method: 'remove', label: 'Remove' }];
+      } else if (refused(attempt)) {
+        row.actions = row.actions.filter(action => action.method !== 'retry');
       }
     }
     const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));

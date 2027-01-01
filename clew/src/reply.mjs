@@ -4,7 +4,7 @@ import { holdsWriting, keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
 import { imageTypes, rejectedPaste } from '../../web/upload-state.mjs';
-import { pictureWork, queuedSend, recoverPicture, uncertain } from './queued-send.mjs';
+import { pictureWork, queuedSend, recoverPicture, refused, uncertain } from './queued-send.mjs';
 import { draftNotice } from './reply-notice.mjs';
 import { openWriter, pendingReply, visibleQuote } from './writer.mjs';
 
@@ -223,8 +223,10 @@ export async function mountReply(host, options) {
   const recipients = find('.reply-to strong');
   const shortcut = send.querySelector('span');
   const queue = queuedSend({ editor, uploads, signal, changed,
-    current: () => field.isConnected && host.hasAttribute('data-writing') &&
-      !host.closest('[hidden], dialog:not([open])') && !field.readOnly && !composing });
+    // Reader can borrow the same reply box and return it to the thread.
+    view: () => field.isConnected && host.hasAttribute('data-writing') && !field.readOnly && !composing &&
+      !host.closest('[hidden], dialog:not([open])') && host.parentElement,
+  });
   const drafts = draftNotice(session, options, find, changed, failed, schedule);
   if (newThread) {
     field.rows = 3;
@@ -277,12 +279,14 @@ export async function mountReply(host, options) {
       const entry = uploads.find(row.id), attempt = entry.attempts[entry.choice];
       if (checking.has(row.id) && !uploads.running.has(row.id)) {
         row.text = entry.file.name + ' · Checking the picture…';
-        row.actions = [];
+        row.actions = row.actions.filter(action => action.method === 'remove');
       } else if (row.needsAttention && !entry.ready_descriptor && attempt?.role === 'image' &&
           !entry.local_error && attempt.phase !== 'authority-blocked' &&
-          !(attempt.phase === 'refused' && (attempt.publish_response ?? attempt.begin_response)?.recorded)) {
+          !refused(attempt)) {
         row.text = entry.file.name + ' · Couldn’t upload your picture.';
         row.actions = [{ method: 'recover', label: 'Try again' }, { method: 'remove', label: 'Remove' }];
+      } else if (refused(attempt)) {
+        row.actions = row.actions.filter(action => action.method !== 'retry');
       }
     }
     const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));
