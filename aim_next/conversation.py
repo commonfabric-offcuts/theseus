@@ -4,7 +4,7 @@ from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_words, words_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
-from . import delegation, dossier_defaults, dossier_exchanges, mail_delivery, media_removal, message_design
+from . import delegation, dossier_defaults, dossier_exchanges, image_dimensions, mail_delivery, media_removal, message_design
 from . import agent_prose, agent_tldr, ask_guidance, reply_passages
 from . import action_notices, addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions, position_of, remove_preview_items
@@ -2036,8 +2036,9 @@ class Conversation:
             # on an empty feed. Charge the public fields to the preview budget.
             defaults = dossier_defaults.preferences(db, actor, topic["id"], dossier_context)
             answer.update(dossier_defaults.public(defaults))
-            # Final handover annotates removals too. Include those fields when
-            # sizing both the feed page and the sparse replies it carries.
+        # Size exactly what handover annotates, including a page that mixes
+        # measured pictures and removed files.
+        if dossier_preview_ids is not None or any(item["attachments"] for item in items):
             media_removal.project(db, items)
         total_budget = min(LIMITS["summary_utf8_bytes"], opening_budget) if opening_budget is not None else LIMITS["summary_utf8_bytes"]
         byte_limit = total_budget - (4096 if dossier_preview_ids is not None else 0)
@@ -2156,6 +2157,7 @@ class Conversation:
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items,
                   "topics": [place["id"] for place in topics], "window": IMAGE_WINDOW}
         if include_files:
+            image_dimensions.measure_page(db, items)
             size = len(_json(answer).encode("utf-8"))
             while items and size > LIMITS["summary_utf8_bytes"]:
                 size -= len(_json(items.pop()).encode("utf-8")) + bool(items)
