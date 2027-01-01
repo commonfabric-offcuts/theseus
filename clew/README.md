@@ -149,6 +149,12 @@ changes can reload affected pages. Counts update from projections. A reorder
 waits for the pointer to leave. The list never reads message history to count
 arrivals.
 
+Only unread topic and thread names use bold. A waiting Ask keeps its own
+badge. The open name stays in ink, with the connector on desktop and a
+tint on the phone’s open topic. The writing and loading labels use regular
+weight. Set `CLEW_PICTURES` when running `check-outcomes.mjs` to capture
+the read, unread and other-row cases at 390 and 1280 px.
+
 Selecting a topic keeps its name in line with its neighbors. On desktop
 the connector stops 9 px before the name. Each folder level steps in 14 px
 up to four steps, leaving room for names at deeper levels. Long names yield

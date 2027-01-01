@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { checkRowWeights } from './check-row-weights.mjs';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -167,7 +168,7 @@ async function exercise(browser, seed, width, post) {
       return [color, fontWeight];
     });
     const selected = '#day-list a[aria-current=page]';
-    assert.deepEqual(await style(selected + ' span'), ['rgb(243, 244, 241)', '650']);
+    assert.deepEqual(await style(selected + ' span'), ['rgb(243, 244, 241)', '400']);
     assert.equal(await find(selected + ' strong').textContent(), '');
     const back = await style('#back-to-thread');
     if (phone) assert.equal(back[1], '650');
@@ -442,7 +443,8 @@ async function checkOutline(browser, { origin, garden, nested, conversation, dee
       await page.mouse.move(1, 1);
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       assert.equal(await left(topic(id)), expected);
-      assert.deepEqual((await style(topic(id))).slice(0, 2), ['17px', '650']);
+      const unread = Number(await topic(id).getAttribute('data-unread'));
+      assert.deepEqual((await style(topic(id))).slice(0, 2), ['17px', unread > 0 ? '650' : '400']);
       if (!phone) {
         const path = await page.locator('#topic-line').getAttribute('d');
         assert(path?.includes(' Q62 ') && path.includes(' H' + (expected - 9) + ' M'), path);
@@ -467,6 +469,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+    for (const width of [1280, 390]) await checkRowWeights(browser, seed, width);
     for (const width of [1440,1280,390]) {
       await checkOutline(browser, seed, width);
       const result = await exercise(browser, seed, width, async topic => {
