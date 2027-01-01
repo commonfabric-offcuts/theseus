@@ -4906,7 +4906,7 @@ function confirmTopicOpening(answer, bootstrap, topicId, messageId = null) {
     if (editor !== null && (editor?.instance_id !== bootstrap.instance_id || editor.source_ref?.kind !== 'topic' ||
         editor.source_ref.id !== topicId || editor.destination?.topic_id !== topicId)) return null;
     return { header, feed, landing: messageId === null ? null : landing, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint,
-      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor,
+      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor, replyEditor: answer.reply_editor,
       marks: answer.marks, // Marks validates this page just like a standalone read.
       pipelineRow: openingPipeline(answer.pipeline_row, bootstrap.instance_id, header.topic.workspace_id) };
   } catch {
@@ -18082,7 +18082,9 @@ async function checkReply(session, item, beforeResume = () => true) {
 async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
   signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
-  const state = !target && opening ? opening : await api.view('editor_state', {
+  const matches = opening && !target?.withdrawal && same$1(opening.source_ref, context.sourceRef) &&
+    opening.instance_id === context.instanceId && same$1(opening.destination, { topic_id: topicId });
+  const state = matches ? opening : await api.view('editor_state', {
     source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
   }, { signal });
   signal.throwIfAborted();
@@ -19042,7 +19044,7 @@ async function writingJournal({ bootstrap, windows }, topicId, root, item, signa
 
 // The topic and the selected message have distinct journal keys. Switch
 // between them only after the current writer has kept the last local edit.
-function mountWriting(host, { editor, ...options }, { write, published, resume, remember, closePanels }) {
+function mountWriting(host, { editor, replyEditor, ...options }, { write, published, resume, remember, closePanels }) {
   const { signal, selection, messages, bootstrap, topicId } = options;
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
   let target = selection.id, confirmAnswer;
@@ -19151,7 +19153,6 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
         confirmed(result) {
           if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
         },
-        // The opening's topic draft predates any edits made in this visit.
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
@@ -19192,7 +19193,10 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       shortcut(event);
     }
   }, { signal });
-  const ready = show(write && canStart, { initial: true, openingEditor: editor });
+  // Only this first attempt receives a snapshot. A failed journal open,
+  // a different target or New thread also spends the opportunity.
+  const create = write && canStart;
+  const ready = show(create, { initial: true, openingEditor: create ? editor : replyEditor });
   // Preserve the first failure for opening timing. Reader, For you and
   // Ask need the current writer, which may have recovered through Retry.
   const settled = ready.catch(() => {});
@@ -20006,7 +20010,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     }
     if (!messageId && thread) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, signal, refresh,
+      editor: opening.editor, replyEditor: opening.replyEditor,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {

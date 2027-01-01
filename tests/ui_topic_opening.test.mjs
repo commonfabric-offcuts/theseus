@@ -90,6 +90,7 @@ test('opening keeps bundled editor state through the Core card limit', async () 
   const editor = { instance_id: bootstrap.instance_id, source_ref: { kind: 'topic', id },
     destination: { topic_id: id } };
   answer.editor = editor;
+  answer.reply_editor = { ...editor, source_ref: { kind: 'message', id: 'root-0' } };
   answer.feed.dossiers = Array.from({ length: 8 }, (_, n) => ({ root_id: 'root-' + n }));
   answer.feed.items = answer.feed.dossiers.flatMap(({ root_id }) =>
     [root_id, root_id + '-recent-1', root_id + '-recent-2'].map(card => ({ id: card, topic_id: id })));
@@ -100,6 +101,7 @@ test('opening keeps bundled editor state through the Core card limit', async () 
     const opened = await readTopicOpening(api, bootstrap, id);
     assert.equal(opened?.editor, editor, `bundled editor for ${answer.feed.items.length} cards`);
     assert.equal(opened.feed, answer.feed);
+    assert.equal(opened.replyEditor, answer.reply_editor);
   }
   answer.feed.items.push({ id: 'past-the-bound', topic_id: id });
   assert.equal(await readTopicOpening(api, bootstrap, id), null);

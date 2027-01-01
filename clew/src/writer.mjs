@@ -96,7 +96,9 @@ export async function checkReply(session, item, beforeResume = () => true) {
 export async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
   signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
-  const state = !target && opening ? opening : await api.view('editor_state', {
+  const matches = opening && !target?.withdrawal && same(opening.source_ref, context.sourceRef) &&
+    opening.instance_id === context.instanceId && same(opening.destination, { topic_id: topicId });
+  const state = matches ? opening : await api.view('editor_state', {
     source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
   }, { signal });
   signal.throwIfAborted();
