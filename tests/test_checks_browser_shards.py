@@ -203,6 +203,13 @@ class BrowserShards(unittest.TestCase):
             self.provenance = json.loads((root / 'provenance.json').read_text())
             return ended.exception.code, summary, json.loads(printed.getvalue()), plan
 
+    def test_a_misspelled_historical_mode_cannot_create_a_step(self):
+        current = release_check.REQUIRED
+        for name in ("ligth", "reader-mutation", "webkit-colour"):
+            with self.subTest(name=name), self.assertRaises(KeyError):
+                prior_browser_steps(self, "rail", name)
+            self.assertEqual(release_check.REQUIRED, current)
+
     def test_a_half_never_reports_the_entire_browser_mode(self):
         # Replay the earlier split plan without putting old modes in live Checks.
         prior_browser_steps(self, *(name[7:] for name in sorted(browser_parts.MODES)))
