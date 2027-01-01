@@ -557,6 +557,8 @@ class AgentPostingCarryCase(ReaderCase):
                 ("> Context.\n\n**@owner** May I ship?", False),
                 ("@[owner]\nMay I ship?", False),
                 ("Can I use the [report](https://example.org/" + "a" * 2000 + ")?", True),
+                ("[" + "é" * 119 + "?](https://example.org/?)", True),
+                ("[" + "é" * 120 + "?](https://example.org/?)", False),
                 ("I chose A. Should I proceed?", False),
                 ("Check [the report](https://example.org/?)", False),
                 ("Use `ready?` as the label.", False),
@@ -607,6 +609,21 @@ class AgentPostingCarryCase(ReaderCase):
             self.assertEqual(code, 0, output)
             self.assertNotIn("120 characters", output + advice)
             self.assertEqual(self.public(), before)
+
+    def test_human_ask_checks_the_visible_link_label_before_looking_for_a_question(self):
+        command = ("reply", self.root(), "--quote", "Opening", "--exchange", "Check links",
+                   "--asks", "owner", "--option", "Ship", "--option", "Wait", "--default", "Wait")
+        for body, warn in [
+                ("[Checks passed.](https://example.org) May I ship?", True),
+                ("[@owner](https://example.org) May I ship?", True),
+                ("Can I share [this](https://example.org/?) today?", False),
+                ("[Can I share this?](https://example.org/a(b)) The check passed.", False),
+                ("[Check](https://example.org/?) [this](<https://example.org/?>).", True)]:
+            with self.subTest(body=body):
+                code, output, advice = self.run_cli(*command, body)
+                self.assertEqual(code, 0, advice)
+                self.assertTrue(self.source({"kind": "message", "id": output.split()[1]})["body"].endswith(body))
+                self.assertEqual("120 characters" in advice, warn)
 
     def test_human_ask_advice_is_independent_of_decision_extraction(self):
         command = ("reply", self.root(), "--quote", "Opening")

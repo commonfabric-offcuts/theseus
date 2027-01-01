@@ -26,7 +26,7 @@ from .topic_state import STATES
 from .profile import ProfileError, load_profile
 from .store import StoreOpenError, cli_direct_read, cli_read_wait
 from .health import report_lines
-from . import agent_prose, agent_tldr, topic_open_timing
+from . import agent_tldr, topic_open_timing
 from .addressing import prose_mention_tokens
 
 
@@ -41,6 +41,7 @@ class UsageError(ValueError):
 from .ask_cover import LINKED_WAIT_TEXT_CHARS
 from .ask_guidance import CHOICES_NEEDED, NO_CHOICES, NO_CHOICES_OR_DEFAULT, open_answer_reason, question_in_prose
 from .reply_intent import _authored_parts, mask_code_spans
+from .topic_preview import _strip_written_links
 from .cli_outcome import PipelineVerbs, _words as held_words, register as register_pipeline
 from .cli_clock import ClockVerbs, register as register_clock
 from .cli_targets import WORDS as TARGET_WORDS, TargetVerbs, register as register_targets
@@ -771,7 +772,9 @@ _HUMAN_ASK_GUIDANCE = """Ask sent. Open with a short question and leave out the 
 
 def _short_ask_opening(body):
     # Use the first authored paragraph, before decision extraction can skip a name or a lead.
-    opening = next(_authored_parts(body, include_code=False), "")
+    paragraph = next(_authored_parts(body, include_code=False), "")
+    # Read the same labels as the preview. Hidden destinations can contain question marks.
+    opening = _strip_written_links(paragraph).strip()
     if _ADDRESS_NAME.match(opening):
         return False
     # A decision wait is capped in raw text and allows single-letter initials.
@@ -781,7 +784,7 @@ def _short_ask_opening(body):
     if not match or match.start() == 0 or agent_tldr.headline_has_sentence_break(prose[:match.end()]):
         return False
     question = opening[:match.end()]
-    return question_in_prose(question) and agent_prose.authored_length(question) <= 120
+    return len(question) <= 120 and question_in_prose(question)
 
 
 def _ask_count(body):
