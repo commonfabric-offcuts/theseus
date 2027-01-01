@@ -71,9 +71,11 @@ export function refreshQueue(api) {
       signal.addEventListener('abort', finish, { once: true });
       // Only the shared loop owns the delay. Dispatch still goes through
       // the API's session check, background admission and transport bound.
-      const options = { signal, readClass: 'background', quietBusy: true, retryBusy: false,
-        whileBusy: () => !signal.aborted, readTurn: dispatch => enqueue(dispatch, signal, refused) };
-      return { options, finish };
+      // A folder press can preempt transport without confirming the
+      // outstanding list cursors. Keep the deadline with the owner.
+      const forPass = pass => ({ signal: pass, readClass: 'background', quietBusy: true, retryBusy: false,
+        whileBusy: () => !pass.aborted, readTurn: dispatch => enqueue(dispatch, pass, refused) });
+      return { options: forPass(signal), forPass, finish };
     },
     retry(signal) {
       const turn = [...pending].find(row => row.signal === signal);

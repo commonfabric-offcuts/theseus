@@ -2746,9 +2746,11 @@ function refreshQueue(api) {
       signal.addEventListener('abort', finish, { once: true });
       // Only the shared loop owns the delay. Dispatch still goes through
       // the API's session check, background admission and transport bound.
-      const options = { signal, readClass: 'background', quietBusy: true, retryBusy: false,
-        whileBusy: () => !signal.aborted, readTurn: dispatch => enqueue(dispatch, signal, refused) };
-      return { options, finish };
+      // A folder press can preempt transport without confirming the
+      // outstanding list cursors. Keep the deadline with the owner.
+      const forPass = pass => ({ signal: pass, readClass: 'background', quietBusy: true, retryBusy: false,
+        whileBusy: () => !pass.aborted, readTurn: dispatch => enqueue(dispatch, pass, refused) });
+      return { options: forPass(signal), forPass, finish };
     },
     retry(signal) {
       const turn = [...pending].find(row => row.signal === signal);
@@ -2897,24 +2899,21 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
   const recent = new Map();
   let current;
   function start(workspace) {
-    const controller = new AbortController(), { signal } = controller;
-    const { options: background, finish } = refreshes.owner(signal, error => {
-      busy(true, true);
+    let pass, refresh, pending = [], behind = false, warning = null, pressing;
+    const lifetime = new AbortController();
+    const owner = refreshes.owner(lifetime.signal, error => {
+      warning = error;
+      busy(true, !pressing, pressing);
       failed(error);
     });
-    const read = async (name, args) => {
-      const answer = await api.view(name, args, painted ? background : { signal, readClass: 'background' });
-      signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
-    };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
+    let disclosure = 0, painted = false;
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
     }
-    const info = async () => {
+    const info = async (read, signal) => {
       // The directory already loads outcome names and conversation IDs.
       // Reuse it on opening so the pinned row costs no extra request.
       const listed = !checkpoints && await lookup?.(workspace);
@@ -2932,7 +2931,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       }
       return { title: found.title, conversation };
     };
-    const pages = async (id, previous) => {
+    const pages = async (read, id, previous) => {
       const rows = new Map(previous?.rows);
       let next = previous?.next, order, last, root = previous?.root, loaded = previous?.loaded ?? 0;
       const count = requested.get(id) ?? 1;
@@ -2945,30 +2944,30 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         last = part.rows.at(-1)?.list_position;
         loaded++;
       } while (next && loaded < count);
-      requested.set(id, loaded);
       return { rows, next, order, last, loaded, root };
     };
-    async function roots() {
-      const page = await pages(null);
+    async function roots(read) {
+      const page = await pages(read, null);
       const { folders: rows = [], selected: home } = page.root;
       return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
         levels: new Map([[null, page]]) };
     }
-    async function initial() {
+    async function initial(read, signal) {
       // Once painted, keep one outstanding turn for this list even
       // when a projection needs rebuilding. Keep first load parallel.
-      const [{ title, conversation }, loaded] = painted ? [await info(), await roots()] : await Promise.all([info(), roots()]);
+      const [{ title, conversation }, loaded] = painted ? [await info(read, signal), await roots(read)] :
+        await Promise.all([info(read, signal), roots(read)]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       return { ...loaded, title };
     }
-    async function expand(next, id = null) {
+    async function expand(read, next, id = null) {
       for (const row of next.tree.get(id)) {
         if (!folders.open(row.id)) continue;
-        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(row.id));
-        await expand(next, row.id);
+        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(read, row.id));
+        await expand(read, next, row.id);
       }
     }
-    async function update() {
+    async function update(read, signal, manual) {
       if (!workspace) {
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
         signal.throwIfAborted();
@@ -2977,7 +2976,11 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       }
       let next = snapshot, saved;
       const observed = [];
-      if (!checkpoints) {
+      if (manual && checkpoints) {
+        // Read just the requested page from the last confirmed outline.
+        // The interrupted passive check must still cover both cursors.
+        saved = checkpoints;
+      } else if (!checkpoints) {
         // Obtain a baseline before loading, so a commit during either read
         // is covered by the queued refresh, even across a topic switch.
         const windows = [{ scope: { kind: 'workspace', id: workspace } },
@@ -2985,7 +2988,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         const answer = await read('changes', { windows, limit });
         const baseline = windows.map(({ scope }, i) =>
           scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        next = await initial();
+        next = await initial(read, signal);
         saved = baseline;
       } else {
         let cursors = checkpoints;
@@ -3013,56 +3016,103 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
           renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
           if (next) next = patch(next, answer, keys);
         }
-        if (!next || renamed) next = await initial();
+        if (!next || renamed) next = await initial(read, signal);
         saved = finished;
       }
-      const requestedMore = more;
       const revision = disclosure;
-      const page = next.levels.get(requestedMore);
-      if (page?.next || next.disclosure !== revision) {
+      if (pending.length || next.disclosure !== revision) {
         next = { ...next, disclosure: revision, levels: new Map(next.levels) };
-        if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
-        await expand(next);
+        await expand(read, next);
+        for (const { more } of pending) {
+          if (more === undefined) continue;
+          const page = next.levels.get(more);
+          if (page?.next) next.levels.set(more, await pages(read, more, page));
+        }
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
-      changes?.(observed);
+      if (!manual) changes?.(observed);
       checkpoints = saved;
-      if (more === requestedMore) more = undefined;
+      pending = [];
+      if (snapshot !== next) {
+        for (const [id, page] of next.levels) requested.set(id, page.loaded);
+      }
       recent.delete(workspace);
       recent.set(workspace, { snapshot: next, checkpoints });
       if (recent.size > 4) recent.delete(recent.keys().next().value);
       if (!painted || next !== snapshot) {
         painted = true;
         snapshot = next;
-        const items = outlineRows(next.tree, next.levels, folders);
-        const conversation = items.find(row => row.kind === 'conversation');
-        if (conversation) {
-          items.splice(items.indexOf(conversation), 1);
-          items.unshift({ ...conversation, title: 'Conversation' });
-        }
-        paint(items, next.title, !!next.levels.get(null).next);
+        draw();
       }
     }
-    const refresh = reloader(async () => {
-      if (signal.aborted) return;
-      busy(true);
-      try {
-        try { await update(); }
-        catch (error) {
-          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
-          checkpoints = null;
-          await update();
-        }
-        if (!signal.aborted) failed(null);
-      } catch (error) {
-        if (!signal.aborted) failed(error);
-      } finally {
-        finish();
-        if (!signal.aborted) busy(false);
+    function draw() {
+      const items = outlineRows(snapshot.tree, snapshot.levels, folders);
+      const conversation = items.find(row => row.kind === 'conversation');
+      if (conversation) {
+        items.splice(items.indexOf(conversation), 1);
+        items.unshift({ ...conversation, title: 'Conversation' });
       }
-    });
-    return { controller, refresh, get id() { return workspace; },
+      paint(items, snapshot.title, !!snapshot.levels.get(null).next);
+    }
+    // Retire the old turn even if transport is slow to settle. A press
+    // does not advance cursors. Resume an interrupted check together
+    // with any arrivals during the press in one passive follow-up.
+    function replace(actions) {
+      pass?.abort();
+      pass = new AbortController();
+      const { signal } = pass;
+      const background = owner.forPass(signal);
+      refresh = reloader(async () => {
+        if (signal.aborted) return;
+        const manual = pressing = actions;
+        actions = null;
+        const options = manual ? { signal, readClass: 'foreground' } :
+          painted ? background : { signal, readClass: 'background' };
+        const read = async (name, args) => {
+          signal.throwIfAborted();
+          const answer = await api.view(name, args, options);
+          signal.throwIfAborted();
+          return checkedView(answer, bootstrap.instance_id);
+        };
+        if (!manual) behind = true;
+        busy(true, !manual && (!!warning || pending.length > 0), manual);
+        try {
+          try { await update(read, signal, manual); }
+          catch (error) {
+            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            checkpoints = null;
+            await update(read, signal);
+          }
+          if (!signal.aborted) {
+            if (!manual) {
+              behind = false;
+              warning = null;
+            } else if (behind) void refresh();
+            failed(warning);
+          }
+        } catch (error) {
+          if (!signal.aborted) failed(error);
+        } finally {
+          if (!signal.aborted) {
+            if (!manual) owner.finish();
+            pressing = null;
+            busy(false);
+          }
+        }
+      });
+    }
+    function press(action) {
+      // Keep independent presses until the whole projection is confirmed.
+      if (action && !pending.some(row => row.folder === action.folder && row.more === action.more)) {
+        pending = [...pending, action];
+      }
+      replace(pending);
+      return refresh();
+    }
+    replace();
+    return { retire() { pass.abort(); lifetime.abort(); }, refresh: () => refresh(), get id() { return workspace; },
+      retry: () => pending.length ? press() : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -3078,16 +3128,38 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
         return [snapshot.title, ...path].join(' / ');
       },
-      more(id) { more = id; return refresh(); },
+      more(id) { return press({ more: id }); },
       toggle(id) {
-        if (!snapshot?.tree.has(id)) return;
-        folders.set(id, !folders.open(id));
-        disclosure++;
-        return refresh();
+        if (!painted || !snapshot.names.has(id)) return;
+        const opening = !folders.open(id);
+        folders.set(id, opening);
+        draw();
+        if (opening) {
+          disclosure++;
+          return press({ folder: id });
+        }
+        // A close is entirely local. A late response for this branch
+        // must not repopulate its rows or leave a spurious Retry.
+        const remaining = pending.filter(action => {
+          let target = action.folder ?? action.more;
+          while (target && target !== id) target = snapshot.names.get(target)?.parent_id;
+          return target !== id;
+        });
+        if (remaining.length === pending.length) return;
+        pending = remaining;
+        if (pending.length) return press();
+        replace();
+        pressing = null;
+        busy(false);
+        failed(warning);
+        if (behind) {
+          const resume = refresh;
+          queueMicrotask(() => { if (resume === refresh) void resume(); });
+        }
       } };
   }
   function retire() {
-    current?.controller.abort();
+    current?.retire();
     failed(null);
     current = null;
     paint([], '', false);
@@ -3102,7 +3174,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
-    retry: () => refreshes.retry(current?.controller.signal) || current?.refresh(),
+    retry: () => current?.retry(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
@@ -3350,12 +3422,21 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary;
+  let menus, choices = [], summary, loading;
+  function paintMore(button) {
+    const id = button.dataset.more ?? null;
+    const paging = loading?.some(action => action.more === id) ?? false;
+    button.disabled = paging;
+    text$3(button, paging ? 'Loading…' : 'More topics');
+  }
   function paintCounts() {
     const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
     for (const button of rail.querySelectorAll('button[data-folder]')) {
       const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
-      text$3(button.lastChild, count ? String(count) : '');
+      const opening = loading?.some(action => action.folder === button.dataset.folder);
+      if (opening) button.setAttribute('aria-busy', 'true');
+      else button.removeAttribute('aria-busy');
+      text$3(button.lastChild, opening ? 'Loading…' : count ? String(count) : '');
       button.classList.toggle('fresh', !!count);
     }
   }
@@ -3412,7 +3493,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     pointing = false;
     pending = null;
     if (button.dataset.folder) void list.toggle(button.dataset.folder);
-    if (button.dataset.more) void list.more(button.dataset.more);
+    if (button.dataset.more && !button.disabled) void list.more(button.dataset.more);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
@@ -3449,7 +3530,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
           text$3(link.firstChild, item.folder.name);
         } else if (item.more) {
           link.dataset.more = item.more;
-          text$3(link, 'More topics');
+          paintMore(link);
         } else describe(link, item);
       }
       if (name) {
@@ -3468,9 +3549,15 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
         get$1('messages').removeAttribute('aria-busy');
       }
     },
-    busy(active, retryable = false) {
+    busy(active, retryable = false, actions = null) {
+      // A sleeping background check must never disable manual paging.
+      if (loading !== actions) {
+        loading = actions;
+        paintCounts();
+        paintMore(more);
+        for (const button of rail.querySelectorAll('button[data-more]')) paintMore(button);
+      }
       // Native disabled blurs Retry in Chromium, so the next Enter misses it.
-      more.disabled = active;
       retry.setAttribute('aria-disabled', String(active && !retryable));
     },
     failed(error) {

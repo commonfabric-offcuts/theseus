@@ -17,7 +17,7 @@ function windowPage({ scope, cursor }, items = [], through = 10, more = false) {
       after_seq: items.at(-1).seq } : null };
 }
 
-function setup({ changes, page } = {}) {
+function setup({ changes, page, busy = () => {} } = {}) {
   const calls = [], paints = [], errors = [];
   const api = { async view(name, args, options) {
     calls.push({ name, args, options });
@@ -29,7 +29,7 @@ function setup({ changes, page } = {}) {
     if (args.project && changes) return reply(await changes(args.windows));
     return reply({ windows: args.windows.map(w => windowPage(w)), topics: [] });
   } };
-  const list = topicList({ api, bootstrap, busy() {}, paint: (...args) => paints.push(args),
+  const list = topicList({ api, bootstrap, busy, paint: (...args) => paints.push(args),
     failed(error) { if (error) errors.push(error); } });
   return { list, calls, paints, errors, reads: () => calls.filter(call => call.name === 'workspace_topics').length };
 }
@@ -122,7 +122,7 @@ test('a failed next page leaves both changes and page cursor available for retry
   assert.equal(errors[0].message, 'busy');
   assert.equal(paints.length, 1);
   await list.refresh();
-  assert.deepEqual(seen, [[10,10],[10,10]]);
+  assert.deepEqual(seen, [[10,10]], 'the press leaves both change cursors untouched');
   assert.equal(reads(), 3);
   assert.deepEqual(paints.at(-1), [[row('a',7),row('b')], 'w', false]);
 });
@@ -189,4 +189,101 @@ test('a truncated tree uses a flat list from the first page through the last cur
     { workspace_id: 'w', limit: 20, cursor: 'older' },
   ]);
   assert.deepEqual(paints.at(-1)[0].map(row => row.id), ['a','b','c']);
+});
+
+test('folder presses supersede quiet retries, close immediately and ignore a late page', async () => {
+  const pending = Promise.withResolvers(), opened = Promise.withResolvers();
+  const old = Promise.withResolvers(), started = Promise.withResolvers();
+  let step = 0, held = true;
+  const loads = [];
+  const { list, calls, paints, errors } = setup({
+    busy(_active, _retryable, actions) { if (actions) loads.push(...actions); },
+    changes(windows) {
+      if (!step++) { started.resolve(); return old.promise; }
+      return { windows: windows.map(w => windowPage(w)), topics: [] };
+    },
+    page(args) {
+      if (!args.folder_id) return { items: [row()], folders: [{ id: 'f', parent_id: null, name: 'Garden' }] };
+      if (held) { held = false; opened.resolve(); return pending.promise; }
+      return { items: [row('now')] };
+    },
+  });
+  await list.show('w');
+  const stale = list.refresh();
+  await started.promise;
+  list.refresh();
+  const refused = calls.at(-1).options;
+  assert.equal(refused.readClass, 'background');
+  const opening = list.toggle('f');
+  const folder = () => paints.at(-1)[0].find(item => item.folder);
+  assert.equal(folder().expanded, true);
+  assert(refused.signal.aborted);
+  await opened.promise;
+  const first = calls.at(-1).options;
+  assert.equal(first.readClass, 'foreground');
+  assert.equal(calls.at(-2).options.readClass, 'background');
+  const count = calls.length;
+  list.toggle('f');
+  assert.equal(folder().expanded, false);
+  assert(first.signal.aborted);
+  assert.equal(calls.length, count);
+  await list.toggle('f');
+  assert.equal(folder().expanded, true);
+  assert.deepEqual(loads, [{ folder: 'f' }, { folder: 'f' }]);
+  assert(paints.at(-1)[0].some(item => item.id === 'now'));
+  old.reject(Error('late refusal'));
+  pending.resolve({ items: [row('stale')] });
+  await Promise.all([stale, opening]);
+  assert.deepEqual(errors, []);
+  assert.equal(calls.length, count + 2);
+  assert.equal(calls.at(-1).options.readClass, 'background', 'resume the interrupted check once');
+  assert(!paints.at(-1)[0].some(item => item.id === 'stale'));
+  list.toggle('f');
+  assert(!paints.at(-1)[0].some(item => item.id === 'now'));
+});
+
+test('a failed More press retries the same cursor in the foreground before passive reads resume', async () => {
+  let blocked = true;
+  const { list, calls, paints, errors } = setup({
+    page({ cursor }) {
+      if (!cursor) return { items: [row()], next_cursor: 'next' };
+      assert.equal(cursor, 'next');
+      if (blocked) { blocked = false; throw Error('unavailable'); }
+      return { items: [row('next')] };
+    },
+  });
+  await list.show('w');
+  const start = calls.length;
+  await list.more();
+  assert.equal(errors[0].message, 'unavailable');
+  await list.retry();
+  assert.deepEqual(calls.slice(start).map(c => c.options.readClass), Array(2).fill('foreground'));
+  assert.equal(paints.at(-1)[0].at(-1).id, 'next');
+  await list.refresh();
+  assert.equal(calls.at(-1).options.readClass, 'background');
+});
+
+test('opening and closing a folder leaves an overlapping More press intact', async () => {
+  const held = Promise.withResolvers(), started = Promise.withResolvers();
+  const loads = [];
+  let first = true;
+  const { list, paints, errors } = setup({
+    busy(_active, _retryable, actions) { if (actions) loads.push(actions); },
+    page({ cursor }) {
+      if (!cursor) return { items: [row()], folders: [{ id: 'f', parent_id: null, name: 'Garden' }], next_cursor: 'next' };
+      if (first) { first = false; started.resolve(); return held.promise; }
+      assert.equal(cursor, 'next');
+      return { items: [row('next')] };
+    },
+  });
+  await list.show('w');
+  const retired = list.more();
+  await started.promise;
+  const opened = list.toggle('f');
+  await list.toggle('f');
+  held.resolve({ items: [row('stale')] });
+  await Promise.all([retired, opened]);
+  assert.deepEqual(loads, [[{ more: null }], [{ more: null }, { folder: 'f' }], [{ more: null }]]);
+  assert.deepEqual(paints.at(-1)[0].filter(item => !item.folder).map(item => item.id), ['a', 'next']);
+  assert.deepEqual(errors, []);
 });

@@ -79,3 +79,27 @@ test('a non-busy failure and a cancelled transport never retire a different visi
   await assert.rejects(next, error => error === denial);
   assert.equal(await read.readTurn(() => 42), 42);
 });
+
+test('preempting list transport leaves the warning tied to the unconfirmed cursors', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const queue = refreshQueue(new Api('fixture'));
+  const visit = new AbortController(), first = new AbortController(), next = new AbortController();
+  const warnings = [];
+  const list = queue.owner(visit.signal, error => warnings.push(error));
+  const prior = list.forPass(first.signal).readTurn(() => busy);
+  await settle();
+  t.mock.timers.tick(20000);
+  first.abort();
+  await assert.rejects(prior, { name: 'AbortError' });
+  const current = list.forPass(next.signal).readTurn(() => busy);
+  await settle();
+  t.mock.timers.tick(9999);
+  assert.deepEqual(warnings, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(warnings, [busy]);
+  next.abort();
+  visit.abort();
+  await assert.rejects(current, { name: 'AbortError' });
+  t.mock.timers.tick(30000);
+  assert.deepEqual(warnings, [busy]);
+});
