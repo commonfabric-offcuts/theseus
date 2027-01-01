@@ -1,3 +1,4 @@
+import { handOffLinks } from './full-app-links.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
@@ -265,6 +266,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
         dispose = piece.dispose;
         const focused = details.contains(doc.activeElement);
         details.replaceChildren(...piece.nodes);
+        handOffLinks(details);
         if (focused) title.focus({ preventScroll: true });
         if (details.querySelector('iframe.html-frame')) {
           details.dataset.loadingFrame = '';

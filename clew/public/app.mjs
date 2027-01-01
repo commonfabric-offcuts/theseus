@@ -150,9 +150,77 @@ function startupModules(head, build) {
 
 // Own-action observations. No ambient "last action", writing, or awaited report.
 const copy$5 = value => structuredClone(value);
+const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
 const reportMs = value => Math.round(value * 1000) / 1000;
+const editSample = kind => kind === 'edit_open' || kind === 'edit_save';
+const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold', 'star', 'choose', 'edit_open', 'edit_save']);
+// Only recorder-generated request IDs correlate these phases. The command
+// operation, submission and message identifiers stay off the timing record.
+const privateCommand = kind => kind === 'star' || kind === 'choose' || editSample(kind);
+const editCommands = new Set(['message.edit', 'message.edit_draft', 'message.edit_close', 'message.edit_open']);
+const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id$1 = () => crypto.randomUUID();
+const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'edit_focused', 'edit_prior_draft', 'edit_shown', 'edit_confirmed', 'edit_closed', 'edit_read', 'edit_draft_wait', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
+const sendDetailPriority = 5;
+const admissionPriority = 7;
+const requestPriority = 8;
+const callIdentifier = /^[a-z][a-z0-9_.-]{0,63}$/;
+
+// Journal and queue detail can fill a trace before its final request starts.
+// Keep request milestones and paint while either limit still has room for them.
+function phasePriority(name, request, phases) {
+  if (name.startsWith('journal_')) return 0;
+  switch (name) {
+    case 'api_queue': return 1;
+    // Keep the start of the post-send interval ahead of diagnostic spans,
+    // even when a later placement read adds another response.
+    case 'response_decoded': return request && phases.some(phase =>
+      phase.name === 'fetch_dispatch' && phase.request === request && phase.call === 'message.send') ? 6 : 2;
+    case 'session_queue': return 3;
+    case 'server_admission': return admissionPriority;
+    case 'fetch_dispatch':
+    case 'response_headers':
+    case 'server_store': return requestPriority;
+    default: return endpointPhase(name) ? 9 : name.startsWith('send_') ? sendDetailPriority : 4;
+  }
+}
+
+function phaseToDrop(phases, below = Infinity) {
+  let drop = -1;
+  for (const [index, phase] of phases.entries()) {
+    const priority = phasePriority(phase.name, phase.request, phases);
+    if (priority < below) {
+      drop = index;
+      below = priority;
+      if (priority === 0) break;
+    }
+  }
+  return drop;
+}
+
+function trimReportPhases(row, tooLarge, below) {
+  while (tooLarge(row)) {
+    const drop = phaseToDrop(row.phases, below);
+    if (drop < 0) return;
+    row.phases.splice(drop, 1);
+    row.dropped_phases++;
+  }
+}
+
+function compactRequestOperations(row) {
+  const operations = new Map();
+  for (const phase of row.phases) {
+    if (phase.name === 'fetch_dispatch' && phase.request && phase.operation) {
+      operations.set(phase.request, phase.operation);
+    }
+  }
+  // The dispatch still correlates the operation with every milestone sharing its request ID.
+  const phases = row.phases.map(phase =>
+    phase.name !== 'fetch_dispatch' && operations.get(phase.request) === phase.operation
+      ? { ...phase, operation: null } : phase);
+  return { ...row, phases };
+}
 
 // Use the same notTaken kind as the card, without reporting its error text.
 function timingFailure(kind) {
@@ -203,6 +271,333 @@ function actionReporter({ instanceId, send, authority }) {
     }
     return send(copy$5(saved));
   };
+}
+
+function confirmedActionReport(answer, instanceId, operation) {
+  return answer?.instance_id === instanceId && answer.operation_id === operation && answer.kind === 'performance.record' &&
+    answer.recorded === true && answer.status === 'committed';
+}
+
+class ActionTimings {
+  constructor({ instanceId, build, report, burden = () => ({}), now = () => performance.now(), wall = () => Date.now(),
+    frame = globalThis.requestAnimationFrame?.bind(globalThis), cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis),
+    timers = realTimers, uuid = id$1, Observer = globalThis.PerformanceObserver, flushDelayMs = 10000, actionTimeoutMs = 60000 } = {}) {
+    Object.assign(this, { instanceId, build, report, burden, now, wall, frame, cancelFrame, timers, uuid, Observer, flushDelayMs, actionTimeoutMs });
+    this.tab = uuid(); this.records = new Map(); this.dirty = new Set(); this.localDropped = 0; this.failedReports = 0;
+    this.support = { long_tasks: false, resource_timing: Boolean(globalThis.performance?.getEntriesByName), frames: Boolean(frame) };
+    this.disposed = false; this.flight = null; this.reporting = null; this.demand = false; this.pendingActions = new Map();
+  }
+
+  begin(kind, event = null) {
+    if (this.disposed) return null;
+    const start = this.now(), values = this.burden() ?? {};
+    const row = { v: 1, id: this.uuid(), tab: this.tab, sequence: 1, kind, build: this.build, started_ms: this.wall(),
+      elapsed_ms: 0, outcome: 'running', operations: [], submission: null,
+      burden: Object.fromEntries(burdenKeys.map(key => [key, Math.max(0, Math.min(10000000, Number.isSafeInteger(values[key]) ? values[key] : 0))])),
+      phases: [], support: { ...this.support }, overhead_ms: 0, dropped_phases: 0, lost_records: this.localDropped,
+      report_failures: this.failedReports, counts: { backend_puts: 0, journal_writes: 0, journal_transactions: 0, requests: 0, retries: 0 }, long_tasks: { count: 0, duration_ms: 0 }, idle: { samples: 0, maximum_gap_ms: null }, failure: null };
+    const trace = new ActionTrace(this, row, start);
+    this.records.set(row.id, trace); this.dirty.add(row.id);
+    if (kind !== 'idle') trace.timeout = this.timers.setTimeout(() => trace.finish('incomplete', 'timeout'), this.actionTimeoutMs);
+    if (kind !== 'idle') trace.mark('input');
+    while (this.records.size > 128) {
+      const oldest = [...this.records].find(([, trace]) => trace.row.kind !== 'idle')?.[0] ?? this.records.keys().next().value, gone = this.records.get(oldest);
+      const covered = this.flight?.records.some(row => row.id === oldest && row.sequence === gone.row.sequence);
+      const lost = this.dirty.has(oldest) && !covered;
+      gone.retire(false); this.records.delete(oldest); this.dirty.delete(oldest); this.pendingActions.delete(oldest);
+      if (lost) this.localDropped++;
+    }
+    this.schedule();
+    row.overhead_ms += finite(this.now() - start);
+    return trace;
+  }
+
+  completed(trace) {
+    if (trace.row.kind === 'idle') return;
+    this.pendingActions.set(trace.row.id, trace.row.sequence);
+    this.schedule(true);
+  }
+  schedule(trigger = false) {
+    if (trigger) this.demand = true;
+    if (this.disposed || !this.demand || this.reporting || this.flushTimer !== undefined) return;
+    this.flushTimer = this.timers.setTimeout(() => { this.flushTimer = undefined; void this.flush(); }, this.flushDelayMs);
+  }
+
+  async flush() {
+    if (this.reporting) return this.reporting;
+    this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined; this.demand = false;
+    if (!this.flight) {
+      const actions = [...this.dirty].map(key => this.records.get(key)).filter(trace =>
+        trace && trace.row.kind !== 'idle' && (!terminalSamples.has(trace.row.kind) || trace.terminalAt !== undefined));
+      actions.sort((a, b) => Number(this.pendingActions.has(b.row.id)) - Number(this.pendingActions.has(a.row.id)));
+      const idle = this.idleTrace && !this.idleTrace.retired ? this.idleTrace : null;
+      const traces = actions.slice(0, idle ? 15 : 16);
+      if (traces.length && idle) traces.push(idle);
+      if (!traces.length) return false;
+      const began = this.now(), records = traces.map(trace => {
+        const row = trace.snapshot();
+        if (row.kind === 'idle') { row.outcome = 'complete'; row.elapsed_ms = finite(this.now() - trace.start); }
+        return row;
+      });
+      const overhead = finite(this.now() - began) / records.length;
+      for (const [index, row] of records.entries()) {
+        row.overhead_ms = finite(row.overhead_ms + overhead);
+        // The idle interval and amortized cost can widen the encoding after snapshot().
+        // Freeze the fitted copy once so retries keep exactly the same batch.
+        if (row.kind === 'idle' || (overhead && nearLimit.has(row))) records[index] = fitReport(row);
+      }
+      this.flight = { id: this.uuid(), records };
+    }
+    const batch = this.flight;
+    let confirmed = false;
+    const work = async () => {
+      try {
+        const answer = await this.report(copy$5(batch.records), batch.id);
+        if (!confirmedActionReport(answer, this.instanceId, batch.id)) throw Error('Observation not confirmed');
+        for (const row of batch.records) {
+          if (this.records.get(row.id)?.row.sequence === row.sequence) this.dirty.delete(row.id);
+          if ((this.pendingActions.get(row.id) ?? Infinity) <= row.sequence) this.pendingActions.delete(row.id);
+        }
+        confirmed = true;
+        if (this.flight === batch) this.flight = null;
+        return true;
+      } catch { this.failedReports++; return false; }
+      finally { this.reporting = null; if (confirmed && this.pendingActions.size) this.demand = true; this.schedule(); }
+    };
+    this.reporting = Promise.resolve().then(work);
+    return this.reporting;
+  }
+
+  async reportOpening(row, send) {
+    try {
+      if (confirmedActionReport(await send(row), this.instanceId, row.id)) return true;
+    } catch {
+      // Transport retries are complete by the time the upload rejects.
+    }
+    this.failedReports++;
+    return false;
+  }
+
+  observe() {
+    if (this.disposed || this.observing) return;
+    this.observing = true;
+    // Some browsers silently ignore an unsupported entry type.
+    if (this.Observer && this.Observer.supportedEntryTypes?.includes('longtask') !== false) {
+      try {
+        this.observer = new this.Observer(list => {
+          const began = this.now();
+          for (const entry of list.getEntries()) for (const trace of this.records.values()) {
+            const end = trace.row.outcome === 'running' ? this.now() : trace.start + trace.row.elapsed_ms;
+            const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(trace.start, entry.startTime);
+            if (trace.retired || !(overlap > 0) ||
+                (terminalSamples.has(trace.row.kind) && trace.terminalAt !== undefined)) continue;
+            trace.change(() => {
+              trace.row.long_tasks.count++;
+              trace.row.long_tasks.duration_ms += finite(overlap);
+              // Delivery can follow either paint. Clip to this send's own
+              // pending window using entry times, never observer delivery time.
+              const window = trace.pendingFrame;
+              if (window) {
+                const busy = Math.min(window.end, entry.startTime + entry.duration) - Math.max(window.start, entry.startTime);
+                if (busy > 0) window.busy += busy;
+              }
+            });
+          }
+          const overhead = finite(this.now() - began);
+          for (const trace of this.records.values()) if (!trace.retired && trace.row.outcome === 'running') trace.row.overhead_ms += overhead;
+        });
+        this.observer.observe({ type: 'longtask', buffered: false }); this.support.long_tasks = true;
+      } catch { this.observer?.disconnect(); this.observer = null; }
+    }
+    let last = this.now(); const window = this.idleTrace = this.begin('idle');
+    const sample = () => {
+      if (this.disposed) return;
+      const now = this.now(), gap = finite(Math.max(0, now - last - 5000)); last = now;
+      window?.change(() => { window.row.idle.samples++; window.row.idle.maximum_gap_ms = Math.max(window.row.idle.maximum_gap_ms ?? 0, gap); });
+      if (window && now - window.start >= 60000) window.change(() => {
+        window.start = now; window.row.started_ms = this.wall();
+        window.row.idle = { samples: 0, maximum_gap_ms: null }; window.row.long_tasks = { count: 0, duration_ms: 0 };
+      });
+      this.idleTimer = this.timers.setTimeout(sample, 5000);
+    };
+    this.idleTimer = this.timers.setTimeout(sample, 5000);
+  }
+
+  dispose({ departing = false } = {}) {
+    if (this.disposed) return;
+    const active = [...this.records.values()].filter(trace => trace.row.kind !== 'idle' && trace.row.outcome === 'running');
+    const shouldFlush = this.demand || active.length > 0;
+    for (const trace of this.records.values()) if (trace.row.outcome === 'running') trace.retire();
+    this.disposed = true; this.observer?.disconnect();
+    this.timers.clearTimeout(this.idleTimer); this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined;
+    // An in-place switch can still report. A document leaving the browser
+    // cannot reliably start a fetch here, and WebKit reports it as a page error.
+    if (shouldFlush && !departing) void this.flush();
+  }
+}
+
+class ActionTrace {
+  constructor(owner, row, start) { Object.assign(this, { owner, row, start, frames: new Set(), endpoints: new Set(), retired: false, desired: null }); }
+  change(work) {
+    if (this.retired || !this.owner.records.has(this.row.id)) return;
+    const began = this.owner.now();
+    try { work(); this.row.sequence++; this.row.elapsed_ms = finite((this.terminalAt ?? this.owner.now()) - this.start); this.owner.dirty.add(this.row.id); this.owner.schedule(); }
+    finally { this.row.overhead_ms = finite(this.row.overhead_ms + finite(this.owner.now() - began)); }
+  }
+  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
+    if (this.terminalAt !== undefined) return;
+    // A pending edit can repaint on each state change. Keep only the first
+    // visible frame, without completing the save or starting another clock.
+    if (name === 'edit_shown' && (this.row.kind !== 'edit_save' || clock !== 'browser' ||
+        request !== null || duration_ms !== null || this.row.phases.some(p => p.name === name))) return;
+    this.change(() => {
+      if (this.row.phases.length >= 32) {
+        this.row.dropped_phases++;
+        const index = phaseToDrop(this.row.phases, phasePriority(name, request, this.row.phases));
+        if (index < 0) return;
+        this.row.phases.splice(index, 1);
+      }
+      if (privateCommand(this.row.kind)) operation = null;
+      const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' &&
+          (editSample(this.row.kind) ? editCommands.has(call) : callIdentifier.test(call))) phase.call = call;
+      this.row.phases.push(phase);
+    });
+  }
+  span(name, fields = {}) {
+    const start = this.owner.now(), at_ms = finite(start - this.start); let ended = false;
+    return () => { if (!ended) { ended = true; this.mark(name, { ...fields, at_ms, duration_ms: finite(this.owner.now() - start) }); } };
+  }
+  link(operation, submission = null) {
+    if (this.terminalAt !== undefined || privateCommand(this.row.kind)) return;
+    this.change(() => {
+      if (operation && !this.row.operations.includes(operation) && this.row.operations.length < 8) this.row.operations.push(operation);
+      if (submission) this.row.submission = submission;
+    });
+  }
+  requestId() { return this.owner.uuid(); }
+  wantsResourceTag() { return !terminalSamples.has(this.row.kind); }
+  observedMark(name, at, fields) {
+    if (this.row.kind === 'edit_save' && at < this.start && fields?.clock !== 'server') {
+      // A draft can already be in flight. Don't invent a dispatch at Done.
+      if (name === 'fetch_dispatch') this.mark('edit_prior_draft', { at_ms: 0, request: fields.request });
+      return;
+    }
+    this.mark(name, { at_ms: finite(at - this.start), ...fields });
+  }
+  count(name, by = 1) {
+    if (this.terminalAt !== undefined) return;
+    this.change(() => { if (Object.hasOwn(this.row.counts, name)) this.row.counts[name] += by; });
+  }
+  hasEndpoint(name) { return this.endpoints.has(name); }
+  endpoint(name) {
+    if (this.endpoints.has(name) || this.retired || this.terminalAt !== undefined) return;
+    this.endpoints.add(name);
+    this.mark(name);
+    if (!this.owner.frame || this.retired) return;
+    if (name === 'send_pending_dom' && this.row.support.long_tasks) {
+      const pending = this.row.phases.find(phase => phase.name === name);
+      if (pending) this.pendingFrame = { start: this.start + pending.at_ms, end: Infinity, busy: 0 };
+    }
+    const schedule = (phase, next) => {
+      const token = this.owner.frame(() => {
+        this.frames.delete(token);
+        if (this.retired) return;
+        this.mark(phase, { request: name });
+        if (name === 'send_pending_dom' && phase === 'frame1' && this.pendingFrame) {
+          const frame = this.row.phases.find(p => p.name === phase && p.request === name);
+          if (frame) {
+            this.pendingFrame.end = this.start + frame.at_ms;
+            this.mark('send_pending_busy', { at_ms: this.pendingFrame.start - this.start });
+          }
+        }
+        if (next) next(); else this.settle();
+      });
+      this.frames.add(token);
+    };
+    schedule('frame1', () => schedule('frame2'));
+  }
+  finish(outcome = 'complete', failure = null) {
+    if (this.terminalAt !== undefined) return;
+    // A switch can interrupt the optional frames after focus or redraw.
+    // It cannot undo an endpoint that was already observed while visible.
+    if (outcome === 'incomplete' && editSample(this.row.kind) && this.desired === 'complete' && this.endpoints.size) {
+      for (const token of this.frames) this.owner.cancelFrame?.(token);
+      this.frames.clear();
+      this.settle();
+      return;
+    }
+    this.desired = outcome;
+    this.change(() => { this.row.failure = failure; this.row.outcome = outcome === 'complete' && this.frames.size ? 'running' : outcome; });
+    this.mark('action_end');
+    if (this.row.outcome !== 'running') this.seal();
+    if (outcome !== 'complete' || !this.frames.size) this.owner.timers.clearTimeout(this.timeout);
+  }
+  seal() {
+    if (this.terminalAt !== undefined) return;
+    this.terminalAt = this.owner.now();
+    // Frames describe later opportunities to paint. Keep the edit's reported
+    // duration at actual focus or redraw, even when a frame is delayed.
+    const end = editSample(this.row.kind) && this.row.outcome === 'complete'
+      ? this.row.phases.find(p => this.endpoints.has(p.name)) : null;
+    this.row.elapsed_ms = end?.at_ms ?? finite(this.terminalAt - this.start);
+    this.owner.completed(this);
+    this.releaseObserver();
+  }
+  settle() { if (this.terminalAt === undefined && !this.frames.size && this.desired === 'complete') { this.change(() => { this.row.outcome = 'complete'; }); this.seal(); this.owner.timers.clearTimeout(this.timeout); } }
+  releaseObserver() {
+    const done = this.onEnd;
+    if (!done) return;
+    this.onEnd = null;
+    timingCall(done, 'call');
+  }
+  retire(report = true) {
+    if (this.retired) return;
+    if (report && this.row.outcome === 'running') this.finish('incomplete', 'retired');
+    this.releaseObserver();
+    this.retired = true; this.owner.timers.clearTimeout(this.timeout);
+    for (const token of this.frames) this.owner.cancelFrame?.(token);
+    this.frames.clear();
+  }
+  snapshot() {
+    const row = copy$5(this.row); row.lost_records = this.owner.localDropped; row.report_failures = this.owner.failedReports;
+    if (this.pendingFrame) {
+      const pending = row.phases.find(phase => phase.name === 'send_pending_busy');
+      if (pending) pending.duration_ms = finite(this.pendingFrame.busy);
+    }
+    return fitReport(row);
+  }
+}
+
+// One bounded JS duration can grow by less than 32 bytes. Avoid encoding
+// ordinary snapshots twice when adding their share of the recording cost.
+const nearLimit = new WeakSet();
+// Account for Python's two-digit negative exponents when validating a timing row.
+// Other fields use the existing ASCII identifiers and bounded numeric values.
+function fitReport(row) {
+  const encoder = new TextEncoder();
+  const tooLarge = record => {
+    const wire = JSON.stringify(record);
+    const bytes = encoder.encode(wire).length + (wire.match(/e-[789](?=[,}])/g)?.length ?? 0);
+    if (bytes > 4096 - 32) nearLimit.add(record);
+    return bytes > 4096;
+  };
+  if (!tooLarge(row)) return row;
+  // Round only the oversized snapshot, keeping microsecond resolution.
+  for (const phase of row.phases) {
+    phase.at_ms = reportMs(phase.at_ms);
+    if (phase.duration_ms !== null) phase.duration_ms = reportMs(phase.duration_ms);
+  }
+  if (row.kind === 'send') {
+    trimReportPhases(row, tooLarge, sendDetailPriority);
+    if (!tooLarge(row)) return row;
+    const compact = compactRequestOperations(row);
+    trimReportPhases(compact, tooLarge, requestPriority);
+    if (!tooLarge(compact)) return compact;
+    // If the required milestones still cannot fit, retain the original links for survivors.
+  }
+  trimReportPhases(row, tooLarge);
+  return row;
 }
 
 const openingReadLimit = 96;
@@ -2480,6 +2875,26 @@ function offerPins(page, signal, session, actions) {
   } };
 }
 
+const rails = '#threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #held-more, #window-actions';
+const threadId = node => node?.id === 'thread-title' || node?.id === 'held-more' || node?.id === 'window-actions' ? node.ownerDocument.getElementById('messages').dataset.threadId :
+  node?.dataset.threadId;
+
+// The link owns the keyboard shortcut and focus stop. Keep pointer hits on
+// the glyph separate from the row's title, count and navigation.
+function railActions(doc) {
+  const dots = doc.createElement('i');
+  dots.className = 'rail-actions';
+  dots.setAttribute('aria-hidden', 'true');
+  return dots;
+}
+
+// Pages loaded by More are outside the reader's working set. Retain only
+// the action fields owned by the list, never a fetched message.
+const pagedThreads = new WeakMap();
+
+const hasMessageActions = item => item && !item.removal && !item.withheld && !item.withdrawal &&
+  !item.acts?.trashed && !item.stack_position?.trashed;
+
 // The form belongs to the selected outcome, which can differ from the
 // conversation in the reader. Only a confirmed topic goes through navigate.
 function mountNewTopic(session, signal, openTopic, refresh) {
@@ -3380,6 +3795,10 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         await expand(read, next, row.id);
       }
     }
+    function missingHome(next, id) {
+      return id && next?.names.size && next.home?.topic_id !== id &&
+        ![...next.levels.values()].some(level => level.rows.has(id));
+    }
     async function update(read, signal) {
       if (!workspace) {
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
@@ -3437,6 +3856,14 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
           const page = next.levels.get(more);
           if (page?.next) next.levels.set(more, await pages(read, more, page));
         }
+      }
+      // Search, Back and direct links can select a topic in an unopened
+      // folder without changing outcomes. Keep the loaded pages and cursors.
+      const id = selected?.();
+      if (missingHome(next, id)) {
+        const { selected_home: home } = await read('workspace_topics', { workspace_id: workspace,
+          limit: 1, order_scope: 'level', scope: 'root', selected_topic_id: id });
+        if (selected() === id && home?.topic_id === id) next = { ...next, home };
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
@@ -3562,6 +3989,20 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         }
       }
     }
+    function ancestors(id) {
+      if (!id || !snapshot) return [];
+      let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
+      for (const level of snapshot.levels.values()) {
+        if (level.rows.has(id)) {
+          home = level.rows.get(id).home;
+          break;
+        }
+      }
+      const path = [];
+      // Parent links were validated by folderTree, including the depth cap.
+      for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.push(row);
+      return path;
+    }
     replace();
     return { retire() {
         pass.abort();
@@ -3570,19 +4011,11 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       }, refresh, get id() { return workspace; },
       retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
+      ancestors,
+      get locating() { return !!missingHome(snapshot, selected?.()); },
       path(id) {
         if (!snapshot) return '';
-        let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
-        for (const level of snapshot.levels.values()) {
-          if (level.rows.has(id)) {
-            home = level.rows.get(id).home;
-            break;
-          }
-        }
-        const path = [];
-        // Parent links were validated by folderTree, including the depth cap.
-        for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
-        return [snapshot.title, ...path].join(' / ');
+        return [snapshot.title, ...ancestors(id).reverse().map(row => row.name)].join(' / ');
       },
       more(id) { return press({ more: id }); },
       toggle(id) {
@@ -3621,11 +4054,16 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
   return {
     clear() { recent.clear(); retire(); },
     show(workspace) {
-      if (current && (!workspace || current.id === workspace)) return;
+      if (current && (!workspace || current.id === workspace)) {
+        if (current.locating) return current.refresh();
+        return;
+      }
       if (current) retire();
       current = start(workspace);
       return current.refresh();
     },
+    get locating() { return current?.locating; },
+    ancestors: id => current?.ancestors(id) ?? [],
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
     retry: () => current?.retry(),
@@ -3643,7 +4081,7 @@ function makeLink(id) {
   const link = document.createElement('a');
   link.href = '/clew/?' + new URLSearchParams({ topic: id });
   link.dataset.topicId = id;
-  link.append(document.createElement('span'), document.createElement('small'));
+  link.append(document.createElement('span'), railActions(document), document.createElement('small'));
   return link;
 }
 
@@ -3877,12 +4315,18 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary, loading;
+  let menus, choices = [], summary, loading, returnAfterHome;
+  // Leaving and returning to the same card still cancels a pending Left.
+  const cancelReturn = () => { returnAfterHome = null; };
   function paintMore(button) {
     const id = button.dataset.more ?? null;
     const paging = loading?.some(action => action.more === id) ?? false;
-    button.disabled = paging;
+    // Keep keyboard focus while the page is in flight, just like Retry.
+    button.setAttribute('aria-disabled', String(paging));
     text$3(button, paging ? 'Loading…' : 'More topics');
+  }
+  function loadMore(button) {
+    if (button.getAttribute('aria-disabled') !== 'true') void list.more(button.dataset.more);
   }
   function paintCounts() {
     const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
@@ -3915,7 +4359,8 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       selected?.removeAttribute('aria-current');
       selected = link;
       link?.setAttribute('aria-current', 'page');
-      if (link && !pointing) link.scrollIntoView({ block: 'nearest' });
+      if (link && !pointing && !rail.contains(document.activeElement) && document.activeElement !== more)
+        link.scrollIntoView({ block: 'nearest' });
     }
     join(link);
   }
@@ -3948,19 +4393,25 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     pointing = false;
     pending = null;
     if (button.dataset.folder) void list.toggle(button.dataset.folder);
-    if (button.dataset.more && !button.disabled) void list.more(button.dataset.more);
+    if (button.dataset.more) loadMore(button);
   }, { signal });
   const list = topicList({ ...session, selected: () => current,
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
     paint(items, name, hasMore) {
       creation.workspace(name ? list.id : null);
-      const previous = new Map(choices.map(item => [key(item), item]));
-      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
-        const prior = previous.get(key(item));
-        return prior && JSON.stringify(prior) === JSON.stringify(item) ? prior : item;
-      });
-      menus?.topics(choices);
+      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation');
       const ids = new Set(items.map(key));
+      // When the last page replaces a focused More button, follow its
+      // first new topic at that level. Never follow a request after focus left.
+      const focus = document.activeElement;
+      const level = focus?.dataset.more;
+      const leaving = focus === more ? !hasMore : level && rail.contains(focus) && !ids.has('m:' + level);
+      let replacement;
+      if (leaving) {
+        const siblings = items.filter(item => item.id && item.parentFolder === level);
+        replacement = siblings.find(item => !links.has(key(item))) ?? siblings.at(-1) ??
+          items.find(item => item.folder && item.folder.id === level) ?? items[0];
+      }
       for (const [id, link] of links) if (!ids.has(id)) {
         link.remove();
         links.delete(id);
@@ -3978,6 +4429,10 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
           rail.append(link);
         }
         link.style.setProperty('--depth', String(item.depth ?? 0));
+        // An alias belongs to its rendered parent, which may differ from its home.
+        const parent = item.folder?.parent_id ?? item.parentFolder ?? item.more;
+        if (parent) link.dataset.parentFolder = parent;
+        else delete link.dataset.parentFolder;
         if (item.folder) {
           link.dataset.folder = item.folder.id;
           link.setAttribute('aria-expanded', String(item.expanded));
@@ -3988,6 +4443,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
           paintMore(link);
         } else describe(link, item);
       }
+      menus?.topics(choices);
       if (name) {
         directory.select(list.id);
         text$3(get$1('outcome-name').firstChild, name);
@@ -3999,6 +4455,12 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       pending = pointing ? items : null;
       if (!pointing) order(items);
       mark(current);
+      if (replacement) links.get(key(replacement)).focus();
+      if (returnAfterHome && !list.locating) {
+        const resume = returnAfterHome;
+        returnAfterHome = null;
+        resume();
+      }
       if (!current && !get$1('clew').dataset.summary) {
         text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
         get$1('messages').removeAttribute('aria-busy');
@@ -4016,6 +4478,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       retry.setAttribute('aria-disabled', String(active && !retryable));
     },
     failed(error) {
+      if (error) returnAfterHome = null;
       if (error && expired(error)) return;
       listFailed(Boolean(error));
       if (!current) get$1('messages').removeAttribute('aria-busy');
@@ -4024,7 +4487,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   retry.addEventListener('click', () => {
     if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
-  more.addEventListener('click', () => list.more(), { signal });
+  more.addEventListener('click', () => loadMore(more), { signal });
   return {
     get workspace() { return list.id; },
     summaryCounts(id, collect) {
@@ -4037,6 +4500,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
     select(id, summary) {
+      returnAfterHome = null;
       creation.dismiss();
       close();
       current = id;
@@ -4059,6 +4523,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       }
     },
     clear() {
+      returnAfterHome = null;
       close();
       choices = [];
       menus?.topics(choices);
@@ -4068,6 +4533,20 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       listFailed(false);
     },
     close, reveal,
+    topicFolder(resume) {
+      // A Search result can open before its containing folder is known.
+      // Defer this Left instead of sending it to the first unrelated row.
+      if (list.locating) {
+        returnAfterHome = resume;
+        document.addEventListener('blur', cancelReturn, { capture: true, once: true, signal });
+        document.addEventListener('focusin', cancelReturn, { capture: true, once: true, signal });
+        return false;
+      }
+      for (const folder of list.ancestors(current)) {
+        const button = links.get('f:' + folder.id);
+        if (button?.getAttribute('aria-expanded') === 'false') return button;
+      }
+    },
     show(id) {
       reading = id;
       directory.select(id);
@@ -5442,6 +5921,142 @@ class ClewOpening extends TopicOpeningTiming {
     this.finish({ topicId: opening.header.topic.id, messageCount: opening.header.summary.message_count,
       serverBuild: bootstrap.clew_build, confirmedBuild, current, send: row => report([row], row.id) });
   }
+}
+
+// A trace follows one press. Even a queued report must still belong to
+// this reader and to the copy of Clew which accepted the press.
+function sendClock({ api, bootstrap, confirmedBuild }, signal, build) {
+  const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking &&
+    build && build === bootstrap.clew_build && build === confirmedBuild();
+  let actions;
+  return {
+    begin() {
+      if (!current()) return;
+      if (!actions) {
+        const instanceId = bootstrap.instance_id;
+        const report = actionReporter({ instanceId, authority: () => bootstrap.authority,
+          send: envelope => current() && api.command(envelope) });
+        actions = new ActionTimings({ instanceId, build, report });
+        signal.addEventListener('abort', () => actions.dispose({ departing: true }), { once: true });
+      }
+      const trace = actions.begin('send');
+      // Correlate requests only within this 4 KB row. Repeating UUIDs
+      // can evict the receipt when an opening also reads held messages.
+      // Keep normal API URLs and leave operation and submission IDs out.
+      let serial = 0;
+      const mark = requestMarks(trace);
+      return {
+        requestId: () => 'r' + ++serial,
+        wantsResourceTag: () => false,
+        mark,
+        count: name => trace.count(name),
+        span: name => trace.span(name),
+        paint: visible => confirmPaint(trace, actions, visible),
+        finish: (...args) => trace.finish(...args),
+        watch(owner) {
+          trace.releaseObserver();
+          if (trace.retired || trace.terminalAt !== undefined || !owner) return;
+          const retire = () => trace.finish('incomplete', 'retired');
+          if (owner.aborted) return retire();
+          owner.addEventListener('abort', retire, { once: true });
+          trace.onEnd = () => owner.removeEventListener('abort', retire);
+        },
+      };
+    },
+  };
+}
+
+// The 32-phase limit leaves room for five detailed requests. Keep the
+// latest attempt per call so a busy response cannot displace its retry.
+// Count all requests and retries, including additional pages of history.
+function requestMarks(trace) {
+  const latest = new Map([['submission.prepare', null], ['message.send', null], ['topic_opening', null]]);
+  let read;
+  return (name, fields = {}) => {
+    if (trace.retired || trace.terminalAt !== undefined) return;
+    const { request, call } = fields;
+    // The API marks a read immediately before naming it at dispatch.
+    if (name === 'followup_read') { read = request; return; }
+    if (name === 'fetch_dispatch' && (latest.has(call) || latest.size < 5)) {
+      const previous = latest.get(call);
+      if (previous) trace.change(() => {
+        const { phases } = trace.row;
+        trace.row.phases = phases.filter(phase => phase.request !== previous);
+        trace.row.dropped_phases += phases.length - trace.row.phases.length;
+      });
+      latest.set(call, request);
+      if (request === read) trace.mark('followup_read', { request });
+    }
+    if (request && ![...latest.values()].includes(request)) {
+      trace.change(() => { trace.row.dropped_phases += name === 'fetch_dispatch' && request === read ? 2 : 1; });
+      return;
+    }
+    trace.mark(name, { ...fields, operation: null });
+  };
+}
+
+// Begin before waiting for a prerequisite. A canceled wait never enters
+// EditorSession, which normally accounts for failures after preparation.
+async function timeSend(clock, signal, send) {
+  const timing = timingCall(clock, 'begin');
+  timingCall(timing, 'watch', signal);
+  try {
+    const item = await send(timing);
+    if (!item) timingCall(timing, 'finish', 'incomplete', 'cancelled');
+    else if (item.status !== 'confirmed') timingCall(timing, 'finish', 'failed', 'refused');
+    return item;
+  } catch (error) {
+    timingCall(timing, 'finish', 'failed', 'unknown');
+    throw error;
+  }
+}
+
+// The shared endpoint records its DOM mark immediately. Here a dialog
+// can cover the message between layout and the next paint. Save the
+// observation times and commit the marks only after seeing both frames.
+function confirmPaint(trace, actions, visible) {
+  const request = 'send_canonical_dom', times = [];
+  function sample() {
+    if (trace.retired || trace.terminalAt !== undefined) return;
+    try {
+      if (actions.frame && visible()) {
+        times.push(actions.now());
+        if (times.length < 3) return actions.frame(sample);
+        trace.observedMark(request, times[0]);
+        trace.observedMark('frame1', times[1], { request });
+        trace.observedMark('frame2', times[2], { request });
+        return trace.finish();
+      }
+    } catch { /* A missing observation cannot fail a read. */ }
+    trace.finish('incomplete', 'unknown');
+  }
+  sample();
+}
+
+// Hit-test the message contents. The article also includes its margin,
+// byline and unread divider, and may still exist after a retraction.
+function onScreen(body, doc) {
+  if (!body?.isConnected || doc.hidden || body.closest('[hidden]')) return false;
+  const view = doc.defaultView, viewport = view.visualViewport;
+  const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
+  const box = body.getBoundingClientRect();
+  const left = Math.max(x, box.left), right = Math.min(x + (viewport?.width ?? view.innerWidth), box.right);
+  const top = Math.max(y, box.top), bottom = Math.min(y + (viewport?.height ?? view.innerHeight), box.bottom);
+  // Match readingPlace's visible line. A strip of bubble padding can
+  // pass the hit test even when every word or picture is out of view.
+  if (bottom - top < Math.min(24, box.height) || right - left < Math.min(24, box.width)) return false;
+  return right > left && bottom > top && body.contains(doc.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+}
+
+function sentCard(messages, sent, current) {
+  if (!sent) return;
+  const { timing, id } = sent;
+  timingCall(timing, 'paint', () => {
+    const item = id && current()?.get(id);
+    if (!item || item.removal || item.withheld) return false;
+    const card = messages.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]');
+    return onScreen(card?.querySelector('.message-words'), messages.ownerDocument);
+  });
 }
 
 // Only the reader's three choices belong in the opening. The page, its
@@ -10954,7 +11569,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
   changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
   let state;
-  async function update(owner, direct) {
+  async function update(owner, direct, timing) {
     const { signal, passiveOwner } = owner;
     if (signal.aborted) return;
     if (owner.refusal) throw owner.refusal;
@@ -10962,6 +11577,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     const initial = !state;
     const account = api?.peopleCheckVersion;
     const options = initial || direct ? { signal, readClass: 'foreground' } : passiveOwner.options;
+    if (timing) options.timing = timing;
     if (state && !direct) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
@@ -11029,14 +11645,14 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
 
-  async function load(owner, direct) {
+  async function load(owner, direct, timing) {
     const { signal } = owner;
     try {
-      try { await update(owner, direct); }
+      try { await update(owner, direct, timing); }
       catch (error) {
         // Only retry once, after the same reader has been confirmed.
         if (signal.aborted || owner.recovering || !error.renewal || !await error.renewal) throw error;
-        await update(owner, direct);
+        await update(owner, direct, timing);
       }
       if (!signal.aborted) confirmed?.();
     } catch (error) {
@@ -11045,7 +11661,10 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
       const { kind, code } = readFailure(error);
       const denied = ['authority', 'forbidden', 'reconnect'].includes(kind) || code === 'NOT_FOUND' || error?.status === 404;
       if (owner.recovering && unusable(error) || (!state || owner.recovering) && denied) owner.refusal = error;
-      if (!signal.aborted) throw error;
+      if (!signal.aborted) {
+        timingCall(timing, 'finish', 'failed', readFailure(error).unreached ? 'transport' : 'refused');
+        throw error;
+      }
     } finally { owner.passiveOwner.finish(); }
   }
 
@@ -11063,10 +11682,11 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
   }
   let current = start();
   const refresh = () => current.passive();
-  refresh.foreground = () => {
+  refresh.foreground = timing => {
     current.controller.abort();
     current = start();
-    current.direct = load(current, true);
+    timingCall(timing, 'watch', current.signal);
+    current.direct = load(current, true, timing);
     return current.direct;
   };
   return refresh;
@@ -14365,10 +14985,15 @@ function threadList(doc, signal, session, preview) {
     if (node === current) node.tabIndex = -1;
     if (node !== current) {
       node.dataset.threadId = row.id;
+      if (row.menuTarget) pagedThreads.set(node, row.menuTarget);
+      else pagedThreads.delete(node);
       node.setAttribute('aria-keyshortcuts', 'Shift+F10');
       node.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
     }
-    if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
+    if (!node.firstChild) {
+      node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
+      if (node !== current) node.append(railActions(doc));
+    }
     text$2(node.firstChild, row.title);
     let when = row.date || row.time || '';
     if (!when && Number.isSafeInteger(row.ms)) {
@@ -14699,6 +15324,14 @@ function delegationLabel(item, nameOf) {
 const time$2 = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text$1 = (node, words) => { if (node.textContent !== words) node.textContent = words; };
 
+function movedReply(item, root) {
+  return item && item.id !== root ? editPlacement(item, root) : null;
+}
+
+function messageTime(item, root) {
+  return movedReply(item, root)?.at_ms ?? item?.sent_ms;
+}
+
 // Interpret the original block structure once. A written link label can
 // itself begin with list, heading or quote punctuation. It is still text.
 function firstLine(blocks) {
@@ -14746,7 +15379,7 @@ function threadsOf(views) {
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
       get cover() { return stackCover(group, { alone: true, provenance: true }); },
-      newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
+      newAt: fresh[0]?.id, count: fresh.length, readTo: messageTime(messages[first - 1], dossier) };
   });
 }
 
@@ -14769,10 +15402,11 @@ function publicTarget(thread, preferred) {
     entries.reduce((recent, item) => !recent || item.seq > recent.seq ? item : recent, null)?.id;
 }
 
-function drawLine(line, count, through, wait = '') {
+function drawLine(line, count, through, wait = '', editedOnly = false) {
   if (!line.firstChild) line.append(line.ownerDocument.createElement('span'), line.ownerDocument.createElement('small'));
   text$1(line.firstChild, count ? count + ' new' : 'Nothing new');
-  text$1(line.lastChild, [through == null ? '' : 'you read to ' + time$2.format(through), wait].filter(Boolean).join(', '));
+  const detail = editedOnly ? 'edited since you read it' : through == null ? '' : 'you read to ' + time$2.format(through);
+  text$1(line.lastChild, [detail, wait].filter(Boolean).join(', '));
 }
 
 function threadInfo(group, sizes) {
@@ -14794,25 +15428,48 @@ function threadRow(group, sizes, reader) {
   return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
-// Only keep display fields from additional pages. They never join the
-// reader's working set or advance its sparse message cursors.
+// Keep display fields and action boundaries from additional pages. They
+// never join the reader's working set or advance its sparse cursors.
 function previewRows(page, reader) {
   const sizes = new Map(page.dossiers.map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
   const groups = threadsOf({ reader, messages: page.items });
-  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader));
+  return groups.filter(group => sizes.has(group.id)).map(group => {
+    const root = group.messages.find(item => item.id === group.id);
+    const through = Math.max(...group.messages.map(item => item.seq));
+    // Day headings clone the row on every paint. Keep the action fields
+    // independent of the display object, dates and unread counts.
+    return { ...threadRow(group, sizes, reader), menuTarget: {
+      id: group.id, through, revision: root?.revision, aside: root?.stack_position?.aside_revision,
+      cover: root?.acts?.cover_revision, canMove: root?.stack_position?.can_move,
+      blocked: !!(root?.removal || root?.withheld || root?.withdrawal || root?.acts?.trashed || root?.stack_position?.trashed),
+    } };
+  });
 }
 
 // Freeze the opening line and timestamp. Receipts cannot shrink the
 // visit's count, and later pages may contain replies first skipped by a
 // sparse opening. Count each other writer's visible message just once.
 function visitBoundary(thread, reader, boundary) {
-  boundary ??= { through: thread.newest, ids: new Set(), later: new Set() };
-  const { through, ids, later } = boundary;
+  boundary ??= { through: thread.newest, ids: new Set(), later: new Set(), edited: new Set() };
+  const { through, ids, later, edited } = boundary;
   for (const item of thread.messages) {
     if (item.removal || item.withheld || item.author_id === reader) continue;
     if (item.seq > through) later.add(item.id);
-    else if (item.unread) ids.add(item.id);
+    else if (item.unread && !ids.has(item.id)) {
+      ids.add(item.id);
+      // The diff proves the person read an earlier revision. An edited
+      // message they have never seen still counts as an ordinary arrival.
+      if (item.struck) edited.add(item.id);
+      else if (item.preview && item.revision > 1) {
+        // The opening omits strike ranges beyond the displayed excerpt.
+        (boundary.editPreviews ??= new Map()).set(item.id, item.revision);
+      }
+    } else if (item.revision > 1 && boundary.editPreviews?.get(item.id) === item.revision &&
+               (item.struck || !item.preview)) {
+      boundary.editPreviews.delete(item.id);
+      if (item.struck) edited.add(item.id);
+    }
   }
   const first = thread.messages.findIndex(item => ids.has(item.id) || later.has(item.id));
   if (first >= 0) {
@@ -14820,7 +15477,7 @@ function visitBoundary(thread, reader, boundary) {
     if (!boundary.newAt) {
       boundary.newAt = item.id;
       boundary.start = item.seq;
-      boundary.readTo = thread.messages[first - 1]?.sent_ms;
+      boundary.readTo = messageTime(thread.messages[first - 1], thread.id);
     } else if (item.seq > through && item.seq < boundary.start) {
       // The first live preview may have skipped the start of the run.
       // Keep New immediately after the old reading position as it fills.
@@ -14831,6 +15488,7 @@ function visitBoundary(thread, reader, boundary) {
   thread.newAt = boundary.newAt;
   thread.readTo = boundary.readTo;
   thread.count = ids.size + later.size;
+  thread.editedOnly = edited.size > 0 && edited.size === thread.count;
   thread.boundary = boundary;
   return boundary;
 }
@@ -14864,7 +15522,7 @@ function mountThreads(host, signal, session) {
     const position = thread.messages[0].stack_position;
     const state = position?.below && !position.aside_keep ? position.aside_done ? 'Done · ' : 'Archived · ' : '';
     text$1(people, state + Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
-    if (!thread.count) drawLine(end, 0, thread.messages.at(-1).sent_ms);
+    if (!thread.count) drawLine(end, 0, messageTime(thread.messages.at(-1), thread.id));
     return thread;
   };
 }
@@ -15333,6 +15991,38 @@ function observeReading(host, signal, { api, bootstrap }, cards, onRead) {
   return { painted, schedule };
 }
 
+// Clew has its own home, outcome summaries and thread windows. Keep ordinary
+// topics, messages and threads here. Let the full app interpret its other routes.
+function fullAppPath(url) {
+  if (!url.search || url.username || url.password || !['/', '/clew/', '/clew'].includes(url.pathname)) return null;
+  let route;
+  try { route = parseRoute(url); }
+  catch {
+    // A bad Notebook address should get the full app’s error rather than
+    // silently opening the enclosing topic. Clew-only queries stay here.
+    return url.searchParams.has('page') ? '/' + url.search : null;
+  }
+  if (route.kind === 'root' || (route.kind === 'topic' &&
+      Object.keys(route).every(key => ['kind', 'id', 'message', 'at', 'land', 'starRoot'].includes(key)))) return null;
+  // Forward only validated action fragments, never Clew's private window ticket.
+  return '/' + url.search + menuRouteHash(route);
+}
+
+function fullAppLink(link) {
+  return link.origin === link.ownerDocument.location.origin && fullAppPath(new URL(link.href));
+}
+
+// Keep native anchors and their mapped text for selections, copies and modified clicks.
+function handOffLinks(host) {
+  for (const link of host.querySelectorAll('a[href*="?"]')) {
+    const path = fullAppLink(link);
+    if (!path) continue;
+    link.href = link.origin + path;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  }
+}
+
 // Switching the Reader's To never merges two drafts. The writing is every
 // field the editor takes as writing (WRITING_FIELDS) and any image chosen for
 // it. When the place left holds writing and the other place holds none, the
@@ -15742,6 +16432,7 @@ function sections(bar, tabs, selected, remember) {
     }
     panel.setAttribute('aria-labelledby', button.id);
     panel.replaceChildren(...formatNodes(tabs[index].text, { doc }));
+    handOffLinks(panel);
     remember(tabs[index].key);
     if (!bar.parentNode.hidden) revealSection(bar.parentNode);
   }
@@ -15766,6 +16457,7 @@ function draw(surface, content, cover, credit, request, selected, remember) {
       item.append(...inlineNodes(value, { doc }));
     }
   }
+  handOffLinks(surface);
   const bar = add(surface, 'div', 'cover-bar');
   if (tabs.length) sections(bar, tabs, selected, remember);
   const source = add(bar, 'span', 'cover-source');
@@ -16428,6 +17120,7 @@ function paint(host, item, session, showChanges) {
     afterDraw() {
       if (signal?.aborted) return;
       spacePassages(host);
+      if (item.body?.includes('?')) handOffLinks(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
       messageDetails(host, item, session);
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
@@ -16446,9 +17139,21 @@ function paint(host, item, session, showChanges) {
   };
 }
 
+async function readMessageWords(item, { api, bootstrap }, signal, readClass) {
+  const source = checkedView(await api.view('source', { kind: 'message', id: item.id },
+    { signal, readClass }), bootstrap.instance_id);
+  signal.throwIfAborted();
+  if (source.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
+      source.topic_id !== item.topic_id || source.revision !== item.revision ||
+      source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
+    throw Error('Message changed.');
+  }
+  return source;
+}
+
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-function drawWords(host, item, session, onExpanded, stamp) {
+function drawWords(host, item, session, onExpanded, stamp, editCaption, onSource) {
   let more, shown = false;
   let retire = paint(host, item, session, shown);
   function redraw(next) {
@@ -16458,13 +17163,12 @@ function drawWords(host, item, session, onExpanded, stamp) {
     if (item.preview) host.append(more);
     onExpanded?.();
   }
-  const edited = editMark(stamp, item, redraw);
+  const edited = editMark(stamp, item, redraw, editCaption);
   function dispose() {
     edited?.remove();
     retire();
   }
   if (!item.preview) return edited ? dispose : retire;
-  const { api, bootstrap } = session;
   more = host.ownerDocument.createElement('button');
   more.className = 'message-more';
   more.type = 'button';
@@ -16475,14 +17179,9 @@ function drawWords(host, item, session, onExpanded, stamp) {
   more.addEventListener('click', async () => {
     more.disabled = true;
     try {
-      const source = checkedView(await api.view('source', { kind: 'message', id: item.id },
-        { signal, readClass: 'foreground' }), bootstrap.instance_id);
-      if (signal.aborted || !more.isConnected) return;
-      if (source.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
-          source.topic_id !== item.topic_id || source.revision !== item.revision ||
-          source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
-        throw Error('Message changed.');
-      }
+      const source = await readMessageWords(item, session, signal, 'foreground');
+      if (!more.isConnected) return;
+      onSource?.(source);
       item = { ...item, ...source, preview: false };
       redraw(shown);
     } catch {
@@ -16555,10 +17254,10 @@ function bylineDetail(item, nameOf) {
   return details.join(', ');
 }
 
-function separation(item, previous, now) {
-  const sent = item.sent_ms;
-  const day = !previous || dayStart(sent) !== dayStart(previous.sent_ms) ? calendarDay(sent, now) : '';
-  const minutes = previous ? Math.max(0, Math.floor((sent - previous.sent_ms) / 60000)) : 0;
+function separation(item, previous, now, root) {
+  const sent = messageTime(item, root), prior = messageTime(previous, root);
+  const day = !previous || dayStart(sent) !== dayStart(prior) ? calendarDay(sent, now) : '';
+  const minutes = previous ? Math.max(0, Math.floor((sent - prior) / 60000)) : 0;
   const wait = minutes < 60 ? '' : Math.floor(minutes / 60) + ' hr' +
     (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' later';
   // Separate changes in attribution or privacy even for the same writer.
@@ -16566,7 +17265,7 @@ function separation(item, previous, now) {
     item.author_id === previous.author_id && messageWriter(item) === messageWriter(previous) &&
     Boolean(item.whisper) === Boolean(previous.whisper) && item.outside === previous.outside &&
     item.outside_owner === previous.outside_owner;
-  const sameMinute = run && Math.floor(sent / 60000) === Math.floor(previous.sent_ms / 60000);
+  const sameMinute = run && Math.floor(sent / 60000) === Math.floor(prior / 60000);
   const space = !previous ? 6 : day || wait ? 58 : minutes < 2 ? (run ? 5 : 12)
     : minutes < 10 ? 22 : minutes < 30 ? 34 : 48;
   return { day, wait, run, sameMinute, space };
@@ -16597,12 +17296,13 @@ function row(doc, id, topic) {
 // A continuation loses its attribution when folding hides the previous
 // row. Restore its author and minute without redrawing the words.
 const runs = new WeakMap();
-function restoreByline(card, afterHidden, previous) {
+const moveRows = new WeakMap();
+function restoreByline(card, afterHidden, previous, priorMarker) {
   const run = runs.get(card);
-  const key = afterHidden ? previous?.id ?? null : false;
+  const key = priorMarker ?? (afterHidden ? previous?.id ?? null : false);
   if (!run || run.key === key) return;
   run.key = key;
-  run.paint(afterHidden, previous);
+  run.paint(afterHidden, previous, priorMarker);
 }
 
 function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handlers) {
@@ -16610,8 +17310,8 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   const own = item.author_id === reader;
   const writer = messageWriter(item);
   const ask = item.question && handlers ? askFor(item, reader, nameOf(writer)) : null;
-  // Give each open question a byline for its jump back to the card.
-  if (ask && gap.run) gap = { ...gap, run: false, sameMinute: false };
+  // Show the author on a moved reply even if its new neighbours share a byline.
+  if ((ask || entry.placement) && gap.run) gap = { ...gap, run: false, sameMinute: false };
   // Paint the same visit membership as the divider. Receipt eligibility
   // still comes from the original record, never from this presentation.
   const unread = !own && !item.removal && !item.withheld && entry.counted;
@@ -16631,8 +17331,9 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
   if (day.textContent !== gap.day) day.textContent = gap.day;
-  if (entry.sent !== item.sent_ms) {
-    entry.sent = item.sent_ms;
+  const sent = entry.placement?.at_ms ?? item.sent_ms;
+  if (entry.sent !== sent) {
+    entry.sent = sent;
     time.dateTime = new Date(entry.sent).toISOString();
     time.textContent = hours.format(entry.sent);
     link.title = date$1.format(entry.sent) + ' · ' + time.textContent;
@@ -16669,7 +17370,8 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
      item.question?.state === 'answered');
   const askStyle = ask && JSON.stringify(ask);
   const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
+    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview,
+    entry.placement?.at_ms ?? null]);
   if (entry.style === style && entry.body === item.body &&
       (keepReceipt || !entry.answered && entry.askStyle === askStyle)) return;
   if (!keepReceipt) {
@@ -16690,9 +17392,104 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session, onExpanded, name);
+    entry.retire = drawWords(entry.words, item, session, onExpanded, name,
+      revised ? editCaption(item, entry.placement) : undefined, handlers?.confirmEdit);
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, item, ask, session, handlers);
   }
+}
+
+function paintMoveMarker(entry, name, jump) {
+  const { item, card, placement } = entry;
+  if (!placement) {
+    entry.marker?.remove();
+    entry.marker = null;
+    return;
+  }
+  if (!entry.marker) {
+    const doc = card.ownerDocument;
+    const marker = doc.createElement('div');
+    marker.className = 'message-moved';
+    marker.hidden = true;
+    const heading = doc.createElement('div');
+    heading.className = 'message-divider';
+    const day = doc.createElement('span'), wait = doc.createElement('span');
+    day.className = 'message-day';
+    wait.className = 'message-wait';
+    heading.append(day, wait);
+    const line = doc.createElement('div');
+    line.className = 'message-moved-line';
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Go to it';
+    button.onclick = () => {
+      if (!card.isConnected) return;
+      jump?.(item.id);
+      card.tabIndex = -1;
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    };
+    line.append(doc.createElement('time'), doc.createElement('span'), button);
+    marker.append(heading, line);
+    entry.marker = marker;
+  }
+  const [time, text] = entry.marker.lastElementChild.children;
+  const old = new Date(placement.previous_ms).toISOString();
+  if (time.dateTime !== old) {
+    time.dateTime = old;
+    time.textContent = hours.format(placement.previous_ms);
+  }
+  const caption = name + ' edited this message. It’s now at ' + editTime(placement.at_ms, placement.previous_ms);
+  if (text.textContent !== caption) text.textContent = caption;
+}
+
+function placeMoveMarkers(host, items, moved, cards, root) {
+  if (!moved.length) {
+    moveRows.delete(host);
+    return;
+  }
+  // Paint backwards so multiple markers in the same interval can keep
+  // their order and their existing focused controls across refreshes.
+  moved.sort((a, b) => compareReplyPositions(b.placement.previous, a.placement.previous));
+  let index = items.length - 1, lastCard, lastMarker;
+  const rows = [];
+  for (const { item, marker, placement } of moved) {
+    while (index >= 0) {
+      const item = items[index];
+      const current = cards.get(item.id).placement?.position ?? [item.seq, 0];
+      if (compareReplyPositions(placement.previous, current) >= 0) break;
+      index--;
+    }
+    const card = cards.get(items[index + 1]?.id)?.card ?? null;
+    const before = card === lastCard ? lastMarker : card;
+    if (marker.parentElement !== host || marker.nextElementSibling !== before) host.insertBefore(marker, before);
+    rows.push({ marker, previous: items[index], next: items[index + 1]?.id, root,
+      old: { id: item.id, sent_ms: placement.previous_ms }, position: placement.previous[0] });
+    lastCard = card;
+    lastMarker = marker;
+  }
+  moveRows.set(host, rows.reverse());
+}
+
+function layoutMoveMarkers(host, breaks, folded) {
+  const rows = moveRows.get(host);
+  if (!rows) return;
+  const preceding = new Map(), now = Date.now();
+  for (const { marker, previous, next, root, old, position } of rows) {
+    const hidden = !next || folded?.has(previous?.id) || folded?.has(next) ||
+      breaks?.some(gap => gap.leftSeq <= position && position < gap.rightSeq);
+    if (marker.hidden !== Boolean(hidden)) marker.hidden = Boolean(hidden);
+    if (hidden) continue;
+    const gap = separation(old, preceding.get(next) ?? previous, now, root);
+    const heading = marker.firstElementChild, [day, wait] = heading.children;
+    if (day.textContent !== gap.day) day.textContent = gap.day;
+    if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
+    const space = String(gap.space);
+    if (marker.dataset.space !== space) marker.dataset.space = space;
+    const hideHeading = !gap.day && !gap.wait;
+    if (heading.hidden !== hideHeading) heading.hidden = hideHeading;
+    preceding.set(next, old);
+  }
+  return preceding;
 }
 
 // One direct child per message. A live read can change the day boundary or
@@ -16706,15 +17503,21 @@ function mountCards(host, signal, session, onRead, handlers) {
   function retire(entry) {
     entry.releaseAsk?.();
     entry.retire?.();
+    entry.marker?.remove();
   }
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) retire(entry);
     cards.clear();
+    moveRows.delete(host);
   }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
     const now = Date.now();
     for (const { day, sent } of cards.values()) {
       if (day.textContent) day.textContent = calendarDay(sent, now);
+    }
+    for (const { marker, old } of moveRows.get(host) ?? []) {
+      const day = marker.firstElementChild.firstElementChild;
+      if (day.textContent) day.textContent = calendarDay(old.sent_ms, now);
     }
   } }), { once: true });
   return (views, target) => {
@@ -16730,6 +17533,7 @@ function mountCards(host, signal, session, onRead, handlers) {
       cards.delete(id);
     }
     const now = Date.now();
+    const moved = [];
     let before = host.querySelector('.message-card'), previous;
     for (const item of items) {
       let entry = cards.get(item.id);
@@ -16738,8 +17542,9 @@ function mountCards(host, signal, session, onRead, handlers) {
         cards.set(item.id, entry);
       }
       entry.item = item;
+      entry.placement = movedReply(item, thread.id);
       entry.counted = thread.boundary.ids.has(item.id) || thread.boundary.later.has(item.id);
-      const gap = separation(item, previous, now);
+      const gap = separation(item, previous, now, thread.id);
       if (thread.newAt === item.id) {
         if (!entry.line) {
           entry.line = doc.createElement('div');
@@ -16747,9 +17552,11 @@ function mountCards(host, signal, session, onRead, handlers) {
           entry.meta.before(entry.line);
         }
         // History can distinguish a complete run from sparse previews.
-        const wait = gap.wait;
+        entry.lineWait = gap.wait;
         thread.drawNew = count => {
-          drawLine(entry.line, count, thread.readTo, wait);
+          entry.lineCount = count;
+          drawLine(entry.line, count, thread.editProofPending ? null : thread.readTo,
+            entry.lineWait, thread.editedOnly && count === thread.count);
           thread.showCount(count);
         };
         if (!gap.day) gap.space = 34;
@@ -16757,17 +17564,41 @@ function mountCards(host, signal, session, onRead, handlers) {
       } else if (entry.line) {
         entry.line.remove();
         entry.line = null;
+        entry.lineCount = undefined;
       }
-      const paint = (separate, prior) => paintRow(entry, item, views.reader, nameOf,
-        separate ? { ...separation(item, prior, Date.now()), run: false, sameMinute: false, space: 12 } : gap, session, reading.schedule, handlers);
+      const lineWait = entry.lineWait;
+      const paint = (separate, prior, marker) => {
+        let rendered = gap;
+        if (marker) rendered = separation(item, marker, Date.now(), thread.id);
+        else if (separate) rendered = { ...separation(item, prior, Date.now(), thread.id), run: false, sameMinute: false, space: 12 };
+        if (entry.line) {
+          const wait = marker ? rendered.wait : lineWait;
+          if (wait !== entry.lineWait) {
+            entry.lineWait = wait;
+            const count = entry.lineCount;
+            if (count != null) drawLine(entry.line, count, thread.editProofPending ? null : thread.readTo,
+              wait, thread.editedOnly && count === thread.count);
+          }
+          if (marker) {
+            if (!rendered.day) rendered.space = 34;
+            rendered.wait = '';
+          }
+        }
+        paintRow(entry, item, views.reader, nameOf, rendered, session, reading.schedule, handlers);
+      };
       runs.set(entry.card, { paint, key: false });
       paint(false);
+      if (entry.placement || entry.marker) {
+        paintMoveMarker(entry, item.author_id === views.reader ? 'You' : nameOf(messageWriter(item)), handlers?.revealMoved);
+        if (entry.marker) moved.push(entry);
+      }
 
       if (entry.card !== before) host.insertBefore(entry.card, before);
       before = entry.card.nextElementSibling;
       while (before && !before.matches('.message-card')) before = before.nextElementSibling;
       previous = item;
     }
+    placeMoveMarkers(host, items, moved, cards, thread?.id);
     // Preserve focused controls when a newer Ask arrives or history fills in.
     const questions = doc.getElementById('thread-asks');
     let next = questions.firstElementChild;
@@ -16872,7 +17703,7 @@ function historyGaps() {
         }
         // Keyboard navigation and bylines follow the visible row.
         if (ordered !== messages) right = messages[messages.indexOf(left) + 1];
-        gaps.push({ left: left.id, right: right?.id, cursor });
+        gaps.push({ left: left.id, right: right?.id, cursor, leftSeq: left.seq, rightSeq: end });
       };
       for (let i = 1; i < ordered.length; ++i) add(ordered[i - 1], ordered[i], ordered[i].seq);
       if (tail) add(ordered.at(-1), null, tail);
@@ -16988,7 +17819,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
   const reply = doc.getElementById('reply');
   const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
-  let arrival, retry = false, delayed = false, lastCursor, membership;
+  let arrival, retry = false, delayed = false, lastCursor, membership, editDivider, checkingEdits;
   // A burst can leave a hole after the topic itself has refreshed. Keep
   // one deadline through all its pages and wake only that hole on Retry.
   const arrivalSignal = AbortSignal.any([signal]);
@@ -17070,6 +17901,51 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       return item?.unread && !item.removal && item.author_id !== current.reader;
     });
   }
+  function unresolvedEdits() {
+    const { thread, count } = editDivider ?? {};
+    const boundary = thread?.boundary;
+    if (boundary?.editPreviews?.size && thread.count === count &&
+        boundary.edited.size + boundary.editPreviews.size === count) return boundary;
+  }
+
+  function confirmEdit(source) {
+    if (signal.aborted || !editDivider) return;
+    const { thread, count } = editDivider, { boundary } = thread;
+    const { revision, source_ref: { id } } = source;
+    const item = current.messages.get(id);
+    if (boundary.editPreviews.get(id) !== revision || item?.revision !== revision ||
+        item.removal || item.withheld) return;
+    boundary.editPreviews.delete(id);
+    if (source.struck) boundary.edited.add(id);
+    thread.editProofPending = Boolean(unresolvedEdits());
+    thread.editedOnly = boundary.edited.size === thread.count;
+    if (!thread.editProofPending) thread.drawNew?.(count);
+  }
+
+  // Wait until after the first cards paint. The full read can distinguish
+  // a clipped change from a message whose first revision was never seen.
+  async function checkEditPreviews() {
+    try {
+      let boundary;
+      while (!signal.aborted && (boundary = unresolvedEdits())) {
+        const next = [...boundary.editPreviews].find(([id]) => !boundary.checkedEdits?.has(id));
+        if (!next) break;
+        const [id, revision] = next;
+        (boundary.checkedEdits ??= new Set()).add(id);
+        const item = current.messages.get(id);
+        if (item?.revision !== revision || item.removal || item.withheld) continue;
+        try {
+          const source = await readMessageWords(item, { api, bootstrap }, signal, 'background');
+          if (boundary === editDivider?.thread.boundary) confirmEdit(source);
+        } catch (error) {
+          if (!signal.aborted) failed(error);
+        }
+      }
+    } finally {
+      checkingEdits = false;
+    }
+  }
+
   function layout(thread, target, restart = false) {
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
@@ -17079,7 +17955,15 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     const fresh = thread ? gaps.arrivals(thread, breaks) : [];
     const arriving = new Set(fresh.map(row => row.left));
     const latest = fresh.at(-1);
-    thread?.drawNew?.(dividerCount(thread, preview, gapAfter, !!latest));
+    const count = thread ? dividerCount(thread, preview, gapAfter, !!latest) : 0;
+    editDivider = thread?.boundary.editPreviews?.size ? { thread, count } : null;
+    const pendingEdit = unresolvedEdits();
+    if (pendingEdit) thread.editProofPending = true;
+    thread?.drawNew?.(count);
+    if (!checkingEdits && pendingEdit && [...pendingEdit.editPreviews.keys()].some(id => !pendingEdit.checkedEdits?.has(id))) {
+      checkingEdits = true;
+      afterPaint(win, () => { void checkEditPreviews(); });
+    }
     if (!latest) retry = false;
     if (latest && !arrival && !retry) {
       if (lastCursor != null && latest.cursor >= lastCursor) retry = true;
@@ -17133,7 +18017,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, gaps: gapAfter, arriving,
+    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving,
       newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
       open: () => rows.length && earlier(rows[0], true) });
   }
@@ -17263,16 +18147,56 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     }
   }
   return {
-    prepare, preview, update,
+    prepare, preview, update, confirmEdit,
     gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
     load: gap => earlier(gap, true),
     get sparse() { return holes.length !== 0; },
   };
 }
 
-const rails = '#threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #held-more, #window-actions';
-const threadId = node => node?.id === 'thread-title' || node?.id === 'held-more' || node?.id === 'window-actions' ? node.ownerDocument.getElementById('messages').dataset.threadId :
-  node?.dataset.threadId;
+// Keep feedback outside the lazy chunk. A failed download must leave a way
+// back to the same target, even over a phone panel or in the Reader dialog.
+function menuNote(anchor, point, failed, retry, keepDraft) {
+  const doc = anchor.ownerDocument, win = doc.defaultView;
+  const note = doc.createElement('div');
+  note.className = 'menu-recovery';
+  const status = doc.createElement('span');
+  status.setAttribute('role', 'status');
+  note.append(status);
+  const button = (text, action) => {
+    const node = doc.createElement('button');
+    node.type = 'button';
+    node.textContent = text;
+    node.addEventListener('click', action);
+    note.append(node);
+  };
+  if (failed) {
+    if (retry) button('Try again', retry);
+    button('Reload', async event => {
+      const reload = event.currentTarget;
+      if (reload.hasAttribute('aria-disabled')) return;
+      reload.setAttribute('aria-disabled', 'true');
+      if (await keepDraft().catch(() => false)) {
+        if (note.isConnected) win.location.reload();
+      } else {
+        status.textContent = 'Couldn’t save your draft. This page stayed open.';
+        reload.removeAttribute('aria-disabled');
+        position();
+      }
+    });
+  }
+  (anchor.closest('dialog[open]') ?? doc.body).append(note);
+  status.textContent = failed ? "The menu didn't open." : 'Opening the menu…';
+  function position() {
+    if (win.matchMedia('(max-width: 760px)').matches) return;
+    const rect = anchor.getBoundingClientRect();
+    const x = point?.x ?? rect.right, y = point?.y ?? rect.bottom;
+    note.style.left = Math.max(8, Math.min(x + 6, win.innerWidth - note.offsetWidth - 8)) + 'px';
+    note.style.top = Math.max(8, Math.min(y + 6, win.innerHeight - note.offsetHeight - 8)) + 'px';
+  }
+  position();
+  return note;
+}
 
 const label = (button, text) => {
   button.title = text;
@@ -17320,77 +18244,183 @@ function reactionChips(doc, viewer, pending = new Map()) {
 
 // Listen immediately and keep the latest view while the menu code loads.
 // Only the current visit and the original target may consume an early press.
-let ready;
-const loadMenus = () => import('./menus.mjs');
+let ready, retryNumber = 0;
+function loadMenus() {
+  // A cached failure or stalled module cannot be retried at the same URL.
+  // Resolve against this build's app, never a newer release.
+  if (ready) return Promise.resolve(ready);
+  if (!retryNumber) return import('./menus.mjs');
+  const url = new URL('./menus.mjs', import.meta.url);
+  url.searchParams.set('again', retryNumber);
+  return import(url.href);
+}
 function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
   const initial = reactionChips(doc, session.bootstrap.actor);
   let live, loading, pending, lit, messages, tools, topics;
-  function mount(module) {
-    ready = module;
-    if (signal.aborted) return;
-    live = module.mountMenus(page, signal, session, actions);
-    if (messages) live.messages(messages, tools);
-    if (topics) live.topics(topics);
+  // Reader notices sit behind the phone panels. Keep action failures visible
+  // above either rail, including when no messages were loaded on this visit.
+  let notice, until;
+  function clearNotice() {
+    win.clearTimeout(until);
+    notice?.remove();
+  }
+  function explain(text) {
+    clearNotice();
+    if (signal.aborted || page.hidden) return;
+    notice ??= doc.createElement('div');
+    notice.className = 'fold-note action-notice';
+    notice.setAttribute('role', 'status');
+    notice.textContent = text;
+    doc.body.append(notice);
+    until = win.setTimeout(clearNotice, 4000);
+  }
+  // The budget starts at the press, even if a speculative import is already
+  // running. Keep no live press after a timeout, only an explicit retry.
+  let opening, deadline, note, returnFocus;
+  function forget() {
+    win.clearTimeout(opening);
+    win.clearTimeout(deadline);
+    note?.remove();
+    pending?.controller?.abort();
+    if (pending) lit = null;
+    note = pending = returnFocus = null;
+  }
+  function failed() {
     const press = pending;
-    pending = null;
-    if (current() && !doc.hidden) {
-      if (lit?.isConnected) live.light(lit);
-      if (press) press();
+    forget();
+    if (!press?.read) {
+      if (!ready) retryNumber++;
+      loading?.abort();
+      loading = live = null;
     }
-    lit = messages = topics = tools = null;
+    if (!press || signal.aborted || page.hidden || doc.hidden) return;
+    const { anchor, point, invoke, retryable, retried, read, keyboard } = press;
+    const retry = retryable && !retried ? () => {
+      returnFocus?.focus({ preventScroll: true });
+      request(anchor, invoke, { point, retryable, retried: true, read, keyboard });
+    } : null;
+    note = menuNote(anchor, point, true, retry, actions.keepDraft);
+    if (retry && keyboard && keyboard === doc.activeElement) {
+      returnFocus = keyboard;
+      note.querySelector('button').focus({ preventScroll: true });
+    }
+  }
+  function request(anchor, invoke, { point, retryable, retried, read, keyboard, expires = win.performance.now() + 5000 } = {}) {
+    forget();
+    if (!current()) return explain('Checking your access. Try again shortly.');
+    if (!anchor.isConnected) return explain('The list changed. Open actions again.');
+    const press = pending = { anchor, invoke, point, retryable, retried, read, keyboard, expires };
+    press.origin = anchor.getBoundingClientRect();
+    const left = expires - win.performance.now();
+    opening = win.setTimeout(() => { note = menuNote(anchor, point, false); }, Math.max(0, left - 4000));
+    deadline = win.setTimeout(failed, Math.max(0, left));
+    if (!read) return start();
+    // Missing thread openers share the original press's budget, retry and
+    // cancellation rules. Never tear down a working menu module on read failure.
+    press.controller = new AbortController();
+    void read(press.controller.signal).then(item => {
+      if (pending !== press) return;
+      if (win.performance.now() >= expires) return failed();
+      forget();
+      if (current() && !doc.hidden) invoke(press, item);
+    }, () => { if (pending === press) failed(); });
   }
   function start() {
-    if (live || loading || signal.aborted) return;
-    if (ready) return mount(ready);
-    loading = loadMenus().then(mount, () => {
-      loading = pending = null;
-      if (!current()) return;
-      const note = 'Could not load actions. Reload to try again.';
-      if (tools) tools.tell(note);
-      else doc.getElementById('reader-status').textContent = note;
-    });
+    if (live || loading || note && !pending || signal.aborted) return;
+    const attempt = loading = new AbortController();
+    function mount(module) {
+      if (loading !== attempt || signal.aborted) return;
+      ready = module;
+      if (pending && win.performance.now() >= pending.expires) return failed();
+      try {
+        const scope = AbortSignal.any([signal, attempt.signal]);
+        live = module.mountMenus(page, scope, session, { ...actions, explain, request });
+        if (messages) live.messages(messages, tools);
+        if (topics) live.topics(topics);
+        if (current() && !doc.hidden && lit?.isConnected && !pending) live.light(lit);
+      } catch {
+        return failed();
+      }
+      // The main thread may have been busy during mount. A queued timer
+      // alone cannot enforce the deadline before the next paint.
+      const press = pending;
+      if (press && win.performance.now() >= press.expires) return failed();
+      forget();
+      loading = null;
+      if (current() && !doc.hidden) {
+        if (press?.anchor.getClientRects().length && !press.anchor.closest('[hidden], [inert]')) {
+          press.invoke(press);
+        }
+      } else if (press) explain('Checking your access. Try again shortly.');
+      lit = messages = topics = tools = null;
+    }
+    if (ready) mount(ready);
+    else void loadMenus().then(mount, () => { if (loading === attempt) failed(); });
   }
   function open(event, key) {
-    if (live) return live.invoke(event, key);
-    if (!current() || event.defaultPrevented || doc.querySelector('dialog[open]')) return;
+    if (signal.aborted || page.hidden || event.defaultPrevented) return;
     const { target, type, clientX, clientY } = event;
     const rail = target.closest(rails), card = target.closest('.message-card');
-    if (!rail && !card) return;
+    if (!rail && !card || rail?.hasAttribute('data-conversation')) return;
+    clearNotice();
+    if (session.api.peopleChecking) {
+      event.preventDefault();
+      return explain('Checking your access. Try again shortly.');
+    }
+    if (doc.querySelector('dialog[open]')) {
+      if (rail) {
+        event.preventDefault();
+        explain('A dialog is open. Close it or reload to use actions.');
+      }
+      return;
+    }
+    if (live) return live.invoke(event, key);
     const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
     const id = identity(), revision = messages?.get(id)?.revision;
-    if (!id) return;
     event.preventDefault();
-    pending = () => {
+    if (!id) return explain('Open the thread first to use its actions.');
+    request(rail ?? card, ({ retried, expires }) => {
+      if (!retried && type === 'keydown' && target !== doc.activeElement) return;
       if (!target.isConnected || !page.contains(target) || target.closest('[hidden], [inert]') ||
-          identity() !== id || messages?.get(id)?.revision !== revision ||
-          type === 'keydown' && target !== doc.activeElement) return;
-      live.invoke({ target, type, clientX, clientY, preventDefault() {} }, key);
-    };
-    start();
+          identity() !== id || messages?.get(id)?.revision !== revision) {
+        explain('The list changed. Open actions again.');
+        return;
+      }
+      live.invoke({ target, type, clientX, clientY, expires, retried, preventDefault() {} }, key);
+    }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null,
+      keyboard: type === 'keydown' ? target : null, retryable: !key });
   }
   function dismiss() {
     cancelHold();
-    pending = lit = null;
+    clearNotice();
+    forget();
+    lit = null;
     live?.dismiss();
   }
-  // Escape, a different press or a new editing gesture supersedes the request.
-  const forget = () => { pending = null; };
-  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, forget, { signal, capture: true });
   function finish(id, key, source) {
     if (!id || !current()) return;
     const row = actions.threadRows.get(source);
     if (live) return live.finish(id, key, source, row);
     const prior = messages?.get(id);
     const focus = selected();
-    pending = () => {
+    request(source ?? doc.getElementById('messages'), () => {
       if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
-    };
-    start();
+    });
   }
   const selected = () => doc.getElementById('messages').dataset.threadId;
   doc.getElementById('close-thread').addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  // Escape, a different press or a new editing gesture supersedes the request.
+  function supersede(event) {
+    if (!pending && !note) return;
+    if (event.key !== 'Escape' && (note?.contains(event.target) || event.key === 'Tab' && !pending)) return;
+    const back = event.key === 'Escape' && note?.contains(event.target) && returnFocus;
+    if (event.key === 'Escape') event.preventDefault();
+    forget();
+    if (back) back.focus({ preventScroll: true });
+  }
+  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, supersede, { signal, capture: true });
   doc.addEventListener('keydown', event => {
     if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
@@ -17406,15 +18436,28 @@ function mountMenus(page, signal, session, actions) {
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
     if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
-      lit = event.target.closest('.message-card');
+      const card = event.target.closest('.message-card');
+      if (card && lit !== card && !note) start();
+      lit = card;
     }
   }, { signal });
   page.addEventListener('pointerleave', () => { lit = null; }, { signal });
   page.addEventListener('focusin', event => {
-    if (!live) lit = event.target.matches('.message-card') ? event.target : null;
+    if (live) return;
+    lit = event.target.matches('.message-card') ? event.target : null;
+    if (lit && !note) start();
   }, { signal });
-  doc.addEventListener('visibilitychange', () => { if (doc.hidden && !live) dismiss(); }, { signal });
-  signal.addEventListener('abort', () => { cancelHold(); pending = lit = null; }, { once: true });
+  // Ignore momentum events if the anchor is stationary. A delayed menu
+  // must never appear at the old pointer position after scrolling away.
+  doc.addEventListener('scroll', event => {
+    if (!pending || !event.target.contains(pending.anchor)) return;
+    const { anchor, origin } = pending;
+    const rect = anchor.getBoundingClientRect();
+    if (rect.left !== origin.left || rect.top !== origin.top) forget();
+  }, { signal, capture: true });
+  win.addEventListener('resize', forget, { signal });
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
+  signal.addEventListener('abort', () => { cancelHold(); clearNotice(); forget(); loading = lit = null; }, { once: true });
   page.addEventListener('click', event => {
     if (live || event.defaultPrevented || !current()) return;
     const chip = event.target.closest('.message-reactions button');
@@ -17423,16 +18466,14 @@ function mountMenus(page, signal, session, actions) {
     const item = messages?.get(id), pressed = chip.getAttribute('aria-pressed'), emoji = chip.dataset.emoji;
     if (!item) return;
     event.preventDefault();
-    pending = () => {
+    request(card, () => {
       const next = messages?.get(id);
       if (next?.revision === item.revision && next.reactions?.version === item.reactions?.version &&
           chip.isConnected && page.contains(chip) && card.dataset.id === id && chip.dataset.emoji === emoji &&
           chip.getAttribute('aria-pressed') === pressed && !chip.closest('[hidden], [inert]')) chip.click();
-    };
-    start();
+    });
   }, { signal });
   const narrow = win.matchMedia('(max-width: 760px)');
-  const desktop = win.matchMedia('(min-width: 1200px)');
   let hold, held;
   function cancelHold() {
     if (hold) win.clearTimeout(hold.timer);
@@ -17445,7 +18486,7 @@ function mountMenus(page, signal, session, actions) {
     if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
-      if (!current() || !row.isConnected || !narrow.matches) return;
+      if (!row.isConnected || !narrow.matches) return;
       held = row;
       open(event);
     }, 460);
@@ -17465,11 +18506,9 @@ function mountMenus(page, signal, session, actions) {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
     if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
-    if (!rail || !event.detail || (narrow.matches && rail.id !== 'thread-title')) return;
-    // The open topic reserves the last 18px of its label for the menu.
-    const inline = desktop.matches && rail.matches('#outline [aria-current]:not([data-conversation])');
-    const right = (inline ? rail.firstChild : rail).getBoundingClientRect().right;
-    if (event.clientX >= right - (rail.id === 'thread-title' ? 44 : 18) && event.clientX < right) open(event);
+    if (!rail || !event.detail) return;
+    if (event.target.closest('.rail-actions')) return open(event);
+    if (rail.id === 'thread-title' && event.clientX >= rail.getBoundingClientRect().right - 44) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
   // Respect an earlier selection, and leave native link and text tools alone.
@@ -17482,13 +18521,13 @@ function mountMenus(page, signal, session, actions) {
     cancelHold();
     const picked = secondary === event.target;
     secondary = null;
-    if (!picked && doc.getSelection()?.isCollapsed === false || event.target.closest('input, textarea, select, [contenteditable], .message-words a, .message-link, .md-code, .md-pre')) return;
+    if (!picked && doc.getSelection()?.isCollapsed === false && !event.target.closest(rails) || event.target.closest('input, textarea, select, [contenteditable], .message-words a, .message-link, .md-code, .md-pre')) return;
     open(event);
     if (picked && event.defaultPrevented) doc.getSelection()?.removeAllRanges();
   }, { signal });
   page.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
-        event.metaKey || event.ctrlKey || doc.getSelection()?.isCollapsed === false) return;
+        event.metaKey || event.ctrlKey || !event.target.matches(rails) && doc.getSelection()?.isCollapsed === false) return;
     const node = event.target;
     if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
     if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
@@ -17504,14 +18543,13 @@ function mountMenus(page, signal, session, actions) {
         !event.target.matches('.message-card')) return;
     const card = event.target, id = card.dataset.id;
     event.preventDefault();
-    pending = () => {
+    request(card, () => {
       if (doc.activeElement !== card || card.dataset.id !== id) return;
       live.light(card);
       card.querySelector('.message-bar button:enabled')?.focus();
-    };
-    start();
+    });
   }, { signal });
-  if (ready) mount(ready);
+  if (ready) start();
   return {
     start, dismiss,
     more(event, card) {
@@ -17520,18 +18558,23 @@ function mountMenus(page, signal, session, actions) {
       const { target, currentTarget, type, clientX, clientY } = event;
       const id = card.dataset.id, revision = messages?.get(id)?.revision;
       event.preventDefault();
-      pending = () => {
+      request(currentTarget, () => {
         if (currentTarget.isConnected && card.isConnected && card.dataset.id === id &&
             messages?.get(id)?.revision === revision) {
           live.more({ target, currentTarget, type, clientX, clientY, preventDefault() {} }, card);
         }
-      };
-      start();
+      }, { retryable: true });
     },
     get open() { return !!pending || !!live?.open; },
-    light(card) {
-      if (live) live.light(card);
-      else lit = card;
+    light(card, tapped) {
+      if (live) return live.light(card);
+      lit = card;
+      if (tapped) {
+        const id = card.dataset.id, revision = messages?.get(id)?.revision;
+        request(card, () => {
+          if (card.dataset.id === id && messages?.get(id)?.revision === revision) live.light(card);
+        }, { retryable: true });
+      }
     },
     controls(card, item) {
       if (live) live.controls(card, item);
@@ -17698,11 +18741,11 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     note.textContent = message;
     noteTimer = win.setTimeout(() => { note.textContent = ''; }, 2600);
   };
-  function light(card) {
+  function light(card, tapped = false) {
     lit?.classList.remove('lit');
     lit = card;
     lit?.classList.add('lit');
-    menus.light(card);
+    menus.light(card, tapped);
   }
   let width, frame, layout = 0;
   // Keep the kind of fold when the reader opens it. On reload the
@@ -17917,7 +18960,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
   }
   doc.addEventListener('pointerdown', event => {
     // Dismissing the bar on press would move Retry before the click lands.
-    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note, #connection-note')) return;
+    if (event.target.closest('.clew-menu, .menu-recovery, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note, #connection-note')) return;
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });
@@ -17939,7 +18982,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     }
     if (interactive(event.target) || !event.target.closest('.message-words') || selectedText()) return;
     if (!touch && event.detail >= 2) return;
-    light(card);
+    light(card, touch && hasMessageActions(items.get(card.dataset.id)));
     // Only a folded message changes on a text press. Preserve its exact
     // state if the click turns into a double-click to open Reader.
     click = null;
@@ -18071,7 +19114,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
   function range({ expanded, hidden, thread, total }) {
     if (expanded || !hidden.size) return '';
     const held = thread.messages.filter(item => hidden.has(item.id));
-    const start = held[0].sent_ms, end = held.at(-1).sent_ms;
+    const start = messageTime(held[0], thread.id), end = messageTime(held.at(-1), thread.id);
     // A sparse preview can name the opener without supplying the
     // other end of the interval. Never infer an omitted timestamp.
     if (held[0].id !== thread.id && total !== thread.messages.length) return '';
@@ -18125,15 +19168,18 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
       gap.hidden = !state.page.arriving?.has(id) &&
         (total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id)));
     }
+    const markerBefore = layoutMoveMarkers(host, state.page.breaks, state.expanded ? null : hidden);
     let afterHidden = false, previous;
     for (const [id, card] of cards) {
       const hide = !state.expanded && hidden.has(id);
       if (card.hidden !== hide) card.hidden = hide;
       if (!hide) {
         state.shown.add(id);
-        const afterGap = card.previousElementSibling?.matches('.history-gap:not([hidden])') ||
+        let before = card.previousElementSibling;
+        if (markerBefore) while (before?.matches('.message-moved')) before = before.previousElementSibling;
+        const afterGap = before?.matches('.history-gap:not([hidden])') ||
           (state.afterOpener && !state.expanded && previous?.id === state.root);
-        restoreByline(card, afterHidden || afterGap, previous);
+        restoreByline(card, afterHidden || afterGap, previous, markerBefore?.get(id));
         previous = views.messages.get(id);
       }
       afterHidden = hide;
@@ -18197,7 +19243,7 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
     states.clear();
   }, { once: true });
 
-  return (current, opening, target, page) => {
+  function render(current, opening, target, page) {
     views = current;
     const groups = new Map();
     for (const card of host.querySelectorAll('.message-card')) {
@@ -18229,7 +19275,14 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
       draw(state, 'update', undefined, pending);
     }
     single.finish(pending);
+  }
+  render.reveal = id => {
+    const state = states.get(host.dataset.threadId);
+    if (!state?.cards?.get(id)?.hidden) return;
+    state.expanded = true;
+    draw(state, 'press');
   };
+  return render;
 }
 
 // Knowledge has one history entry within the visit. Keep the reader and its
@@ -18437,10 +19490,11 @@ function teamPage(page, signal, session, actions) {
 // Use the rendered rows. No topic opening, history read or write is tied to
 // focus. Links keep their native Return and the page's guarded click path.
 const topics = '#outline a[data-topic-id]';
+const outline$1 = topics + ', #outline button[data-folder], #outline button[data-more], #more-topics';
 const card = '#messages > .message-card[data-id]';
 const messages$1 = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a, #topic-list a, #topic-list button';
 const threads = '#threads a[data-thread-id], #day-list a[data-thread-id], #latest a';
-const columns = [topics, messages$1, threads];
+const columns = [outline$1, messages$1, threads];
 
 function shown(node) {
   return node && !node.closest('[hidden], [inert], [aria-hidden="true"], :disabled') &&
@@ -18505,8 +19559,12 @@ function mountKeys(page, signal, actions) {
   function enter(selector) {
     actions?.reveal?.(page.querySelector(selector));
     const rows = Array.from(page.querySelectorAll(selector));
-    if (selector === topics) {
-      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ?? rows.find(shown);
+    if (selector === outline$1) {
+      const from = doc.activeElement;
+      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ??
+        actions?.topicFolder?.(() => {
+          if (!signal.aborted && doc.activeElement === from && move(enter(outline$1))) remember(from);
+        }) ?? rows.find(shown);
     }
     if (selector === threads) {
       return rows.find(row => row.dataset.threadId === lastThread && shown(row)) ?? rows.find(shown);
@@ -18523,7 +19581,11 @@ function mountKeys(page, signal, actions) {
 
   doc.addEventListener('keydown', event => {
     const action = keyAction$1(event);
-    if (!action || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
+    // A held Return must not load another page or open the link that
+    // replaces More topics. The initial press still activates it natively.
+    const repeatReturn = event.repeat && event.key === 'Enter' && !event.isComposing && !event.defaultPrevented &&
+      !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !writing(event.target);
+    if ((!action && !repeatReturn) || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
     const at = doc.activeElement;
     if (!at || at !== event.target || at.isContentEditable ||
         at.closest('[role="textbox"], [contenteditable], #reply') ||
@@ -18533,6 +19595,10 @@ function mountKeys(page, signal, actions) {
     if (!onPage && (!page.contains(row) || !shown(row))) return;
     const column = onPage ? 1 : columns.findIndex(selector => row.matches(selector));
     if (column < 0) return;
+    if (repeatReturn) {
+      if (column === 0) event.preventDefault();
+      return;
+    }
     if (action === 'write' || action === 'open-all' || action === 'fold-all') {
       const run = paneCommand(action, at, page, actions);
       if (run) {
@@ -18543,6 +19609,19 @@ function mountKeys(page, signal, actions) {
     }
     let next;
     if (action === 'left' || action === 'right') {
+      if (column === 0 && (action === 'left' || !row.matches(topics))) {
+        event.preventDefault();
+        const { folder, parentFolder } = row.dataset;
+        const left = action === 'left';
+        const expanded = row.getAttribute('aria-expanded') === 'true';
+        if (folder && (left ? expanded : !expanded)) row.click();
+        else if (left ? parentFolder : folder) {
+          const rows = Array.from(page.querySelectorAll(outline$1));
+          move(rows.find(child => (left ? child.dataset.folder === parentFolder :
+            child.dataset.parentFolder === folder) && shown(child)));
+        }
+        return;
+      }
       const list = row.closest('#all-threads');
       if (list && action === 'left') {
         event.preventDefault();
@@ -18566,8 +19645,9 @@ function mountKeys(page, signal, actions) {
         const lit = page.querySelector(card + '.lit');
         next = shown(lit) ? step(Array.from(page.querySelectorAll(selector)), lit, action) ?? lit : enter(selector);
       } else next = step(Array.from(page.querySelectorAll(selector)), row, action);
-      if (onPage && !next) next = enter(topics);
+      if (onPage && !next) next = enter(outline$1);
     }
+    if (next === false) return event.preventDefault(); // waiting for the selected home
     if (!next || !move(next)) return;
     event.preventDefault();
     remember(row);
@@ -18752,7 +19832,11 @@ class InlineMentions extends MentionPick {
     choice.done = this.verify(choice).finally(() => this.pending.delete(choice));
     return choice.done;
   }
-  cancelSubmit() { this.waiting = null; }
+  cancelSubmit() {
+    const request = this.waiting;
+    this.waiting = null;
+    request?.cancel?.();
+  }
   track() {
     this.cancelSubmit();
     // A check belongs to this occurrence alone. Follow edits on either
@@ -18792,12 +19876,12 @@ class InlineMentions extends MentionPick {
     field.dispatchEvent(new Event('input', { bubbles: true }));
     return false;
   }
-  async whenChecked(action, version) {
+  async whenChecked(action, version, cancel) {
     if (this.waiting || this.options.signal.aborted) return;
     if (!this.pending.size) return action();
     // Never send a different draft from the one the writer submitted.
     const value = this.field.value, submitted = version?.();
-    const request = this.waiting = {};
+    const request = this.waiting = { cancel };
     const ok = await Promise.all([...this.pending].map(choice => choice.done));
     if (request !== this.waiting) return;
     this.waiting = null;
@@ -19078,7 +20162,7 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
     } finally { clearTimeout(hint); }
   }
 
-  async function ready(send, pending) {
+  async function ready(send, pending, timing) {
     const stop = (reason, body) => {
       report({ reason, body, notSent: send && !pending && reason !== 'sent' });
       return false;
@@ -19091,7 +20175,7 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
     const read = (name, params) => {
       current.throwIfAborted();
       return limit.bound(session.api.view(name, params, {
-        signal: current, whileBusy: send ? () => !current.aborted : undefined,
+        signal: current, timing, whileBusy: send ? () => !current.aborted : undefined,
       }));
     };
     let state, prior;
@@ -19173,10 +20257,10 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
         if (e.conflict && !e.sendConflict) report({ reason: 'read' });
       }
     }),
-    send: (prior, waiting) => lock(async () => {
+    send: (prior, waiting, timing) => lock(async () => {
       if (prior) return checkReply(session, prior, () => prior.status === 'prepared' && e.sourceRef.kind === 'message' ||
         ready(true, prior));
-      if (await ready(true)) return session.send();
+      if (await ready(true, undefined, timing)) return session.send({ timing });
     }, waiting),
     recover: () => lock(async () => {
       const review = session.recovery;
@@ -19414,8 +20498,11 @@ async function mountReply(host, options) {
     setWriting(false);
   }, { once: true });
 
-  function published(_, item) {
+  function published(_, item, timing) {
     if (signal.aborted) return;
+    // The receipt can retire this writer synchronously. The destination
+    // owns the trace from here until its read and paint finish.
+    timingCall(timing, 'watch', null);
     if (newThread) {
       const id = item.receipt.result.message_id;
       if (id && editor.journalExtras?.clewCopies?.length) {
@@ -19423,9 +20510,13 @@ async function mountReply(host, options) {
         const link = find('[data-view-sent]');
         link.hidden = false;
         link.onclick = () => newThread.published(id);
+        timingCall(timing, 'finish', 'incomplete', 'unknown');
         void refresh();
-      } else if (typeof id === 'string' && id) newThread.published(id);
-      else notice = 'Sent. Reload to find the thread.';
+      } else if (typeof id === 'string' && id) newThread.published(id, timing);
+      else {
+        timingCall(timing, 'finish', 'incomplete', 'unknown');
+        notice = 'Sent. Reload to find the thread.';
+      }
       return;
     }
     selection.remember(null);
@@ -19440,7 +20531,7 @@ async function mountReply(host, options) {
       done.hidden = false;
       done.onclick = () => options.confirmed(item.receipt.result);
       done.focus();
-      void refresh(item.receipt.result);
+      void refresh(item.receipt.result, timing);
       return;
     }
     options.confirmed?.(item.receipt.result);
@@ -19448,7 +20539,7 @@ async function mountReply(host, options) {
     if (!copied) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
-    void Promise.resolve(refresh(item.receipt.result)).then(() => {
+    void Promise.resolve(refresh(item.receipt.result, timing)).then(() => {
       if (!follow || signal.aborted || document.hidden ||
           !host.hasAttribute('data-writing') || host.closest('dialog, [inert], [hidden]') ||
           field.value || (document.activeElement !== document.body && !host.contains(document.activeElement))) return;
@@ -19606,11 +20697,18 @@ async function mountReply(host, options) {
     if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
     await submit();
   }
-  function submit() { return mentions.whenChecked(sendDraft, () => editor.localVersion); }
-  async function sendDraft() {
-    if (busy || composing || signal.aborted) return;
+  function submit() {
+    if (busy || composing || signal.aborted || mentions.waiting) return;
     const prior = pendingReply(editor);
     if (!prior && send.disabled) return;
+    // Include only the remaining roster wait. Checking an existing
+    // submission must not create a second timing for the same Send.
+    const checked = timing => mentions.whenChecked(() => sendDraft(prior, timing),
+      () => editor.localVersion, () => timingCall(timing, 'finish', 'incomplete', 'cancelled'));
+    return prior ? checked() : timeSend(options.sendClock, signal, checked);
+  }
+  async function sendDraft(prior, timing) {
+    if (busy || composing || signal.aborted || pendingReply(editor) !== prior || (!prior && send.disabled)) return;
     busy = true;
     cancelSave();
     changed();
@@ -19618,15 +20716,18 @@ async function mountReply(host, options) {
       if (!prior && options.beforeSubmit) {
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
-        await options.beforeSubmit();
+        await options.beforeSubmit(timing);
         signal.throwIfAborted();
       }
-      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
+      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); }, timing);
       if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
-    } catch (error) { failed(error); }
-    finally {
+      return item;
+    } catch (error) {
+      timingCall(timing, 'finish', 'failed', 'unknown');
+      failed(error);
+    } finally {
       busy = waitingForTab = false;
       if (!signal.aborted) {
         showWriting();
@@ -20030,7 +21131,10 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
         newThread: create ? {
           recipient,
           close: () => show(false),
-          published(id) { if (!leaving && !switching) published(id, target); },
+          published(id, timing) {
+            if (leaving || switching) return timingCall(timing, 'finish', 'incomplete', 'retired');
+            published(id, target, timing);
+          },
         } : null,
       });
       if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
@@ -20116,6 +21220,13 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
       if (!current() || target !== id || !input || !keep) throw Error('Reply unavailable');
       confirmAnswer = done;
       input.focus();
+    },
+    // An offered reload can still be dismissed during the strict save.
+    // Keep the writer active until the browser actually leaves.
+    async flush() {
+      const active = keep;
+      return !leaving && !switching && (!active || await active()) &&
+        !signal.aborted && !switching && active === keep;
     },
     async keep() {
       // A late receipt cannot supersede an explicit navigation while
@@ -20222,7 +21333,7 @@ function mountTeamCards(page, signal, session, actions) {
       const { openTeamCards } = await import('./team-cards.mjs');
       scope.throwIfAborted();
       const opened = await openTeamCards(surface, {
-        ...session, ...actions, checkedView, signal: scope, close, backFocus: () => focus,
+        ...session, ...actions, checkedView, fullAppPath, signal: scope, close, backFocus: () => focus,
         actionCurrent: () => !page.hidden && page.dataset.topic === actions.topicId,
         openMessage(topic, id, asReply) {
           if (close()) actions.openMessage(topic, id, asReply);
@@ -20353,7 +21464,9 @@ const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFai
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
-let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
+const entry = new URL(location.href);
+const handoff = fullAppPath(entry);
+let cold = !handoff && entry.searchParams.get('topic') ? new ClewOpening('cold', visibility) : null;
 let pins, knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
@@ -20381,9 +21494,9 @@ function readWaitingCount(readClass = 'background') {
   if (countsStarted && !session.api.peopleChecking) void waiting.refresh(readClass);
 }
 
-function answeredForYou() {
+function answeredForYou(result, timing) {
   readWaitingCount('foreground');
-  return refreshSaved();
+  return refreshSaved(result, timing);
 }
 
 function offerForYou(workspace, signal) {
@@ -20456,7 +21569,14 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
     signal.throwIfAborted();
     const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
       messages: () => new Map([[target.id, target]]), journal: lease.journal,
-      refresh: result => result?.answered_ask?.id === target.id ? answeredForYou() : refreshSaved(),
+      refresh(result, timing) {
+        // For you can answer a different topic while the reader stays put.
+        if (item.topic_id !== page.dataset.topic) {
+          timingCall(timing, 'finish', 'incomplete', 'unknown');
+          timing = undefined;
+        }
+        return result?.answered_ask?.id === target.id ? answeredForYou(result, timing) : refreshSaved(result, timing);
+      },
       confirmed: published, close, beforeSubmit, commit: item.commit_seq });
     signal.throwIfAborted();
     signal.addEventListener('abort', release, { once: true });
@@ -20618,7 +21738,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -20663,6 +21783,12 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   };
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows,
+    async keepDraft() {
+      if (teamCards?.canClose() === false || forYou && !await forYou.keep()) return false;
+      if (signal.aborted || !topicWriter) return !signal.aborted;
+      if (room.keep && !await room.keep()) return false;
+      return !signal.aborted && topicWriter.flush();
+    },
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
@@ -20701,6 +21827,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
+    revealMoved: id => fold.reveal(id),
+    confirmEdit: source => paging.confirmEdit(source),
   });
   const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
@@ -20814,11 +21942,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
         if (deferred) changed(deferred);
         deferred = null;
       },
-      published(id, target) {
-        if (signal.aborted || location.href !== visitURL) return;
+      published(id, target, clock) {
+        if (signal.aborted || location.href !== visitURL) return timingCall(clock, 'finish', 'incomplete', 'retired');
         const destination = new URL(visitURL);
         destination.searchParams.set('message', id);
-        void navigate(destination.href, { previous: target || priorThread });
+        void navigate(destination.href, { previous: target || priorThread, sent: clock && { id, timing: clock } });
       },
     });
     keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
@@ -20834,26 +21962,32 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     notice.clear();
     status.textContent = write && !messages.childElementCount ? 'Nothing here yet' : '';
   }
-  reload = direct => (direct ? read.foreground() : read()).catch(failed);
-  await reload();
+  reload = (direct, receipt) => {
+    const loaded = direct ? read.foreground(receipt?.timing) : read();
+    return receipt ? loaded.then(() => sentCard(messages, receipt, room.messages), failed) : loaded.catch(failed);
+  };
+  await reload(Boolean(sent), sent);
 }
 
-function refreshSaved() {
-  return refresh(true);
+function refreshSaved(result, timing) {
+  const sent = timing && { id: result?.message_id, timing };
+  if (sent && (!page.dataset.topic || !reload)) timingCall(timing, 'finish', 'incomplete', 'unknown');
+  return refresh(true, sent);
 }
 
-function refresh(direct = false) {
+function refresh(direct = false, sent) {
   if (life.signal.aborted) return;
   void outline?.refresh();
   void teamCards?.update();
-  return reload?.(direct === true);
+  return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
   if (teamCards?.canClose() === false || forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'cancelled');
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -20864,7 +21998,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
     }
     return;
   }
-  if (life.signal.aborted || step !== navigation) return;
+  if (life.signal.aborted || step !== navigation) return timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
   if (previous && history.state?.clewReply?.id !== previous) {
     // Keep the original URL and its reading position when the reply was
     // recorded. For an unpinned visit, Back still needs a destination.
@@ -20876,7 +22010,10 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent).catch(error => {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
+    if (error?.name !== 'AbortError') expired();
+  });
 }
 
 window.addEventListener('pagehide', () => {
@@ -20981,7 +22118,9 @@ function connectionNote(note) {
   };
 }
 const notice = connectionNote(get('connection-note'));
-connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+// Replace a pasted full-app address before Clew reads a topic or claims its draft.
+if (handoff) location.replace(handoff);
+else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: notice.reconnecting,
   signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     // The first paint or a live arrival can land while People is checking
@@ -21003,6 +22142,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   if (life.signal.aborted) return;
   session = result;
   session.refreshes = refreshQueue(session.api);
+  session.sendClock = sendClock(session, life.signal, build);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -21083,7 +22223,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       else closeSearch();
     }
   }, { signal, capture: true });
-  mountKeys(page, signal, { navigate, reveal: outline.reveal });
+  mountKeys(page, signal, { navigate, reveal: outline.reveal, topicFolder: outline.topicFolder });
   forYouButton.addEventListener('click', openForYou, { signal });
   const off = session.live?.listen(event => {
     const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);
@@ -21101,4 +22241,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { watchDays as $, reactionChips as A, label as B, reactionsOf as C, thumbed as D, orderOf as E, arrangeItems as F, moved as G, toSave as H, same$1 as I, rememberReturn as J, openWindow as K, pendingReturn as L, threadId as M, rails as N, menuRouteHash as O, dossierMenuRoute as P, dayStart as Q, nextDayStart as R, spokenTime as S, imageTypes as T, fileAttachmentType as U, fileDigest as V, shownTime as W, writtenLink as X, actorName as Y, mountMentions as Z, messagePreview as _, askWords as a, initials as a0, faceTone as a1, actorChoice as a2, sourcePosition as a3, rangeOf as a4, drawWords as a5, mountReply as a6, fenceOpen as a7, fenceEnd as a8, opaquePersonId as a9, isBusy as aA, SharedReadTiming as aB, unconfirmed as aC, timingCall as aD, pngPicture as aE, shownSize as aF, fileSize as aG, fileGlyph as aH, afterPaint as aI, RuntimeAuthority as aJ, actorId as aK, nameForId as aL, paintActorChoice as aa, appendOutside as ab, markSeatEnded as ac, sourceSpan as ad, atomicLinkSpan as ae, inlineSpanAt as af, listIndentColumns as ag, hasBlockMarker as ah, parseBlocks as ai, caretRangeOf as aj, cells as ak, paintEdges as al, inheritSourceSpan as am, markSourceDecoration as an, drawnText as ao, caretPosition as ap, rejectedPaste as aq, WRITING_FIELDS as ar, RecoveryJournal as as, imageBarrier as at, editorKey as au, restoreEditor as av, Editor as aw, EditorSession as ax, Uploads as ay, WaitingWrites as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, formatNodes as o, literalHTMLNodes as p, quoteLinePrefix as q, reloader as r, pinKey as s, timeNode as t, syncPins as u, pinHeading as v, pinUpdateButton as w, glyph as x, attemptOf as y, mayReact as z };
+export { shownTime as $, attemptOf as A, mayReact as B, reactionChips as C, label as D, rails as E, reactionsOf as F, thumbed as G, orderOf as H, arrangeItems as I, moved as J, toSave as K, same$1 as L, rememberReturn as M, openWindow as N, pendingReturn as O, hasMessageActions as P, threadId as Q, pagedThreads as R, readFailure as S, menuRouteHash as T, dossierMenuRoute as U, dayStart as V, nextDayStart as W, spokenTime as X, imageTypes as Y, fileAttachmentType as Z, fileDigest as _, askWords as a, writtenLink as a0, actorName as a1, mountMentions as a2, messagePreview as a3, watchDays as a4, initials as a5, faceTone as a6, actorChoice as a7, sourcePosition as a8, rangeOf as a9, restoreEditor as aA, Editor as aB, EditorSession as aC, Uploads as aD, WaitingWrites as aE, isBusy as aF, SharedReadTiming as aG, unconfirmed as aH, timingCall as aI, pngPicture as aJ, shownSize as aK, fileSize as aL, fileGlyph as aM, afterPaint as aN, RuntimeAuthority as aO, actorId as aP, nameForId as aQ, drawWords as aa, mountReply as ab, fenceOpen as ac, fenceEnd as ad, opaquePersonId as ae, paintActorChoice as af, appendOutside as ag, markSeatEnded as ah, sourceSpan as ai, atomicLinkSpan as aj, inlineSpanAt as ak, listIndentColumns as al, hasBlockMarker as am, parseBlocks as an, caretRangeOf as ao, cells as ap, paintEdges as aq, inheritSourceSpan as ar, markSourceDecoration as as, drawnText as at, caretPosition as au, rejectedPaste as av, WRITING_FIELDS as aw, RecoveryJournal as ax, imageBarrier as ay, editorKey as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, fullAppLink as n, editCaption as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, pinKey as v, syncPins as w, pinHeading as x, pinUpdateButton as y, glyph as z };

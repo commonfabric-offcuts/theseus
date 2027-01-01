@@ -137,6 +137,10 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
         await expand(read, next, row.id);
       }
     }
+    function missingHome(next, id) {
+      return id && next?.names.size && next.home?.topic_id !== id &&
+        ![...next.levels.values()].some(level => level.rows.has(id));
+    }
     async function update(read, signal) {
       if (!workspace) {
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
@@ -194,6 +198,14 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
           const page = next.levels.get(more);
           if (page?.next) next.levels.set(more, await pages(read, more, page));
         }
+      }
+      // Search, Back and direct links can select a topic in an unopened
+      // folder without changing outcomes. Keep the loaded pages and cursors.
+      const id = selected?.();
+      if (missingHome(next, id)) {
+        const { selected_home: home } = await read('workspace_topics', { workspace_id: workspace,
+          limit: 1, order_scope: 'level', scope: 'root', selected_topic_id: id });
+        if (selected() === id && home?.topic_id === id) next = { ...next, home };
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
@@ -319,6 +331,20 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
         }
       }
     }
+    function ancestors(id) {
+      if (!id || !snapshot) return [];
+      let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
+      for (const level of snapshot.levels.values()) {
+        if (level.rows.has(id)) {
+          home = level.rows.get(id).home;
+          break;
+        }
+      }
+      const path = [];
+      // Parent links were validated by folderTree, including the depth cap.
+      for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.push(row);
+      return path;
+    }
     replace();
     return { retire() {
         pass.abort();
@@ -327,19 +353,11 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
       }, refresh, get id() { return workspace; },
       retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
+      ancestors,
+      get locating() { return !!missingHome(snapshot, selected?.()); },
       path(id) {
         if (!snapshot) return '';
-        let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
-        for (const level of snapshot.levels.values()) {
-          if (level.rows.has(id)) {
-            home = level.rows.get(id).home;
-            break;
-          }
-        }
-        const path = [];
-        // Parent links were validated by folderTree, including the depth cap.
-        for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
-        return [snapshot.title, ...path].join(' / ');
+        return [snapshot.title, ...ancestors(id).reverse().map(row => row.name)].join(' / ');
       },
       more(id) { return press({ more: id }); },
       toggle(id) {
@@ -378,11 +396,16 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
   return {
     clear() { recent.clear(); retire(); },
     show(workspace) {
-      if (current && (!workspace || current.id === workspace)) return;
+      if (current && (!workspace || current.id === workspace)) {
+        if (current.locating) return current.refresh();
+        return;
+      }
       if (current) retire();
       current = start(workspace);
       return current.refresh();
     },
+    get locating() { return current?.locating; },
+    ancestors: id => current?.ancestors(id) ?? [],
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
     retry: () => current?.retry(),

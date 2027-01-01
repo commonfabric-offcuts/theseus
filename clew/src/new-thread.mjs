@@ -1,3 +1,4 @@
+import { timingCall } from '../../web/action-timing.mjs';
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
 import { mountReply } from './reply.mjs';
@@ -215,7 +216,10 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
         newThread: create ? {
           recipient,
           close: () => show(false),
-          published(id) { if (!leaving && !switching) published(id, target); },
+          published(id, timing) {
+            if (leaving || switching) return timingCall(timing, 'finish', 'incomplete', 'retired');
+            published(id, target, timing);
+          },
         } : null,
       });
       if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
@@ -301,6 +305,13 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
       if (!current() || target !== id || !input || !keep) throw Error('Reply unavailable');
       confirmAnswer = done;
       input.focus();
+    },
+    // An offered reload can still be dismissed during the strict save.
+    // Keep the writer active until the browser actually leaves.
+    async flush() {
+      const active = keep;
+      return !leaving && !switching && (!active || await active()) &&
+        !signal.aborted && !switching && active === keep;
     },
     async keep() {
       // A late receipt cannot supersede an explicit navigation while

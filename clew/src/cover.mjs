@@ -1,3 +1,4 @@
+import { handOffLinks } from './full-app-links.mjs';
 import { configureCoverRefresh, refreshRequest } from '../../web/cover-refresh.mjs';
 import { formatNodes, inlineNodes } from '../../web/message-format.mjs';
 import { coverPosition, revealSection } from './cover-position.mjs';
@@ -53,6 +54,7 @@ function sections(bar, tabs, selected, remember) {
     }
     panel.setAttribute('aria-labelledby', button.id);
     panel.replaceChildren(...formatNodes(tabs[index].text, { doc }));
+    handOffLinks(panel);
     remember(tabs[index].key);
     if (!bar.parentNode.hidden) revealSection(bar.parentNode);
   }
@@ -77,6 +79,7 @@ function draw(surface, content, cover, credit, request, selected, remember) {
       item.append(...inlineNodes(value, { doc }));
     }
   }
+  handOffLinks(surface);
   const bar = add(surface, 'div', 'cover-bar');
   if (tabs.length) sections(bar, tabs, selected, remember);
   const source = add(bar, 'span', 'cover-source');
