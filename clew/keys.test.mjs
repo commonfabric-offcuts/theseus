@@ -73,9 +73,9 @@ test('folder arrows use the rendered parent, keep native activation and skip hid
   const page = { ownerDocument: doc, contains: node => rows.includes(node),
     querySelectorAll: selector => rows.filter(node => node.matches(selector)) };
   mountKeys(page, new AbortController().signal);
-  function press(key, target, consumed = true) {
+  function press(key, target, consumed = true, options = {}) {
     let prevented = false;
-    doc.press({ key, target: doc.activeElement, preventDefault() { prevented = true; } });
+    doc.press({ key, ...options, target: doc.activeElement, preventDefault() { prevented = true; } });
     assert.equal(prevented, consumed, key);
     assert.equal(doc.activeElement, target, key);
   }
@@ -83,6 +83,9 @@ test('folder arrows use the rendered parent, keep native activation and skip hid
   inner.hidden = alias.hidden = more.hidden = true;
   press('ArrowDown', outer);
   press('Enter', outer, false);
+  press('Enter', outer, true, { repeat: true });
+  press('Enter', outer, false, { repeat: true, isComposing: true });
+  press('Enter', outer, false, { repeat: true, shiftKey: true });
   press(' ', outer, false);
   press('ArrowRight', outer);
   press('ArrowRight', outer);
@@ -100,9 +103,12 @@ test('folder arrows use the rendered parent, keep native activation and skip hid
   press('ArrowLeft', outer);
   press('End', last);
   press('ArrowUp', more);
+  press('Enter', more, true, { repeat: true });
   press('ArrowLeft', outer);
   press('ArrowLeft', outer);
   assert.equal(outer.clicks, 2);
   press('Home', root);
+  press('Enter', root, true, { repeat: true });
+  press('Enter', root, false);
   press('ArrowLeft', root);
 });

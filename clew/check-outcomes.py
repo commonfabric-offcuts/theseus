@@ -68,6 +68,7 @@ def main():
             if action == "folder-keys":
                 target = {"workspace_id": "w"}
                 board.topic("pond")
+                board.topic("grove")
                 board.topic("oak")
                 board.topic("elm")
                 empty = board.command("folder.create", {"name": "Empty"}, target)

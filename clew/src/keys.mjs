@@ -1,4 +1,4 @@
-import { keyAction } from '../../web/pane-keys.mjs';
+import { keyAction, writing } from '../../web/pane-keys.mjs';
 
 // Use the rendered rows. No topic opening, history read or write is tied to
 // focus. Links keep their native Return and the page's guarded click path.
@@ -91,7 +91,11 @@ export function mountKeys(page, signal, actions) {
 
   doc.addEventListener('keydown', event => {
     const action = keyAction(event);
-    if (!action || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
+    // A held Return must not load another page or open the link that
+    // replaces More topics. The initial press still activates it natively.
+    const repeatReturn = event.repeat && event.key === 'Enter' && !event.isComposing && !event.defaultPrevented &&
+      !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !writing(event.target);
+    if ((!action && !repeatReturn) || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
     const at = doc.activeElement;
     if (!at || at !== event.target || at.isContentEditable ||
         at.closest('[role="textbox"], [contenteditable], #reply') ||
@@ -101,6 +105,10 @@ export function mountKeys(page, signal, actions) {
     if (!onPage && (!page.contains(row) || !shown(row))) return;
     const column = onPage ? 1 : columns.findIndex(selector => row.matches(selector));
     if (column < 0) return;
+    if (repeatReturn) {
+      if (column === 0) event.preventDefault();
+      return;
+    }
     if (action === 'write' || action === 'open-all' || action === 'fold-all') {
       const run = paneCommand(action, at, page, actions);
       if (run) {

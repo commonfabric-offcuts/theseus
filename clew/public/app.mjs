@@ -16936,7 +16936,11 @@ function mountKeys(page, signal, actions) {
 
   doc.addEventListener('keydown', event => {
     const action = keyAction$1(event);
-    if (!action || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
+    // A held Return must not load another page or open the link that
+    // replaces More topics. The initial press still activates it natively.
+    const repeatReturn = event.repeat && event.key === 'Enter' && !event.isComposing && !event.defaultPrevented &&
+      !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !writing(event.target);
+    if ((!action && !repeatReturn) || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
     const at = doc.activeElement;
     if (!at || at !== event.target || at.isContentEditable ||
         at.closest('[role="textbox"], [contenteditable], #reply') ||
@@ -16946,6 +16950,10 @@ function mountKeys(page, signal, actions) {
     if (!onPage && (!page.contains(row) || !shown(row))) return;
     const column = onPage ? 1 : columns.findIndex(selector => row.matches(selector));
     if (column < 0) return;
+    if (repeatReturn) {
+      if (column === 0) event.preventDefault();
+      return;
+    }
     if (action === 'write' || action === 'open-all' || action === 'fold-all') {
       const run = paneCommand(action, at, page, actions);
       if (run) {

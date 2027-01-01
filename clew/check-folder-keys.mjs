@@ -49,23 +49,33 @@ async function exercise(browser, { origin, garden, nested }, post) {
   async function load(selector, leave = false) {
     const before = await count();
     await hold();
-    await press('Enter', selector);
+    await page.keyboard.down('Enter');
+    await focused(selector);
     await page.locator(selector + '[aria-disabled=true]').waitFor();
     assert.equal(await page.locator(selector).textContent(), 'Loading…');
     assert.equal(await page.locator(selector).evaluate(button => button.disabled), false);
-    await press('Enter', selector);
+    await page.keyboard.down('Enter');
     await press('Space', selector);
     if (leave) await press('Home', '#outline > :first-child');
     assert.equal(await count(), before + 1);
     await release();
     await page.locator(selector + '[aria-disabled=true]').waitFor({ state: 'detached' });
+    // Keep Return down across the response. Neither an enabled button
+    // nor a newly focused link should activate until the next press.
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
     assert.equal(await count(), before + 1);
+    assert.equal(await page.locator('#clew').getAttribute('data-topic'), 'notes');
+    assert.equal(await page.evaluate(() => window.folderCheck.clicks), 0);
   }
   try {
     // Keep real cursor and response handling. Only the page size and the
     // moment at which a selected manual request goes out are controlled.
     await page.addInitScript(() => {
-      const send = window.fetch, check = window.folderCheck = { reads: 0 };
+      const send = window.fetch, check = window.folderCheck = { reads: 0, clicks: 0 };
+      document.addEventListener('click', event => {
+        if (event.target.closest('#outline a')) check.clicks++;
+      }, true);
       window.fetch = async function(url, init) {
         if (String(url).endsWith('/api/view')) {
           const body = JSON.parse(init.body), { name, args } = body;
@@ -146,6 +156,8 @@ async function exercise(browser, { origin, garden, nested }, post) {
     await load(nestedMore);
     await focused(topic(first === 'oak' ? 'elm' : 'oak'));
     await press('End', more);
+    await load(more);
+    await focused(more);
     await load(more, true);
     await focused('#outline > :first-child');
     await press('End', more);
@@ -155,7 +167,7 @@ async function exercise(browser, { origin, garden, nested }, post) {
     const last = await page.evaluate(() => document.activeElement.dataset.topicId);
     assert(last && !seen.includes(last), 'last page hands focus to its new topic');
     assert.deepEqual(errors, []);
-    return { width: 1280, rows: total, pages: 3, unread };
+    return { width: 1280, rows: total, pages: 4, unread };
   } finally {
     await page.close();
   }
