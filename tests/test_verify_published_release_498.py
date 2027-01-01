@@ -367,13 +367,13 @@ class VerifyPublishedRelease(unittest.TestCase):
 
     def test_pair_conflict_refuses_a_later_verdict_for_either_member_on_either_head(self):
         folder, spec = self.paired_carry()
+        self.serve()
         for head in (spec['source'], spec['approved_head']):
             for which in ('498', '499', '498 and 499'):
                 row = dict(author_id='other', sent_ms=300, body=f'(codex) hold — item {which}, round 2 at {head}')
                 self.later = [dict(items=[], next_cursor=11), dict(items=[row], next_cursor=None)]
                 with self.subTest(which=which, head=head), self.assertRaisesRegex(verification.Refused, 'Audit'):
                     self.verify(folder)
-        self.serve()
         for changes in (dict(sent_ms=301), dict(author_id='former'), dict(body=row['body'].replace('round 2', 'round 1'))):
             with self.subTest(changes=changes), patch.dict(row, changes):
                 self.assertEqual(self.verify(folder)['runtime']['observed'], 'live')
@@ -431,6 +431,7 @@ class VerifyPublishedRelease(unittest.TestCase):
 
     def test_pair_conflict_refuses_a_later_single_ship_even_in_preview(self):
         folder, spec = self.paired_carry()
+        self.serve()
         later_id = 'm-' + 'd' * 32
         self.later = [dict(items=[dict(author_id='reviewer', sent_ms=200, preview=True, id=later_id)],
                            next_cursor=None)]
