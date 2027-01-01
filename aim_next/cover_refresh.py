@@ -20,13 +20,14 @@ WRITER_SCHEMA = [
     "CREATE TABLE cover_writers (message_id TEXT PRIMARY KEY REFERENCES messages(id), "
     "actor_id TEXT NOT NULL REFERENCES actors(id), revision INTEGER NOT NULL)",
 ]
-# Automatic Done settlement changes only payload.done. Reconstruct the latest
-# actual content writer without treating that owner attribution as the writer.
+# Automatic settlement changes payload.done and the per-revision log.
+# Neither is authored content. Keep done_by and all other payload fields
+# when reconstructing the writer from the archived acts.
 WRITER_BACKFILL = [
     "INSERT INTO cover_writers(message_id,actor_id,revision) "
     "WITH content AS (SELECT message_id,actor_id,revision, "
-    "json_remove(value,'$.payload.done') AS value, "
-    "lag(json_remove(value,'$.payload.done')) OVER (PARTITION BY message_id ORDER BY revision) AS previous "
+    "json_remove(value,'$.payload.done','$.revision_entry') AS value, "
+    "lag(json_remove(value,'$.payload.done','$.revision_entry')) OVER (PARTITION BY message_id ORDER BY revision) AS previous "
     "FROM message_acts WHERE kind='cover' AND owner=''), "
     "changed AS (SELECT *,row_number() OVER (PARTITION BY message_id ORDER BY revision DESC) AS newest "
     "FROM content WHERE previous IS NULL OR value<>previous) "

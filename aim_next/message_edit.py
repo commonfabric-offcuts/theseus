@@ -1293,10 +1293,18 @@ class MessageEdit:
             if not self._retraction_readable(db, actor, row):
                 self._acknowledge(db, actor, row)
                 settled += 1
-        copies = db.execute("SELECT d.*,g.active FROM deliveries d INDEXED BY recipient_deliveries "
-                            "JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='retirement' "
-                            "JOIN delivery_groups g ON g.id=d.group_id WHERE d.recipient_id=? "
-                            "AND d.state IN ('pending','held') AND g.active=1", (actor,)).fetchall()
+        # A retirement handoff queues a direct copy. Seek pending copies by
+        # group so a cancelled subscription never walks its delivery history.
+        # Held copies leave the pending index until the edit ends.
+        copies = db.execute(
+            "SELECT d.*,g.active FROM delivery_groups g "
+            "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
+            "CROSS JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='retirement' "
+            "WHERE g.recipient_id=:actor AND d.recipient_id=:actor AND g.kind='direct' AND g.active=1 "
+            "UNION ALL SELECT d.*,g.active FROM deliveries d INDEXED BY recipient_deliveries "
+            "JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='retirement' "
+            "JOIN delivery_groups g ON g.id=d.group_id "
+            "WHERE d.recipient_id=:actor AND d.state='held' AND g.active=1", {"actor": actor}).fetchall()
         for row in copies:
             if not self._retirement_copy_readable(db, row):
                 self._cancel_delivery_copy(db, row)

@@ -240,6 +240,7 @@ class AgentRootPostsCase(ReaderCase):
         handler = Handler.__new__(Handler)
         handler.path = "/api/command"
         handler.server = SimpleNamespace(actor="agent-a")
+        handler.person_request = None
         handler._authorize = lambda **kwargs: None
         handler._body = lambda: self.envelope("message.post", {"topic_id": "t1"}, {"body": "HTTP root"}, op="http-refusal")
         handler._store_call = lambda act, **kwargs: act(self.store)

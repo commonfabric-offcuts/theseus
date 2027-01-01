@@ -250,7 +250,14 @@ class HealthPropertyCase(HealthCase):
             where = "seed %d step %d (%s)" % (seed, step, choice)
             light = self.kept("health_light")
             seq = int(self.sql("SELECT value FROM metadata WHERE key='commit_seq'")[0][0])
-            self.assertEqual(light, {"red": red, "seq": seq}, "%s: what is kept as red is the rule's answer, for this commit" % where)
+            # An unrelated command can retain the previous browser stamps. Neither
+            # stream can claim a later commit than the content it describes.
+            content, for_you = light["browser_content"], light["browser_for_you"]
+            self.assertIs(type(content), int, where)
+            self.assertIs(type(for_you), int, where)
+            self.assertTrue(0 <= for_you <= content <= seq, (where, light))
+            self.assertEqual(light, {"red": red, "seq": seq, "browser_content": content, "browser_for_you": for_you},
+                             "%s: what is kept as red is the rule's answer, for this commit" % where)
             self.assertEqual(sorted(self.kept("health_announced") or {}), now_told, "%s: what is kept as told is the rule's" % where)
             events = self.events(before_message)
             expected = sorted([(key, "+") for key in set(now_told) - set(told)] + [(key, "-") for key in set(told) - set(now_told)])
