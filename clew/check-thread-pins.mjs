@@ -49,7 +49,7 @@ async function exercise(engine, browser, width) {
     await page.addInitScript(() => {
       history.replaceState({ ...history.state, clewTopic: 'orchard' }, '');
       const send = window.fetch;
-      const probe = window.pins = { reads: 0, returned: 0, fail: sessionStorage.failOpening === 'yes' };
+      const probe = window.pins = { reads: 0, returned: 0, failed: 0, fail: sessionStorage.failOpening === 'yes' ? 500 : 0 };
       window.fetch = async function(url, init) {
         if (!String(url).endsWith('/api/view') || JSON.parse(init.body).name !== 'topic_pins')
           return send.call(this, url, init);
@@ -59,7 +59,11 @@ async function exercise(engine, browser, width) {
           await new Promise(resolve => { probe.release = resolve; });
           return Response.json({ recorded: false, error: { code: 'FORBIDDEN' } }, { status: 403 });
         }
-        if (probe.fail) return Response.json({ recorded: false, error: { code: 'FORBIDDEN' } }, { status: 403 });
+        if (probe.fail) {
+          probe.failed++;
+          const code = probe.fail === 403 ? 'FORBIDDEN' : 'UNAVAILABLE';
+          return Response.json({ recorded: false, error: { code } }, { status: probe.fail });
+        }
         const answer = await send.call(this, url, init);
         probe.returned++;
         return answer;
@@ -80,20 +84,29 @@ async function exercise(engine, browser, width) {
         const info = await link.evaluate(node => {
           const pin = node.querySelector('.thread-pin'), badge = node.querySelector('strong');
           const box = pin.getBoundingClientRect(), style = getComputedStyle(pin);
-          const prior = badge.getBoundingClientRect();
+          const all = node.closest('#all-threads'), title = node.firstChild.getBoundingClientRect();
+          const prior = badge.getBoundingClientRect(), preview = node.querySelector('p')?.getBoundingClientRect();
           return {
             status: badge.textContent, glyph: !!pin.querySelector('[data-glyph=pin]'),
             neutral: style.color === getComputedStyle(node.querySelector('small')).color,
             size: style.fontSize, weight: style.fontWeight,
-            below: box.top >= node.firstChild.getBoundingClientRect().bottom - 1,
-            after: !badge.textContent || box.left > prior.right && Math.abs(box.top - prior.top) <= 4,
+            below: box.top >= title.bottom - 1 && (!preview || preview.top >= box.bottom - 1),
+            aligned: !all && !!badge.textContent || Math.abs(box.left + 4 - title.left) <= 1,
+            after: !badge.textContent || (all ? prior.left >= title.right && prior.top < title.bottom :
+              box.left > prior.right && Math.abs(box.top - prior.top) <= 4),
             fits: box.right <= node.getBoundingClientRect().right + 1,
           };
         });
         assert.deepEqual(info, { status, glyph: true, neutral: true, size: '13.5px', weight: '400',
-          below: true, after: true, fits: true }, scope + ' ' + key + ' ' + JSON.stringify(info));
+          below: true, aligned: true, after: true, fits: true }, scope + ' ' + key + ' ' + JSON.stringify(info));
       }
       await label(scope, 'plain', '');
+      await label(scope, 'plainAsk', '');
+      if (scope === list) {
+        const right = async key => row(scope, key).locator('strong').evaluate(node => node.getBoundingClientRect().right);
+        assert.equal(await row(scope, 'plainAsk').locator('strong').textContent(), 'Ask');
+        assert(Math.abs(await right('ask') - await right('plainAsk')) <= 1);
+      }
     };
     await page.goto(data.origin + '/clew/?topic=orchard');
     const home = '#topic-active', rail = '#threads', list = '#day-list';
@@ -185,8 +198,24 @@ async function exercise(engine, browser, width) {
     await page.evaluate(() => window.pins.release());
     await frames();
     assert.equal(await mark(list, 'two').textContent(), '2 pinned');
-    await refresh(true);
+    const railPins = find('#pins-list .pin-row');
+    const pinned = await railPins.count();
+    const failed = () => page.evaluate(() => window.pins.failed);
+    const failureAfter = async count => {
+      await page.waitForFunction(n => window.pins.failed > n, count);
+      await frames();
+    };
+    const priorRow = await row(list, 'plain').boundingBox();
+    const priorFailure = await failed();
+    await refresh(500);
+    await failureAfter(priorFailure);
+    await states(list);
+    assert.deepEqual(await row(list, 'plain').boundingBox(), priorRow);
+    assert.equal(await railPins.count(), pinned);
+    await refresh(403);
     await page.waitForFunction(() => !document.querySelector('.thread-pin'));
+    assert.equal(await railPins.count(), 0);
+    assert.equal(await find('#open-pins').textContent(), 'Pinned');
     assert.deepEqual(await order(), original);
     await refresh(false);
     await states(list);
@@ -197,27 +226,56 @@ async function exercise(engine, browser, width) {
     const message = find('.message-card[data-id="' + data.one + '"]');
     const selected = text => page.waitForFunction(value =>
       document.querySelector('#current-thread .thread-pin')?.textContent === value, text);
-    // Exercise both routes into readSummary. The message bar announces a
-    // receipt to the window and the gallery reloads the summary directly.
+    // Both controls must update the same summary, even while every
+    // subsequent topic_pins read fails. Load the action bar first.
     await message.evaluate(node => { node.tabIndex = -1; node.focus(); });
-    await pick(message.locator('button[data-action=pin][aria-disabled=false][aria-pressed=false]'));
+    const pinButton = message.locator('button[data-action=pin][aria-disabled=false][aria-pressed=false]');
+    await pinButton.waitFor();
+    await page.evaluate(() => { window.pins.fail = 500; });
+    const beforePin = await failed();
+    await pick(pinButton);
     await selected('2 pinned');
+    await failureAfter(beforePin);
+    assert.equal(await railPins.count(), pinned + 1);
+    assert.equal(await current.textContent(), '2 pinned');
     await pick(find('#open-pins'));
     const card = find('#pins-gallery .pins-card[data-pin*="' + data.one + '"]');
+    await card.waitFor();
+    const beforeUnpin = await failed();
     await pick(card.getByRole('button', { name: 'Unpin', exact: true }));
     await selected('Pinned');
+    await failureAfter(beforeUnpin);
+    assert.equal(await railPins.count(), pinned);
+    assert.equal(await current.textContent(), 'Pinned');
     await card.waitFor({ state: 'detached' });
+
+    // Remove the last pin, then restore it from a reply in the picker.
+    // The receipt must mark the root even without a follow-up summary.
+    const gallery = find('#pins-gallery');
+    const reply = gallery.locator('.pins-card[data-pin*="' + data.reply + '"]');
+    const beforeLast = await failed();
+    await pick(reply.getByRole('button', { name: 'Unpin', exact: true }));
+    await failureAfter(beforeLast);
+    assert.equal(await current.count(), 0);
+    assert.equal(await railPins.count(), pinned - 1);
+    await pick(gallery.getByRole('button', { name: 'Add', exact: true }));
+    const beforeReply = await failed();
+    await pick(gallery.locator('.pins-picker').getByRole('button', { name: 'Use the east line.', exact: true }));
+    await failureAfter(beforeReply);
+    await selected('Pinned');
+    assert.equal(await railPins.count(), pinned);
+    await reply.waitFor();
 
     await page.evaluate(() => { sessionStorage.failOpening = 'yes'; });
     await page.goto(data.origin + '/clew/?topic=orchard');
     await row(home, 'one').waitFor();
-    await page.waitForFunction(() => window.pins.reads > 0);
-    await frames();
+    await failureAfter(0);
+    assert.equal(await railPins.count(), 0);
     assert.equal(await find('.thread-pin').count(), 0);
     await refresh(false);
     await label(home, 'two', '2 pinned');
     assert.deepEqual(errors, []);
-    console.log(engine.name(), width, 'pin count, shelves, order, press, failure and recovery passed');
+    console.log(engine.name(), width, 'pin count, shelves, order, press, transient failure, refusal, confirmed changes and recovery passed');
   } catch (error) {
     console.error(engine.name(), width, errors, await page.evaluate(() => ({
       reads: window.pins?.reads, returned: window.pins?.returned, pressed: window.pressed,

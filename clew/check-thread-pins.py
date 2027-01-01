@@ -41,11 +41,15 @@ def main():
         board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]}, target, actor="reader")
         unread = board.post("orchard", "Tools for Friday", addressees=["reader"])
         pin(unread)
-        ask = board.command("message.post", {"body": "Can we open the south gate?", "intent": "ask",
-                                             "addressees": ["reader"]}, target)["message_id"]
+        def question(body):
+            return board.command("message.post", {"body": body, "intent": "ask",
+                                                  "addressees": ["reader"]}, target)["message_id"]
+
+        plain_ask = question("Who has the keys?")
+        ask = question("Can we open the south gate?")
         pin(ask)
         print(json.dumps(dict(origin=server.origin, instance=board.instance, one=one, two=two, reply=reply,
-                              plain=plain, unread=unread, ask=ask, done=done, archived=archived)), flush=True)
+                              plain=plain, unread=unread, ask=ask, plainAsk=plain_ask, done=done, archived=archived)), flush=True)
         for line in sys.stdin:
             action = line.strip()
             if action == "stop":

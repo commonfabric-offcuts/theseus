@@ -1391,7 +1391,7 @@ function loadStyle(doc) {
 }
 
 function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, place, current,
-  navigate, load, mountPhoneNav, close, searchSignal }) {
+  navigate, confirmed, mountPhoneNav, close, searchSignal }) {
   const doc = page.ownerDocument, { api, bootstrap } = session;
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
   const make = (tag, cls, words) => {
@@ -1758,7 +1758,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
         .some(([field, value]) => receipt.result?.[field] !== value)) throw Error('The pin change was refused.');
       if (!pinned && besidePin === pinKey(pin)) clearSide(host.hidden);
       if (pinned && addList.contains(button)) closeAdd();
-      await load();
+      confirmed(pin, pinned);
       if (!host.hidden) add.focus({ preventScroll: true });
     } catch (error) {
       if (live()) explain(error, feedback);
@@ -1792,14 +1792,16 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
       for (const item of answer.items) {
         if (item.topic_id !== topicId || item.withheld || item.whisper || item.removal || item.withdrawal || item.acts?.trashed) continue;
         const label = inlineWords(item.body || '').trim().split('\n')[0].slice(0, 90) || 'Message';
-        offer({ kind: 'message', id: item.id }, label);
+        const root_id = item.stack_position?.root_id;
+        offer({ kind: 'message', id: item.id, root_id, title: label, sent_ms: item.sent_ms, edited_ms: item.edited_ms }, label);
         if (item.stack_position?.root_id === item.id && item.stack_position.cover) {
-          offer({ kind: 'cover', id: item.id }, 'Cover · ' + (item.stack_position.name?.text || label));
+          offer({ kind: 'cover', id: item.id, root_id, title: item.stack_position.name?.text || label }, 'Cover · ' + (item.stack_position.name?.text || label));
         }
         for (const file of item.attachments ?? []) {
           if (file.removal) continue;
           const kind = file.inline && file.content_type?.startsWith('image/') ? 'picture' : 'file';
-          offer({ kind, id: item.id, attachment_id: file.id }, file.name);
+          offer({ kind, id: item.id, root_id, attachment_id: file.id, title: file.name, attachment: file,
+            source_ref: { kind: 'message', id: item.id } }, file.name);
         }
       }
       const scopes = [{ kind: 'topic', id: topicId }, { kind: 'workspace', id: workspaceId }];
@@ -1811,7 +1813,8 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
         for (const item of result.value.items ?? []) {
           const scope = scopes[index];
           if (item.draft || item.withheld || item.owner_scope?.kind !== scope.kind || item.owner_scope.id !== scope.id) continue;
-          offer({ kind: 'page', id: item.id }, item.title || 'Untitled page');
+          offer({ kind: 'page', id: item.id, title: item.title, scope_kind: scope.kind, scope_id: scope.id,
+            revision: item.revision }, item.title || 'Untitled page');
         }
       }
       if (!addList.childNodes.length) tell('No other recent pieces to pin.', addList);

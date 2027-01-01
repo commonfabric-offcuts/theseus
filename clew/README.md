@@ -668,6 +668,12 @@ keep the same controls.
 Collapsing during an edit keeps the latest confirmed title and time.
 Leaving the topic releases the cache.
 
+Thread marks and the Pinned list share the same summary. Confirmed Pin
+and Unpin actions update both immediately. A first read failure leaves
+them empty. A temporary failure keeps the last confirmed state. A refused
+read clears it. In All threads, Ask and unread counts stay on the right
+and the pin sits below the title, above any preview.
+
 Run `node clew/check-thread-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"`
 to check pin marks in the side rail, topic home, full list, Done and Archived
 in Chromium and WebKit at 390 and 1280 px. The check counts summary reads,

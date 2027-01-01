@@ -2352,7 +2352,8 @@ function offerPins(page, signal, session, actions) {
     clearTimeout(timer);
     timer = null;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).finally(() => press).then(answer => {
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(async answer => {
+      if (press) await press;
       if (!current()) return;
       if (reading !== pending) return reading;
       const result = checkedView(answer, bootstrap.instance_id);
@@ -2363,12 +2364,28 @@ function offerPins(page, signal, session, actions) {
       // The first opening may be waiting on a rail request superseded
       // by a live refresh. Only the current request can fail that open.
       if (reading === pending) {
-        if (current()) markThreads([]);
+        // A refused read retires every saved row and body. A transient
+        // failure cannot undo a confirmed change or move existing rows.
+        if (current() && (error.status === 403 || error.details?.error?.code === 'FORBIDDEN')) {
+          notebookIds.clear();
+          paint([]);
+        }
         throw error;
       }
       return reading;
     }).finally(() => { if (reading === pending) reading = null; });
     return reading = pending;
+  }
+
+  // Both command paths call this only after verifying the receipt.
+  // Use the visible piece until the next summary supplies full metadata.
+  function confirmed(pin, pinned) {
+    if (!current()) return;
+    const key = pinKey(pin), pieces = summary ?? [];
+    const index = pieces.findIndex(piece => pinKey(piece) === key);
+    if (pinned && index < 0) paint([...pieces, pin]);
+    if (!pinned && index >= 0) paint(pieces.filter((_, i) => i !== index));
+    void readSummary(true).catch(() => {});
   }
 
   function hide() {
@@ -2419,7 +2436,7 @@ function offerPins(page, signal, session, actions) {
         if (owner !== visit) return;
         if (!current()) return close();
         view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
-          load: () => readSummary(true), searchSignal: () => owner.signal });
+          confirmed, searchSignal: () => owner.signal });
       }
       view.show(summary);
       if (summary) {
@@ -2466,7 +2483,9 @@ function offerPins(page, signal, session, actions) {
     close();
   }, { signal });
   window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary(true).catch(() => {});
+    if (event.detail !== topicId) return;
+    if (event.pinChange) confirmed(event.pinChange.pin, event.pinChange.pinned);
+    else void readSummary(true).catch(() => {});
   }, { signal });
   const cancel = afterPaint(window, () => {
     if (current() && !summary) void readSummary().catch(() => {});

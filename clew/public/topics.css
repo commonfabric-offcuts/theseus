@@ -435,7 +435,10 @@
   gap: 8px;
   line-height: 18px;
 }
-#all-threads .thread-flags { grid-column-start: 2; }
+#all-threads .thread-flags { display: contents; }
+#all-threads .thread-pin { grid-column: 2; grid-row: 2; justify-self: start; }
+/* Align the stroke inside the pin glyph with the title above it. */
+.thread-flags strong:empty + .thread-pin, #all-threads .thread-pin { margin-inline-start: -4px; }
 .thread-pin {
   display: inline-flex;
   align-items: center;
