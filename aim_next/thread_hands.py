@@ -78,13 +78,17 @@ def _waiting(db, topic, pending):
     acknowledged = {}
     recipients = defaultdict(list)
     settled = {}
-    for mid, did, seq, member, state, revision in db.execute("""
-            SELECT d.message_id,d.id,d.seq,d.recipient_id,d.state,d.revision FROM json_each(?) wanted
+    released = {}
+    for mid, did, seq, member, state, revision, release in db.execute("""
+            SELECT d.message_id,d.id,d.seq,d.recipient_id,d.state,d.revision,e.released_ms FROM json_each(?) wanted
             CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery ON d.message_id=wanted.value
             JOIN actors a ON a.id=d.recipient_id AND a.kind='agent'
             JOIN delivery_groups g ON g.id=d.group_id AND g.active=1
+            LEFT JOIN message_edit_sessions e ON e.message_id=d.message_id
             WHERE d.answer_id IS NULL AND d.topic_id=? AND d.state IN ('pending','acknowledged')""", (ids, topic)):
         delivered.add(mid)
+        if release is not None:
+            released[mid] = release
         recipients[member].append((seq, mid, did))
         if state == "acknowledged":
             acknowledged[did] = revision
@@ -130,16 +134,18 @@ def _waiting(db, topic, pending):
             if not left:
                 break
 
-    # Only the part of the claim actually announced to this turn counts,
-    # and only if the notice included this topic.
+    # Public turns leave a topic record. A whisper-only turn deliberately
+    # leaves none, so its sender must use the private delivery's own range.
     earliest = min(m["sent_ms"] or 0 for _, m, _ in pending.values())
-    if recipients and db.execute("SELECT 1 FROM topic_turns WHERE topic_id=? AND turn_ms>=?", (topic, earliest)).fetchone():
+    private = any(m["private_to"] for _, m, _ in pending.values())
+    if recipients and (private or db.execute("SELECT 1 FROM topic_turns WHERE topic_id=? AND turn_ms>=?",
+                                             (topic, earliest)).fetchone()):
         # Seek each runner's interval. Old route pins may have been replaced
         # and a turn can span many steers. Neither is a reason to walk every
         # hand in the instance when the reader opens a topic.
         deliveries = [(seq, did) for pairs in recipients.values() for seq, _, did in pairs]
         last = max(settled.get(did, OPEN_END) for _, did in deliveries)
-        for member, start, end, at, finished in db.execute("""
+        for member, start, end, began, public, at, finished in db.execute("""
                 WITH RECURSIVE runners(token) AS (
                     SELECT min(runner_token) FROM wake_attempts
                     UNION ALL
@@ -147,15 +153,19 @@ def _waiting(db, topic, pending):
                     FROM runners r WHERE r.token IS NOT NULL
                 )
                 SELECT h.recipient_id,coalesce(a.handed_seq,0),min(a.captured_seq,h.announced_seq),
-                       h.handed_ms,CASE WHEN h.final_status='completed' THEN h.finished_ms
+                       a.started_ms,t.topic_id,h.handed_ms,CASE WHEN h.final_status='completed' THEN h.finished_ms
                                         WHEN h.final_status IS NOT NULL THEN h.handed_ms END
                 FROM runners r CROSS JOIN wake_attempts a INDEXED BY runner_attempts
                   ON a.runner_token=r.token AND a.started_ms BETWEEN ? AND ?
-                CROSS JOIN hosted_turn_topics t ON t.attempt_id=a.id AND t.topic_id=?
                 CROSS JOIN hosted_turns h ON h.attempt_id=a.id
+                LEFT JOIN hosted_turn_topics t ON t.attempt_id=a.id AND t.topic_id=?
                 WHERE a.recipient_id IN (SELECT value FROM json_each(?)) AND a.captured_seq>=?""",
                 (earliest, last, topic, json.dumps(list(recipients)), min(deliveries)[0])):
             for seq, mid, did in recipients[member]:
+                # Releasing an edit restores the old sequence. A claim made
+                # while it was held could not announce it, even in this topic.
+                if released.get(mid, -1) >= began or (not public and pending[mid][1]["private_to"] != member):
+                    continue
                 if start < seq <= end and at <= settled.get(did, at):
                     signs[mid].append((at, member, "turn", finished))
 

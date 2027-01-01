@@ -773,7 +773,10 @@ reader. Private messages and removed words cannot count as public answers.
 alone has `sign: "received"`, `who: null` and `agent_count: 0`.
 A thumbs-up, an explicit acknowledgement or a hosted turn handed the message
 shows `thumb`, `ack` or `turn`. `who` identifies the first agent to pick it
-up and `agent_count` counts distinct agents. A running turn keeps the work
+up and `agent_count` counts distinct agents. A claim made before an edit
+hold was released cannot take up that message. A turn handed only a
+whisper counts for its sender without recording public activity.
+A running turn keeps the work
 active. At 20 minutes without a further sign or an answer, including from
 the end of a turn, `sign` becomes `no_answer_yet`. Clients can use
 `message_id` to load the relevant card even when it fell outside the preview.

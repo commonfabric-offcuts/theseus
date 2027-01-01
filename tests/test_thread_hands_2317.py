@@ -204,6 +204,37 @@ class RunningTurn(Hands, test_hosted_schedule.HostedCase):
         self.state(mine, "yours", "no_answer", mine)
         self.state(other, "theirs", None, other, sign="turn")
 
+    def test_a_turn_misses_the_message_held_until_after_the_hand(self):
+        mine, = self.sql("SELECT message_id FROM deliveries WHERE recipient_id='agent-a' ORDER BY seq LIMIT 1")[0]
+        target = {"message_id": mine}
+        holder = {"holder": "h-laptop"}
+        self.assertEqual(self.command("message.edit_open", holder, target=target)["status"], "committed")
+        self.now += 10
+        other = self.command("message.post", {"body": "Available"}, target={"topic_id": "t1"})["result"]["message_id"]
+        self.hand(self.claim_now())
+        self.now += 10
+        self.assertEqual(self.command("message.edit_close", holder, target=target)["status"], "committed")
+        self.state(mine, "theirs", None, mine, sign="received", who=None)
+        self.now += QUIET
+        self.state(mine, "yours", "no_answer", mine, who=None)
+        self.state(other, "theirs", None, other, sign="turn")
+        if self.store.renew_runner(self.hosting, self.runner)["status"] != "renewed":
+            self.runner = self.token(self.hosting)
+        self.hand(self.claim_now(), mode="steer")
+        self.state(mine, "theirs", None, mine, sign="turn", who="agent-a")
+
+    def test_a_whisper_only_hand_is_visible_to_its_author_without_public_activity(self):
+        root, did = self.sql("SELECT message_id,id FROM deliveries WHERE recipient_id='agent-a' ORDER BY seq LIMIT 1")[0]
+        self.assertEqual(self.ack(did)["status"], "committed")
+        self.now += 10
+        whisper = self.command("message.post", {"body": "Privately", "addressees": ["agent-a"],
+                               "whisper": True, "reply_to": root}, target={"topic_id": "t1"})["result"]["message_id"]
+        self.hand(self.claim_now())
+        self.assertEqual(self.sql("SELECT * FROM hosted_turn_topics"), [])
+        self.now += QUIET
+        self.state(root, "theirs", None, whisper, sign="turn", who="agent-a")
+        self.assertEqual(self.sql("SELECT * FROM topic_turns"), [])
+
     def test_a_notice_cut_short_cannot_claim_an_unlisted_message(self):
         mine, seq = self.sql("SELECT message_id,seq FROM deliveries WHERE recipient_id='agent-a' ORDER BY seq LIMIT 1")[0]
         other = self.command("message.post", {"body": "Second thread"}, target={"topic_id": "t1"})
