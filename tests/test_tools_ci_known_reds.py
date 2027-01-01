@@ -30,8 +30,14 @@ class Evidence(unittest.TestCase):
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='ci-known-reds-')
-        prior_browser_steps(self, 'inline', 'colors', 'reader-mutations', 'compose')
         self.addCleanup(self.temp.cleanup)
+        # The isolated CLI reads the current plan in a fresh interpreter.
+        # In-process tests also replay receipts for retired modes.
+        if self._testMethodName == 'test_controller_cli_uses_producer_record_from_a_separate_context':
+            red_step = 'native-duties'
+        else:
+            prior_browser_steps(self, 'inline', 'colors', 'reader-mutations', 'compose', 'openings')
+            red_step = 'native-inline'
         self.folder = Path(self.temp.name)
         self.repo, self.base = self.folder / 'candidate', self.folder / 'base'
         self.repo.mkdir()
@@ -64,7 +70,7 @@ class Evidence(unittest.TestCase):
                                                ci.identity({'name': 'test_two (example.Example)'})]
                                          for name in ('python-units', 'deploy-refusals')})
         self.policy['inventory']['node-units'] = [ci.identity({'name': name}) for name in ('one', 'two')]
-        self.red = {'step': 'native-inline', 'case': ci.identity(self.row), 'owner': 'test-owner',
+        self.red = {'step': red_step, 'case': ci.identity(self.row), 'owner': 'test-owner',
                     'why': 'reviewed same assertion', 'review': 'review-message',
                     'observed_profile': self.profile, 'target_profile': self.profile,
                     'source_commit': self.source_commit, 'evidence_sha256': 'a' * 64,
@@ -96,7 +102,7 @@ class Evidence(unittest.TestCase):
             step = {'name': name, 'exit': 0, 'passed': True}
             if native:
                 row = copy.deepcopy(self.row)
-                row['passed'] = name != 'native-inline'
+                row['passed'] = name != red_step
                 report = {'results': [row], 'browserClosed': True, 'closed': True, 'fixtureExitCode': 0,
                           'fixtureExitSignal': None, 'harnessCompleted': True,
                           'plannedPhases': ci.PHASES, 'completedPhases': ci.PHASES}
@@ -125,7 +131,7 @@ class Evidence(unittest.TestCase):
         self.summary = {'tool': release_check.TOOL, 'commit': self.sha, 'checkout': '/verified',
                         'tree_unchanged': True, 'tree_after': {'head': self.sha, 'changes': ''},
                         'required': list(release_check.REQUIRED), 'steps': self.steps, 'passed': False, 'tools': tools}
-        self.summary.update(failed=['native-inline'], combined_from=['check-0/summary.json'])
+        self.summary.update(failed=[red_step], combined_from=['check-0/summary.json'])
         self.raw = copy.deepcopy(self.summary)
         self.raw['only'] = list(release_check.REQUIRED)
         self.receipt = {'run': self.run, 'base': self.base_receipt, 'merge': self.merge,
@@ -656,7 +662,7 @@ class Evidence(unittest.TestCase):
         write(path, data)
         step = next(s for s in self.steps if s['name'] == 'wake-replay')
         step['series'].pop('aim-ux')
-        self.raw['steps'][-1] = copy.deepcopy(step)
+        self.raw['steps'][self.steps.index(step)] = copy.deepcopy(step)
         self.refused('routed actor inventory')
 
     def test_replay_requires_explicit_loss_record(self):
