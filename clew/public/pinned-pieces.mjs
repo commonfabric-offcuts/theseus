@@ -1670,7 +1670,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
     title.textContent = doc.getElementById('topic-title').textContent;
     summary.textContent = holder.querySelector('.topic-summary').textContent;
   }
-  function show() {
+  function show({ focusTitle = false } = {}) {
     updateTopic();
     title.id = 'pins-topic-title';
     // Reserve the exact height of the tabs while the feed remains mounted.
@@ -1687,7 +1687,11 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
     doc.documentElement.classList.add('show-pins');
     host.hidden = false;
     host.scrollTop = 0;
-    feed.focus({ preventScroll: true });
+    // Reload restores a page. Keep the focus ring off the inactive Feed tab.
+    if (focusTitle) {
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    } else feed.focus({ preventScroll: true });
     add.disabled = true;
     tell('Opening…');
   }

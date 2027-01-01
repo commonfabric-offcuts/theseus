@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 // Share one request, including a close and reopen before the first response.
 let loading;
 export function loadOverview() {
@@ -37,7 +38,8 @@ export function overview(doc, signal, paint) {
       if (pending !== request || signal.aborted || list.hidden) return;
       pending = null;
       list.removeAttribute('aria-busy');
-      total.textContent = 'Couldn’t load threads. Reload the page to try again.';
+      total.textContent = 'Couldn’t load threads. Try again.';
+      pieceFailed('Threads', signal);
     });
   }
   function show(open) {

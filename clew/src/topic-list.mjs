@@ -66,7 +66,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   // scopes before showing any saved rows, even when Back was immediate.
   const recent = new Map();
   let current;
-  function start(workspace) {
+  function start(workspace, returning) {
     const controller = new AbortController(), { signal } = controller;
     const read = async (name, args) => {
       const answer = await api.view(name, args, { signal, readClass: 'background' });
@@ -76,6 +76,9 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
     let more, disclosure = 0, painted = false;
     const requested = new Map();
+    // On Reload a menu may belong to a row behind More topics. Restore
+    // only the pages previously shown for that one level.
+    if (returning?.pages > 1) requested.set(returning.parentFolder ?? null, returning.pages);
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
@@ -123,6 +126,14 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     async function initial() {
       const [{ title, conversation }, loaded] = await Promise.all([info(), roots()]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
+      // The tab may have failed to persist an expanded folder. Recover
+      // the menu's path once, using only the freshly validated tree.
+      if (!painted && returning?.topic && returning.parentFolder) {
+        signal.throwIfAborted();
+        for (let row = loaded.names.get(returning.parentFolder); row; row = loaded.names.get(row.parent_id)) {
+          if (!folders.open(row.id)) folders.set(row.id, true);
+        }
+      }
       return { ...loaded, title };
     }
     async function expand(next, id = null) {
@@ -226,6 +237,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       }
     });
     return { controller, refresh, get id() { return workspace; },
+      loaded: id => snapshot?.levels.get(id ?? null)?.loaded,
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -256,13 +268,14 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   }
   return {
     clear() { recent.clear(); retire(); },
-    show(workspace) {
+    show(workspace, returning) {
       if (current && (!workspace || current.id === workspace)) return;
       if (current) retire();
-      current = start(workspace);
+      current = start(workspace, returning);
       return current.refresh();
     },
     path: id => current?.path(id) ?? '',
+    loaded: id => current?.loaded(id),
     refresh: () => current?.refresh(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),

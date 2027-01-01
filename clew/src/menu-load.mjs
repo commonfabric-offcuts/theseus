@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { fileDossierKey } from '../../web/pane-keys.mjs';
 import { rails, threadId } from './menu-targets.mjs';
 import { reactionChips } from './reaction-chips.mjs';
@@ -25,15 +26,13 @@ export function mountMenus(page, signal, session, actions) {
     }
     lit = messages = topics = tools = null;
   }
+  let intended;
   function start() {
     if (live || loading || signal.aborted) return;
     if (ready) return mount(ready);
     loading = loadMenus().then(mount, () => {
-      loading = pending = null;
-      if (!current()) return;
-      const note = 'Could not load actions. Reload to try again.';
-      if (tools) tools.tell(note);
-      else doc.getElementById('reader-status').textContent = note;
+      if (pending && current()) pieceFailed('Menu', signal, intended);
+      loading = pending = intended = null;
     });
   }
   function open(event, key) {
@@ -43,6 +42,13 @@ export function mountMenus(page, signal, session, actions) {
     const rail = target.closest(rails), card = target.closest('.message-card');
     if (!rail && !card) return;
     const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
+    intended = { id: identity(), rail: rail?.id, topic: rail?.dataset.topicId, thread: rail?.dataset.threadId };
+    if (intended.topic) {
+      const place = actions.topicPlace(rail);
+      if (!place) return;
+      Object.assign(intended, place);
+    }
+    if (key === 'reader' && card) intended.name = 'Reader';
     const id = identity(), revision = messages?.get(id)?.revision;
     if (!id) return;
     event.preventDefault();
@@ -67,6 +73,7 @@ export function mountMenus(page, signal, session, actions) {
     const row = actions.threadRows.get(source);
     if (live) return live.finish(id, key, source, row);
     const prior = messages?.get(id);
+    intended = { id };
     const focus = selected();
     pending = () => {
       if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
@@ -91,11 +98,15 @@ export function mountMenus(page, signal, session, actions) {
   page.addEventListener('pointermove', event => {
     if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
       lit = event.target.closest('.message-card');
+      if (lit) start();
     }
   }, { signal });
   page.addEventListener('pointerleave', () => { lit = null; }, { signal });
   page.addEventListener('focusin', event => {
-    if (!live) lit = event.target.matches('.message-card') ? event.target : null;
+    if (!live) {
+      lit = event.target.matches('.message-card') ? event.target : null;
+      if (lit) start();
+    }
   }, { signal });
   doc.addEventListener('visibilitychange', () => { if (doc.hidden && !live) dismiss(); }, { signal });
   signal.addEventListener('abort', () => { cancelHold(); pending = lit = null; }, { once: true });
@@ -104,6 +115,7 @@ export function mountMenus(page, signal, session, actions) {
     const chip = event.target.closest('.message-reactions button');
     if (!chip || chip.getAttribute('aria-disabled') === 'true') return;
     const card = chip.closest('.message-card'), id = card.dataset.id;
+    intended = { id };
     const item = messages?.get(id), pressed = chip.getAttribute('aria-pressed'), emoji = chip.dataset.emoji;
     if (!item) return;
     event.preventDefault();
@@ -187,6 +199,7 @@ export function mountMenus(page, signal, session, actions) {
     if (live || event.key !== 'Tab' || event.shiftKey || event.defaultPrevented || !current() ||
         !event.target.matches('.message-card')) return;
     const card = event.target, id = card.dataset.id;
+    intended = { id };
     event.preventDefault();
     pending = () => {
       if (doc.activeElement !== card || card.dataset.id !== id) return;
@@ -198,12 +211,27 @@ export function mountMenus(page, signal, session, actions) {
   if (ready) mount(ready);
   return {
     start, dismiss,
+    resume(piece, row) {
+      const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
+        piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;
+      if (!target) return;
+      const show = () => {
+        if (!current() || !target.isConnected) return;
+        if (piece.name === 'Reactions') {
+          live.light(target);
+          target.querySelector('[data-action=react]:enabled')?.click();
+        } else live.invoke({ target, type: 'keydown', preventDefault() {} });
+      };
+      if (live) show();
+      else { intended = piece; pending = show; start(); }
+    },
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;
       const { target, currentTarget, type, clientX, clientY } = event;
       const id = card.dataset.id, revision = messages?.get(id)?.revision;
       event.preventDefault();
+      intended = { id };
       pending = () => {
         if (currentTarget.isConnected && card.isConnected && card.dataset.id === id &&
             messages?.get(id)?.revision === revision) {
@@ -215,7 +243,7 @@ export function mountMenus(page, signal, session, actions) {
     get open() { return !!pending || !!live?.open; },
     light(card) {
       if (live) live.light(card);
-      else lit = card;
+      else { lit = card; if (card) start(); }
     },
     controls(card, item) {
       if (live) live.controls(card, item);

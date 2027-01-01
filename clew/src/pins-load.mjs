@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { spokenNode } from '../../web/times.mjs';
@@ -75,7 +76,7 @@ export function offerPins(page, signal, session, actions) {
     if (history.state?.clewPins) history.back();
     else hide();
   }
-  async function open(key, restore = false) {
+  async function open(key, { restore = false, focusTitle = false } = {}) {
     if (!current()) return;
     if (owner) {
       if (!key || afterClose) return;
@@ -105,12 +106,15 @@ export function offerPins(page, signal, session, actions) {
         view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
           load: () => readSummary(true), searchSignal: () => owner.signal });
       }
-      view.show();
+      view.show({ focusTitle });
       // The rail may have been painted long before the reader opened Pinned.
       await readSummary();
       if (owner === visit && selected) view.focus(selected);
     } catch {
-      if (owner === visit) close(() => { get('reader-status').textContent = 'Couldn’t open pinned pieces. Try again.'; });
+      if (owner === visit) {
+        const key = selected;
+        close(() => pieceFailed('Pinned', signal, { key }));
+      }
     } finally {
       if (owner === visit) entry.removeAttribute('aria-busy');
     }
@@ -155,8 +159,8 @@ export function offerPins(page, signal, session, actions) {
     entry.textContent = 'Pinned';
     list.replaceChildren();
   }, { once: true });
-  return { updateTopic: () => view?.updateTopic(), restoreEntry() {
-    if (history.state?.clewPins) void open(history.state.clewPins.key, true);
+  return { open, updateTopic: () => view?.updateTopic(), restoreEntry() {
+    if (history.state?.clewPins) void open(history.state.clewPins.key, { restore: true });
     else if (owner) hide();
     else return false;
     return true;

@@ -1,3 +1,4 @@
+import { build } from './opening.mjs';
 import { Api, follow } from '../../web/api.mjs';
 import { Live, liveOffered, refreshesContent, refreshesReading } from '../../web/live.mjs';
 import { SessionRenewal } from '../../web/session-renewal.mjs';
@@ -137,5 +138,20 @@ export async function connect({ token, signal, refresh, reading, expired, cover,
   if (person && document.hidden) wake();
   follow(live);
   live?.start();
-  return { api, bootstrap, live, confirm, confirmedBuild: () => confirmed };
+  // A failed stamped asset can be the first sign of a Clew-only release.
+  // Even a server retaining the very same token must supply a fresh stamp.
+  async function updated() {
+    if (!build || signal.aborted || person && changedReader()) return false;
+    if (!confirmed || confirmed === build) {
+      const turn = generation, current = api.token;
+      try {
+        const answer = await makeApi(current).bootstrap({ signal, passiveSession: true });
+        if (signal.aborted || current !== api.token || !renewal.confirm(answer, current, turn)) return false;
+      } catch {
+        if (signal.aborted || !await confirm()) return false;
+      }
+    }
+    return Boolean(confirmed && confirmed !== build && !signal.aborted && (!person || !changedReader()));
+  }
+  return { api, bootstrap, live, confirm, updated, confirmedBuild: () => confirmed };
 }

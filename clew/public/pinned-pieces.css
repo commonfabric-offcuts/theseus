@@ -48,6 +48,7 @@
 .show-pins { overflow: hidden; }
 .show-pins #pins-rail [data-pins=large] { visibility: hidden; }
 .show-pins #topic-connector { z-index: 3; }
+#pins-topic-title:focus { outline: none; }
 .show-pins #clew > [inert]:not(#pins-gallery),
 .show-pins :is(#topic-title, #topic-path, #thread-line) { visibility: hidden; }
 .show-pins #clew > .held-header { background: transparent; pointer-events: none; }

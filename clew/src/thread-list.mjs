@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { loadOverview, overview } from './overview-load.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
@@ -203,7 +204,10 @@ export function threadList(doc, signal, session, preview) {
     pages.set(group, page);
     if (!refresh) paint();
     try {
-      const { listPage } = await loadOverview();
+      const { listPage } = await loadOverview().catch(error => {
+        if (!refresh && pages.get(group) === page) pieceFailed('Threads', signal, { group });
+        throw error;
+      });
       if (signal.aborted || pages.get(group) !== page) return;
       const read = async (name, args) => checkedView(await session.api.view(name, args,
         { signal, readClass: 'background' }), session.bootstrap.instance_id);

@@ -102,6 +102,39 @@ test('an actor continuation keeps the workspace for projections without advancin
   assert.equal(reads(), 1);
 });
 
+test('restoring a topic menu re-reads only the pages already shown at its level', async () => {
+  const page = ({ cursor }) => cursor ? { items: [row('b')], next_cursor: 'more' } :
+    { items: [row('a')], next_cursor: 'next' };
+  const previous = setup({ page });
+  await previous.list.show('w');
+  await previous.list.more();
+  const pages = previous.list.loaded();
+  assert.equal(pages, 2);
+  const { list, paints, reads, errors } = setup({ page });
+  await list.show('w', { pages });
+  assert.equal(reads(), 2);
+  assert.deepEqual(paints, [[[row('a'), row('b')], 'w', true]]);
+  assert.deepEqual(errors, []);
+  const otherLevel = setup({ page });
+  await otherLevel.list.show('w', { pages, parentFolder: 'another' });
+  assert.equal(otherLevel.reads(), 1);
+});
+
+test('a menu restores its nested level even without tab storage, then respects a collapse', async () => {
+  const folders = [{ id: 'outer', parent_id: null, name: 'Outer' },
+    { id: 'inner', parent_id: 'outer', name: 'Inner' },
+    { id: 'other', parent_id: null, name: 'Other' }];
+  const { list, paints, reads, errors } = setup({ page: ({ folder_id }) => folder_id ?
+    { items: folder_id === 'inner' ? [row('b')] : [] } : { folders, items: [] } });
+  await list.show('w', { topic: 'b', parentFolder: 'inner' });
+  assert.equal(reads(), 3);
+  assert.deepEqual(paints.at(-1)[0].find(item => item.id === 'b'),
+    { ...row('b'), parentFolder: 'inner', depth: 2 });
+  await list.toggle('outer');
+  assert.equal(paints.at(-1)[0].some(item => item.id === 'b'), false);
+  assert.deepEqual(errors, []);
+});
+
 test('a failed next page leaves both changes and page cursor available for retry', async () => {
   const seen = [];
   let blocked = true;
