@@ -14,6 +14,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+from tests.legacy_browser_steps import prior_browser_steps
 from tools import quarantine, release_check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,7 +61,7 @@ sys.exit(1 if failed else 0)
 '''
 
 
-def entry(case="a", step="native-colors", stages=(STAGE, STAGE), **changes):
+def entry(case="a", step="native-journal", stages=(STAGE, STAGE), **changes):
     value = {"step": step, "case": {"name": case, "phase": None, "engine": None, "expectedFailure": False},
              "owner": "runner lane", "leave": "ten of ten whole-step passes on live after its fix",
              "red_in": [{"run": 100 + number, "commit": "%d" % number * 40, "release": 80 + number, "stage": list(stage)}
@@ -70,7 +71,7 @@ def entry(case="a", step="native-colors", stages=(STAGE, STAGE), **changes):
 
 
 class Fixture(unittest.TestCase):
-    """A repository whose earlier commit, the event base, keeps a policy that quarantines case "a" of native-colors at
+    """A repository whose earlier commit, the event base, keeps a policy that quarantines case "a" of native-journal at
     HARNESS's second line, and whose HEAD is a later commit the release check runs, with a stand-in node."""
 
     def setUp(self):
@@ -84,6 +85,8 @@ class Fixture(unittest.TestCase):
             (self.root / harness).write_text("// stand-in\n")
         (self.root / HARNESS).write_text(HARNESS_TEXT)
         (self.root / "tests" / "a.test.mjs").write_text("// stand-in\n")
+        (self.root / "clew").mkdir()
+        (self.root / "clew" / "b.test.mjs").write_text("// stand-in\n")
         self.git("init", "-q")
         self.sources = self.commit_file("README", "sources\n", "sources, no policy")
         self.base = self.commit_policy({"version": 1, "quarantine": [entry()]}, "event base")
@@ -118,7 +121,7 @@ class Fixture(unittest.TestCase):
         env = {"STUB_CASES": cases, "STUB_UNENDED": "1" if unended else "", "STUB_WRITES": writes}
         with mock.patch.dict(os.environ, env), redirect_stdout(io.StringIO()) as printed:
             summary = release_check.check(self.root, self.out(), "/x" + release_check.CHROME_SUFFIX, sys.executable,
-                                          str(self.node), only=["native-colors"], quarantine_at=self.base if at is None else at)
+                                          str(self.node), only=["native-journal"], quarantine_at=self.base if at is None else at)
         self.printed = printed.getvalue()
         return summary, summary["steps"][0]
 
@@ -128,12 +131,26 @@ class Fixture(unittest.TestCase):
                 mock.patch.object(release_check, "chrome_path", return_value="/x" + release_check.CHROME_SUFFIX), \
                 mock.patch.object(release_check, "playwright_path", return_value="/stub/playwright-core"), \
                 redirect_stdout(io.StringIO()) as printed:
-            code = release_check.main(["--out", str(self.out()), "--node", str(self.node), "--only", "native-colors",
+            code = release_check.main(["--out", str(self.out()), "--node", str(self.node), "--only", "native-journal",
                                        "--quarantine-at", at or self.base])
         return code, printed.getvalue()
 
 
 class AStepWithAQuarantinedRed(Fixture):
+    def test_retired_browser_steps_in_the_event_policy_do_not_break_checks_or_hide_a_failure(self):
+        # A previous event can still name a retired mode. Exercise the real
+        # reader and runner with a matching case on a surviving mode too.
+        base = self.commit_policy({"required": ["native-colors", "native-journal"],
+                                   "quarantine": [entry(), entry(step="native-colors")]}, "older plan")
+        self.commit_file("application.txt", "new head", "new head")
+        for cases, status in (("", 0), ("a:2", 1)):
+            with self.subTest(cases=cases):
+                summary, step = self.check(cases, at=base)
+                self.assertIn("native-colors", summary["quarantine"].get("refused", ""))
+                self.assertEqual(summary["quarantine"]["held"], [])
+                self.assertEqual(step["passed"], status == 0)
+                self.assertEqual(self.main(cases, at=base)[0], status)
+
     def test_a_step_whose_only_failure_is_quarantined_at_its_stage_is_green_and_names_the_case(self):
         summary, step = self.check("a:2")
         # The raw verdict stays: the step failed, its case is failed, and the run did not pass.
@@ -142,13 +159,13 @@ class AStepWithAQuarantinedRed(Fixture):
         self.assertEqual(step["quarantine"]["held"], ["a"])
         self.assertEqual(step["quarantine"]["unheld"], [])
         self.assertTrue(step["quarantine"]["green"])
-        self.assertEqual(summary["quarantine"], {"at": self.base, "entries": 1, "held": [{"step": "native-colors", "case": "a"}],
+        self.assertEqual(summary["quarantine"], {"at": self.base, "entries": 1, "held": [{"step": "native-journal", "case": "a"}],
                                                  "green": True})
         self.assertIn('"quarantined": ["a"]', self.printed)
         code, printed = self.main("a:2")
         self.assertEqual(code, 0)
         last = json.loads(printed.strip().splitlines()[-1])
-        self.assertEqual((last["passed"], last["green"], last["quarantined"]), (False, True, [{"step": "native-colors", "case": "a"}]))
+        self.assertEqual((last["passed"], last["green"], last["quarantined"]), (False, True, [{"step": "native-journal", "case": "a"}]))
 
     def test_a_step_with_one_red_not_quarantined_is_red(self):
         summary, step = self.check("b:2")
@@ -163,7 +180,7 @@ class AStepWithAQuarantinedRed(Fixture):
         self.assertEqual(step["quarantine"]["held"], ["a"])
         self.assertEqual([item["case"] for item in step["quarantine"]["unheld"]], ["b"])
         self.assertFalse(summary["quarantine"]["green"])
-        self.assertEqual(summary["quarantine"]["held"], [{"step": "native-colors", "case": "a"}])
+        self.assertEqual(summary["quarantine"]["held"], [{"step": "native-journal", "case": "a"}])
         self.assertEqual(self.main("a:2,b:2")[0], 1)
 
     def test_a_quarantined_case_failing_at_another_stage_is_not_held(self):
@@ -210,7 +227,7 @@ class AStepWithAQuarantinedRed(Fixture):
         self.assertIn("written-by-the-step.txt", summary["tree_after"]["changes"])
         # The step's own record holds its case; the run is still not green.
         self.assertEqual((step["quarantine"]["held"], step["quarantine"]["green"]), (["a"], True))
-        self.assertEqual(summary["quarantine"]["held"], [{"step": "native-colors", "case": "a"}])
+        self.assertEqual(summary["quarantine"]["held"], [{"step": "native-journal", "case": "a"}])
         self.assertFalse(summary["quarantine"]["green"])
         (self.root / "written-by-the-step.txt").unlink()
         code, printed = self.main("a:2", writes="written-by-the-step.txt")
@@ -238,7 +255,7 @@ class AStepWithAQuarantinedRed(Fixture):
     def test_without_the_flag_nothing_is_quarantined_and_the_run_is_red(self):
         with mock.patch.dict(os.environ, {"STUB_CASES": "a:2", "STUB_UNENDED": ""}), redirect_stdout(io.StringIO()):
             summary = release_check.check(self.root, self.out(), "/x" + release_check.CHROME_SUFFIX, sys.executable,
-                                          str(self.node), only=["native-colors"])
+                                          str(self.node), only=["native-journal"])
         self.assertNotIn("quarantine", summary)
         self.assertNotIn("quarantine", summary["steps"][0])
 
@@ -360,9 +377,13 @@ class Entries(unittest.TestCase):
         del missing["leave"]
         self.refused([missing], "each quarantined case is exactly")
 
-    def test_the_live_policy_holds_the_initial_list(self):
+    def test_the_initial_policy_is_valid_for_its_old_plan_but_refused_for_checks_today(self):
         # The list this item seeds: each case red at one stage in at least two live push runs of releases 80 to 82.
-        entries = quarantine.load(json.loads((ROOT / quarantine.POLICY).read_text()))
+        policy = json.loads((ROOT / quarantine.POLICY).read_text())
+        with self.assertRaisesRegex(quarantine.Refused, "native-colors"):
+            quarantine.load(policy)
+        prior_browser_steps(self, "colors", "compose", "conversation", "inline", "webkit-colors")
+        entries = quarantine.load(policy)
         self.assertEqual(len(entries), 18)
         live = {43756859856: 80, 43762908423: 81, 43771952998: 82}
         for item in entries:
@@ -399,11 +420,11 @@ class Count(Fixture):
             path = Path(self.tmp.name) / ("summary-%d.json" % number)
             cases = ([] if passed is None else [{"case": "a", "passed": None}] if passed == "not run"
                      else [{"case": "a", "passed": passed}])
-            path.write_text(json.dumps({"steps": [{"name": "native-colors", "quarantine": {"cases": cases}},
-                                                  {"name": "native-journal", "quarantine": {"cases": [{"case": "a", "passed": True}]}}]}))
+            path.write_text(json.dumps({"steps": [{"name": "native-journal", "quarantine": {"cases": cases}},
+                                                  {"name": "native-health", "quarantine": {"cases": [{"case": "a", "passed": True}]}}]}))
             summaries.append(str(path))
         code, out, _ = self.run_tool("passes", *summaries)
-        self.assertEqual((code, out), (0, "2 of 3  native-colors | a\n"))
+        self.assertEqual((code, out), (0, "2 of 3  native-journal | a\n"))
 
 
 class Workflow(unittest.TestCase):
@@ -437,20 +458,20 @@ class Combine(unittest.TestCase):
                         GITHUB_JOB="check", GITHUB_REPOSITORY="org/repo", GITHUB_SHA=self.sha, GITHUB_WORKFLOW_SHA=self.sha,
                         GITHUB_WORKFLOW_REF="workflow", BASE_REF="", BASE_SHA="", HEAD_REF="", HEAD_SHA="",
                         # Match the producer's named shard plan, including its cancellation recovery input.
-                        PLAN_SHARDS=json.dumps([{"name": "browser 1 of 1", "steps": "native-colors"},
+                        PLAN_SHARDS=json.dumps([{"name": "browser 1 of 1", "steps": "native-journal"},
                                                 {"name": "units", "steps": "python-units"}]))
 
-    def combine(self, colors, at=("b" * 40, "b" * 40), units="ran", unchanged=(True, True), edit=lambda summary: summary):
+    def combine(self, journal, at=("b" * 40, "b" * 40), units="ran", unchanged=(True, True), edit=lambda summary: summary):
         """units: "ran" (python-units passed in the second shard), "refused" (that shard's release check refused before
         running, writing the summary release_check.main writes then) or "absent" (it left no summary, as a job cancelled
         at its limit does). unchanged: each shard's tree_unchanged. edit: changes the second shard's summary."""
         shards = self.root / "shards"
-        steps = (colors, {"name": "python-units", "passed": True, "exit": 0, "counts": {"tests": 1}})
+        steps = (journal, {"name": "python-units", "passed": True, "exit": 0, "counts": {"tests": 1}})
         for number, step in enumerate(steps[:1] if units == "absent" else steps):
             folder = shards / ("check-%d" % number)
             folder.mkdir(parents=True)
             summary = {"tool": release_check.TOOL, "commit": self.sha, "checkout": str(self.repo), "tools": {},
-                       "required": ["native-colors", "python-units"], "steps": [step], "started_at": "2026-11-15T00:00:00Z",
+                       "required": ["native-journal", "python-units"], "steps": [step], "started_at": "2026-11-15T00:00:00Z",
                        "finished_at": "2026-11-15T00:01:00Z", "tree_unchanged": unchanged[number],
                        "tree_after": {"head": self.sha, "changes": "" if unchanged[number] else "?? written-by-the-step.txt\n"},
                        "passed": step["passed"], "only": [step["name"]]}
@@ -471,23 +492,35 @@ class Combine(unittest.TestCase):
         self.assertTrue((out / "summary.json").exists(), "the combine wrote no summary: %s" % result.stderr)
         return result, json.loads((out / "summary.json").read_text())
 
-    def colors(self, failed, held, unheld=(), record=()):
-        """The native-colors step that failed on failed, its record holding held; record replaces fields of it."""
-        step = {"name": "native-colors", "passed": False, "exit": 1, "counts": {"tests": 2, "fail": len(failed), "failed": list(failed)},
+    def journal(self, failed, held, unheld=(), record=()):
+        """The native-journal step that failed on failed, its record holding held; record replaces fields of it."""
+        step = {"name": "native-journal", "passed": False, "exit": 1, "counts": {"tests": 2, "fail": len(failed), "failed": list(failed)},
                 "quarantine": {"cases": [], "held": list(held), "unheld": [{"case": c, "why": "not quarantined"} for c in unheld],
                                "green": not unheld}}
         step["quarantine"].update(dict(record))
         return step
+
+    def test_an_unreadable_quarantine_policy_preserves_the_raw_workflow_verdict(self):
+        for passed in (True, False):
+            with self.subTest(passed=passed):
+                self.reset()
+                step = {"name": "native-journal", "passed": passed, "exit": int(not passed), "counts": {"tests": 1}}
+                policy = {"at": "b" * 40, "refused": "unknown native-colors", "green": False, "held": []}
+                result, combined = self.combine(step, edit=lambda summary: dict(summary, quarantine=policy))
+                self.assertEqual(result.returncode, int(not passed), result.stderr)
+                self.assertEqual(combined["passed"], passed)
+                self.assertEqual(combined["quarantine"]["held"], [])
+                self.assertEqual(combined["quarantine"]["green"], passed)
 
     def test_a_missing_required_step_is_never_green(self):
         # The second shard's python-units is missing: its job refused before running, or left no summary at all.
         for units in ("refused", "absent"):
             with self.subTest(units=units):
                 self.reset()
-                result, combined = self.combine(self.colors(["a"], ["a"]), units=units)
+                result, combined = self.combine(self.journal(["a"], ["a"]), units=units)
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(combined["failed"], ["native-colors", "python-units"])
-                self.assertEqual(combined["quarantine"]["held"], [{"step": "native-colors", "case": "a"}])
+                self.assertEqual(combined["failed"], ["native-journal", "python-units"])
+                self.assertEqual(combined["quarantine"]["held"], [{"step": "native-journal", "case": "a"}])
                 self.assertFalse(combined["quarantine"]["green"])
                 self.assertIn('"missing": ["python-units"]', result.stdout)
 
@@ -501,7 +534,7 @@ class Combine(unittest.TestCase):
                 shards = self.root / "shards"
                 result = None
                 try:
-                    result, _ = self.combine(self.colors(["a"], ["a"]), edit=edit)
+                    result, _ = self.combine(self.journal(["a"], ["a"]), edit=edit)
                 except AssertionError as error:
                     self.assertIn("checked different commits", str(error))
                 self.assertIsNone(result)
@@ -512,18 +545,18 @@ class Combine(unittest.TestCase):
         for unchanged in ((False, True), (True, False)):
             with self.subTest(unchanged=unchanged):
                 self.reset()
-                result, combined = self.combine(self.colors(["a"], ["a"]), unchanged=unchanged)
+                result, combined = self.combine(self.journal(["a"], ["a"]), unchanged=unchanged)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertFalse(combined["tree_unchanged"])
                 self.assertFalse(combined["quarantine"]["green"])
 
     def test_a_record_that_disagrees_with_its_step_holds_nothing(self):
         # Each record breaks one condition and keeps the rest; the step's raw failure then stands.
-        for said, step in (("not green", self.colors(["a"], ["a"], record={"green": False})),
+        for said, step in (("not green", self.journal(["a"], ["a"], record={"green": False})),
                            ("names a case it does not hold",
-                            self.colors(["a"], ["a"], record={"unheld": [{"case": "b", "why": "not quarantined"}]})),
-                           ("refused", self.colors(["a"], ["a"], record={"refused": "the harness did not reach its end"})),
-                           ("no failed case", self.colors([], []))):
+                            self.journal(["a"], ["a"], record={"unheld": [{"case": "b", "why": "not quarantined"}]})),
+                           ("refused", self.journal(["a"], ["a"], record={"refused": "the harness did not reach its end"})),
+                           ("no failed case", self.journal([], []))):
             with self.subTest(said=said):
                 # Only the condition named is broken: the record otherwise says green and holds exactly the failed cases.
                 record = step["quarantine"]
@@ -534,30 +567,30 @@ class Combine(unittest.TestCase):
                 self.assertFalse(combined["quarantine"]["green"])
 
     def test_a_run_whose_only_failures_are_held_exits_green_with_its_raw_verdict_kept(self):
-        result, combined = self.combine(self.colors(["a"], ["a"]))
+        result, combined = self.combine(self.journal(["a"], ["a"]))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(combined["passed"])
-        self.assertEqual(combined["failed"], ["native-colors"])
-        self.assertEqual(combined["quarantine"]["held"], [{"step": "native-colors", "case": "a"}])
+        self.assertEqual(combined["failed"], ["native-journal"])
+        self.assertEqual(combined["quarantine"]["held"], [{"step": "native-journal", "case": "a"}])
         self.assertTrue(combined["quarantine"]["green"])
-        self.assertIn('"quarantined": [{"step": "native-colors", "case": "a"}]', result.stdout)
+        self.assertIn('"quarantined": [{"step": "native-journal", "case": "a"}]', result.stdout)
 
     def test_a_failure_the_quarantine_does_not_hold_is_red(self):
-        result, combined = self.combine(self.colors(["a", "b"], ["a"], ["b"]))
+        result, combined = self.combine(self.journal(["a", "b"], ["a"], ["b"]))
         self.assertEqual(result.returncode, 1)
         self.assertFalse(combined["quarantine"]["green"])
         # A record that says green but holds fewer cases than failed is not taken.
         self.reset()
-        result, combined = self.combine(self.colors(["a", "b"], ["a"]))
+        result, combined = self.combine(self.journal(["a", "b"], ["a"]))
         self.assertEqual(result.returncode, 1)
         self.assertFalse(combined["quarantine"]["green"])
 
     def test_shards_that_read_different_event_bases_are_red(self):
-        result, combined = self.combine(self.colors(["a"], ["a"]), at=("b" * 40, "c" * 40))
+        result, combined = self.combine(self.journal(["a"], ["a"]), at=("b" * 40, "c" * 40))
         self.assertEqual(result.returncode, 1)
         self.assertEqual(combined["quarantine"]["at"], ["b" * 40, "c" * 40])
         self.reset()
-        result, _ = self.combine(self.colors(["a"], ["a"]), at=("b" * 40, None))
+        result, _ = self.combine(self.journal(["a"], ["a"]), at=("b" * 40, None))
         self.assertEqual(result.returncode, 1)
 
     def reset(self):
