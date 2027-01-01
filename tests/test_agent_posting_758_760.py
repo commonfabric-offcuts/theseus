@@ -556,7 +556,8 @@ class AgentPostingCarryCase(ReaderCase):
                 ("> Context.\n\n**Should Dr. Lee ship?** A check passed.", True),
                 ("> Context.\n\n**@owner** May I ship?", False),
                 ("@[owner]\nMay I ship?", False),
-                ("Can I use the [report](https://example.org/" + "a" * 150 + ")?", True),
+                ("Can I use the [report](https://example.org/" + "a" * 2000 + ")?", True),
+                ("I chose A. Should I proceed?", False),
                 ("Check [the report](https://example.org/?)", False),
                 ("Use `ready?` as the label.", False),
                 ("?", False)]:
@@ -606,6 +607,25 @@ class AgentPostingCarryCase(ReaderCase):
             self.assertEqual(code, 0, output)
             self.assertNotIn("120 characters", output + advice)
             self.assertEqual(self.public(), before)
+
+    def test_human_ask_advice_is_independent_of_decision_extraction(self):
+        command = ("reply", self.root(), "--quote", "Opening")
+        choices = ("--option", "Ship", "--option", "Wait", "--default", "Wait")
+        late = "I chose A. Should I proceed?"
+        linked = "Can I send the [report](https://example.org/" + "a" * 2000 + ")?"
+        for body, warn in [(late, True), (linked, False)]:
+            with self.subTest(body=body[:22]):
+                code, output, advice = self.run_cli(*command, "--asks", "owner", *choices, body)
+                self.assertEqual(code, 0, advice)
+                self.assertTrue(self.source({"kind": "message", "id": output.split()[1]})["body"].endswith(body))
+                self.assertEqual("120 characters" in advice, warn)
+        # A saved decision uses literal text, including its URL, and the existing wait limit.
+        self.assertEqual(cli._first_decision_question(late), late)
+        self.assertIsNone(cli._first_decision_question(linked))
+        code, _, advice = self.run_cli(*command, "--decide", "owner", *choices, linked)
+        self.assertEqual(code, 2)
+        self.assertIn("DECISION_QUESTION_REQUIRED", advice)
+        self.assertNotIn("120 characters", advice)
 
     def test_human_ask_go_ahead_still_posts_twice_with_advice(self):
         command = ("reply", self.root(), "--quote", "Opening", "--asks", "owner", "--go-ahead")

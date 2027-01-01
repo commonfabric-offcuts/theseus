@@ -741,6 +741,12 @@ def decision_in_tell(body, people=()):
     return False
 
 
+def _question_prose(question):
+    prose = _LABEL_QUOTES.sub(lambda label: "\0" * len(label[0]), mask_code_spans(question))
+    # Mask abbreviations only in their continuing context and retain the original offsets.
+    return _DECISION_ABBREVIATION.sub(lambda abbreviation: abbreviation[0][:-1] + "\0", prose)
+
+
 def _first_decision_question(body):
     lines = []
     for line in _authored_lines(body):
@@ -749,9 +755,7 @@ def _first_decision_question(body):
         elif lines:
             break
     question = " ".join(lines)
-    prose = _LABEL_QUOTES.sub(lambda label: "\0" * len(label[0]), mask_code_spans(question))
-    # Mask abbreviations only in their continuing context and retain the original offsets.
-    prose = _DECISION_ABBREVIATION.sub(lambda abbreviation: abbreviation[0][:-1] + "\0", prose)
+    prose = _question_prose(question)
     match = _ASK_QUESTION_END.search(prose)
     if (match and match.end() <= LINKED_WAIT_TEXT_CHARS
             and not _DECISION_STATEMENT_END.search(prose, 0, match.start())):
@@ -770,9 +774,14 @@ def _short_ask_opening(body):
     opening = next(_authored_parts(body, include_code=False), "")
     if _ADDRESS_NAME.match(opening):
         return False
-    question = _first_decision_question(opening)
-    return (question is not None and not question.startswith("?") and question_in_prose(question)
-            and agent_prose.authored_length(question) <= 120)
+    # A decision wait is capped in raw text and allows single-letter initials.
+    # The reminder checks the visible opening sentence instead.
+    prose = _question_prose(opening)
+    match = _ASK_QUESTION_END.search(prose)
+    if not match or match.start() == 0 or agent_tldr.headline_has_sentence_break(prose[:match.end()]):
+        return False
+    question = opening[:match.end()]
+    return question_in_prose(question) and agent_prose.authored_length(question) <= 120
 
 
 def _ask_count(body):
