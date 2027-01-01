@@ -144,6 +144,17 @@ the release record. Update the landing kit and installed release guard
 together before the next group. Group preflight checks that the installed
 guard supports approved group ordering before it admits a merge.
 
+For a manually resolved group carry, put both Audit references in
+`SPEC.json` under `group_reviews`, keyed by the item number as a string.
+Use `source` and `resolution` objects, each with `message_id` and `revision`.
+The first public Ship must name the frozen head and the second must name
+the carry, in the same approved review round and source topic. Use the
+canonical verdict line for each. The worker checks the carry parents and
+current reviews before each merge attempt and saves the proof alongside
+the comparison in `GROUP-PREMERGE.json`. Publication checks the same proof
+through deployment. Keep the original packet intact on recovery. Only the
+published Release 1293 packet can use its pinned pre-deployment transcript.
+
 Restart the same detached command if the worker was interrupted. When
 GitHub already merged it, the worker checks that merge's parents and tree
 against the admitted offer. If GitHub confirms the PR is unmerged and the
