@@ -122,7 +122,7 @@ async function check(browser, width, { origin, instance, ask }) {
     await press(trigger);
     await asks.nth(5).waitFor();
     await idle();
-    const title = overlay.locator('h2');
+    const title = overlay.locator('#for-you-title');
     assert(await focus(title));
     questions.unshift(question(0));
     await page.evaluate(() => window.changeCount());

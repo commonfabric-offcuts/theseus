@@ -133,30 +133,6 @@ Done, Archived and Trash expand in the desktop column or below the days on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
-## For you
-
-Show more keeps its place while loading. Live count changes wait for the
-page and trigger one quiet refresh of the pages already fetched. When new
-Asks arrive above the reading position, the refresh follows the fresh
-cursor to recheck displaced rows. It allows for growth in the Ask count and
-stops after three extra pages without overlap, so a withdrawn row cannot
-cause an open-ended search. Press the same button to retry a failed page.
-Clew checks the visible pages again before following a fresh cursor. A page
-with only duplicates or rows from another outcome can advance automatically,
-up to three empty pages per press.
-
-Live arrivals appear above older rows in their group, including before the
-first press. If many withdrawals hide a burst of arrivals, the three-page
-limit can leave a previously visible row unconfirmed. For example, if 30
-unseen Asks disappear and 31 arrive while page two loads, the total grows
-by only one. Clew drops rows it cannot recheck. Use Show more to reach
-them again.
-
-The paging check uses 60 synthetic deliveries in both scopes and delays
-panel reads by two seconds. It also inserts six Asks during a page request,
-withdraws one, and inserts another 36 while checking order and focus. Set
-`CLEW_PICTURES` to an existing directory to save the loading and retry states.
-
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
@@ -184,6 +160,30 @@ Close or Escape keeps the draft and returns to the previous
 reply. While sending, the field and pictures belong to the pending submission.
 Check send reconciles that operation after an interrupted request. Only a
 committed receipt opens the thread. Back returns to the previous reply target.
+
+## For you
+
+Show more keeps its place while loading. Live count changes wait for the
+page and trigger one quiet refresh of the pages already fetched. When new
+Asks arrive above the reading position, the refresh follows the fresh
+cursor to recheck displaced rows. It allows for growth in the Ask count and
+stops after three extra pages without overlap, so a withdrawn row cannot
+cause an open-ended search. Press the same button to retry a failed page.
+Clew checks the visible pages again before following a fresh cursor. A page
+with only duplicates or rows from another outcome can advance automatically,
+up to three empty pages per press.
+
+Live arrivals appear above older rows in their group, including before the
+first press. If many withdrawals hide a burst of arrivals, the three-page
+limit can leave a previously visible row unconfirmed. For example, if 30
+unseen Asks disappear and 31 arrive while page two loads, the total grows
+by only one. Clew drops rows it cannot recheck. Use Show more to reach
+them again.
+
+The paging check uses 60 synthetic deliveries in both scopes and delays
+panel reads by two seconds. It also inserts six Asks during a page request,
+withdraws one, and inserts another 36 while checking order and focus. Set
+`CLEW_PICTURES` to an existing directory to save the loading and retry states.
 
 ## Shared writing
 
