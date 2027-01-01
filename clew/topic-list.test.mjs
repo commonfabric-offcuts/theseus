@@ -190,38 +190,3 @@ test('a truncated tree uses a flat list from the first page through the last cur
   ]);
   assert.deepEqual(paints.at(-1)[0].map(row => row.id), ['a','b','c']);
 });
-
-test('folder, More and list Retry cancel a busy passive refresh before taking their own turn', async () => {
-  for (const action of ['toggle', 'more', 'retry']) {
-    const gate = Promise.withResolvers(), started = Promise.withResolvers();
-    let first = true;
-    const { list, calls, errors, paints } = setup({
-      page({ cursor, folder_id }) {
-        if (folder_id || cursor) return { items: [row('b')] };
-        return { items: [row()], next_cursor: 'older', folders: [{ id: 'f', name: 'F', parent_id: null }] };
-      },
-      async changes(windows) {
-        if (first) {
-          first = false;
-          started.resolve();
-          await gate.promise;
-        }
-        return { windows: windows.map(w => windowPage(w, [], 11)), topics: [] };
-      },
-    });
-    await list.show('w');
-    const waiting = list.refresh();
-    await started.promise;
-    const last = calls.length;
-    const { signal, readClass } = calls[last - 1].options;
-    assert.equal(readClass, 'background');
-    const press = action === 'toggle' ? list.toggle('f') : list[action]();
-    assert(signal.aborted);
-    gate.reject(Error('obsolete'));
-    await Promise.all([waiting, press]);
-    assert.deepEqual(errors, []);
-    assert.equal(calls.length - last, action === 'retry' ? 1 : 2);
-    assert(calls.slice(last).every(call => call.options.readClass === 'foreground'));
-    if (action !== 'retry') assert(paints.at(-1)[0].some(item => item.id === 'b'));
-  }
-});

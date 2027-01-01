@@ -1,7 +1,6 @@
 // One projection for the authenticated reader's current outcome. Visits can
 // come and go while this read is in flight. Only changing outcomes, losing
 // access or ending the session can retire it.
-import { passiveRead } from './passive-read.mjs';
 import { checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { reloader } from '../../web/live.mjs';
 import { folderState, folderTree, outlineRows } from './folders.mjs';
@@ -69,11 +68,9 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
-    let options, passive, pressed = false;
     const read = async (name, args) => {
-      options.signal.throwIfAborted();
-      const answer = await api.view(name, args, options);
-      options.signal.throwIfAborted();
+      const answer = await api.view(name, args, { signal, readClass: 'background' });
+      signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
@@ -191,7 +188,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
         await expand(next);
       }
-      options.signal.throwIfAborted();
+      signal.throwIfAborted();
       if (revision !== disclosure) return;
       changes?.(observed);
       checkpoints = saved;
@@ -213,35 +210,22 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     }
     const refresh = reloader(async () => {
       if (signal.aborted) return;
-      // A revalidation must leave More and Retry available. A press
-      // cancels its busy wait and takes the next turn in this same loader.
-      const manual = pressed;
-      pressed = false;
-      passive = painted && !manual ? new AbortController() : null;
-      options = passive ? passiveRead(AbortSignal.any([signal, passive.signal]))
-        : { signal, readClass: manual ? 'foreground' : 'background' };
-      if (!passive) busy(true);
+      busy(true);
       try {
         try { await update(); }
         catch (error) {
-          if (options.signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
           checkpoints = null;
           await update();
         }
-        if (!options.signal.aborted) failed(null);
+        if (!signal.aborted) failed(null);
       } catch (error) {
-        if (!options.signal.aborted) failed(error);
+        if (!signal.aborted) failed(error);
       } finally {
-        if (!signal.aborted && !passive) busy(false);
-        passive = null;
+        if (!signal.aborted) busy(false);
       }
     });
-    function press() {
-      pressed = true;
-      passive?.abort();
-      return refresh();
-    }
-    return { controller, refresh, retry: press, get id() { return workspace; },
+    return { controller, refresh, get id() { return workspace; },
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -257,12 +241,12 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
         return [snapshot.title, ...path].join(' / ');
       },
-      more(id) { more = id; return press(); },
+      more(id) { more = id; return refresh(); },
       toggle(id) {
         if (!snapshot?.tree.has(id)) return;
         folders.set(id, !folders.open(id));
         disclosure++;
-        return press();
+        return refresh();
       } };
   }
   function retire() {
@@ -280,7 +264,6 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
-    retry: () => current?.retry(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },

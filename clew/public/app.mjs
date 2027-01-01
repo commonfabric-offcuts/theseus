@@ -2675,15 +2675,6 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   };
 }
 
-// A Live echo can arrive just after a receipt has repainted the topic.
-// Give the existing busy backoff time to recover on painted surfaces.
-// Keep initial reads and genuine failures on their normal error paths.
-function passiveRead(signal) {
-  const until = performance.now() + 30000;
-  return { signal, readClass: 'background', quietBusy: true,
-    whileBusy: () => !signal.aborted && performance.now() < until };
-}
-
 // Same tab, reader, key and schema as Opened in web/outline-rail.mjs.
 // A failed storage write still changes the open folders in this tab.
 function folderState(bootstrap, tab) {
@@ -2817,11 +2808,9 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
   let current;
   function start(workspace) {
     const controller = new AbortController(), { signal } = controller;
-    let options, passive, pressed = false;
     const read = async (name, args) => {
-      options.signal.throwIfAborted();
-      const answer = await api.view(name, args, options);
-      options.signal.throwIfAborted();
+      const answer = await api.view(name, args, { signal, readClass: 'background' });
+      signal.throwIfAborted();
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
@@ -2939,7 +2928,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         if (page?.next) next.levels.set(requestedMore, await pages(requestedMore, page));
         await expand(next);
       }
-      options.signal.throwIfAborted();
+      signal.throwIfAborted();
       if (revision !== disclosure) return;
       changes?.(observed);
       checkpoints = saved;
@@ -2961,35 +2950,22 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     }
     const refresh = reloader(async () => {
       if (signal.aborted) return;
-      // A revalidation must leave More and Retry available. A press
-      // cancels its busy wait and takes the next turn in this same loader.
-      const manual = pressed;
-      pressed = false;
-      passive = painted && !manual ? new AbortController() : null;
-      options = passive ? passiveRead(AbortSignal.any([signal, passive.signal]))
-        : { signal, readClass: manual ? 'foreground' : 'background' };
-      if (!passive) busy(true);
+      busy(true);
       try {
         try { await update(); }
         catch (error) {
-          if (options.signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+          if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
           checkpoints = null;
           await update();
         }
-        if (!options.signal.aborted) failed(null);
+        if (!signal.aborted) failed(null);
       } catch (error) {
-        if (!options.signal.aborted) failed(error);
+        if (!signal.aborted) failed(error);
       } finally {
-        if (!signal.aborted && !passive) busy(false);
-        passive = null;
+        if (!signal.aborted) busy(false);
       }
     });
-    function press() {
-      pressed = true;
-      passive?.abort();
-      return refresh();
-    }
-    return { controller, refresh, retry: press, get id() { return workspace; },
+    return { controller, refresh, get id() { return workspace; },
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -3005,12 +2981,12 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
         for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.unshift(row.name);
         return [snapshot.title, ...path].join(' / ');
       },
-      more(id) { more = id; return press(); },
+      more(id) { more = id; return refresh(); },
       toggle(id) {
         if (!snapshot?.tree.has(id)) return;
         folders.set(id, !folders.open(id));
         disclosure++;
-        return press();
+        return refresh();
       } };
   }
   function retire() {
@@ -3028,7 +3004,6 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     },
     path: id => current?.path(id) ?? '',
     refresh: () => current?.refresh(),
-    retry: () => current?.retry(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
@@ -3406,7 +3381,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     },
   });
   retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
   }, { signal });
   more.addEventListener('click', () => list.more(), { signal });
   return {
@@ -5585,6 +5560,15 @@ function waitingCount(signal, read, paint) {
     };
   }
   return { refresh, panelRead };
+}
+
+// A Live echo can arrive just after a receipt has repainted the topic.
+// Give the existing busy backoff time to recover on painted surfaces.
+// Keep initial reads and genuine failures on their normal error paths.
+function passiveRead(signal) {
+  const until = performance.now() + 30000;
+  return { signal, readClass: 'background', quietBusy: true,
+    whileBusy: () => !signal.aborted && performance.now() < until };
 }
 
 // The red New line in a topic ("New above"): just below the oldest message

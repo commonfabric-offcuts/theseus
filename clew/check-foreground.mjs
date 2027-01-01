@@ -24,19 +24,24 @@ async function board(command) {
 function instrument({ ask }) {
   const fetch = window.fetch.bind(window);
   const now = () => Math.round(performance.now());
-  let delay, until = 0, start, previous, missing, release;
+  let delay, until = 0, start, previous, missing, release, expected;
   const data = window.trial = { reads: [], commands: [], counts: [], warnings: 0 };
   window.hold = what => { delay = what; };
   window.resume = () => release();
   window.miss = () => { missing = true; };
   const pause = () => new Promise(resolve => { release = resolve; data.held = true; });
-  window.begin = blocked => {
+  window.begin = (blocked, words) => {
+    expected = words;
+    data.visible = null;
     start = now();
     if (blocked) until = start + 10000;
     data.reads = [];
     data.commands = [];
     data.counts = [];
     data.warnings = 0;
+    data.listWarning = null;
+    data.topicWarning = null;
+    data.panelWarning = null;
     data.rechecked = false;
     data.removed = null;
     data.count = null;
@@ -66,7 +71,7 @@ function instrument({ ask }) {
       }
       data.commands.push({ kind, at: elapsed(), status: receipt.status });
     }
-    if (delay === name && name) {
+    if (delay === name && name || delay === 'scope' && name === 'for_you' && args.workspace_id && lane === 'foreground') {
       delay = null;
       const value = await response.json();
       data.older = value.count;
@@ -93,13 +98,13 @@ function instrument({ ask }) {
   };
   new MutationObserver(() => {
     if (!start) return;
-    const warning = document.querySelector('#retry:not([hidden]), #topics-failure:not([hidden])') ||
-      [...document.querySelectorAll('#for-you-dialog[open] .for-you-content > button:not([hidden])')]
-        .find(el => el.textContent === 'Retry');
-    if (warning) {
-      data.warnings++;
-      data.warning = warning.id || 'For you';
-    }
+    if (expected && data.visible == null && [...document.querySelectorAll('#messages .message-card')]
+        .some(el => el.textContent.includes(expected))) data.visible = elapsed();
+    if (document.querySelector('#topics-failure:not([hidden])')) data.listWarning ??= elapsed();
+    if (document.querySelector('#retry:not([hidden])')) data.topicWarning ??= elapsed();
+    if ([...document.querySelectorAll('#for-you-dialog[open] .for-you-content > button:not([hidden])')]
+        .some(el => el.textContent === 'Retry')) data.panelWarning ??= elapsed();
+    if (data.topicWarning != null || data.panelWarning != null) data.warnings++;
     const count = document.querySelector('#for-you-waiting')?.textContent.trim();
     if (count !== previous) {
       data.counts.push(count);
@@ -110,7 +115,7 @@ function instrument({ ask }) {
   }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
 }
 
-const begin = (page, block = false) => page.evaluate(block => window.begin(block), block);
+const begin = (page, block = false, words) => page.evaluate(args => window.begin(...args), [block, words]);
 const pauseOver = page => page.waitForFunction(() => elapsed() >= 10000, null, { timeout: 12000 });
 const settle = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -135,18 +140,24 @@ async function answer(page, { origin, ask, elsewhere }, scenario) {
   await row.waitFor();
   if (scenario === 'scope') {
     const filter = panel.getByRole('button', { name: /Made-up field notes/ });
-    await begin(page, true);
-    await page.evaluate(() => hold('for_you'));
+    await begin(page);
+    await page.evaluate(() => hold('scope'));
     await filter.click();
     await page.waitForFunction(() => trial.held);
+    const before = await snapshot(page);
+    assert.equal(before.reads.filter(r => r.name === 'for_you' && r.lane === 'foreground').length, 1);
+    // Only observe the new Tell. An opening echo could have refreshed
+    // the panel before the filter press and hidden a missing replay.
+    await begin(page, true);
     await board('tell');
-    await page.waitForFunction(() => trial.reads.some(r => r.global && r.blocked));
+    await page.waitForFunction(() => trial.reads.some(r => r.name === 'changes' && r.blocked));
+    assert(!(await snapshot(page)).reads.some(r => r.name === 'for_you' && !r.global));
     await page.evaluate(() => resume());
     await panel.locator('article[data-message="' + elsewhere + '"]').waitFor({ state: 'detached' });
     assert.equal(await filter.getAttribute('aria-pressed'), 'true');
     await page.waitForFunction(() => trial.reads.some(r => r.name === 'for_you' && !r.global && r.blocked));
     const log = await snapshot(page);
-    assert.equal(log.reads.filter(r => r.name === 'for_you' && r.lane === 'foreground').length, 1);
+    assert(!log.reads.some(r => r.name === 'for_you' && r.lane === 'foreground'));
     assert(!log.warnings);
     return log;
   }
@@ -249,11 +260,11 @@ async function topic(page, { origin, harbor }, scenario) {
     const replacement = 'Confirmed replacement ' + n;
     if (history) await page.evaluate(value => { window.recheck = value; }, { id: older, body: replacement });
     await field.fill(words);
-    await begin(page, !stale && !edit && n === 1);
+    await begin(page, !stale && !edit && n === 1, words);
     await field.press('Meta+Enter');
     const sent = cards.filter({ hasText: words }).last();
     await sent.waitFor({ state: 'attached' });
-    const shown = await page.evaluate(() => elapsed());
+    const shown = await page.evaluate(() => trial.visible);
     if (history) await card(older).filter({ hasText: replacement }).waitFor({ state: 'attached' });
     if (stale) {
       await page.evaluate(() => resume());
@@ -262,7 +273,7 @@ async function topic(page, { origin, harbor }, scenario) {
     await settle(page);
     const log = await snapshot(page);
     checkOpening(log, 'message.send');
-    assert(shown < 1500 && !log.warnings);
+    assert(shown != null && shown < 1500 && !log.warnings);
     assert.equal(log.reads.filter(row => row.name === 'topic_opening').length, 1);
     if (history) {
       assert(log.rechecked);
@@ -282,12 +293,12 @@ async function topic(page, { origin, harbor }, scenario) {
         await room.getByRole('button', { name: 'Edit', exact: true }).click();
         const entry = room.getByRole('textbox', { name: 'Your message' });
         await entry.fill(text);
-        await begin(page, revision === 1);
+        await begin(page, revision === 1, text);
         await entry.press('Meta+Enter');
         await cards.filter({ hasText: text }).waitFor({ state: 'attached' });
         const saved = await snapshot(page);
         checkOpening(saved, 'message.edit');
-        assert(!saved.warnings);
+        assert(saved.visible != null && saved.visible < 1500 && !saved.warnings);
         all.push(saved);
       }
     }
@@ -326,11 +337,16 @@ try {
           const check = scenarios.indexOf(scenario) < 6 ? topic : answer;
           const result = await check(page, info, scenario);
           assert.deepEqual(errors, []);
-          console.log(JSON.stringify({ ...label, pass: true, result }));
+          // Test both outcomes independently. The list can warn even if
+          // the topic and the panel never do. Either failure stops a release.
+          const listPass = [result].flat().every(row => row.listWarning == null);
+          if (!listPass) process.exitCode = 1;
+          console.log(JSON.stringify({ ...label, pass: listPass, foregroundPass: true, listPass, result }));
         } catch (error) {
           process.exitCode = 1;
-          console.error(JSON.stringify({ ...label, pass: false, error: error.stack, errors,
-            result: await snapshot(page).catch(() => null) }));
+          const result = await snapshot(page).catch(() => null);
+          console.error(JSON.stringify({ ...label, pass: false, foregroundPass: false,
+            listPass: result?.listWarning == null, error: error.stack, errors, result }));
         } finally {
           await page.close();
         }

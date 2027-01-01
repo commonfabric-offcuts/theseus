@@ -403,6 +403,9 @@ The check refuses background reads for ten seconds, releases an older
 snapshot last, and races a written answer against the For you count in
 both orders. Each case runs in Chromium and WebKit at 390 and 1440 px.
 Append case names such as `history`, `local` or `live-first` to run a subset.
+The output records foreground behavior and list warnings separately.
+A warning on either surface fails the full run, including a list warning
+from a background retry unrelated to the saved action.
 
 Run `check-unread.mjs` with the same fixture and scratch arguments as
 `check-reply.mjs`. It checks a send after six messages, a refresh marking

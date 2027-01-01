@@ -501,9 +501,12 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
       }
     } finally {
       if (reading === request) {
+        const replay = refreshPending && !requestSignal.aborted;
         reading = null;
+        // A failed page can leave its siblings in busy backoff.
+        request.abort();
         panel.removeAttribute('aria-busy');
-        if (refreshPending && !requestSignal.aborted) void load(true, true);
+        if (replay) void load(true, true);
       }
     }
   }
