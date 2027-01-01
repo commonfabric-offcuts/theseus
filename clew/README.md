@@ -142,7 +142,11 @@ to expand it. Text wraps and grows from two lines, including restored text.
 Enter inserts a line break and Command-Enter sends. Paste images or pick files.
 Pictures appear above their names while uploading and when a draft reopens.
 Each selection has its own preview and Remove button, even for identical names.
-Use Check confirmation and Continue upload to recover interrupted attachments.
+Send or Command-Enter while pictures upload queues one send in the open
+writer, even for a picture alone. Edits, changes to recipients or pictures,
+and leaving the writer cancel it. An interrupted upload is checked when the
+draft reopens. Try again continues an unconfirmed upload only after checking
+the original operation. Reopening or retrying never sends the message.
 Close or Escape keeps the draft. Check send looks up an interrupted submission.
 
 If this browser cannot open its draft store, the box shows a notice and

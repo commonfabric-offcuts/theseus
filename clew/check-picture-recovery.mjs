@@ -114,11 +114,11 @@ async function exercise(browser, width, scenario) {
     assert.equal((await (await saved).json()).status, 'committed');
     if (scenario === 'clipboard') {
       assert((await paste(field, 'text')).native);
-      assert.doesNotMatch(await root.textContent(), /picture wasn't added/);
+      assert.doesNotMatch(await root.textContent(), /picture wasn’t added/);
       assert(await send.isEnabled());
       for (const type of ['empty', 'unreadable']) {
         await paste(field, type);
-        assert.match(await root.textContent(), /The picture wasn't added\./);
+        assert.match(await root.textContent(), /The picture wasn’t added\./);
         assert(await send.isDisabled());
         assert.equal(await field.inputValue(), words);
         await shot(type);
@@ -150,8 +150,9 @@ async function exercise(browser, width, scenario) {
     assert.equal(await field.inputValue(), words);
     if (held) {
       await page.waitForFunction(() => window.uploadHeld);
-      assert(await send.isDisabled());
+      assert(await send.isEnabled());
       await field.press('Meta+Enter');
+      assert.equal(await send.textContent(), 'Sending…');
       assert.equal(prepared.length, 0);
     } else await root.getByText('orchard.png · Ready').waitFor();
     const picked = await page.evaluate(selection, scenario);
@@ -174,17 +175,17 @@ async function exercise(browser, width, scenario) {
           const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
           child.setDefaultTimeout(8500);
           const heldBox = child.locator('#reply[data-journal=ready]');
-          await heldBox.getByRole('status').filter({ hasText: "The picture wasn't restored." }).waitFor();
+          await heldBox.getByRole('status').filter({ hasText: "The picture wasn’t restored." }).waitFor();
           assert(await heldBox.locator('[data-send]').isDisabled());
           assert(!await heldBox.locator('textarea').isEditable());
           await child.close();
           // Closing the window takes the parent back to the opened thread.
           await page.locator('#messages[data-thread-id="' + ask + '"]').waitFor();
-          await status.filter({ hasText: "The picture wasn't restored." }).waitFor();
+          await status.filter({ hasText: "The picture wasn’t restored." }).waitFor();
         }
         await field.waitFor();
         assert.equal(await field.inputValue(), words);
-        assert.match(await status.textContent(), /The picture wasn't restored\./);
+        assert.match(await status.textContent(), /The picture wasn’t restored\./);
         assert(await send.isDisabled());
         assert(!await field.isEditable());
         if (!rail) await shot('locked');
@@ -201,7 +202,7 @@ async function exercise(browser, width, scenario) {
       await field.waitFor();
       assert.equal(await field.inputValue(), words);
       if (scenario === 'missing') {
-        await status.filter({ hasText: "The picture wasn't restored." }).waitFor();
+        await status.filter({ hasText: "The picture wasn’t restored." }).waitFor();
         assert(await send.isDisabled());
         await shot('missing');
         await field.press('Meta+Enter');
@@ -209,16 +210,16 @@ async function exercise(browser, width, scenario) {
         assert.equal(sends, 0);
         await press(root.getByRole('button', { name: 'Remove orchard.png' }));
         await root.locator('[data-send]:enabled').waitFor();
-        assert.doesNotMatch(await status.textContent(), /picture wasn't restored/);
+        assert.doesNotMatch(await status.textContent(), /picture wasn’t restored/);
         console.log(JSON.stringify({ engine, width, scenario, blocked: true, sends }));
         return;
       }
       if (scenario === 'confirmed') {
-        await status.filter({ hasText: "The picture wasn't restored." }).waitFor();
-        assert(await send.isDisabled());
-        await press(root.getByRole('button', { name: /Check confirmation/ }));
+        // The server already has the publication. A lost local preview
+        // must not require a manual check or a second upload.
         await root.getByText('orchard.png · Ready').waitFor();
-        assert.doesNotMatch(await status.textContent(), /picture wasn't restored/);
+        assert.equal(prepared.length, 0);
+        assert.doesNotMatch(await status.textContent(), /picture wasn’t restored/);
         await root.locator('.reply-files img[alt="Preview unavailable"]').waitFor({ state: 'attached' });
       } else {
         assert.equal(await images.count(), picked.count);
@@ -235,9 +236,10 @@ async function exercise(browser, width, scenario) {
       }
       if (held && scenario !== 'confirmed') {
         assert(await send.isDisabled());
+        const again = root.getByRole('button', { name: /Try again/ });
+        await again.waitFor();
         await shot('recovered');
-        await press(root.getByRole('button', { name: /Check confirmation/ }));
-        await press(root.getByRole('button', { name: /Retry upload/ }));
+        await press(again);
       }
     }
     await root.getByText('orchard.png · Ready').waitFor();
@@ -256,7 +258,7 @@ async function exercise(browser, width, scenario) {
     await paste(field);
     const warning = await status.textContent();
     gate.resolve();
-    assert.match(warning, /The picture wasn't added\./);
+    assert.match(warning, /The picture wasn’t added\./);
     await status.filter({ hasText: 'Synthetic refusal' }).waitFor();
     assert.equal(await field.inputValue(), words);
     assert.equal(await images.count(), picked.count);
