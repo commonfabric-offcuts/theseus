@@ -1430,7 +1430,8 @@ MESSAGE_READS = {
                            "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate. "
                            "Named position IDs, paged acts and both recent and fallback clock queries apply VISIBLE. "
                            "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers. "
-                           "The unfiltered topic maximum can only rule out a later reply. It never leaves Core.", 59),
+                           "The unfiltered topic maximum and child existence checks can only rule out a later reply. "
+                           "Neither exposes a hidden message.", 60),
     "aim_next/message_design.py": ("the opening's reply link, after _editable checks visibility, "
                                      "authorship and an open outcome; private messages are refused before writing", 1),
     "aim_next/message_links.py": ("publication and backfill derive rows internally. The link page and same-URL lookup "

@@ -598,7 +598,13 @@ def awaiting_fields(db, actor, topic, items):
             continue
         root = item["stack_position"]["root_id"]
         if root not in others:
-            others[root] = _dossier(db, actor, root)[1]
+            # A root without any reply or incoming join has no other members.
+            # Historical joins and hidden children only force the visible walk.
+            single = root == item["id"] and db.execute(
+                "SELECT 1 FROM messages WHERE reply_to=? UNION ALL "
+                "SELECT 1 FROM message_acts WHERE kind='join' AND json_extract(value,'$.into')=? LIMIT 1",
+                (root, root)).fetchone() is None
+            others[root] = None if single else _dossier(db, actor, root)[1]
         item["awaiting_reply"] = others[root] is None or others[root] < item["seq"]
 
 
