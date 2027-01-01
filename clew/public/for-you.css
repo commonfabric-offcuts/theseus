@@ -136,6 +136,7 @@
 .for-you-excerpt strong { margin-inline-end: 8px; color: var(--ink); font-weight: 650; }
 .for-you-snippet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .for-you-line { margin: 8px 0 0; color: var(--read); }
+.for-you-line:empty { margin: 0; }
 .for-you-feedback:empty { margin: 0; }
 .for-you-write { margin-block-start: 10px; }
 .for-you-write .reply-box { margin-inline: 0; width: auto; }

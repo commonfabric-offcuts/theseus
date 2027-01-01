@@ -2500,7 +2500,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let panelCounts, countVersion = 0;
+  let panelCounts, railChanged, countVersion = 0;
   let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
@@ -2600,6 +2600,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         rows = arrangeItems(items, order);
         stamp = observed;
         paint();
+        railChanged?.();
       } else if (badges) {
         const updates = new Map();
         for (let i = 0; i < rows.length; i += limit) {
@@ -2664,7 +2665,15 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   signal.addEventListener('abort', clear, { once: true });
   return {
     clear, select,
-    waitingRail: () => new Map(rows?.map(row => [row.id, row.title])),
+    waitingRail(changed, lifetime) {
+      if (changed) {
+        railChanged = changed;
+        lifetime.addEventListener('abort', () => {
+          if (railChanged === changed) railChanged = null;
+        }, { once: true });
+      }
+      return new Map(rows?.map(row => [row.id, row.title]));
+    },
     showWaits(counts) {
       // An older directory read can still provide names and order, but
       // must not put back a badge the reader just cleared in For you.

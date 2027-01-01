@@ -57,10 +57,21 @@ def grouped(board):
         (extra["Reef"], "Where should we moor?"), (extra["Summit"], "Who will bring the map?"),
         (extra["Reef"], "Shall we start at low tide?"),
     ]:
-        post(board, topic, words, intent="ask", addressees=["reader"],
+        message = post(board, topic, words, intent="ask", addressees=["reader"],
              ask_wait={"root_id": None, "cover_revision": 0, "questions": [
                  {"actor_id": "reader", "text": words, "options": ["Yes", "No"],
                   "default": "Yes", "reason": None}]})
+        if topic == "orchard":
+            result["gate"] = message
+    # Two distinct Asks share a single waiting thread. Core presents the
+    # newer one until the reader answers it.
+    root = result["second"]
+    revision = board.store.view("worker", "dossier_cover", {"message_id": root})["cover_revision"]
+    result["followup"] = post(board, "orchard", "Can we use the other crates first?", reply_to=root,
+                              reply_without_quote="A second question in this thread.", intent="ask", addressees=["reader"],
+                              ask_wait={"root_id": root, "cover_revision": revision, "questions": [
+                                  {"actor_id": "reader", "text": "Use the other crates?", "options": ["Yes", "No"],
+                                   "default": "Yes", "reason": None}]})
     waiting = board.view("for_you", {"window": True})
     assert waiting["count"] == 12 and len(waiting["items"]) == 6 and waiting["next_cursor"] is not None, waiting
     return result
