@@ -118,7 +118,9 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     card.dataset.space = String(gap.space);
   }
   const hideDivider = !gap.day && !gap.wait;
-  const hideMeta = gap.sameMinute;
+  const revised = !item.removal && !item.withheld && Boolean(item.edited_ms || item.struck || item.revision > 1);
+  const hideMeta = gap.sameMinute && !revised;
+  meta.classList.toggle('was-edited', revised);
   if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
   if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
@@ -153,15 +155,22 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     } else name.replaceChildren();
     card.setAttribute('aria-label', detail ? who + ' ' + detail : who);
   }
-  // A live refresh may arrive just after the receipt. Keep the confirmed
-  // line until a different revision, reopening, wake or removal.
-  if (entry.answered?.revision === item.revision && !item.removal && !item.withdrawal && !item.withheld &&
-      (entry.answered.until ? ask?.snoozed === entry.answered.until && Date.now() < ask.snoozed :
-       item.question?.state === 'answered')) return;
-  const style = JSON.stringify([ask, item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
-    item.removal && nameOf(writer), item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
-  if (entry.style === style && entry.body === item.body) return;
-  entry.answered = null;
+  // A receipt outlives the question controls. File access
+  // can still change on this revision, so keep its lifetime separate.
+  const keepReceipt = entry.answered && entry.answered.revision === item.revision &&
+    !item.removal && !item.withdrawal && !item.withheld &&
+    (entry.answered.until ? ask?.snoozed === entry.answered.until && Date.now() < ask.snoozed :
+     item.question?.state === 'answered');
+  const askStyle = ask && JSON.stringify(ask);
+  const style = JSON.stringify([item.revision, item.author_kind, item.withheld, item.removal, item.withdrawal, item.reply_basis,
+    item.removal && nameOf(writer), item.edited_ms, item.struck, item.attachments, item.unavailable_file_ids, item.preview]);
+  if (entry.style === style && entry.body === item.body &&
+      (keepReceipt || !entry.answered && entry.askStyle === askStyle)) return;
+  if (!keepReceipt) {
+    entry.releaseAsk?.();
+    entry.releaseAsk = entry.answered = null;
+    entry.askStyle = askStyle;
+  }
   entry.style = style;
   entry.body = item.body;
   if (entry.retire) {
@@ -171,15 +180,12 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     entry.words = words.cloneNode(false);
     words.replaceWith(entry.words);
   }
-  if (ask) {
-    const retire = drawWords(entry.words, item, session, onExpanded);
-    const release = showAsk(entry, ask, session, handlers);
-    entry.retire = () => { retire?.(); release(); };
-  } else if (item.removal || item.withheld) {
+  if (item.removal || item.withheld) {
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
-    entry.retire = drawWords(entry.words, item, session, onExpanded);
+    entry.retire = drawWords(entry.words, item, session, onExpanded, name);
+    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
   }
 }
 
@@ -191,8 +197,12 @@ export function mountCards(host, signal, session, onRead, handlers) {
   const cover = mountCover(host.ownerDocument, signal, session);
   const doc = host.ownerDocument;
   const reading = observeReading(host, signal, session, cards, onRead);
+  function retire(entry) {
+    entry.releaseAsk?.();
+    entry.retire?.();
+  }
   signal.addEventListener('abort', () => {
-    for (const entry of cards.values()) entry.retire?.();
+    for (const entry of cards.values()) retire(entry);
     cards.clear();
   }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
@@ -209,7 +219,7 @@ export function mountCards(host, signal, session, onRead, handlers) {
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
-      entry.retire?.();
+      retire(entry);
       entry.card.remove();
       cards.delete(id);
     }

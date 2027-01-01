@@ -185,7 +185,61 @@
   padding: 2px 6px;
   pointer-events: none;
 }
-.fence-copy-announcement.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.message-meta.was-edited { flex-wrap: wrap; }
+.message-card .message-meta.was-edited .message-link { top: 0; }
+.pins-details .pin-words > time { font-size: 13px; color: var(--read); margin-inline-end: 7px; }
+.pins-details .pin-words > .message-edited { padding-inline: 0; }
+.for-you-ask > :is(.for-you-changes, .for-you-details) { margin-block-start: 12px; }
+.message-edited, .pins-details .message-edited, .room-meta .message-edited {
+  font-family: inherit;
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1.4;
+  border: none;
+  padding: 0 3px;
+  background: transparent;
+  color: var(--read);
+}
+button.message-edited, .pins-details button.message-edited, .room-meta button.message-edited {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+button.message-edited:hover, .message-edited[aria-expanded=true] { color: var(--ink); text-decoration: underline; }
+.added-words { background: #25483d; color: #dbffea; }
+.struck-words { color: #ffbab5; }
+.message-file, .pins-details .message-file, .room-words .message-file {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 9px;
+  width: 100%;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 7px 0;
+  margin-top: 5px;
+  color: var(--ink);
+  background: none;
+  border: none;
+  border-top: 1px solid var(--ownEdge);
+  border-radius: 0;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.message-file svg { width: 18px; height: 18px; fill: none; stroke: currentColor; }
+.message-file small, span.message-file, .room-words span.message-file, .pins-details span.message-file { color: var(--read); font-size: 13px; }
+.message-file [role=status] { grid-column: 2 / -1; }
+button.message-file:hover > span:first-of-type { text-decoration: underline; }
+@media (max-width: 760px), (pointer: coarse) {
+  button.message-edited, .room-meta button.message-edited, .pins-details button.message-edited,
+  .message-file, .pins-details .message-file, .room-words .message-file { min-height: 44px; }
+  .message-file small { grid-row: 2; grid-column: 2 / -1; }
+  .message-file > span:first-of-type { grid-column: 2 / -1; }
+}
 .message-picture {
   display: block;
   font-size: 14px;
@@ -193,16 +247,31 @@
   color: var(--read);
 }
 .message-picture[data-picture] {
+  appearance: none;
+  position: relative;
   width: 360px;
   max-width: 100%;
-  aspect-ratio: 4 / 3;
+  min-width: 44px;
   min-height: 44px;
   max-height: 420px;
   overflow: hidden;
-  background: var(--room);
-  border-radius: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
 }
-.message-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.message-picture[data-picture]:enabled { cursor: zoom-in; }
+.message-picture .picture-error {
+  position: absolute;
+  inset: 0;
+  background: var(--room);
+}
+.message-picture img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: min(8px, 5%);
+}
 .message-words .md-table-wrap { word-spacing: 0; }
 
 #thread-title {
@@ -338,11 +407,6 @@ html { overflow-anchor: none; }
   border-bottom: 11px solid transparent;
   overflow: hidden;
 }
-.message-card.own[data-fold-lines] .message-words {
-  box-shadow: none;
-  outline: 1px solid var(--ownEdge);
-  outline-offset: -1px;
-}
 .message-card[data-id]:focus-visible .message-words { outline: 2px solid var(--ink); outline-offset: 2px; }
 .message-card[data-fold-lines="1"] .message-words { -webkit-line-clamp: 1; max-height: 45px; }
 /* Collapse the mapped blank line to one inline break. A block here
@@ -367,7 +431,7 @@ html { overflow-anchor: none; }
   text-indent: 0;
 }
 .message-card[data-fold-lines="intro"] .message-words :is(.md-quote, .reply-basis-mark, .after-intro, .paragraph-break, .intro-gap),
-.message-card[data-fold-lines] .message-more { display: none; }
+.message-card[data-fold-lines] :is(.message-more, .message-file) { display: none; }
 .message-bubble {
   position: relative;
   width: fit-content;
@@ -375,6 +439,101 @@ html { overflow-anchor: none; }
 }
 .own .message-bubble { margin-left: auto; }
 .message-bubble > .message-words { max-width: 100%; }
+.message-bubble.with-fold {
+  background: var(--peer);
+  border-radius: var(--bubble-radius);
+}
+.own .message-bubble.with-fold {
+  background: var(--own);
+  box-shadow: inset 0 0 0 1px var(--ownEdge);
+}
+.message-card .message-bubble.with-fold > .message-words {
+  width: 100%;
+  background: none;
+  box-shadow: none;
+  border-radius: var(--bubble-radius) var(--bubble-radius) 0 0;
+}
+.lit .message-bubble.with-fold { outline: 1px solid var(--struct); }
+.message-card.lit .message-bubble.with-fold > .message-words { outline: none; }
+.message-card[data-id]:focus-visible .message-bubble.with-fold { outline: 2px solid var(--ink); outline-offset: 2px; }
+.message-card[data-id]:focus-visible .message-bubble.with-fold > .message-words { outline: none; }
+.message-card[data-fold-lines] .message-bubble { margin-bottom: 7px; }
+.message-card[data-fold-lines] .message-bubble::after {
+  content: "";
+  position: absolute;
+  inset: 100% 9px auto;
+  height: 6px;
+  border: 1px solid var(--ownEdge);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  background: color-mix(in srgb, var(--peer), var(--ground) 40%);
+  pointer-events: none;
+}
+.message-card[data-fold-lines] .message-words :is(.message-picture, .md-image, .message-file, .message-answered-in, .message-subject),
+.message-words.measuring-fold :is(.message-picture[data-picture], .message-file, .message-answered-in, .message-subject, .message-more) { display: none; }
+/* Exclude spacing from the natural line count, preserving text widths. */
+.message-card .message-words.measuring-fold > :is(.md-list, .md-quote, .md-image) { margin-block: 0; }
+.message-words.measuring-fold > .md-quote { line-height: 24px; }
+.message-words.measuring-fold .paragraph-break { height: 0; }
+/* Use the same line boxes for counting and clipping. Keep horizontal
+   insets so wrapped table cells have the same width as when open. */
+.message-words.measuring-fold :is(.md-fence, .md-table-wrap),
+.message-card[data-fold-lines] .message-words :is(.md-fence, .md-table-wrap) { margin-block: 0; }
+.message-words.measuring-fold :is(.md-pre, .md-table th, .md-table td),
+.message-card[data-fold-lines] .message-words :is(.md-pre, .md-table th, .md-table td) {
+  padding-block: 0;
+  border-block: 0;
+  line-height: 24px;
+}
+/* WebKit counts table cells separately toward the line clamp. Keep
+   the table together and let the existing height clip it by row. */
+.message-card[data-fold-lines] .message-words :where(.md-table-wrap) {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+}
+/* A horizontal scrollbar is not another line of text. */
+.message-words.measuring-fold :is(.md-pre, .md-table-wrap) { overflow-x: hidden; }
+.message-card[data-fold-lines] .message-words :is(.md-pre, .md-table-wrap) { scrollbar-width: none; }
+/* A two-line fence can fold to one line. Fit its copy icon in that line. */
+.message-card[data-fold-lines] .message-words .fence-copy { top: 0; padding: 3px; }
+.message-fold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 35px;
+  padding: 6px var(--bubble-inset);
+  border: 0;
+  border-top: 1px solid var(--ownEdge);
+  border-radius: 0 0 var(--bubble-radius) var(--bubble-radius);
+  background: transparent;
+  color: var(--ink);
+  font: 600 14px/20px var(--type);
+  text-align: start;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.message-fold::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: -3px 1px 0 2px;
+  border: solid var(--read);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.message-fold[aria-expanded=true]::before { margin-top: 3px; transform: rotate(225deg); }
+.message-fold::after { content: attr(data-label); }
+.message-fold:focus-visible { background: var(--hover); }
+@media (hover: hover) {
+  .message-fold:hover { background: var(--hover); }
+}
+@media (max-width: 760px) {
+  .message-fold { min-height: 44px; }
+}
 .message-bar {
   display: flex;
   position: absolute;

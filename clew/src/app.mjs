@@ -47,7 +47,7 @@ let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('
 let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
-let forYou, forYouWorkspace, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
 const forYouButton = get('for-you'), retry = get('retry');
 
 function forYouArrivals(counts, sequence) {
@@ -102,7 +102,7 @@ async function openForYou() {
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount,
+      updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -368,7 +368,7 @@ function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
   knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
-  forYouWorkspace = null;
+  forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
   reload = null;
@@ -401,7 +401,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -416,6 +416,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   }
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message');
+  const topicOnly = !!topicId && !messageId && history.state?.clewTopic === topicId;
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
   const summary = !topicId && query.get('outcome');
@@ -440,10 +441,11 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     messages.removeAttribute('aria-busy');
     notice.failed();
   };
-  const menus = mountMenus(page, signal, session, {
+  const threadRows = new WeakMap();
+  const menus = mountMenus(page, signal, session, { threadRows,
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
-    refresh, list: outline.refresh, life: life.signal, navigate, room: () => room,
+    refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
@@ -467,6 +469,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
   const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
+  if (topicOnly) selection.id = null;
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
     topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
@@ -475,14 +478,14 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
     message: actor => writer?.message(actor), navigate: href => navigate(href),
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place,
+  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
   const room = { ...session, topicId, refresh, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
-  const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, place, host: messages, paint,
+  const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
     failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
@@ -512,10 +515,10 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
     room.views = views;
     room.commit = opening.commit;
-    currentMessages = views.messages;
+    currentMessages = forYouMessages = views.messages;
     // Remove the empty-page notice before paging anchors the first card.
     // Otherwise the reading spacer preserves the old notice's height.
-    status.textContent = views.messages.size ? '' : 'Nothing here yet';
+    status.textContent = write && !views.messages.size ? 'Nothing here yet' : '';
     notice.clear(views.messages.size > 0);
     const thread = paging.update(views, opening, initial);
     if (initial && thread?.messages.length) timing?.cardsShown(topicId);
@@ -559,14 +562,15 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     }
     // The journal and reader share this selection. Never borrow a public
     // target from a different thread when this one is read-only.
-    if (thread) selection.id = publicTarget(thread, selection.id);
+    selection.id = thread ? publicTarget(thread, selection.id) : null;
+    if (!thread && !messageId && !topicOnly) history.replaceState({ ...history.state, clewTopic: topicId }, '');
     if (replyTo && (selection.id !== replyTo || views.messages.get(replyTo)?.withdrawal)) {
       reply.dataset.journal = 'read-only';
       reply.textContent = 'That message is no longer available for a reply.';
       timing?.report(session, signal, opening);
       return;
     }
-    if (!messageId) place.rememberReply(selection.id);
+    if (!messageId && thread) place.rememberReply(selection.id);
     const priorThread = thread?.id;
     topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
       // A reopened reply uses the current window. Never retain the first
@@ -595,7 +599,7 @@ async function open(timing, write, replyTo, searchTarget, transfer) {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || !notice.topicFailed) return;
     notice.clear();
-    status.textContent = messages.childElementCount ? '' : 'Nothing here yet';
+    status.textContent = write && !messages.childElementCount ? 'Nothing here yet' : '';
   };
   reload = () => read().then(confirmed, failed);
   await reload();
@@ -607,7 +611,7 @@ function refresh() {
   void teamCards?.update();
   return reload?.();
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -634,8 +638,8 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
     }
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
-  if (href) history.pushState(null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
+  void open(timing, write, replyTo, searchTarget, transfer, closed).catch(error => { if (error?.name !== 'AbortError') expired(); });
 }
 
 window.addEventListener('pagehide', () => {
@@ -745,6 +749,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     else if (page.hidden) closeSearch();
     if (page.hidden) {
       dismissMenus?.();
+      forYouMessages = null;
       forYou?.conceal();
     } else {
       forYou?.reveal();
@@ -772,7 +777,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #threads a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
@@ -841,6 +846,8 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     const waitingChanged = event.kind === 'commit' &&
       (event.forYouChanged ?? (event.contentChanged !== false));
     if (arrivalsChanged || waitingChanged || event.kind === 'commit' && event.readingChanged) {
+      // Until the next thread paint the old delivery can have stale access.
+      forYouMessages = null;
       const countsFromPanel = forYou?.refresh();
       if (waitingChanged && !countsFromPanel) readWaitingCount();
     }

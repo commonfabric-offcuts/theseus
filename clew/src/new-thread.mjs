@@ -188,6 +188,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       }
       target = requested;
       selection.id = target;
+      if (!create && !options.threadId) {
+        if (returning) document.getElementById('topic-new').focus({ preventScroll: true });
+        return;
+      }
       if (!create && messages().size && !target) {
         host.dataset.journal = 'read-only';
         host.textContent = 'No public message to reply to in this thread.';
@@ -230,6 +234,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     }
   }
   start.addEventListener('click', () => show(true), { signal });
+  document.getElementById('topic-new').addEventListener('click', () => show(true), { signal });
   // Only our own writing field may surrender a text shortcut. Other
   // inputs, open menus and input methods keep their keystrokes.
   function shortcut(event, input) {
