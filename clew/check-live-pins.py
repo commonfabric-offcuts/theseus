@@ -74,7 +74,10 @@ def main():
         mid = board.command("message.post", {"body": report(1), "divergence_reason": "Irrigation check"},
                             target, actor="worker")["message_id"]
         for name in ("Harvest dates", "Seed orders", None, "Tool repairs", "Fence supplies"):
-            message = board.post("orchard", name + "\n\nCheck with the orchard team on Thursday.") if name else mid
+            body = "Check with the orchard team on Thursday."
+            if name == "Fence supplies":
+                body += "\n\nMore fence supplies." * 28
+            message = board.post("orchard", name + "\n\n" + body) if name else mid
             if name == "Seed orders":
                 retractable = message
             board.command("topic_pin.set", {"kind": "message", "pinned": True},
@@ -103,10 +106,13 @@ def main():
                 continue
             if action == "reload":
                 board.post("orchard", "The truck has arrived.")
-            if action not in ("edit", "reload", "burst"):
+            if action not in ("edit", "reload", "burst", "grow"):
                 raise ValueError(action)
             for _ in range(3 if action == "burst" else 1):
-                board.command("message.edit", {"body": report(version + 1)}, {"message_id": mid},
+                words = report(version + 1)
+                if action == "grow":
+                    words += "\n| Terrace | 40 |" * 5
+                board.command("message.edit", {"body": words}, {"message_id": mid},
                               {"message_revision": version}, actor="worker")
                 version += 1
             print(json.dumps(version), flush=True)

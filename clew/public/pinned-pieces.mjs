@@ -1494,6 +1494,26 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
     return null;
   }
 
+  // A fixed scrollTop still lets the reader's line jump when a table
+  // above it grows. Measure around the synchronous swap, never across
+  // the network wait. The next grid row also handles two-column layouts.
+  function anchorBelow(node) {
+    if (host.hidden || !host.scrollTop || node.parentNode !== grid) return;
+    const edge = header.getBoundingClientRect().bottom;
+    const box = node.getBoundingClientRect();
+    if (box.top >= edge) return;
+    const focused = doc.activeElement?.closest('.pins-card');
+    for (let row = node.nextElementSibling; row; row = row.nextElementSibling) {
+      const { top, bottom } = row.getBoundingClientRect();
+      if (top >= host.getBoundingClientRect().bottom) return;
+      if (top === box.top || bottom <= edge || box.bottom > edge && row !== focused) continue;
+      return () => {
+        const shift = row.getBoundingClientRect().top - top;
+        if (shift) host.scrollTop += shift;
+      };
+    }
+  }
+
   function card(pin, size) {
     const node = make('article', 'pins-card'), line = make('div', 'pins-item-bar');
     const details = make('div', 'pins-details'), controls = make('div', 'pins-actions');
@@ -1544,8 +1564,10 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
         }
       }
       if (details.hidden) {
+        const restore = anchorBelow(node);
         pin = next;
         pinHeading(line, title, pin);
+        restore?.();
       } else void open(next);
     }
     async function open(next) {
@@ -1573,6 +1595,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
         if (same) { operation.abort(); return; }
         // Commit heading and body together. The last good content and its
         // controls remain live until this replacement has actually arrived.
+        const restore = background && anchorBelow(node);
         releaseBody();
         request = operation;
         version = piece.version;
@@ -1604,6 +1627,7 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
         const update = piece.update && pinUpdateButton(doc, piece.update, pin.kind === 'cover', old, active);
         if (!update) old?.remove();
         else if (!old) controls.prepend(update);
+        if (restore) restore();
       } catch (error) {
         if (active()) {
           // Retry on the next confirmation even if this kind has no

@@ -184,6 +184,30 @@ async function exercise(engine, browser, width) {
     await checkCard(confirmed);
     await page.evaluate(() => { window.holdSummary = false; window.resumeSummary(); });
     await checkCard(confirmed + 1);
+    // Pin four is being read. A table just above it gains five rows,
+    // then shrinks again. The pixels on screen matter more than scrollTop.
+    await cards.nth(4).scrollIntoViewIfNeeded();
+    await ready(cards.nth(4).filter({ hasText: 'More fence supplies' }));
+    const fourth = cards.nth(3).locator('.pins-piece-name');
+    await fourth.focus();
+    await frame();
+    await fourth.evaluate(button => {
+      const host = button.closest('#pins-gallery');
+      host.scrollTop += button.getBoundingClientRect().top - 165;
+    });
+    await frame();
+    const position = () => fourth.evaluate(button => {
+      if (button !== document.activeElement) throw Error('Lost focus on the fourth pin.');
+      return button.getBoundingClientRect().top;
+    });
+    const y = await position();
+    await capture('height-before');
+    for (const action of ['grow', 'edit']) {
+      await checkCard(await edit(action));
+      await frame();
+      assert(Math.abs(await position() - y) < 1, 'A table edit moved the next visible pin.');
+      if (action === 'grow') await capture('height-after');
+    }
     await pick(cards.first().getByText('Unpin', { exact: true }));
     await ready(find('#open-pins').filter({ hasText: 'Pinned 4' }));
     assert.equal(await cards.count(), 4);
