@@ -430,7 +430,12 @@ It holds back the total while opening and closing the same button, then
 checks the day, count, reading position, keyboard, taps, Reader and writer.
 `check-history.mjs` also traverses gaps inside the expanded history.
 The tab stores up to 300 manual fold choices per reader and topic by
-message ID. The message text stays in the existing reader.
+message ID. A second edge and a disclosure show what is hidden. The
+first tap or click opens a fold. A reader who opened a fold can fold it
+again with the Fold button. Other open messages have no such button.
+An automatic fold leaves the last line visible when the disclosure would
+take more room than that line and there is nothing else to reveal.
+The visible counts stay outside copied passages and quotes.
 
 
 Run `check-unread.mjs` with the same fixture and scratch arguments as
@@ -537,7 +542,7 @@ the same tab, including a sibling draft while the first window is away.
 
 Point at a message or press Tab from a focused card to reach its shared
 action bar. On a phone, tap the message once to show the bar at the bottom
-of the screen and again to fold. Reply starts the writer for that message.
+of the screen. Fold it with More or X. Reply starts the writer for that message.
 Thumbs up and React use the reader's reaction revisions. The pin here
 belongs to the message. The thread menu pins the entire thread.
 On your own messages, Reply, Pin and More keep their phone positions.
@@ -600,3 +605,37 @@ browser environment as the entry checks. The driver adds and removes
 synthetic members and publishes an addressed message on a disposable
 loopback board per engine and width. Set `CLEW_PICTURES` to an existing
 directory to capture Feed, List and Add.
+
+## Inline mentions
+
+Type @ in a reply, New thread, Reader, a thread window, a message edit or
+a Knowledge question. Participants who wrote in the current thread appear
+first. The topic roster supplies every name. Arrow keys move through them,
+Return or Tab inserts the selected name, and Escape dismisses the list.
+In a reply, Command-Return sends exactly what you typed, even with a
+suggestion selected. Picking a name edits only the text.
+
+Desktop choices open below the field when six rows or all matches fit.
+Otherwise they open above it. Widening a search keeps the list on the
+same side. Extra matches scroll within the available space. On phones,
+swipe the single row above the text. A faded edge indicates more names
+on that side.
+
+The shared composer rules determine the mention token. Clew checks
+names and handles against the outcome team as well as topic participants
+and reserves broadcast words. If the team is unavailable, suggestions
+stay closed. You can still write.
+
+A selection inserts immediately. You can keep typing while Clew rechecks
+the name. If it has become ambiguous, Clew removes just the name, keeps
+the @ and your other words, and offers the updated choices. If the check
+fails, your text stays intact. Send waits for the check. Editing text or
+changing files during that wait cancels the pending send. Press Send again
+to submit the changed draft. Core resolves recipients on send.
+
+Run `node clew/check-mentions.mjs FIXTURE SCRATCH [CHECKOUT]` with the
+entry checks’ browser environment. It creates a disposable loopback board
+with twelve choices. Set `CLEW_PICTURES` to an existing directory to
+capture both engines. The phone viewport leaves 520 px above the keyboard.
+Use `CLEW_CONTROL=1` only to reproduce the missing picker on Release 1282.
+Verify keyboard retention separately with an iPhone or iOS simulator.
