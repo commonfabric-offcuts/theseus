@@ -63,6 +63,15 @@ on that message are eligible for inline reads. Each row owns its verified
 object URLs until revision, removal, eviction or departure. Read more asks
 for one complete source at the displayed revision.
 
+Click or tap a picture, or focus it and press Return, to open the viewer
+in the thread or Reader. Left and right arrows or a swipe move through
+pictures in the loaded messages. Click to zoom at the pointer and click
+again to fit. On touch screens, pinch or double-tap to zoom. The + and
+− keys adjust zoom, 0 fits the image and 1 uses its screen size. Escape,
+Close or a click on the dark surround returns focus to the original picture.
+The desktop pop-out opens the existing image page with the message and
+attachment IDs. That page verifies access again.
+
 ## Visible messages
 
 After paint, observe only the mounted cards in this visit. A focused, visible
@@ -140,14 +149,20 @@ changes can reload affected pages. Counts update from projections. A reorder
 waits for the pointer to leave. The list never reads message history to count
 arrivals.
 
+Selecting a topic keeps its name in line with its neighbors. On desktop
+the connector stops 9 px before the name. Each folder level steps in 14 px
+up to four steps, leaving room for names at deeper levels. Long names yield
+space to the Ask tag or unread count. The outcome check covers these
+positions and phone taps through eight levels of nesting.
+
 After the draft guard succeeds, `outline.select()` highlights the pressed
 link and sets the title before the opening answers. The reader owns the
 opening receipt. Keep topic links in `#outline`, person and conversation
-links, and thread links in `#threads` and `#all-threads` on that same path.
+links, and thread links in `#threads`, `#topic-list` and `#all-threads` on that same path.
 
 ## Threads by day
 
-Threads or the open thread's chevron opens the full list over the reader.
+The **Threads** button opens the full list over the reader.
 The phone also accepts a left swipe. Back or Escape restores the thread,
 reading position and draft. This view has a same-address history entry.
 The compact rail uses the opening data. The full list and the code to
@@ -162,11 +177,42 @@ Done, Archived and Trash expand in the desktop column or below the days on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
+## Closing a thread
+
+The chevron, Close and Command-Right leave the thread in its list and return
+to the topic. The browser remembers that no thread is selected across
+refreshes, arrivals and Back. A message link always opens its own thread.
+When the opening reports threads closed with Keep on the original page,
+Clew reads the inclusive active list with `topic_open_dossiers`.
+
+Shift-Command-Right marks a thread done. Control-Command-Right archives it.
+Only a matching committed receipt closes the selected thread. Undo lasts
+eight seconds and checks the revision before returning to the reading
+position. A change to another thread leaves this one open. A popup returns
+its filing notice to the opener. Repeating the shortcut on a filed thread
+offers Reopen or Bring back without sending another filing command.
+
+When filing removes a focused row, the next shortcut acts on the following
+row, then the previous row if needed, then focus moves to New thread.
+Rows loaded by More may have only preview data. Before filing, Clew reads
+the missing root once with `topic_messages` and checks the receipt against
+the row's observed sequence.
+
+With no active threads the page offers New thread and ten rows each of
+Done and Archived, with More for each list. All three lists follow the rail’s
+saved order. A reply you wrote can change the latest message without moving a
+thread, so loading the next page keeps the first ten in place.
+Only active rows show activity times on the topic page. Done and Archived
+give the title the full row unless the thread is open in another window.
+Run `check-topic-page.mjs`
+with the same fixture and scratch arguments as `check-outcomes.mjs`.
+Set `CLEW_PICTURES` to capture the three topic states at each width.
+
 ## Reply
 
 Open a message with `/clew/?topic=orchard&message=<id>`. Otherwise the
 field resumes a draft in the open thread or addresses its newest public
-message. A thread with no public message is read-only. An empty topic uses its topic draft. Tap the compact field
+message. A thread with no public message is read-only. Choosing New thread in an empty topic opens its topic draft. Tap the compact field
 to expand it. Text wraps and grows from two lines, including restored text.
 Enter inserts a line break and Command-Enter sends. Paste images or pick files.
 Pictures appear above their names while uploading and when a draft reopens.
@@ -211,6 +257,26 @@ journal. The browser keeps the selected message ID per board, user and topic.
 Writing, attachments and operation IDs stay in their existing stores.
 Whispers and saved choices that this public field cannot display require
 the full editor.
+
+Clew holds one Web Lock per writer destination through each scoped draft
+check and save or send. When another tab sends, the next edit can use a
+verified empty successor. A competing draft pauses autosave while typing
+continues. Show it and Copy expose only supported public text. Before
+sending over it, Clew writes that text to the writer’s recovery journal
+and reads it back. If verification fails, the writer can cancel or explicitly
+accept losing the other draft. A different browser profile, device or client
+does not share the lock and can still write between the check and the command.
+
+Before a save or send, Clew checks up to 20 unsent entries alongside the
+draft. Rejected attempts can precede interrupted sends. Each unresolved
+reply must have different words or attachments, and an unfinished New thread
+keeps its reservation. A partial list stops the write and leaves typing enabled.
+Before changing reply cycles, Clew verifies up to 20 intervening submissions
+for that source and compares the current words and attachments with every
+confirmed send. A match, incomplete history or failed read leaves the field
+editable and stops publication. Send retries busy reads for up to 15 seconds.
+Waiting for a different tab has a separate 15-second limit that applies only
+until the tab acquires the lock. It cannot cancel a dispatched command.
 
 ## Opening records
 
@@ -265,6 +331,7 @@ Use the normal machine admission tool for checks. From the checkout root, run
 node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
@@ -276,6 +343,7 @@ node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -318,6 +386,16 @@ on a separate synthetic opening to measure peer and own bubbles, gaps,
 date changes, attribution and unavailable messages. `check-words.mjs`
 tests a verified local picture, an unavailable picture, an external URL,
 a mismatched revision, a successful retry and disposal on topic change.
+
+Run `node clew/check-pictures.mjs FIXTURE SCRATCH [CHECKOUT]` to check the
+thread and Reader viewer with synthetic PNGs at 1440, 1280 and 390 pixels.
+It checks native taps in both engines, touch swipes and pinch in Chromium,
+and pointer dragging and a simulated pinch in WebKit. It also checks the
+pop-out, draft, scroll and keyboard focus after dismissal. A native drag
+selects a caption before a delayed image arrives. The check compares the
+selection text and both screen coordinates in threads and Reader, including
+short messages and a right-aligned caption. Set `CLEW_PICTURES` to save
+the previews.
 
 On Clew the check also switches among the three topics, follows ten posts
 elsewhere without another opening, verifies a reply in the open topic via
@@ -381,7 +459,12 @@ It holds back the total while opening and closing the same button, then
 checks the day, count, reading position, keyboard, taps, Reader and writer.
 `check-history.mjs` also traverses gaps inside the expanded history.
 The tab stores up to 300 manual fold choices per reader and topic by
-message ID. The message text stays in the existing reader.
+message ID. A second edge and a disclosure show what is hidden. The
+first tap or click opens a fold. A reader who opened a fold can fold it
+again with the Fold button. Other open messages have no such button.
+An automatic fold leaves the last line visible when the disclosure would
+take more room than that line and there is nothing else to reveal.
+The visible counts stay outside copied passages and quotes.
 
 
 Run `check-unread.mjs` with the same fixture and scratch arguments as
@@ -488,7 +571,7 @@ the same tab, including a sibling draft while the first window is away.
 
 Point at a message or press Tab from a focused card to reach its shared
 action bar. On a phone, tap the message once to show the bar at the bottom
-of the screen and again to fold. Reply starts the writer for that message.
+of the screen. Fold it with More or X. Reply starts the writer for that message.
 Thumbs up and React use the reader's reaction revisions. The pin here
 belongs to the message. The thread menu pins the entire thread.
 On your own messages, Reply, Pin and More keep their phone positions.
@@ -551,3 +634,37 @@ browser environment as the entry checks. The driver adds and removes
 synthetic members and publishes an addressed message on a disposable
 loopback board per engine and width. Set `CLEW_PICTURES` to an existing
 directory to capture Feed, List and Add.
+
+## Inline mentions
+
+Type @ in a reply, New thread, Reader, a thread window, a message edit or
+a Knowledge question. Participants who wrote in the current thread appear
+first. The topic roster supplies every name. Arrow keys move through them,
+Return or Tab inserts the selected name, and Escape dismisses the list.
+In a reply, Command-Return sends exactly what you typed, even with a
+suggestion selected. Picking a name edits only the text.
+
+Desktop choices open below the field when six rows or all matches fit.
+Otherwise they open above it. Widening a search keeps the list on the
+same side. Extra matches scroll within the available space. On phones,
+swipe the single row above the text. A faded edge indicates more names
+on that side.
+
+The shared composer rules determine the mention token. Clew checks
+names and handles against the outcome team as well as topic participants
+and reserves broadcast words. If the team is unavailable, suggestions
+stay closed. You can still write.
+
+A selection inserts immediately. You can keep typing while Clew rechecks
+the name. If it has become ambiguous, Clew removes just the name, keeps
+the @ and your other words, and offers the updated choices. If the check
+fails, your text stays intact. Send waits for the check. Editing text or
+changing files during that wait cancels the pending send. Press Send again
+to submit the changed draft. Core resolves recipients on send.
+
+Run `node clew/check-mentions.mjs FIXTURE SCRATCH [CHECKOUT]` with the
+entry checks’ browser environment. It creates a disposable loopback board
+with twelve choices. Set `CLEW_PICTURES` to an existing directory to
+capture both engines. The phone viewport leaves 520 px above the keyboard.
+Use `CLEW_CONTROL=1` only to reproduce the missing picker on Release 1282.
+Verify keyboard retention separately with an iPhone or iOS simulator.

@@ -1,10 +1,12 @@
 import { nameForId } from '../../web/actor-names.mjs';
+import { mountMentions } from './mentions.mjs';
 import { PencilInput } from '../../web/pencil-keys.mjs';
 import { holdsWriting, keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
 import { imageTypes } from '../../web/upload-state.mjs';
-import { checkReply, openWriter, pendingReply, visibleQuote } from './writer.mjs';
+import { draftNotice } from './reply-notice.mjs';
+import { openWriter, pendingReply, visibleQuote } from './writer.mjs';
 
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
@@ -106,7 +108,7 @@ export async function mountReply(host, options) {
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
-  let session, timer, busy = false, composing = false, notice = '';
+  let session, timer, busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
     cancelSave();
@@ -114,8 +116,8 @@ export async function mountReply(host, options) {
   }
   function save() {
     cancelSave();
-    if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.conflict) return;
-    void session.save().catch(failed).finally(changed);
+    if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.sendConflict || session.recovery) return;
+    void drafts.save().catch(failed).finally(changed);
   }
   signal.addEventListener('abort', () => {
     cancelSave();
@@ -127,15 +129,33 @@ export async function mountReply(host, options) {
     if (signal.aborted) return;
     if (newThread) {
       const id = item.receipt.result.message_id;
-      if (typeof id === 'string' && id) newThread.published(id);
+      if (id && editor.journalExtras?.clewCopies?.length) {
+        notice = 'Sent.';
+        const link = find('[data-view-sent]');
+        link.hidden = false;
+        link.onclick = () => newThread.published(id);
+        void refresh();
+      } else if (typeof id === 'string' && id) newThread.published(id);
       else notice = 'Sent. Reload to find the thread.';
       return;
     }
     selection.remember(null);
     notice = 'Sent.';
+    // These surfaces normally close immediately. Keep the saved copy
+    // within reach until the writer dismisses the card or leaves.
+    const copied = editor.journalExtras?.clewCopies?.length;
+    if (copied && host.classList.contains('for-you-write')) {
+      find('.reply-box').hidden = true;
+      const done = find('[data-view-sent]');
+      done.textContent = 'Done';
+      done.hidden = false;
+      done.onclick = () => options.confirmed(item.receipt.result);
+      done.focus();
+      return;
+    }
     options.confirmed?.(item.receipt.result);
     const follow = !host.closest('dialog') && host.hasAttribute('data-writing');
-    host.dispatchEvent(new Event('clew-sent'));
+    if (!copied) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
     void Promise.resolve(refresh()).then(() => {
@@ -176,7 +196,9 @@ export async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
+  const mentions = mountMentions(field, options, target);
   const recipients = find('.reply-to strong');
+  const drafts = draftNotice(session, options, find, changed, failed, schedule);
   if (newThread) {
     field.rows = 3;
     field.placeholder = 'Start with what you want…';
@@ -237,6 +259,7 @@ export async function mountReply(host, options) {
         button.setAttribute('aria-label', label + ' ' + name);
         button.onclick = async () => {
           if (signal.aborted || field.readOnly || !button.isConnected) return;
+          mentions.cancelSubmit();
           button.disabled = true;
           notice = '';
           try { await uploads[method](id); }
@@ -254,17 +277,23 @@ export async function mountReply(host, options) {
   }
   function changed() {
     if (signal.aborted) return;
-    const pending = pendingReply(editor), locked = Boolean(busy || pending || editor.conflict || session.recovery);
+    const pending = pendingReply(editor), locked = Boolean(busy || pending || editor.sendConflict || session.recovery);
     const disabled = locked || composing || !written(editor.draft) || Boolean(uploads.pending());
-    const hideCheck = busy || !pending || Boolean(session.recovery);
+    const waiting = busy && options.api.peopleChecking;
+    const hideCheck = !waiting && (busy || !pending || Boolean(session.recovery));
+    check.disabled = busy;
+    text(check, waiting ? 'Checking session…' : 'Check send');
     if (field.readOnly !== locked) field.readOnly = add.disabled = locked;
     if (send.disabled !== disabled) send.disabled = disabled;
     if (check.hidden !== hideCheck) check.hidden = hideCheck;
     const names = [...editor.draft.addressees, ...editor.offeredAddressees]
       .map(id => id === newThread?.recipient?.id ? newThread.recipient.label : nameForId(id));
     text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
-    text(status, session.recovery || editor.conflict ? 'This draft changed. Review it in the full editor.' :
+    const recovery = drafts.paint(busy);
+    text(status, recovery ? recovery :
+      editor.sendConflict ? 'This draft needs review. Copy your words before opening the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
+      busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
       session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
     if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
@@ -287,7 +316,8 @@ export async function mountReply(host, options) {
     if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
     await submit();
   }
-  async function submit() {
+  function submit() { return mentions.whenChecked(sendDraft, () => editor.localVersion); }
+  async function sendDraft() {
     if (busy || composing || signal.aborted) return;
     const prior = pendingReply(editor);
     if (!prior && send.disabled) return;
@@ -301,12 +331,13 @@ export async function mountReply(host, options) {
         await options.beforeSubmit();
         signal.throwIfAborted();
       }
-      const item = prior ? await checkReply(session, prior) : await session.send();
+      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
+      if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
     } catch (error) { failed(error); }
     finally {
-      busy = false;
+      busy = waitingForTab = false;
       if (!signal.aborted) {
         showWriting();
         if (editor.dirty && !pendingReply(editor)) schedule();
@@ -320,6 +351,7 @@ export async function mountReply(host, options) {
     selection.id = open ? target?.id : null;
   }
   function close() {
+    mentions.cancelSubmit();
     if (options.close) return void options.close();
     if (newThread) return newThread.close();
     setWriting(false);
@@ -387,11 +419,12 @@ export async function mountReply(host, options) {
       if (!send.disabled) void submit();
     }
   });
-  add.onclick = () => picker.click();
+  add.onclick = () => { mentions.cancelSubmit(); picker.click(); };
   field.addEventListener('paste', event => {
     if (signal.aborted || field.readOnly) return;
     pasteImages(event, images => {
       selection.remember(target?.id);
+      if (images.length) mentions.cancelSubmit();
       for (const image of images) {
         void uploads.add(image && namedPastedImage(image), { pasted: true }).catch(failed);
       }
@@ -401,6 +434,7 @@ export async function mountReply(host, options) {
     const file = picker.files[0];
     picker.value = '';
     if (!signal.aborted && file && !add.disabled) {
+      mentions.cancelSubmit();
       selection.remember(target?.id);
       void uploads.add(file, { fromFilePicker: true }).catch(failed);
     }

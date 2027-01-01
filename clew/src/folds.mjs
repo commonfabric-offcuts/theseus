@@ -68,7 +68,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
 
   // The same row always precedes the revealed cards. Neither a live
   // update nor a delayed count can replace the control under the pointer.
-  function draw(state, reason = 'update', inView) {
+  function draw(state, reason = 'update', inView, pending) {
     const { button, thread, cards, total } = state;
     const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id, searchTarget]);
     if (state.afterOpener) pins.add(state.root);
@@ -121,7 +121,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       }
       afterHidden = hide;
     }
-    single.update(views.messages, reply.dataset.replyTarget, cards.values(), inView);
+    single.update(views.messages, reply.dataset.replyTarget, cards.values(), inView, pending);
   }
 
   doc.documentElement.addEventListener('readingchoice', event => {
@@ -194,6 +194,9 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       state.button.remove();
       state.thread = state.cards = state.shown = null;
     }
+    if (!groups.size) single.update(views.messages, null, []);
+    // Measure all newly drawn threads in the same layout pass.
+    const pending = [];
     const { rows, commit } = opening;
     for (const [id, cards] of groups) {
       const state = states.get(id) ?? create(id);
@@ -206,7 +209,8 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       if (target && cards.has(target) && historyGroup(messages, views.reader, state.total, undefined, page).hidden.has(target)) {
         state.expanded = true;
       }
-      draw(state);
+      draw(state, 'update', undefined, pending);
     }
+    single.finish(pending);
   };
 }

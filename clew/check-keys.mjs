@@ -116,7 +116,9 @@ async function check(browser, origin, width) {
     await focused(cards.nth(2), 'ArrowDown');
     await cards.nth(1).evaluate(el => { el.hidden = false; });
     await focused(cards.nth(2), 'Shift+ArrowDown');
-    await focused(cards.nth(2), 'Meta+Shift+ArrowRight');
+    // Shift-Command-Right now marks a thread done (check-topic-page).
+    // An unassigned combination must still leave focus and selection alone.
+    await focused(cards.nth(2), 'Alt+Meta+Shift+ArrowRight');
     // A composition, a claimed key and an open menu keep their own keys.
     assert(await page.evaluate(() => {
       const at = document.activeElement;
@@ -215,7 +217,8 @@ async function checkBubble(browser, origin, width) {
       key + ' should focus and light row ' + n);
   }
   async function picture(n, name) {
-    const ink = await words(n).evaluate(el => {
+    const ink = await words(n).evaluate(words => {
+      const el = words.closest('.with-fold') ?? words;
       const style = getComputedStyle(el), rect = el.getBoundingClientRect();
       return [style.outlineStyle, style.outlineWidth, style.outlineOffset,
         rect.left >= 4 && rect.right <= innerWidth - 4 && rect.top >= 4 && rect.bottom <= innerHeight - 4];

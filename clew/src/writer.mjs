@@ -48,6 +48,10 @@ export async function restoreReply(context, state, journal, signal) {
     throw Error('The recovered writing belongs to another reply.');
   }
   const editor = snapshot ? restoreEditor(context, initial, snapshot) : new Editor(context, initial);
+  // Text-only journals also retain copies verified before a peer draft was cleared.
+  if (Array.isArray(snapshot?.clewCopies) && snapshot.clewCopies.every(body => typeof body === 'string')) {
+    editor.journalExtras = { ...editor.journalExtras, clewCopies: snapshot.clewCopies };
+  }
   const pending = pendingReply(editor);
   if (pending && (pending.topicId !== topicId || !same(pending.sourceRef, sourceRef) ||
       pending.snapshot?.whisper || pending.snapshot?.intent === 'ask')) {
@@ -79,18 +83,18 @@ export function pendingReply(editor) {
 
 // Exactly one session owns the editor's operations. A missing public receipt
 // must be looked up. Only the store may decide whether an act can continue.
-export async function checkReply(session, item) {
+export async function checkReply(session, item, beforeResume = () => true) {
   const attempt = session.heldAttempt(item);
   // Only a definite local hold or refusal can skip receipt lookup.
   const result = attempt && attempt.dispatched !== false ? await session.reconcile(item, { background: true }) : 'resume';
-  if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item) {
+  if ((result === 'recorded' || result === 'resume') && pendingReply(session.editor) === item && await beforeResume()) {
     await session.resumeHeld(item);
   }
   return item;
 }
 
 export async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
-  signal, changed, published, schedule, cancelSave, commit }) {
+  signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
   const state = !target && opening ? opening : await api.view('editor_state', {
     source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
@@ -98,7 +102,7 @@ export async function openWriter({ bootstrap, topicId, target, api, editor: open
   signal.throwIfAborted();
   const { editor, snapshot } = await restoreReply(context, state, journal, signal);
   signal.throwIfAborted();
-  editor.observedReplyCommit = () => commit;
+  editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;
   const runtime = new RuntimeAuthority({ api, authority, instanceId: bootstrap.instance_id });

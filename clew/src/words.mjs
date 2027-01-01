@@ -3,6 +3,7 @@ import { editMark, messageDetails } from './message-details.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
 import { drawPassages, formatWords } from '../../web/message-format.mjs';
+import { bindPicture, decodedPicture, showPicture, sizeFrame } from './picture.mjs';
 
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
@@ -30,7 +31,7 @@ function spacePassages(host) {
 // A URL in the text never fetches an image. Only the message's own live
 // attachment can be read, through the authenticated, verified media API.
 function paint(host, item, session, showChanges) {
-  const { api, bootstrap } = session;
+  const { api, bootstrap, place } = session;
   const doc = host.ownerDocument;
   const pictures = new Map((item.attachments ?? [])
     .filter(file => !file.removal && !item.unavailable_file_ids?.includes(file.id) && isPictureAttachment(file)).map(file => [file.id, file]));
@@ -44,27 +45,24 @@ function paint(host, item, session, showChanges) {
     if (signal.aborted || !media.inline) return null;
     const url = URL.createObjectURL(media.blob);
     urls.add(url);
-    return url;
+    return decodedPicture(doc, url, media.blob);
+  }
+  function read(file) {
+    if (!reads.has(file.id)) reads.set(file.id, load(file));
+    return reads.get(file.id);
   }
   async function show(frame, file) {
-    const unavailable = () => { frame.textContent = file.name + ' · Picture unavailable'; };
-    try {
-      if (!reads.has(file.id)) reads.set(file.id, load(file));
-      const url = await reads.get(file.id);
-      if (signal.aborted || !frame.isConnected) return;
-      if (!url) return unavailable();
-      const image = doc.createElement('img');
-      image.alt = file.name;
-      image.decoding = 'async';
-      image.onerror = unavailable;
-      image.src = url;
-      frame.replaceChildren(image);
-    } catch {
-      if (!signal.aborted) unavailable();
+    const picture = await read(file).catch(() => null);
+    if (signal.aborted || !frame.isConnected) return;
+    if (picture) showPicture(frame, file, picture, place);
+    else {
+      frame.disabled = true;
+      frame.textContent = file.name + ' · Picture unavailable';
+      frame.removeAttribute('aria-label');
     }
   }
   function picture({ id, name }) {
-    const frame = doc.createElement('span'), file = pictures.get(id);
+    const file = pictures.get(id), frame = doc.createElement(file ? 'button' : 'span');
     frame.className = 'message-picture';
     if (!file) {
       frame.textContent = (name || 'Image') + ' · Picture unavailable';
@@ -77,8 +75,9 @@ function paint(host, item, session, showChanges) {
     // Reserve the slot before the bytes arrive, even for older media with
     // no dimensions. Dropping this row cancels any read and releases its URL.
     if (Number.isSafeInteger(file.width) && file.width > 0 && Number.isSafeInteger(file.height) && file.height > 0) {
-      frame.style.aspectRatio = file.width + ' / ' + file.height;
+      sizeFrame(frame, file.width, file.height);
     }
+    bindPicture(frame, item, file, () => read(file), signal, bootstrap);
     observer ??= new IntersectionObserver(entries => {
       for (const { target, isIntersecting } of entries) if (isIntersecting && !signal?.aborted) {
         observer.unobserve(target);
