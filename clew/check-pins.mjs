@@ -97,9 +97,13 @@ async function exercise(engine, browser, width) {
     await counts(5);
     await frame();
     if (control) {
+      assert.deepEqual(await page.evaluate(() => window.testPins.reads), ['orchard']);
       await press(entry);
       await find('dialog.pins-gallery[open]').waitFor();
       assert(await find('dialog.pins-gallery').evaluate(el => el.matches(':modal')));
+      await cards.first().waitFor();
+      // Live reads the rail once and the modal once. Isolate the later visits.
+      assert.deepEqual(await page.evaluate(() => window.testPins.reads.splice(0)), ['orchard', 'orchard']);
       await page.keyboard.press('Escape');
       await hidden();
       await readOnly();
@@ -108,7 +112,8 @@ async function exercise(engine, browser, width) {
       await home();
       await frame();
       assert.equal(await entry.textContent(), 'Pinned');
-      assert.deepEqual(await page.evaluate(() => window.testPins.reads), ['orchard']);
+      assert.deepEqual(await page.evaluate(() => window.testPins.reads), []);
+      assert.deepEqual(errors, []);
       console.log(JSON.stringify({ engine: engine.name(), width, modal: true, missingReadOnly: true, missingHome: true }));
       return;
     }
