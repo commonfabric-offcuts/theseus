@@ -51,15 +51,20 @@ async function check(browser, width, { origin, instance, ask }) {
     // Replay only attention changes on the real live listener, keeping the
     // browser version stamps steady. The panel uses the normal fetch client.
     await page.addInitScript(() => {
+      // A real frame between two simulated arrivals can have an older
+      // sequence or count. Never reuse it for the next simulated arrival.
+      let sequence = 0, addressed = 0;
       window.WebSocket = class extends WebSocket {
         constructor(...args) {
           super(...args);
           this.addEventListener('message', event => {
             const frame = JSON.parse(event.data);
-            if (frame.seq == null) return;
+            if (frame.seq == null || !event.isTrusted) return;
+            sequence = Math.max(sequence, frame.seq);
+            addressed = Math.max(addressed, frame.attention?.addressed ?? 0);
             window.changeCount = () => this.dispatchEvent(new MessageEvent('message', {
-              data: JSON.stringify({ ...frame, seq: frame.seq + 1,
-                attention: { ...frame.attention, addressed: (frame.attention?.addressed ?? 0) + 1 } }),
+              data: JSON.stringify({ ...frame, seq: ++sequence,
+                attention: { ...frame.attention, addressed: ++addressed } }),
             }));
           });
         }
