@@ -94,3 +94,5 @@
   .team-meta time { position: static; width: auto; text-align: left; line-height: 22px; }
   .team-meta .team-actions { width: 100%; margin-left: 0; }
 }
+
+#team-list[data-opening-retry] .team-status { display: inline-block; margin-inline-end: 12px; }
