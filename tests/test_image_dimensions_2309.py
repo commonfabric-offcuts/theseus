@@ -12,14 +12,12 @@ from aim_next.contract import LIMITS, Refusal
 from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
 import test_media
-import test_image_structure
 import test_wiki_photos_1116
-
-MEDIA = Path(__file__).parent / "fixtures" / "media"
+from test_image_structure import image_fixture, png_chunk, riff_webp, webp_chunk
 
 
 def rotated(orientation, endian="<", offset=8):
-    jpeg = (MEDIA / "progressive.jpg").read_bytes()
+    jpeg = image_fixture("progressive.jpg")
     exif = b"Exif\0\0" + (b"II" if endian == "<" else b"MM")
     exif += struct.pack(endian + "HIHHHIH2xI", 42, offset, 1, 0x112, 3, 1, orientation, 0)
     return jpeg[:2] + b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif + jpeg[2:]
@@ -28,7 +26,7 @@ def rotated(orientation, endian="<", offset=8):
 class ImageDimensionsCase(ReaderCase):
     media = test_media.MediaCase
     begin, ready, publish = media.begin, media.ready, media.publish
-    open, status, blob_with_bytes = media.open, media.status, media.blob_with_bytes
+    status, blob_with_bytes = media.status, media.blob_with_bytes
     create = test_wiki_photos_1116.WikiPhotosCase.create
     photos = test_wiki_photos_1116.WikiPhotosCase.photos
 
@@ -42,13 +40,13 @@ class ImageDimensionsCase(ReaderCase):
                      "palette.png", "progressive.jpg", "multipicture.jpg", "extended.webp", "animated.webp"):
             with self.subTest(name=name):
                 kind = "image/" + name.split(".")[1].replace("jpg", "jpeg")
-                data = (MEDIA / name).read_bytes()
+                data = image_fixture(name)
                 envelope, receipt = self.ready(name, data, content_type=kind)
                 expected = (1, 1) if name.startswith("one.") else (48, 32)
                 self.size(receipt["result"], expected)
                 self.size(self.status(name), expected)
                 self.size(self.publish(envelope, None)["result"], expected)
-                with self.open({"media_id": name}) as resource:
+                with self.store.open_media("owner", {"media_id": name}) as resource:
                     self.size(resource.descriptor, expected)
 
     def test_exif_primary_ifd_both_endian_orders_including_mirrors(self):
@@ -60,18 +58,18 @@ class ImageDimensionsCase(ReaderCase):
 
     def test_exif_in_png_and_webp_and_lossless_bit_packing(self):
         tiff = rotated(6)[12:38]
-        png = (MEDIA / "screen.png").read_bytes()
-        png = png[:33] + test_image_structure.png_chunk(b"eXIf", tiff) + png[33:]
+        png = image_fixture("screen.png")
+        png = png[:33] + png_chunk(b"eXIf", tiff) + png[33:]
         self.ready("png-rotated", png, content_type="image/png")
         self.size(self.status("png-rotated"), (32, 48))
-        webp = (MEDIA / "extended.webp").read_bytes()
+        webp = image_fixture("extended.webp")
         pos = webp.index(b"VP8L")
         size = int.from_bytes(webp[pos + 4:pos + 8], "little")
         lossless = webp[pos:pos + 8 + size + size % 2]
-        self.ready("lossless", test_image_structure.riff_webp([lossless]), content_type="image/webp")
+        self.ready("lossless", riff_webp([lossless]), content_type="image/webp")
         self.size(self.status("lossless"), (48, 32))
-        chunks = [webp[12:30], webp[30:pos], lossless, test_image_structure.webp_chunk(b"EXIF", tiff)]
-        self.ready("webp-rotated", test_image_structure.riff_webp(chunks), content_type="image/webp")
+        chunks = [webp[12:30], webp[30:pos], lossless, webp_chunk(b"EXIF", tiff)]
+        self.ready("webp-rotated", riff_webp(chunks), content_type="image/webp")
         self.size(self.status("webp-rotated"), (32, 48))
 
     def test_unknown_size_does_not_change_inline_policy_or_non_images(self):
@@ -85,13 +83,13 @@ class ImageDimensionsCase(ReaderCase):
             result = self.status(name)
             self.assertIs(result["inline"], inline)
             self.size(result, (None, None))
-        data = (MEDIA / "screen.png").read_bytes()[:-3]
+        data = image_fixture("screen.png")[:-3]
         envelope = self.begin("cut", data, content_type="image/png")
         self.rejected(self.publish(envelope, io.BytesIO(data)), "MEDIA_INVALID")
         self.size(self.status("cut"), (None, None))
 
     def test_conflicting_jpeg_frames_and_orientation_tags_stay_unknown(self):
-        jpeg = (MEDIA / "progressive.jpg").read_bytes()
+        jpeg = image_fixture("progressive.jpg")
         pos = jpeg.index(b"\xff\xc2")
         end = pos + 2 + int.from_bytes(jpeg[pos + 2:pos + 4], "big")
         duplicate = jpeg[pos:pos + 7] + b"\0\1" + jpeg[pos + 9:end]
@@ -105,7 +103,7 @@ class ImageDimensionsCase(ReaderCase):
     def test_frame_outside_canvas_keeps_inline_decision_without_claiming_size(self):
         for name in ("one.gif", "extended.webp", "animated.webp"):
             with self.subTest(name=name):
-                data = bytearray((MEDIA / name).read_bytes())
+                data = bytearray(image_fixture(name))
                 if name.endswith(".gif"):
                     data[data.index(b",") + 1] = 1  # Move the only frame off screen.
                 else:
@@ -222,15 +220,16 @@ class ImageDimensionsCase(ReaderCase):
             db.execute("DELETE FROM metadata WHERE key GLOB 'image_dimensions.v1:*'")
 
     def test_operator_backfill_pages_over_missing_damaged_and_preexisting_media(self):
-        self.ready("a", (MEDIA / "one.png").read_bytes(), content_type="image/png")
-        self.ready("b", (MEDIA / "screen.png").read_bytes(), content_type="image/png")
+        small, large = image_fixture("one.png"), image_fixture("screen.png")
+        self.ready("a", small, content_type="image/png")
+        self.ready("b", large, content_type="image/png")
         self.ready("c", rotated(8), content_type="image/jpeg")
         self.ready("d")
         self.begin("e")
         mid = self.send("Already saved", attachments=[{"id": "c"}])["id"]
         self.forget_sizes()
-        self.blob_with_bytes((MEDIA / "one.png").read_bytes()).unlink()
-        broken = self.blob_with_bytes((MEDIA / "screen.png").read_bytes())
+        self.blob_with_bytes(small).unlink()
+        broken = self.blob_with_bytes(large)
         broken.write_bytes(b"x" * broken.stat().st_size)
         self.size(self.status("c"), (None, None))
         original = self.status("c")
@@ -254,7 +253,7 @@ class ImageDimensionsCase(ReaderCase):
         self.assertEqual((last["scanned"], last["written"], last["next_after"]), (1, 0, None))
         self.size(self.source({"kind": "message", "id": mid})["attachments"][0], (32, 48))
         self.assertEqual(self.status("c"), original, "A saved upload still reconciles after backfill")
-        with self.open({"media_id": "c"}) as resource:
+        with self.store.open_media("owner", {"media_id": "c"}) as resource:
             self.size(resource.descriptor, (32, 48))
         self.size(self.status("a"), (None, None))
         self.size(self.status("b"), (None, None))
