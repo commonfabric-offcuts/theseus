@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,7 +18,7 @@ import config  # noqa: E402
 import startup_archive_carry  # noqa: E402
 from cleanup_released_work import releases  # noqa: E402
 from aim_next.ordinary_landing import (  # noqa: E402
-    VERDICT, audit_decision, independent_auditors, piece_build_lanes,
+    audit_decision, independent_auditors, piece_build_lanes,
 )
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
@@ -148,26 +149,160 @@ def check_activation(live, base, merge):
             'schedule_registrations': registered}
 
 
-def check_reviewed_resolution(live, recorder, record, spec, rows, row, member):
-    reason = 'The conflict in item %s needs Audit approval of its exact carry' % member['number']
-    train = (record.get('measurements') or {}).get('train') or {}
-    audit = member.get('audit') or {}
-    review_id = audit.get('message_id')
-    revision = audit.get('revision')
-    carry = member['carry']
-    require(train.get('kind') == 'ordinary' and train.get('group_head') == spec['source'] and train.get('items') == rows
-            and isinstance(review_id, str) and bool(review_id) and review_id == row.get('review')
-            and type(revision) is int and revision > 0
-            and git(live, 'rev-parse', carry + '^@').decode().splitlines()
-            == [member['frozen_head'], spec['base']], reason)
-    message = recorder.view('source', {'source_ref': {'kind': 'message', 'id': review_id}})
-    require(message.get('revision') == revision and message.get('author_kind') == 'agent'
-            and not (message.get('withheld') or message.get('removal') or message.get('whisper')), reason)
-    first = next((line.strip() for line in (message.get('body') or '').splitlines()
-                  if line.strip() and not line.lstrip().startswith('>')), '')
-    verdict = VERDICT.fullmatch(first)
-    require(verdict is not None and (verdict['status'].lower(), verdict['items'], verdict['head'].lower())
-            == ('ship', str(member['number']), carry), reason)
+# The original group packet predates structured resolution evidence. This one
+# audited transcript is a release-specific receipt, never a prose grammar.
+def release_1293_reviews(record, spec, packet, train, member, tree, reason):
+    def digest(value):
+        return hashlib.sha256(_json_bytes(value)).hexdigest()
+
+    require(record['commit'] == 'ba62274ca26dbe656dd0dfb1dac841f62d675e46'
+            and record['previous'] == spec['base'] and record['deployed_ms'] == 1798819920071
+            and member['number'] == 2304 and member['carry'] == '084ea9c20e5ccba21f9bb355fc3f75802746dc71'
+            and tree == '81a42cc1b2283cfd76db5a831722f0c6116683a2'
+            and digest(spec) == 'ffa708574a0a9ca588db313147c5b2712ab736a44554034b7975c09459668674'
+            and digest(packet) == 'ae89e783fe274ddf40809bc5cba9a4d84cc36445c4d520cf2aea5b7110d6cf85'
+            and digest(train) == '35f8bc3d659796288a6c9358a9a60e25dad09dd868daba1173d29464308879ef', reason)
+    return {'source': {'message_id': 'm-8f01492d2dd54cbb8fcfbbfa49719b47', 'revision': 1},
+            'resolution': {'message_id': 'm-74bcb44672be43c9b461477d92462a33', 'revision': 1}}
+
+
+def group_review_context(recorder, spec, member, record, offer, reason):
+    number, piece = member['number'], member['piece_id']
+    workspace = {'workspace_id': recorder.settings['workspace']}
+    item = recorder.view('pipeline_item', dict(workspace, number=number))['item']
+    sources = [p for p in item['pieces'] if p['kind'] == 'piece' and p['id'] == piece]
+    require(item['number'] == number and len(sources) == 1, reason)
+    source = sources[0]
+    if record is None:
+        require(source['items'] == [number], reason)
+    else:
+        releases = [p for p in item['pieces'] if p['kind'] == 'release' and p['commit'] == record['commit']]
+        require(len(releases) == 1 and releases[0]['items'] == spec['items']
+                and releases[0]['source_piece_ids'] == spec['source_piece_ids'] and source['items'] == [], reason)
+    freeze, approval = source['freeze'], source['approval']
+    require(freeze and freeze['judged'] is False and freeze['head_commit'] == member['frozen_head']
+            and freeze['piece_revision'] == member['observation']['freeze_revision']
+            and approval and approval == member['observation']['approval'], reason)
+    rounds = [s['round'] for s in source['stages_so_far'] if s['stage_id'] == 'review'
+              and s['left_outcome'] == 'approved' and s['left_ms'] == approval['at_ms']]
+    require(len(rounds) == 1, reason)
+    clock = recorder.view('pipeline_clock', {'piece_id': piece})['record']
+    roles = recorder.view('role_stations', workspace)
+    actors = [h['actor_id'] for h in roles['holders']]
+    holders = [actors[i] for i in roles['stations']['audit']]
+    builders = [actors[i] for i in roles['stations']['build']]
+    coordinator = recorder.view('workspace', workspace)['workspace']['coordinator_id']
+    require(coordinator in builders or len(builders) == 1, reason)
+    recipient = coordinator if coordinator in builders else builders[0]
+    require(offer['recipient'] == recipient, reason)
+    auditors = independent_auditors(holders, freeze['by'], recipient, piece_build_lanes(clock) | {recorder.settings['seat']})
+    return source['topic']['id'], auditors, rounds[0], freeze['at_ms'], approval['at_ms']
+
+
+def group_message(recorder, ref, topic, auditors, earliest, latest, reason):
+    require(isinstance(ref, dict) and set(ref) == {'message_id', 'revision'}
+            and isinstance(ref['message_id'], str) and re.fullmatch(r'm-[0-9a-f]{32}', ref['message_id'])
+            and type(ref['revision']) is int and ref['revision'] > 0, reason)
+    key = {'kind': 'message', 'id': ref['message_id']}
+    message = recorder.view('source', {'source_ref': key})
+    require(message.get('source_ref') == key and message.get('topic_id') == topic
+            and message.get('author_kind') == 'agent' and message.get('author') in auditors
+            and not any(message.get(k) for k in ('whisper', 'withdrawal', 'removal', 'withheld', 'struck'))
+            and type(message.get('revision')) is int and type(message.get('current_revision')) is int
+            and message['revision'] == message['current_revision'] == ref['revision']
+            and type(message.get('seq')) is int and message['seq'] > 0
+            and type(message.get('sent_ms')) is int and earliest <= message['sent_ms'] <= latest
+            and ((ref['revision'] == 1 and not message.get('edited_ms')) or
+                 (ref['revision'] > 1 and message['sent_ms'] <= message['edited_ms'] <= latest)), reason)
+    return message
+
+
+def check_reviewed_resolution(live, recorder, spec, packet, member, *, record=None, train=None):
+    number, carry, frozen = member['number'], member['carry'], member['frozen_head']
+    reason = 'The conflict in item %s needs Audit approval of its exact carry' % number
+    key = str(number)
+    offer = packet['offer']
+    require(spec['kind'] == 'ordinary' and member['base'] == spec['base']
+            and spec['source_piece_ids'][spec['items'].index(number)] == member['piece_id']
+            and (offer['items'], offer['source_piece_ids'], offer['head'], offer['base'])
+            == (spec['items'], spec['source_piece_ids'], spec['source'], spec['base'])
+            and git(live, 'rev-parse', carry + '^@').decode().splitlines() == [frozen, spec['base']], reason)
+    tree = ref(live, carry + '^{tree}')
+    historical = record is not None and record['release'] == 1293
+    if record is not None:
+        saved = record['measurements']['train']
+        rows = [{'item': m['number'], 'approved_head': m['frozen_head'], 'review': m['audit']['message_id']}
+                for m in packet['comparison']['sources']]
+        require(saved['kind'] == train['kind'] == 'ordinary' and train['ordinary_group'] is True
+                and saved['group_head'] == spec['source'] and saved['items'] == train['items'] == rows
+                and saved['merge_commit'] == train['merge_commit'] == record['commit']
+                and saved['merged_tree'] == train['merged_tree'] == spec['tree']
+                and record['release'] == spec['release'] and record['previous'] == spec['base'], reason)
+    reviews = (release_1293_reviews(record, spec, packet, train, member, tree, reason) if historical
+               else spec.get('group_reviews', {}).get(key))
+    require(isinstance(reviews, dict) and set(reviews) == {'source', 'resolution'}
+            and type(member['audit'].get('revision')) is int and member['audit'] in reviews.values(), reason)
+    topic, auditors, review_round, frozen_ms, approved_ms = group_review_context(
+        recorder, spec, member, record, offer, reason)
+    cutoff = record['deployed_ms'] if record is not None else time.time_ns() // 1000000
+    source = group_message(recorder, reviews['source'], topic, auditors, frozen_ms, approved_ms, reason)
+    resolution = group_message(recorder, reviews['resolution'], topic, auditors, approved_ms, cutoff, reason)
+    require(source['seq'] < resolution['seq'] and reviews['source'] != reviews['resolution']
+            and audit_decision(source['body']) == ('ship', frozen, review_round, {number}), reason)
+    decision = ('ship', carry, review_round, {number})
+    if historical:
+        require(topic == 't-2e0d0fa4572b48d484b6baa6508a42db' and review_round == 1
+                and source['author'] == resolution['author'] == 'auditor'
+                and (source['seq'], source['sent_ms']) == (77543, 1798771349707)
+                and (resolution['seq'], resolution['sent_ms']) == (78686, 1798817066556)
+                and hashlib.sha256(source['body'].encode()).hexdigest()
+                == '373723e624c4423b5b46aab4d80134038d92c419ba53dbeae329d660d7773530'
+                and hashlib.sha256(resolution['body'].encode()).hexdigest()
+                == 'eddc3e4363fa4d7d6b1a12efd2b5448ff78cf40182d07d19c7724eb8b88d70c2', reason)
+    else:
+        require(audit_decision(resolution['body']) == decision, reason)
+    # A Ship on the carry cannot lift a hold on the original review.
+    for head, message in ((frozen, source), (carry, resolution)):
+        check_latest_resolution_verdict(recorder, {'topic': topic, 'approved_head': head, 'source': head},
+                                        {'deployed_ms': cutoff}, auditors, message, decision, reason)
+    proof = dict(reviews, item=number, frozen_head=frozen, carry=carry, base=spec['base'], tree=tree,
+                 comparison_sha256=offer['comparison_sha256'])
+    if record is not None and not historical:
+        require(_json_bytes(packet.get('resolutions', {}).get(key)) == _json_bytes(proof), reason)
+    return proof
+
+
+def premerge_resolutions(live, recorder, spec, packet):
+    """Check each non-generated merge before the gate and again on every retry."""
+    _, comparison = verify_premerge_packet(packet, spec)
+    archives = comparison.get('startup_archives', {})
+    require(isinstance(archives, dict) and set(archives) <= {str(m['number']) for m in comparison['sources']},
+            'The startup archive receipts must name group members')
+    require(isinstance(spec.get('group_reviews', {}), dict), 'The group reviews must be keyed by item')
+    objects = git(live, 'rev-parse', '--path-format=absolute', '--git-path', 'objects').decode().strip()
+    proofs = {}
+    with tempfile.TemporaryDirectory(prefix='group-review-') as scratch:
+        env = dict(os.environ, GIT_OBJECT_DIRECTORY=scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
+        for member in comparison['sources']:
+            key = str(member['number'])
+            if key in archives:
+                try:
+                    startup_archive_carry.verify(live, member['frozen_head'], spec['base'], member['carry'],
+                                                 archives[key])
+                except startup_archive_carry.Refused as error:
+                    raise Refused('The startup archive for item %s needs review' % key) from error
+                continue
+            try:
+                expected = git(live, 'merge-tree', '--write-tree', spec['base'], member['frozen_head'], env=env)
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 1:
+                    raise
+                proofs[key] = check_reviewed_resolution(live, recorder, spec, packet, member)
+            else:
+                require(ref(live, member['carry'] + '^{tree}') == expected.decode().strip(),
+                        'The carry for item %s differs from its approved change' % key)
+    require(set(spec.get('group_reviews', {})) == set(proofs), 'The group reviews differ from its conflicts')
+    return proofs
 
 
 def single_freeze(recorder, record, spec, number, original):
@@ -310,7 +445,11 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record, tr
                 return check_single_resolution(recorder, record, spec, train, rows, original)
             require(expected == tree, 'The carry changes more than the approved source')
             return
+        resolutions = {}
         packet = read_json(folder / 'GROUP-PREMERGE.json')
+        requested, saved = spec.get('group_reviews', {}), packet.get('resolutions', {})
+        require(isinstance(requested, dict) and isinstance(saved, dict),
+                'The saved group resolutions must be keyed by item')
         comparison = packet['comparison']
         sources = comparison['sources']
         require([(member['number'], member['frozen_head']) for member in sources]
@@ -342,7 +481,8 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record, tr
                 if error.returncode != 1:
                     raise
                 verify_premerge_packet(packet, spec)
-                check_reviewed_resolution(live, recorder, record, spec, rows, row, member)
+                resolutions[str(member['number'])] = check_reviewed_resolution(
+                    live, recorder, spec, packet, member, record=record, train=train)
             else:
                 require(ref(live, member['carry'] + '^{tree}') == expected,
                         'The carry for item %s differs from its approved change' % member['number'])
@@ -354,6 +494,11 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record, tr
             require(spec['group_startup_archive'] == computed_archive,
                     'The group specification startup archive differs from the saved comparison')
         proof = {'startup_archives': verified} if verified else {}
+        if not resolutions or record['release'] != 1293:
+            require(set(requested) == set(saved) == set(resolutions),
+                    'The saved group resolutions differ from the reviewed conflicts')
+        if resolutions:
+            proof['group_resolutions'] = resolutions
         if computed_archive is not None:
             proof['group_startup_archive'] = computed_archive
         return proof or None
