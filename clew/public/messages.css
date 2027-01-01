@@ -727,7 +727,7 @@ html { overflow-anchor: none; }
   background: transparent;
 }
 .clew-menu button { display: flex; align-items: center; flex: 1; }
-.menu-hint { margin-left: auto; color: var(--read); }
+.menu-next, .menu-hint { margin-left: auto; color: var(--read); }
 .menu-choices { padding-inline: 14px 6px; }
 .menu-label { flex: 0 0 63px; color: var(--read); }
 .menu-choices button { padding-inline: 8px; flex: none; font-weight: 600; justify-content: center; }

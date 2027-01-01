@@ -50,15 +50,18 @@ function choices(item, card, root, actor, inReader) {
   const state = filed(item);
   const filing = state ? [option('reopen', state.label)] :
     [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→')];
-  return [
-    [option('rename', 'Rename'), option('cover', 'Refresh the cover')],
-    [{ ...option('pin', 'Pin'), disabled: true }, row('Open in', ...where)],
+  const more = [
+    [option('cover', 'Refresh the cover'), file],
     [(item.stack_position?.can_move || item.dossier?.can_move) && !item.whisper && row('Move to', option('Move dossier to a new topic', 'New topic…'), option('Move to topic…', 'Another…')),
       row('Join', option('join-up', 'Above'), option('join-down', 'Below')),
       row('Move', option('move-up', 'Up'), option('move-down', 'Down'))],
-    [link, file],
-    [...filing, option('close-thread', 'Close', '⌘→')],
     [option('trash', 'Move to Trash', '⌘⌫')],
+  ];
+  return [
+    [...filing, option('close-thread', 'Close', '⌘→')],
+    [option('rename', 'Rename'), { ...option('pin', 'Pin'), disabled: true }],
+    [{ text: 'Open in', submenu: [where] }, link],
+    [{ text: 'More', submenu: more }],
   ];
 }
 

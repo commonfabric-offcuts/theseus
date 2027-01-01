@@ -582,6 +582,10 @@ Use the dots on a message, thread or topic, right-click it, or press
 Shift-F10 while it has focus. On a phone, press and hold a thread or
 topic row to open its menu. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
+The thread menu puts filing, Close, Rename and Pin first. Open in lists
+the available destinations. More holds cover refresh, wiki filing, moves,
+joins and Trash. Tap either submenu or press Right to enter. Back, Left
+or Escape returns to the parent button. Escape again closes the menu.
 The phone sheet has a caption for the selected item and omits Window.
 
 With focus on a message, Return or R starts a reply, Space opens Reader
@@ -604,6 +608,11 @@ browser environment as the entry checks. Use only the disposable fixture.
 The driver changes reader preferences and records in a fresh instance per
 width and engine. Set `CLEW_PICTURES` to an existing directory to capture
 the bar, reactions, rows and menus. The optional checkout serves the base to the same driver.
+
+Set `CLEW_MENU_BASE` to the checkout with the original thread menu and run
+`node clew/check-thread-menu.mjs FIXTURE SCRATCH [CHECKOUT]` to compare the
+commands, labels and shortcut hints. The driver also checks both entrances,
+phone taps, focus and returning from each submenu.
 
 ## Team list
 
