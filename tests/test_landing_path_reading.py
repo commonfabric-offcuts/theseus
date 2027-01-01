@@ -10,6 +10,7 @@ from threading import Barrier, Event
 import unittest
 from unittest.mock import Mock, call, patch
 
+from aim_next.release_options import source_snapshot
 from tools.landing import landing_path_reading as tool
 from tools.landing import compare_ordinary, release_group
 
@@ -21,6 +22,17 @@ OBSERVATION = {"piece_revision": 4, "freeze_revision": 2, "approval": None, "rel
 
 def _answer(value, exit_code=0):
     return subprocess.CompletedProcess([], exit_code, json.dumps(value).encode(), b"")
+
+
+def _group_sources(spec, heads):
+    # Each member is unchanged from its frozen head, so it needs no archive receipt.
+    return [
+        source_snapshot({"id": piece}, [number], {"head_commit": head},
+                        {"observation": OBSERVATION}, {"seq": number},
+                        {"status": "batch_ready", "base": spec["base"], "head": head,
+                         "audit": {"message_id": f"m-audit-{number}", "revision": 1}})
+        for number, piece, head in zip(spec["items"], spec["source_piece_ids"], heads)
+    ]
 
 
 class BindingReadCase(unittest.TestCase):
@@ -101,8 +113,8 @@ class LandingPathReadingCase(unittest.TestCase):
                     {"kind": "ordinary", "items": [item], "piece": piece, "base": BASE, "source": carry,
                      "wt": str(single)}))
 
-            snapshots = {piece: {"release_group_source": {"number": item, "piece_id": piece, "base": BASE, "carry": carry}}
-                         for piece, item, carry in zip(pieces, items, carries)}
+            snapshots = {source["piece_id"]: {"release_group_source": source}
+                         for source in _group_sources(spec, carries)}
 
             def attempt(failed=None, combined_fails=False, pair_start=2100):
                 both_running = Barrier(2, timeout=5)
@@ -243,9 +255,9 @@ class LandingPathReadingCase(unittest.TestCase):
     def test_group_landing_rechecks_the_current_choice_and_exact_comparison_bytes(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)
-            sources = [{"piece_id": "first"}, {"piece_id": "second"}]
             spec = {"items": [4, 7], "source_piece_ids": ["first", "second"], "base": BASE,
                     "source": CANDIDATE, "tree": "c" * 40, "wt": root}
+            sources = _group_sources(spec, ["1" * 40, "2" * 40])
             comparison = {"status": "passed", "base_commit": BASE, "candidate_commit": CANDIDATE,
                           "tree": spec["tree"], "sources": sources}
             evidence = tool._json_bytes(comparison)
@@ -331,7 +343,7 @@ class LandingPathReadingCase(unittest.TestCase):
             merge, tree = "c" * 40, "d" * 40
             spec = {"items": [4, 7], "source_piece_ids": ["first", "second"], "base": BASE,
                     "source": CANDIDATE, "tree": tree, "wt": str(folder), "release": 14, "topic": "t-group"}
-            sources = [{"piece_id": "first"}, {"piece_id": "second"}]
+            sources = _group_sources(spec, ["1" * 40, "2" * 40])
             comparison = {"status": "passed", "base_commit": BASE, "candidate_commit": CANDIDATE,
                           "tree": tree, "sources": sources}
             offer = {"status": "ready", "plan_revision": 9, "message_id": "m-offer", "items": spec["items"],
