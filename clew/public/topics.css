@@ -178,7 +178,7 @@
   background: var(--hover);
   color: var(--ink);
 }
-#people .fresh, #outline a.fresh, #outline [data-folder] small, #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
+#people .fresh, #outline a.fresh, #outline [data-folder] small:not(.ask), #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
 #outline [aria-current] { min-height: 40px; font-size: 17px; letter-spacing: -.02em; }
 #outline [aria-current] small { display: none; }
 #topic-connector, #held-connector {

@@ -190,3 +190,129 @@ test('a truncated tree uses a flat list from the first page through the last cur
   ]);
   assert.deepEqual(paints.at(-1)[0].map(row => row.id), ['a','b','c']);
 });
+
+test('closing during a held folder read restores the closed row before the late response', async () => {
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  const { list, paints, errors } = setup({ async page(args) {
+    if (args.folder_id) {
+      started.resolve();
+      await gate.promise;
+      return { items: [row('inside')] };
+    }
+    return { items: [], folders: [{ id: 'garden', name: 'Garden', parent_id: null }] };
+  } });
+  const folder = () => paints.at(-1)[0][0];
+  await list.show('w');
+  assert.equal(folder().expanded, false);
+  const opening = list.toggle('garden');
+  await started.promise;
+  assert.equal(folder().loading, true);
+  const closing = list.toggle('garden');
+  assert.equal(folder().expanded, false);
+  gate.resolve();
+  await Promise.all([opening, closing]);
+  assert.equal(folder().expanded, false);
+  assert.equal(paints.at(-1)[0].length, 1);
+  assert.deepEqual(errors, []);
+});
+
+for (const after of ['wait', 'close', 'retire', 'forbidden']) {
+  test('an unfinished opening retains its count and retries only while wanted: ' + after, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let reads = 0;
+    const { list, paints, errors } = setup({ page(args) {
+      if (!args.folder_id) return { items: [], folders: [{ id: 'garden', name: 'Garden', parent_id: null }] };
+      if (++reads === 1) return { error: { code: after === 'forbidden' ? 'FORBIDDEN' : 'SERVER_BUSY' } };
+      return { items: [row('inside')] };
+    } });
+    await list.show('w');
+    await list.toggle('garden');
+    const failed = paints.at(-1)[0][0];
+    assert.equal(failed.expanded, true);
+    assert.equal(failed.unloaded, true);
+    assert(!failed.loading);
+    assert.equal(errors.length, after === 'forbidden' ? 1 : 0);
+    if (after === 'close') await list.toggle('garden');
+    if (after === 'retire') list.clear();
+    t.mock.timers.tick(3000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads, after === 'wait' ? 2 : 1);
+    if (after === 'wait') {
+      assert(!paints.at(-1)[0][0].unloaded);
+      assert.equal(paints.at(-1)[0][1].id, 'inside');
+    }
+  });
+}
+
+test('opening and closing a sibling keeps the first folder busy through a queued refresh', async () => {
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  const second = Promise.withResolvers(), resume = Promise.withResolvers();
+  let first = true;
+  const { list, paints, errors } = setup({ async page({ folder_id }) {
+    if (!folder_id) return { items: [], folders: [
+      { id: 'walks', name: 'Walks', parent_id: null },
+      { id: 'pier', name: 'West dock', parent_id: null },
+    ] };
+    if (folder_id === 'walks' && first) {
+      first = false;
+      started.resolve();
+      await gate.promise;
+      return { error: { code: 'SERVER_BUSY' } };
+    }
+    if (folder_id === 'pier') {
+      second.resolve();
+      await resume.promise;
+    }
+    return { items: [row(folder_id + '-child')] };
+  } });
+  const loading = () => paints.at(-1)[0].filter(item => item.loading).map(item => item.folder.id);
+  await list.show('w');
+  const opening = list.toggle('walks');
+  await started.promise;
+  list.toggle('pier');
+  assert.deepEqual(loading(), ['walks', 'pier']);
+  list.toggle('pier');
+  assert.deepEqual(loading(), ['walks']);
+  list.toggle('pier');
+  gate.resolve();
+  await second.promise;
+  assert.deepEqual(loading(), ['walks', 'pier']);
+  resume.resolve();
+  await opening;
+  assert.deepEqual(loading(), []);
+  assert.deepEqual(paints.at(-1)[0].filter(item => item.id).map(item => item.id), ['walks-child', 'pier-child']);
+  assert.deepEqual(errors, []);
+});
+
+test('a late refusal of a closed folder does not show Retry while the queued pass waits', async () => {
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  const queued = Promise.withResolvers(), resume = Promise.withResolvers();
+  let hold = false;
+  const { list, paints, errors } = setup({
+    async page({ folder_id }) {
+      if (!folder_id) return { items: [], folders: [{ id: 'walks', name: 'Walks', parent_id: null }] };
+      started.resolve();
+      await gate.promise;
+      return { error: { code: 'SERVER_BUSY' } };
+    },
+    async changes(windows) {
+      if (hold) {
+        queued.resolve();
+        await resume.promise;
+      }
+      return { windows: windows.map(w => windowPage(w)), topics: [] };
+    },
+  });
+  await list.show('w');
+  const opening = list.toggle('walks');
+  await started.promise;
+  hold = true;
+  list.toggle('walks');
+  gate.resolve();
+  await queued.promise;
+  assert.deepEqual(errors, []);
+  assert.equal(paints.at(-1)[0][0].expanded, false);
+  resume.resolve();
+  await opening;
+  assert.deepEqual(errors, []);
+});

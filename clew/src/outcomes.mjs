@@ -1,6 +1,8 @@
-import { checkedView } from '../../web/freshness.mjs';
+import { afterPaint } from '../../web/after-paint.mjs';
+import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { reloader } from '../../web/live.mjs';
+import { folderCounts } from '../../web/outline-folders.mjs';
 
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 const get = id => document.getElementById(id);
@@ -10,13 +12,61 @@ export const waiting = row => row.wait_counts ? row.wait_counts.questions + row.
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
-export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired) {
+export function mountOutcomes({ api, bootstrap, live, refreshes }, signal, choose, moved, expired, paintFolders) {
   const nav = get('outcomes'), people = get('people'), toggle = get('show-people');
   const retry = get('retry-outcomes'), name = get('outcome-name');
+  const directoryRetry = retry.textContent;
   const buttons = new Map();
+  const totals = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
   let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
+  let visible, batch, directoryFailed = false;
+  function accept(target, page, sequence) {
+    if (visible !== target || sequence < target.applied) return;
+    const counts = folderCounts(page, target.id, bootstrap.instance_id);
+    // An omitted outcome didn't fit. Only an explicit empty map clears it.
+    if (!counts) return;
+    target.applied = sequence;
+    if (sequence > target.pendingSequence) target.pending?.abort();
+    totals.delete(target.id);
+    totals.set(target.id, counts);
+    if (totals.size > 4) totals.delete(totals.keys().next().value);
+    paintFolders();
+  }
+  // A first count can be refused long after the list has painted. Never
+  // hold the directory loader, including a change of membership, behind it.
+  async function readFolders(target) {
+    target.pending?.abort();
+    const sequence = target.pendingSequence = ++target.sequence;
+    const pending = target.pending = new AbortController();
+    const { signal } = pending;
+    const owner = refreshes?.owner(signal, () => {});
+    try {
+      const page = await api.view('workspace_counts', { workspace_ids: [target.id], folder_counts: true },
+        owner?.options ?? { signal, readClass: 'background', quietBusy: true, whileBusy: () => !signal.aborted });
+      if (signal.aborted) return;
+      checkedView(page, bootstrap.instance_id);
+      if (page.items?.length === 1 && page.items[0].id === target.id) accept(target, page, sequence);
+    } catch (error) {
+      if (!signal.aborted) expired(error);
+    } finally {
+      owner?.finish();
+      if (target.pending === pending) target.pending = null;
+    }
+  }
+  function painted(id) {
+    if (id === visible?.id) return;
+    visible?.pending?.abort();
+    visible = null;
+    if (!id) return;
+    const visit = visible = { id, ready: false, sequence: 0, applied: 0 };
+    afterPaint(window, () => {
+      if (visit !== visible || signal.aborted) return;
+      visit.ready = true;
+      void readFolders(visit);
+    });
+  }
   const begin = () => {
     if (!controller) controller = new AbortController();
     return controller.signal;
@@ -86,10 +136,79 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
     if (!entries.length) people.textContent = 'No people to show.';
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
+  function paintRetry() {
+    retry.hidden = !directoryFailed && !batch?.warned;
+    if (retry.hidden) return;
+    text(retry, directoryFailed ? directoryRetry : 'Retry');
+    if (directoryFailed) retry.removeAttribute('aria-label');
+    else retry.setAttribute('aria-label', 'Retry updating counts');
+  }
+  function stopCounts() {
+    if (!batch) return;
+    batch.controller.abort();
+    clearTimeout(batch.timer);
+    clearTimeout(batch.deadline);
+    batch = null;
+    paintRetry();
+  }
+  // Keep the failed page and the preceding pages together. A refusal
+  // must not hold a directory reload or require a second arrival.
+  function updateCounts(target) {
+    const updates = new Map(), order = rows.map(row => row.id);
+    const index = target ? order.indexOf(target.id) : -1;
+    if (index > 0) order.unshift(...order.splice(index, 1));
+    const job = batch = { controller: new AbortController() };
+    const { signal } = job.controller;
+    const warn = () => {
+      if (signal.aborted) return;
+      job.warned = true;
+      paintRetry();
+    };
+    const owner = refreshes?.owner(signal, warn);
+    const options = owner?.options ?? { signal, readClass: 'background', quietBusy: true, retryBusy: false };
+    let offset = 0, reading = false;
+    async function resume() {
+      if (reading || signal.aborted) return;
+      clearTimeout(job.timer);
+      reading = true;
+      try {
+        for (; offset < order.length; offset += limit) {
+          const ids = order.slice(offset, offset + limit);
+          // Core keeps whole folder maps in request order until the
+          // response fills. Only the selected outcome's batch needs them.
+          const folders = offset === 0 && index >= 0;
+          const sequence = folders && ++target.sequence;
+          const args = { workspace_ids: ids, ...(folders && { folder_counts: true }) };
+          const page = await api.view('workspace_counts', args, options);
+          if (signal.aborted) return;
+          checkedView(page, bootstrap.instance_id);
+          if (!Array.isArray(page.items) || page.items.length !== ids.length ||
+              !ids.every(id => page.items.some(row => row?.id === id)))
+            throw Error('Invalid outcome counts.');
+          if (folders) accept(target, page, sequence);
+          for (const row of page.items) updates.set(row.id, row);
+        }
+        rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
+        stopCounts();
+        paint();
+      } catch (error) {
+        if (signal.aborted || expired(error)) return;
+        if (readFailure(error).kind !== 'retry') return warn();
+        job.deadline ??= setTimeout(warn, 30000);
+        job.timer = setTimeout(resume, 3000);
+      } finally {
+        reading = false;
+      }
+    }
+    job.retry = () => { if (!refreshes?.retry(signal)) void resume(); };
+    void resume();
+  }
   const load = reloader(async () => {
     const current = version;
     const full = !rows || needList;
     const badges = needCounts;
+    const target = visible?.ready ? visible : null;
+    let awaitingFolders = target && full;
     needList = needCounts = false;
     try {
       if (full) {
@@ -111,21 +230,13 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
         } while (cursor);
         if (current !== version) return;
         rows = arrangeItems(items, order);
+        for (const id of totals.keys()) if (!seen.has(id)) totals.delete(id);
+        if (visible && !seen.has(visible.id)) painted(null);
         stamp = observed;
         paint();
-      } else if (badges) {
-        const updates = new Map();
-        for (let i = 0; i < rows.length; i += limit) {
-          const ids = rows.slice(i, i + limit).map(row => row.id);
-          const page = await read('workspace_counts', { workspace_ids: ids });
-          if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
-            throw Error('Invalid outcome counts.');
-          for (const row of page.items) updates.set(row.id, row);
-        }
-        if (current !== version) return;
-        rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
-        paint();
-      }
+        awaitingFolders = false;
+        if (target && visible === target) void readFolders(target);
+      } else if (badges) updateCounts(target);
       if (!people.hidden && (!members || needPeople)) {
         needPeople = false;
         const page = await read('people', {});
@@ -133,13 +244,17 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
         members = page.items;
         showPeople();
       }
-      retry.hidden = true;
+      directoryFailed = false;
+      paintRetry();
     } catch (error) {
       if (current !== version || signal.aborted || expired(error)) return;
       needList ||= full;
-      needCounts ||= badges;
       needPeople ||= !people.hidden;
-      retry.hidden = false;
+      // The topic cursor may already cover the arrival. Don't require
+      // another event, or a directory retry, to reveal it in a closed folder.
+      if (awaitingFolders && visible === target && readFailure(error).kind === 'retry') void readFolders(target);
+      directoryFailed = true;
+      paintRetry();
     }
   });
   function select(id) {
@@ -160,9 +275,16 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
     toggle.setAttribute('aria-expanded', String(!people.hidden));
     if (!people.hidden) void load();
   }, { signal });
-  retry.addEventListener('click', load, { signal });
+  retry.addEventListener('click', () => {
+    if (batch?.warned) batch.retry();
+    if (directoryFailed) void load();
+  }, { signal });
   function clear() {
     version++;
+    directoryFailed = false;
+    stopCounts();
+    painted(null);
+    totals.clear();
     controller?.abort();
     controller = rows = members = selected = stamp = null;
     needList = needCounts = needPeople = false;
@@ -173,7 +295,8 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   }
   signal.addEventListener('abort', clear, { once: true });
   return {
-    clear, select,
+    clear, select, painted,
+    counts: id => totals.get(id),
     async first() { await load(); return rows?.[0]; },
     async lookup(id) {
       if (!rows || needList) await load();
@@ -185,6 +308,8 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
         stamp != null && stamp !== live?.outcomes;
       needCounts ||= ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
         'dossier_move', 'checks', 'outcome_color'].some(k => kinds.has(k));
+      if (needList || needCounts) stopCounts();
+      if (!needCounts && !needList && visible?.ready && kinds.has('folder')) void readFolders(visible);
       needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
       if (!rows || needList || needCounts || needPeople && !people.hidden) void load();
     },

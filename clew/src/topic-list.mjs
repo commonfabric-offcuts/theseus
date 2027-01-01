@@ -74,8 +74,9 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       return checkedView(answer, bootstrap.instance_id);
     };
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let more, disclosure = 0, painted = false;
-    const requested = new Map();
+    let more, disclosure = 0, painted = false, retry;
+    signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
+    const requested = new Map(), openings = new Set();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
@@ -190,6 +191,7 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
+      openings.clear();
       changes?.(observed);
       checkpoints = saved;
       if (more === requestedMore) more = undefined;
@@ -199,17 +201,24 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       if (!painted || next !== snapshot) {
         painted = true;
         snapshot = next;
-        const items = outlineRows(next.tree, next.levels, folders);
-        const conversation = items.find(row => row.kind === 'conversation');
-        if (conversation) {
-          items.splice(items.indexOf(conversation), 1);
-          items.unshift({ ...conversation, title: 'Conversation' });
-        }
-        paint(items, next.title, !!next.levels.get(null).next);
+        present();
       }
+    }
+    function present() {
+      const items = outlineRows(snapshot.tree, snapshot.levels, folders);
+      for (const item of items) if (item.unloaded && openings.has(item.folder.id)) item.loading = true;
+      const conversation = items.find(row => row.kind === 'conversation');
+      if (conversation) {
+        items.splice(items.indexOf(conversation), 1);
+        items.unshift({ ...conversation, title: 'Conversation' });
+      }
+      paint(items, snapshot.title, !!snapshot.levels.get(null).next);
+      return items.some(item => item.unloaded);
     }
     const refresh = reloader(async () => {
       if (signal.aborted) return;
+      clearTimeout(retry);
+      const revision = disclosure;
       busy(true);
       try {
         try { await update(); }
@@ -220,7 +229,17 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
         }
         if (!signal.aborted) failed(null);
       } catch (error) {
-        if (!signal.aborted) failed(error);
+        if (!signal.aborted) {
+          // A newer toggle already queued another pass for all open folders.
+          const transient = readFailure(error).kind === 'retry';
+          if (revision !== disclosure && transient) return;
+          if (revision === disclosure) openings.clear();
+          const missing = painted && snapshot.disclosure !== disclosure && present();
+          // Only a transient failure of an unfinished opening needs a
+          // wake-up. Another refresh, a close or a new visit supersedes it.
+          if (missing && transient) retry = setTimeout(refresh, 3000);
+          else failed(error);
+        }
       } finally {
         if (!signal.aborted) busy(false);
       }
@@ -244,8 +263,14 @@ export function topicList({ api, bootstrap, paint, failed, busy, changes, select
       more(id) { more = id; return refresh(); },
       toggle(id) {
         if (!snapshot?.tree.has(id)) return;
-        folders.set(id, !folders.open(id));
+        const open = !folders.open(id);
+        folders.set(id, open);
+        if (open) openings.add(id);
+        else openings.delete(id);
         disclosure++;
+        // Show the turn immediately. The revision check above prevents a
+        // held level from replacing a closed folder's badge on arrival.
+        if (painted) present();
         return refresh();
       } };
   }

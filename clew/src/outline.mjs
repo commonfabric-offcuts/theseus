@@ -1,5 +1,5 @@
 import { mountNewTopic } from './new-topic.mjs';
-import { mountOutcomes } from './outcomes.mjs';
+import { mountOutcomes, waiting } from './outcomes.mjs';
 import { topicList } from './topic-list.mjs';
 
 const get = id => document.getElementById(id);
@@ -13,14 +13,17 @@ function makeLink(id) {
   return link;
 }
 
-function describe(link, item) {
-  const counts = item.wait_counts;
-  const asks = counts ? counts.questions + counts.to_accept : item.rail_badges?.asks;
-  const badge = asks > 0 ? 'Ask' : item.unread > 0 ? String(item.unread) : '';
-  text(link.firstChild, item.title);
-  text(link.lastChild, badge);
-  link.lastChild.classList.toggle('ask', asks > 0);
+function paintBadge(link, item, loading = false) {
+  const ask = !loading && item && waiting(item) > 0;
+  const badge = ask ? 'Ask' : !loading && item?.unread > 0 ? String(item.unread) : '';
+  text(link.lastChild, loading ? 'Loading…' : badge);
+  link.lastChild.classList.toggle('ask', !!ask);
   link.classList.toggle('fresh', !!badge);
+}
+
+function describe(link, item) {
+  text(link.firstChild, item.title);
+  paintBadge(link, item);
   link.dataset.unread = String(item.unread ?? 0);
   link.toggleAttribute('data-conversation', item.kind === 'conversation');
   if (item.kind === 'conversation') link.removeAttribute('aria-keyshortcuts');
@@ -243,13 +246,33 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
   const { close, reveal } = panels(signal, creation.dismiss);
   let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary;
+  let menus, choices = [];
+  const openings = new Map();
+  function opening(button, active) {
+    const previous = openings.get(button);
+    if (!active) {
+      if (!previous) return;
+      clearTimeout(previous.timer);
+      openings.delete(button);
+      button.removeAttribute('aria-busy');
+    } else if (!previous) {
+      button.setAttribute('aria-busy', 'true');
+      const entry = { slow: false };
+      openings.set(button, entry);
+      entry.timer = setTimeout(() => {
+        entry.slow = true;
+        paintCounts();
+      }, 500);
+    }
+  }
+  signal.addEventListener('abort', () => {
+    for (const button of openings.keys()) opening(button, false);
+  }, { once: true });
   function paintCounts() {
-    const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
+    const counts = directory.counts(list.id);
     for (const button of rail.querySelectorAll('button[data-folder]')) {
-      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
-      text(button.lastChild, count ? String(count) : '');
-      button.classList.toggle('fresh', !!count);
+      const show = button.getAttribute('aria-expanded') === 'false' || button.hasAttribute('data-unloaded');
+      paintBadge(button, show && counts?.get(button.dataset.folder), openings.get(button)?.slow);
     }
   }
   const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
@@ -258,7 +281,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     pending = null;
     pointing = false;
     void list.show(id);
-  }, () => mark(current), expired);
+  }, () => mark(current), expired, paintCounts);
   function breadcrumb() {
     const path = list.path(current);
     text(get('topic-path'), path);
@@ -319,6 +342,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       menus?.topics(choices);
       const ids = new Set(items.map(key));
       for (const [id, link] of links) if (!ids.has(id)) {
+        opening(link, false);
         link.remove();
         links.delete(id);
       }
@@ -338,6 +362,8 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         if (item.folder) {
           link.dataset.folder = item.folder.id;
           link.setAttribute('aria-expanded', String(item.expanded));
+          link.toggleAttribute('data-unloaded', !!item.unloaded);
+          opening(link, item.loading);
           if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
           text(link.firstChild, item.folder.name);
         } else if (item.more) {
@@ -350,6 +376,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         text(get('outcome-name').firstChild, name);
         if (!current || reading === list.id) breadcrumb();
       }
+      directory.painted(name && list.names?.size ? list.id : null);
       paintCounts();
       more.hidden = !hasMore;
       if (pointing && !rail.matches(':hover')) pointing = false;
@@ -378,10 +405,6 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   more.addEventListener('click', () => list.more(), { signal });
   return {
     get workspace() { return list.id; },
-    summaryCounts(id, collect) {
-      summary = collect ? { id, collect } : null;
-      paintCounts();
-    },
     bindMenus(next, visit) {
       menus = next;
       menus.topics(choices);

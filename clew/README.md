@@ -149,6 +149,19 @@ changes can reload affected pages. Counts update from projections. A reorder
 waits for the pointer to leave. The list never reads message history to count
 arrivals.
 
+After the topic list paints, Clew asks for folder totals for the selected
+outcome. Badge refreshes put that outcome first and set the folder flag
+only on its batch. A busy first count retries independently of the directory.
+If a later batch is refused, Clew retries that same page quietly, keeping
+earlier pages. A newer update replaces the pending work. After 30 seconds
+the directory offers Retry, which wakes the pending read.
+Closed folders show Ask before unread numbers. An omitted or refused result
+leaves the previous totals in place. Opening sets aria-busy at once and
+keeps the badge for half a second before showing “Loading…”. A failed open
+restores the badge until the rows arrive. Transient failures retry while
+the folder stays open. Closing restores the badge immediately, even when
+a level read is still pending.
+
 Selecting a topic keeps its name in line with its neighbors. On desktop
 the connector stops 9 px before the name. Each folder level steps in 14 px
 up to four steps, leaving room for names at deeper levels. Long names yield
@@ -343,6 +356,7 @@ node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-folder-badges.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```

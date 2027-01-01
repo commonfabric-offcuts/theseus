@@ -1,4 +1,6 @@
 """Loopback coverage for Outcome Summary using Core commands and projections."""
+from __future__ import annotations
+
 import json
 import os
 from pathlib import Path
@@ -35,7 +37,7 @@ def main():
     with patch.object(Seed, "command", named), running(checkout, scratch, topics) as (server, board):
         w = {"workspace_id": "w"}
         conversation = board.view("workspace", w)["workspace"]["conversation_id"]
-        board.command("folder.create", {"name": "Walks", "topic_ids": ["trail"]}, w)
+        walks = board.command("folder.create", {"name": "Walks", "topic_ids": ["trail"]}, w)["folder"]["id"]
         board.command("message.post", {"body": "The garden will open an hour earlier on Sunday.",
                                        "intent": "tell", "addressees": ["reader"]}, {"topic_id": conversation})
         ask = board.command("message.post", {"body": "Can we use the west dock on Friday?", "intent": "ask",
@@ -47,7 +49,21 @@ def main():
             action = line.strip()
             if action == "stop":
                 return
-            if action == "arrival":
+            if action == "folders":
+                pier = board.command("folder.create", {"name": "West dock", "topic_ids": ["harbor"]}, w)["folder"]["id"]
+                empty = board.command("folder.create", {"name": "Supplies"}, w)["folder"]["id"]
+                child = board.command("folder.create", {"name": "Bridges", "parent_id": walks}, w)["folder"]["id"]
+                board.command("folder.place", {"mode": "alias", "dest": child, "topic_ids": ["trail"]}, w)
+                east = board.command("workspace.create", {"id": "east", "title": "East pier", "team": ["reader"]})
+                result = dict(walks=walks, pier=pier, empty=empty, child=child)
+            elif action == "east":
+                board.command("message.post", {"body": "Can the launch use the east pier?", "intent": "ask",
+                                               "addressees": ["reader"]}, {"topic_id": east["conversation_id"]})
+                counts = board.view("workspace_counts", {"workspace_ids": ["east"]})["items"][0]
+                result = counts["wait_counts"]["questions"]
+            elif action == "trail":
+                result = board.post("trail", "Work on the bridge is finished.", board.roots["trail"], ["reader"])
+            elif action == "arrival":
                 result = board.post("tools", "A new rake arrived this morning.", board.roots["tools"], ["reader"])
             elif action == "counts":
                 rows = board.view("workspace_topics", w)["items"]
