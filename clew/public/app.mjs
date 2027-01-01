@@ -11448,7 +11448,9 @@ function threadList(doc, signal, session, preview) {
       !node.closest('[hidden]') && all.has(session.threadRows.get(node).id));
     // An insertion or change in another group can move this target too.
     // Switching to or from calendar headings also moves the held row.
-    const holdingRows = Boolean(layout && held.length && (grouped || hands));
+    // Once a switch is pending, keep the hold even if the next refresh
+    // loses ownership evidence again before the reader moves away.
+    const holdingRows = Boolean(layout && held.length && (grouped || hands || deferred));
     deferred = holdingRows;
     if (deferred) {
       layout = heldGroups(layout, all);

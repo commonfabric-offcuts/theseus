@@ -24,7 +24,7 @@ async function exercise(browser, origin, width, post, mode) {
   const visits = watchPage(page);
   const press = node => phone ? node.tap() : node.click();
   const find = selector => page.locator(selector);
-  const full = phone || mode === 'preview';
+  const full = phone || mode === 'preview' || mode === 'recovery';
   const board = full ? '#day-list' : '#threads';
   const row = id => find(board + ' [data-thread-id="' + id + '"]');
   const open = async id => {
@@ -68,7 +68,7 @@ async function exercise(browser, origin, width, post, mode) {
       assert.deepEqual(visits.failures(), []);
       return { mode, width, passed: true };
     }
-    if (mode === 'switch' || mode === 'preview') {
+    if (mode === 'switch' || mode === 'preview' || mode === 'recovery') {
       await open(data.sent);
       await overview();
       const target = row(data.done);
@@ -133,15 +133,37 @@ async function exercise(browser, origin, width, post, mode) {
       assert.equal(await heading(), 'Today');
       await hold();
       const dayY = (await target.boundingBox()).y;
+      const recovering = mode === 'recovery', fresh = row(data.fresh);
+      if (recovering) await fresh.locator('p').filter({ hasText: 'The kiln is booked' }).waitFor();
+      const before = recovering && await fresh.boundingBox();
       await page.evaluate(() => { window.dropHand = false; });
+      if (recovering) await post('read');
       await post('answer');
       await find(board + ' [data-thread-id="' + data.named + '"].fresh').waitFor();
       assert.equal(await heading(), 'Today');
       assert.equal((await target.boundingBox()).y, dayY);
       assert.match(await row(data.named).innerText(), /1 new/);
+      if (recovering) {
+        assert(before.y < dayY);
+        await fresh.locator('p').waitFor({ state: 'detached' });
+        assert.equal((await fresh.boundingBox()).height, before.height);
+        // An incomplete opening during recovery cannot release the hold.
+        for (const missing of [true, false]) {
+          await page.evaluate(drop => { window.dropHand = drop; }, missing);
+          const arrival = await post('arrival');
+          await row(arrival).waitFor();
+          assert.equal(await row(data.named).locator('p').count(), 0);
+          assert.equal((await target.boundingBox()).y, dayY);
+          assert.equal(await heading(), 'Today');
+        }
+      }
       await release();
       await find(board + ' [data-hands=answered]').first().waitFor();
       assert.equal(await heading(), 'Answered');
+      if (recovering) {
+        await row(data.named).locator('p').waitFor();
+        assert.equal(await fresh.evaluate(node => node.style.minHeight), '');
+      }
       assert.deepEqual(visits.failures(), []);
       return { mode, width, passed: true };
     }
@@ -352,7 +374,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview']) {
+    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery']) {
       const result = await exercise(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);
