@@ -52,3 +52,31 @@ test('the stored link wins if an edit changes its destination, even when the lab
   const description = 'Use [this room](https://example.com/second)?';
   assert.deepEqual(askWords(description, question, 'reader'), { question, description });
 });
+
+test('a prompt from the first line leaves the adjoining list and later notes in the description', () => {
+  const question = '**Please check the two halls.**';
+  const description = '- Mill Lane\n- Orchard Road\n\nI book on Friday.';
+  assert.deepEqual(askWords(question + '\n' + description, question), { question, description });
+});
+
+test('a topic wait stores the first 300 characters of the body, possibly across paragraphs', () => {
+  const question = 'Please review the plan.';
+  for (const description of ['It changes the hall.', 'Please check the capacity. '.repeat(20).trim()]) {
+    const body = question + '\n\n' + description;
+    for (const prompt of [body.slice(0, 300), body.replace(/\s+/gu, ' ').slice(0, 280)])
+      assert.deepEqual(askWords(body, prompt), { question, description });
+  }
+});
+
+test('a quoted line separates the question from earlier facts without a blank line', () => {
+  const description = 'Facts.\n> quoted';
+  const question = '**Which day?**';
+  assert.deepEqual(askWords(description + '\n' + question, 'Which day?'), { question, description });
+});
+
+test('a cutoff inside emphasis still recovers the original markup', () => {
+  const question = '**Which ' + 'long '.repeat(70) + 'day?**';
+  const description = 'Facts.';
+  assert.deepEqual(askWords(description + '\n\n' + question, question.slice(0, 200) + '…'), { question, description });
+  assert.deepEqual(askWords(question + '\n\n' + description, question.slice(0, 300)), { question, description });
+});

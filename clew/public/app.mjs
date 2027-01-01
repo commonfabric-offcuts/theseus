@@ -12541,26 +12541,54 @@ function askWords(body, prompt, reader) {
   const address = /^@([\p{L}\p{N}_.-]+)[,:]?(?:\s+|$)/u;
   const clean = text => (text || '').trim().replace(address, (full, name) => name === reader ? '' : full);
   const words = clean(body?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, ''));
-  const parts = words ? words.split(/\r?\n(?:[ \t]*\r?\n)+/u) : [];
   const question = clean(prompt);
-  if (!question) {
-    return { question: parts.shift() || '', description: parts.join('\n\n') };
+  if (!words) return { question, description: '' };
+
+  const lines = words.split(/\r?\n/u);
+  function headline(start, end) {
+    const original = lines.splice(start, end - start).join('\n');
+    return { question: clean(original) || question, description: lines.join('\n').trim().replace(/\n{3,}/gu, '\n\n') };
   }
+  const boundary = line => !line.trim() || line.trimStart().startsWith('>');
+  const firstBreak = lines.findIndex(boundary);
+  const firstEnd = firstBreak < 0 ? lines.length : firstBreak;
+  if (!question) return headline(0, firstEnd);
+
+  const fold = text => text.trim().replace(/\s+/gu, ' ');
   const linkLabels = !question.includes('](');
-  const plain = text => withoutInlineEmphasis(text.replace(/\s+/gu, ' '), { linkLabels });
-  const wanted = plain(question);
-  const matches = text => text === wanted ||
-    (wanted.length > 1 && (wanted.endsWith('…') && text.startsWith(wanted.slice(0, -1)) ||
-      wanted.startsWith('…') && text.endsWith(wanted.slice(1))));
-  // The CLI can omit several initial names from the prompt. Compare that
-  // spelling too, but only remove the reader's own plain address for display.
-  const index = parts.findLastIndex(part => {
-    const text = plain(part);
-    return matches(text) || matches(text.replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?\s+)+/u, ''));
-  });
-  if (index < 0) return { question, description: words };
-  const [original] = parts.splice(index, 1);
-  return { question: clean(original) || question, description: parts.join('\n\n') };
+  const plain = text => withoutInlineEmphasis(text, { linkLabels });
+  const wanted = fold(question), label = plain(wanted);
+  function same(text, prompt) {
+    return text === prompt || (prompt.length > 1 &&
+      (prompt.endsWith('…') && text.startsWith(prompt.slice(0, -1)) ||
+       prompt.startsWith('…') && text.endsWith(prompt.slice(1))));
+  }
+  function matches(text) {
+    const folded = fold(text);
+    // Compare the original first. A cutoff can split a pair of bold marks.
+    return same(folded, wanted) || same(plain(folded), label);
+  }
+  // The CLI selects the last matching paragraph. It omits initial names
+  // from each line, but only the reader's plain address may be hidden.
+  const unaddressed = line => line.trim().replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u, '');
+  for (let end = lines.length; end > 0;) {
+    if (boundary(lines[end - 1])) { end--; continue; }
+    let start = end - 1;
+    while (start && !boundary(lines[start - 1])) start--;
+    const paragraph = lines.slice(start, end);
+    if (matches(paragraph.join(' '))) return headline(start, end);
+    if (paragraph.some(line => line.trimStart().startsWith('@')) && matches(paragraph.map(unaddressed).join(' ')))
+      return headline(start, end);
+    end = start;
+  }
+  // Without a question mark the CLI can store just the first line. A
+  // topic wait instead stores a body prefix, sometimes across paragraphs.
+  if (matches(lines[0]) || matches(unaddressed(lines[0]))) return headline(0, 1);
+  const full = fold(words);
+  // Team caps the prompt at 280 characters and topic waits at 300.
+  const clipped = [280, 300].includes(Array.from(prompt).length);
+  if (full === wanted || (clipped && full.startsWith(wanted)) || plain(full) === label) return headline(0, firstEnd);
+  return { question, description: words };
 }
 
 function paintAskWords(host, { question, description }) {
