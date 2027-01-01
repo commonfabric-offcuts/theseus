@@ -207,7 +207,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   } else {
     entry.retire = drawWords(entry.words, item, session, onExpanded, name,
       revised ? editCaption(item, entry.placement) : undefined, handlers?.confirmEdit);
-    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, ask, session, handlers);
+    if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, item, ask, session, handlers);
   }
 }
 
@@ -425,3 +425,5 @@ export function mountCards(host, signal, session, onRead, handlers) {
     return thread;
   };
 }
+
+export { editCaption };

@@ -89,7 +89,7 @@ export function settingsPage(page, signal, session, outline, dismiss, restoreTab
   button.addEventListener('click', () => active ? close() : show(true), { signal });
   page.addEventListener('click', event => {
     if (!active) return;
-    const control = event.target.closest('#thread-heading button, #phone-nav [aria-controls=all-threads]');
+    const control = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, #phone-nav [aria-controls=all-threads]');
     if (!control) return;
     event.preventDefault();
     event.stopPropagation();

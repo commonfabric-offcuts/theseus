@@ -403,6 +403,8 @@ class HeroCase(CoverCase):
         root = self.post(attachments=[{"id": "roof"}])
         self.committed(self.cover(root, {"hero_from": root}))
         self.assertEqual(self.shown(root)["hero"]["image"]["id"], "roof")
+        hero = self.shown(root)["hero"]["image"]
+        self.assertEqual((hero["width"], hero["height"]), (1, 1))
         self.assertIsNone(self.committed(self.cover(root, {"hero_from": None}, 1))["cover"])
         picture = self.post(reply_to=root, attachments=[{"id": "roof"}])
         self.committed(self.cover(root, {"hero_from": picture, "payload": self.payload(picture)}, 2))
