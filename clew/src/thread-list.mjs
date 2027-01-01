@@ -87,6 +87,34 @@ export function threadList(doc, signal, session, preview) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
   }
+  // Changing a time to an unread count can wrap or unwrap the title
+  // above a held link. Read the old grid heights together, before any
+  // label changes. The plain topic uses a different box sizing.
+  const fixed = new Set();
+  function holdHeights(held, refilling) {
+    if (!held.length && !refilling) {
+      for (const node of fixed) {
+        node.style.minHeight = node.style.maxHeight = '';
+        node.style.overflow = '';
+      }
+      fixed.clear();
+      return;
+    }
+    const heights = [];
+    for (const host of [nav, openRows, days]) {
+      if (!refilling && !held.some(row => row.parentNode === host)) continue;
+      for (const node of host.children) {
+        if (fixed.has(node) || !session.threadRows.has(node)) continue;
+        const height = doc.defaultView.getComputedStyle(node).height;
+        if (parseFloat(height)) heights.push([node, height]);
+      }
+    }
+    for (const [node, height] of heights) {
+      node.style.minHeight = node.style.maxHeight = height;
+      node.style.overflow = 'clip';
+      fixed.add(node);
+    }
+  }
   function link(row, key, wide = false) {
     // While composing a new thread the previous selection is a normal link.
     const away = session.away?.(views.topic.id, row.id);
@@ -103,23 +131,12 @@ export function threadList(doc, signal, session, preview) {
     const slot = grouped && key === 'Open';
     const hand = slot ? row.hand : null;
     const mark = node.children[1], detail = node.children[2];
-    // Clear a stale holder or preview immediately. Measure the old row
-    // before changing its content and keep the space until release.
-    if (!deferred) {
-      if (node.style.minHeight) node.style.minHeight = '';
-    } else if (key === 'Open' && !node.style.minHeight &&
-        (slot && !hand && node.dataset.hands || node.children[3] && !(row.count && row.preview) ||
-          !slot && detail.textContent && !row.waiting && !row.count && !row.arrivals)) {
-      // The plain topic and grouped rows use different box sizing.
-      const height = doc.defaultView.getComputedStyle(node).height;
-      if (parseFloat(height)) node.style.minHeight = height;
-    }
     text(node.firstChild, row.title);
     // Use the vacant face or time slot for a new count when a second
     // line could move a held target during a layout switch.
     const news = row.arrivals || (row.count ? row.count + ' new' : '');
     const inline = deferred && key === 'Open' && !away && !row.waiting && news &&
-      (slot ? !hand : !detail.textContent);
+      (slot ? !hand || hand.hands === 'none' && !detail.textContent : !detail.textContent);
     const agent = hand?.hands === 'theirs' && hand.who;
     if (slot) node.dataset.hands = hand?.hands ?? 'none';
     else delete node.dataset.hands;
@@ -288,6 +305,7 @@ export function threadList(doc, signal, session, preview) {
     // An insertion or change in another group can move this target too.
     // Switching to or from calendar headings also moves the held row.
     const holdingRows = Boolean(layout && (held.length || refilling));
+    holdHeights(held, refilling);
     deferred = holdingRows;
     if (deferred) {
       layout = heldGroups(layout, all);
@@ -308,7 +326,7 @@ export function threadList(doc, signal, session, preview) {
     for (const node of clear) {
       // Do not insert a banner above a held target. If the old banner
       // becomes false, remove its words immediately but reserve its space.
-      const holding = held.some(row => node.parentNode.contains(row));
+      const holding = refilling || held.some(row => node.parentNode.contains(row));
       node.style.visibility = holding && note === undefined ? 'hidden' : '';
       if (!holding) node.hidden = note === undefined;
       if (!holding || note !== undefined) text(node.lastElementChild, note || '');
@@ -429,7 +447,7 @@ export function threadList(doc, signal, session, preview) {
     nav.replaceChildren();
     nav.before(current);
     current.replaceChildren();
-    current.style.minHeight = '';
+    holdHeights([], false);
     current.removeAttribute('title');
   }, { once: true });
   return (next, rows, id, displayName) => {

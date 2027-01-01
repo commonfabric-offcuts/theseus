@@ -21,8 +21,8 @@ def prepare(board, topic):
     def send(text):
         return board.post(topic, text, addressees=["worker"], actor="reader")
 
-    if topic.endswith(("-steady", "-refusal", "-delayed")):
-        if topic.endswith("-delayed"):
+    if topic.endswith(("-steady", "-refusal", "-delayed", "-banner")):
+        if topic.endswith(("-delayed", "-banner")):
             older = send("Check the irrigation timer")
             pickup(board, older)
         else:
@@ -32,6 +32,8 @@ def prepare(board, topic):
     done = send("Paint for the gate")
     answer(board, topic, done, "The paint will arrive tomorrow.")
     board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]}, {"topic_id": topic}, actor="reader")
+    if topic.endswith("-banner"):
+        return dict(topic=topic, done=done, older=older)
     if topic.endswith("-steady"):
         return dict(topic=topic, done=done, other=board.post(topic, "Choose a paint color"), older=older)
     if topic.endswith("-untouched"):

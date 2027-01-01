@@ -58,7 +58,57 @@ async function exercise(browser, origin, width, post, mode) {
       window.dropHand = true;
     }, data.named);
   }
+  async function delayRefill() {
+    // Hold only the continuation. A matching opening must still win.
+    await page.evaluate(() => {
+      const send = window.fetch;
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/api/view') || JSON.parse(init.body).name !== 'topic_dossiers') return send(url, init);
+        return new Promise(resolve => {
+          window.finishRefill = fail => {
+            delete window.finishRefill;
+            resolve(fail ? new Response('{}') : send(url, init));
+          };
+        });
+      };
+    });
+  }
   try {
+    if (mode === 'banner') {
+      await open(data.done);
+      await press(find('#close-thread'));
+      const more = find('#topic-active [data-more=Open]');
+      await press(more);
+      const banner = find('#topic-list .hands-clear');
+      await banner.waitFor();
+      const older = find('#topic-active [data-thread-id="' + data.older + '"]');
+      await older.locator('.message-face').waitFor();
+      await page.mouse.move(0, 0);
+      await older.evaluate(node => {
+        document.activeElement?.blur();
+        for (let p = node; p; p = p.parentElement) p.scrollTop = 0;
+      });
+      const original = await older.elementHandle();
+      const position = () => original.evaluate(node => {
+        const face = node.querySelector('.message-face');
+        return [node.isConnected, node.getBoundingClientRect().y, face?.textContent, node.innerText];
+      });
+      const before = await position();
+      assert(before[0] && before[2]);
+      await delayRefill();
+      await post('arrival');
+      await page.waitForFunction(() => !!window.finishRefill);
+      assert.deepEqual(await position(), before);
+      assert.deepEqual(await banner.evaluate(node => [node.hidden, node.style.visibility]), [false, 'hidden']);
+      await picture('banner-pending');
+      await page.evaluate(() => window.finishRefill(false));
+      await banner.waitFor();
+      await more.waitFor({ state: 'detached' });
+      assert.deepEqual(await position(), before);
+      await picture('banner-restored');
+      assert.deepEqual(visits.failures(), []);
+      return { mode, width, y: before[1], passed: true };
+    }
     if (mode === 'delayed') {
       await open(data.done);
       await overview();
@@ -76,19 +126,7 @@ async function exercise(browser, origin, width, post, mode) {
       const before = await position();
       assert.equal(before[0], 'In their hands');
       assert(before[2]);
-      // Hold only the continuation. A matching opening must still win.
-      await page.evaluate(() => {
-        const send = window.fetch;
-        window.fetch = (url, init) => {
-          if (!String(url).endsWith('/api/view') || JSON.parse(init.body).name !== 'topic_dossiers') return send(url, init);
-          return new Promise(resolve => {
-            window.finishRefill = fail => {
-              delete window.finishRefill;
-              resolve(fail ? new Response('{}') : send(url, init));
-            };
-          });
-        };
-      });
+      await delayRefill();
       await post('answer');
       await page.waitForFunction(() => !!window.finishRefill);
       await row(data.named).filter({ hasText: 'worker answered' }).waitFor();
@@ -515,7 +553,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat', 'edge-flat', 'group-flat', 'delayed']) {
+    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat', 'edge-flat', 'group-flat', 'delayed', 'banner']) {
       const result = await exercise(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);
