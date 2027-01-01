@@ -273,6 +273,9 @@ async function check(browser, origin, width) {
     assert.notEqual(secondRoot, root);
     await focus(thread);
     await press('Shift+F10');
+    const moreThread = menu.getByRole('menuitem', { name: 'More', exact: true });
+    if (phone) await moreThread.tap();
+    else await moreThread.click();
     await choose('wiki');
     await page.getByRole('dialog', { name: 'File to wiki' }).waitFor();
     await press('Escape');
