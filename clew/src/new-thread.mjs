@@ -302,6 +302,13 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
       confirmAnswer = done;
       input.focus();
     },
+    // An offered reload can still be dismissed during the strict save.
+    // Keep the writer active until the browser actually leaves.
+    async flush() {
+      const active = keep;
+      return !leaving && !switching && (!active || await active()) &&
+        !signal.aborted && !switching && active === keep;
+    },
     async keep() {
       // A late receipt cannot supersede an explicit navigation while
       // the final local write is in progress.

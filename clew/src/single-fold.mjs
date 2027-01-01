@@ -1,3 +1,4 @@
+import { hasMessageActions } from './menu-targets.mjs';
 import { protectedMessage } from './fold-state.mjs';
 
 // Concurrent dynamic imports can issue separate requests in WebKit.
@@ -43,11 +44,11 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     note.textContent = message;
     noteTimer = win.setTimeout(() => { note.textContent = ''; }, 2600);
   };
-  function light(card) {
+  function light(card, tapped = false) {
     lit?.classList.remove('lit');
     lit = card;
     lit?.classList.add('lit');
-    menus.light(card);
+    menus.light(card, tapped);
   }
   let width, frame, layout = 0;
   // Keep the kind of fold when the reader opens it. On reload the
@@ -262,7 +263,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
   }
   doc.addEventListener('pointerdown', event => {
     // Dismissing the bar on press would move Retry before the click lands.
-    if (event.target.closest('.clew-menu, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note, #connection-note')) return;
+    if (event.target.closest('.clew-menu, .menu-recovery, .emoji-picker, .emoji-picker-backdrop, .toast-tray, .fold-note, #connection-note')) return;
     touch = event.pointerType === 'touch';
     if (!cardAt(event.target)) light(null);
   }, { signal });
@@ -284,7 +285,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
     }
     if (interactive(event.target) || !event.target.closest('.message-words') || selectedText()) return;
     if (!touch && event.detail >= 2) return;
-    light(card);
+    light(card, touch && hasMessageActions(items.get(card.dataset.id)));
     // Only a folded message changes on a text press. Preserve its exact
     // state if the click turns into a double-click to open Reader.
     click = null;

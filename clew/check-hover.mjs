@@ -27,12 +27,13 @@ async function check(browser, origin, width) {
   const capture = async name => {
     if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, name].join('-') + '.png') });
   };
-  const marks = () => page.locator('#outline a, #threads a').evaluateAll(rows => rows.flatMap(link =>
-    [link, link.firstChild].flatMap(node => {
-      const style = getComputedStyle(node, '::after');
-      if (style.display === 'none' || style.content === 'none' || style.opacity === '0') return [];
-      return [[link.dataset.topicId ?? 'thread', style.backgroundColor]];
-    })));
+  const marks = () => page.locator('#outline a, #threads a').evaluateAll(rows => rows.flatMap(link => {
+    const dots = link.querySelector('.rail-actions');
+    if (!dots?.getClientRects().length) return [];
+    const style = getComputedStyle(dots);
+    if (style.opacity === '0' || getComputedStyle(dots, '::after').content === 'none') return [];
+    return [[link.dataset.topicId ?? 'thread', style.backgroundColor]];
+  }));
   const only = async id => assert.deepEqual(await marks(), [[id, 'rgba(0, 0, 0, 0)']]);
   const layout = () => page.locator('#outline a').evaluateAll(rows => rows.map(link =>
     [link, ...link.children].map(el => el.getBoundingClientRect().toJSON())));
@@ -51,7 +52,8 @@ async function check(browser, origin, width) {
     assert.equal(await ask.locator('small').textContent(), 'Ask');
     assert.match(await number.locator('small').textContent(), /^\d+$/);
     if (phone) {
-      assert.deepEqual(await marks(), []);
+      assert((await marks()).some(([id]) => id === 'orchard'));
+      assert(await current.locator('.rail-actions').evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
       assert(await page.locator('#outline a').evaluateAll(rows => rows.every(link =>
         link.getBoundingClientRect().height >= 44 && link.getBoundingClientRect().right <= innerWidth)));
       await capture('topics');
