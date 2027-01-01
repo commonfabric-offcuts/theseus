@@ -1,4 +1,4 @@
-import { passiveRead } from './passive-read.mjs';
+import { refreshQueue } from './refresh.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { changeWindows, checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { readTopicOpening } from '../../web/topic-opening.mjs';
@@ -129,16 +129,16 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, confirmed, read = readTopicOpening }) {
+  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
   let state;
   async function update(owner, direct) {
-    const { signal } = owner;
+    const { signal, passiveOwner } = owner;
     if (signal.aborted) return;
     if (owner.refusal) throw owner.refusal;
     owner.recovering = false;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveRead(signal);
+    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveOwner.options;
     if (state && !direct) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
@@ -223,13 +223,13 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
       const denied = ['authority', 'forbidden', 'reconnect'].includes(kind) || code === 'NOT_FOUND' || error?.status === 404;
       if (owner.recovering && unusable(error) || (!state || owner.recovering) && denied) owner.refusal = error;
       if (!signal.aborted) throw error;
-    }
+    } finally { owner.passiveOwner.finish(); }
   }
 
   function start() {
     const controller = new AbortController();
     const signal = AbortSignal.any([visit, controller.signal]);
-    const owner = { controller, signal };
+    const owner = { controller, signal, passiveOwner: refreshes.owner(signal, warn) };
     owner.passive = reloader(async () => {
       // A later arrival follows the new opening's checkpoints. The person
       // waiting for their receipt never waits for that background pass.

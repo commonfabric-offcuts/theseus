@@ -6,6 +6,7 @@ import { ClewOpening, observeVisibility } from './opening.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
+import { refreshQueue } from './refresh.mjs';
 import { waitingCount } from './waiting-count.mjs';
 import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
@@ -22,6 +23,8 @@ import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
+import { teamAskWords } from './feed-ask.mjs';
+import { paintAskWords, showSuggested } from './ask.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
@@ -104,6 +107,7 @@ async function openForYou() {
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
       panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
+      snoozed: () => readWaitingCount('foreground'),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -397,13 +401,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
-    failed: error => { if (denied(error)) expired(); } });
+    refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, confirmed, preview(views, opening) {
+    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -450,7 +454,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
-      cancelPendingSearch,
+      cancelPendingSearch, paintAskWords, showSuggested,
+      teamAskWords: row => teamAskWords(row, currentMessages, topicId, bootstrap.actor),
       openMessage(topic, message, asReply) {
         const url = new URL('/clew/', location.href);
         url.searchParams.set('topic', topic);
@@ -692,6 +697,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.refreshes = refreshQueue(session.api);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
