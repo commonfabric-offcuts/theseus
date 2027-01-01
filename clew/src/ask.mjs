@@ -1,5 +1,7 @@
 // A public Ask on a single Clew card. The visit owns the confirmed Ask,
 // authority and reply writer. This component needs no opening or history read.
+import { formatNodes, withoutInlineEmphasis } from '../../web/message-format.mjs';
+
 const minute = 60_000;
 const day = 24 * 60 * minute;
 const staleAsk = new Set(['QUESTION_CHANGED', 'QUESTION_WITHDRAWN', 'QUESTION_CLOSED', 'CHOICE_REVISION_STALE',
@@ -12,6 +14,113 @@ function node(doc, tag, className, text = '') {
   el.textContent = text;
   if (tag === 'button') el.type = 'button';
   return el;
+}
+
+// The stored prompt is the question the choices answer. Recover its original
+// markup where possible, leaving the other paragraphs in authored order.
+export function askWords(body, prompt, reader) {
+  const address = /^@([\p{L}\p{N}_.-]+)[,:]?(?:\s+|$)/u;
+  const clean = text => (text || '').trim().replace(address, (full, name) => name === reader ? '' : full);
+  const unquote = text => text?.trim().replace(/^(?:>[^\n]*\n)+\s*\n/u, '');
+  const words = clean(unquote(body));
+  const question = clean(unquote(prompt));
+  if (!words) return { question, description: '' };
+
+  const lines = words.split(/\r?\n/u);
+  function headline(start, end) {
+    const original = lines.slice(start, end).join('\n');
+    const before = lines.slice(0, start).join('\n').trimEnd();
+    const after = lines.slice(end).join('\n').trimStart();
+    return { question: clean(original) || question, description: [before, after].filter(Boolean).join('\n\n') };
+  }
+  const boundary = line => !line.trim() || line.trimStart().startsWith('>');
+  const firstBreak = lines.findIndex(boundary);
+  const firstEnd = firstBreak < 0 ? lines.length : firstBreak;
+  if (!question) return headline(0, firstEnd);
+
+  const fold = text => text.trim().replace(/\s+/gu, ' ');
+  const linkLabels = !question.includes('](');
+  const plain = text => withoutInlineEmphasis(text, { linkLabels });
+  const wanted = fold(question), label = plain(wanted);
+  function same(text, prompt) {
+    return text === prompt || (prompt.length > 1 &&
+      (prompt.endsWith('…') && text.startsWith(prompt.slice(0, -1)) ||
+       prompt.startsWith('…') && text.endsWith(prompt.slice(1))));
+  }
+  function matches(text) {
+    const folded = fold(text);
+    // Compare the original first. A cutoff can split a pair of bold marks.
+    return same(folded, wanted) || same(plain(folded), label);
+  }
+  // The CLI selects the last matching paragraph. It omits initial names
+  // from each line, but only the reader's plain address may be hidden.
+  const unaddressed = line => line.trim().replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u, '');
+  for (let end = lines.length; end > 0;) {
+    if (boundary(lines[end - 1])) { end--; continue; }
+    let start = end - 1;
+    while (start && !boundary(lines[start - 1])) start--;
+    const paragraph = lines.slice(start, end);
+    if (matches(paragraph.join(' '))) return headline(start, end);
+    if (paragraph.some(line => line.trimStart().startsWith('@')) && matches(paragraph.map(unaddressed).join(' ')))
+      return headline(start, end);
+    end = start;
+  }
+  // Without a question mark the CLI can store just the first line. A
+  // topic wait instead stores a body prefix, sometimes across paragraphs.
+  if (matches(lines[0]) || matches(unaddressed(lines[0]))) return headline(0, 1);
+  const full = fold(words);
+  // Team caps the prompt at 280 characters and topic waits at 300.
+  const clipped = [280, 300].includes(Array.from(prompt).length);
+  if (full === wanted || (clipped && full.startsWith(wanted)) || plain(full) === label) return headline(0, firstEnd);
+  return { question, description: words };
+}
+
+export function paintAskWords(host, { question, description }) {
+  const doc = host.ownerDocument;
+  for (const [name, text] of [['question', question], ['description', description]]) {
+    if (!text) continue;
+    const block = node(doc, name === 'question' ? 'h2' : 'div', 'clew-ask-' + name);
+    block.append(...formatNodes(text, { doc }));
+    for (const marker of block.querySelectorAll('.md-marker')) {
+      if (marker.textContent === '•') marker.classList.add('md-bullet');
+    }
+    // Keep the current Ask and any unsent reply mounted for local links too.
+    for (const link of block.querySelectorAll('a[href]')) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    host.append(block);
+  }
+}
+
+// Keep the original button identities, ordinals and handlers in both
+// renderers. Expanding the choices is entirely local.
+export function showSuggested(buttons, preferred) {
+  if (buttons.length <= 3 || !buttons[preferred]) return;
+  const alternatives = buttons.filter((_, index) => index !== preferred);
+  const group = buttons[0].parentElement;
+  buttons[0].before(buttons[preferred]);
+  for (const el of alternatives) el.hidden = true;
+  const more = node(buttons[0].ownerDocument, 'button', 'clew-ask-link clew-ask-alternatives',
+    'Show ' + alternatives.length + ' more options');
+  more.onclick = event => {
+    if (more.getAttribute('aria-disabled') === 'true') return;
+    // The first alternative takes the place of the disclosure. A second
+    // click at that point can target a different button and reset detail to 1.
+    if (event.detail) group.addEventListener('click', next => {
+      if (next.detail && next.timeStamp - event.timeStamp < 600 &&
+          Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) <= 8) {
+        next.preventDefault();
+        next.stopImmediatePropagation();
+        // WebKit blurs the focused choice on the second mouse down.
+        alternatives[0].focus({ preventScroll: true });
+      }
+    }, { capture: true, once: true });
+    for (const el of alternatives) el.hidden = false;
+    more.remove();
+    alternatives[0].focus();
+  };
+  alternatives.at(-1).after(more);
 }
 
 export function askRequest({ instanceId, authority, ask }, action, operationId) {
@@ -301,9 +410,8 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
     finish(outcome.result, until === undefined ? pressed.textContent : null, until);
   }
 
-  card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'),
-    node(doc, 'h2', 'clew-ask-question', ask.question));
-  if (ask.description) card.append(node(doc, 'p', 'clew-ask-description', ask.description));
+  card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'));
+  paintAskWords(card, ask);
   if (ask.canChoose) {
     if (ask.goAhead) {
       choices.classList.add('clew-ask-permission');
@@ -318,16 +426,7 @@ export function mountAsk(host, { ask: item, api, instanceId, authority, signal: 
   }
   for (const option of optionButtons) option.setAttribute('aria-pressed', 'false');
   if (optionButtons.length) card.append(choices);
-  const preferred = ask.options.indexOf(ask.compactDefault);
-  if (!ask.goAhead && optionButtons.length > 1 && preferred >= 0) {
-    const alternatives = optionButtons.filter((_, index) => index !== preferred);
-    for (const el of alternatives) el.hidden = true;
-    const other = button(choices, 'Not this, try another', 'clew-ask-link clew-ask-alternatives', () => {
-      for (const el of alternatives) el.hidden = false;
-      other.hidden = true;
-      alternatives[0].focus({ preventScroll: true });
-    });
-  }
+  if (!ask.goAhead) showSuggested(optionButtons, ask.options.indexOf(ask.compactDefault));
   if (ask.canWrite) {
     button(links, 'Answer in your own words', 'clew-ask-link', async el => {
       busy = true;

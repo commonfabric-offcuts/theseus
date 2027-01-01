@@ -1,4 +1,5 @@
-import { mountAsk } from './ask.mjs';
+import { replyWords } from '../../web/reply-basis.mjs';
+import { askWords, mountAsk } from './ask.mjs';
 
 // Only this reader's current, public, addressed question is interactive.
 // Older cards and withdrawn, closed or archived questions keep their text.
@@ -15,7 +16,8 @@ export function askFor(item, reader, author) {
   if (!canWrite && !goAhead && !options?.length) return;
   return {
     id: item.id, revision: item.revision, author,
-    question: row?.text || wait?.text || item.body, options, canWrite,
+    question: row?.text || wait?.text,
+    options, compactDefault: row?.default ?? wait?.default, canWrite,
     goAhead: goAhead ? { yes: 'Go ahead', no: 'Skip' } : null,
     answerRevision: item.reactions?.answer_revision ?? wait?.answer_revision ?? 0,
     canChoose: goAhead || Boolean(options?.length), canSnooze: true,
@@ -23,7 +25,23 @@ export function askFor(item, reader, author) {
   };
 }
 
-export function showAsk(entry, ask, session, handlers) {
+// Only split and format the body for a card being drawn. Thread badges
+// also check askFor while scanning the reader's messages.
+function messageAskWords(item, fallback, reader) {
+  const body = item && !item.preview ? replyWords(item.body, item.reply_basis, item.author_kind === 'agent') : '';
+  return askWords(body, fallback || (item?.preview ? item.body : ''), reader);
+}
+
+// Team supplies only a prompt. Reuse the full body solely for a matching,
+// still-actionable revision already in this visit.
+export function teamAskWords({ topic_id, message_id, wait }, messages, topicId, reader) {
+  const item = messages.get(message_id);
+  const match = item && topic_id === topicId && item.id === wait.ask_id && item.revision === wait.revision &&
+    wait.actor_id === reader && askFor(item, reader);
+  return messageAskWords(match && item, match?.question || wait.text, reader);
+}
+
+export function showAsk(entry, item, ask, session, handlers) {
   const { bootstrap, api } = session;
   const life = new AbortController();
   const host = entry.words.ownerDocument.createElement('div');
@@ -49,7 +67,8 @@ export function showAsk(entry, ask, session, handlers) {
   entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
   entry.askHost = host;
   mountAsk(host, {
-    ask, api, signal: AbortSignal.any([handlers.signal, life.signal]),
+    ask: { ...ask, ...messageAskWords(item, ask.question, bootstrap.actor) },
+    api, signal: AbortSignal.any([handlers.signal, life.signal]),
     instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
     refreshAsk: handlers.refresh,
     openReply(id, done) {
