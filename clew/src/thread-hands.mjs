@@ -10,11 +10,11 @@ export function handOf(row) {
     if (unnamed && sign === 'received') return { hands, message, since };
     if (named && ['ack', 'thumb', 'turn'].includes(sign)) return { hands, message, since, who, count };
   }
-  if (hands === 'answered' && reason === null && !sign && named) return { hands };
+  if (hands === 'answered' && reason === null && !sign && named) return { hands, message, since };
   if (hands === 'yours') {
     if (reason === 'no_answer' && sign === 'no_answer_yet') return { hands, reason };
     if (!sign && (reason === 'ask' && (named || unnamed) || reason === 'unread_answer' && named))
-      return { hands, reason, who };
+      return { hands, reason, who, message, since };
   }
 }
 

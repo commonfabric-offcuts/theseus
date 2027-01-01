@@ -111,10 +111,12 @@
       </div>
     </div>
     <section id="topic-list" hidden aria-labelledby="topic-title">
-      <p class="hands-clear" hidden>Nothing here needs you.<small></small></p>
-      <nav id="topic-active" aria-label="Active threads"></nav>
+      <div id="topic-home" aria-label="Needs your attention"></div>
+      <p id="topic-home-clear" class="hands-clear" hidden>Nothing here needs you.<small></small></p>
+      <div id="topic-home-more"></div>
       <p id="topic-finished" hidden>Everything here is done</p>
       <button type="button" id="topic-new" aria-controls="reply">New thread</button>
+      <nav id="topic-active" aria-label="Active threads"></nav>
       <div id="topic-past"></div>
     </section>
     <div id="thread-head">
