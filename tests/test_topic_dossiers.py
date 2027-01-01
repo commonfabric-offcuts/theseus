@@ -121,6 +121,7 @@ class TopicDossiersCase(StackCase):
         self.assertNotIn("Private draft words", json.dumps(second))
         other = self.store.view("agent-a", "topic_open_dossiers", args)["items"][0]
         self.assertIs(other["reply_draft"], False)
+        self.assertTrue({"hands", "message_id", "reason", "who", "agent_count", "since", "sign"}.isdisjoint(other))
         ordinary = self.store.view("owner", "topic_open_dossiers", dict(args, one_dossier=False))["items"][0]
         self.assertNotIn("reply_draft", ordinary)
         self.committed(self.command("draft.save", dict(draft, body=""), target=target, expected={"draft_revision": 1}))
@@ -768,8 +769,11 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(older_row["title"], "Older trail")
         self.assertTrue(older_row["waits"])
         self.assertGreater(older_row["unread"], 0)
+        # The reader has an Ask here but has never written in this thread.
+        handoff = dict(hands="none", message_id=None, reason=None, who=None, agent_count=0, since=None, sign=None)
         self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage",
-                                         "wait_counts", "placement", "activity_ms"})
+                                         "wait_counts", "placement", "activity_ms", *handoff})
+        self.assertEqual({key: older_row[key] for key in handoff}, handoff)
         self.assertIsNone(older_row["placement"]["through"])
         self.assertEqual(older_row["placement"]["aside_revision"], 0)
         self.post("Another reader brings it back", reply_to=archived, addressees=["owner"], intent="tell")
