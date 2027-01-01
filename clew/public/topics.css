@@ -706,3 +706,5 @@
     margin-inline: -14px;
   }
 }
+
+#thread-panel #pins-rail[hidden], #clew .topic-tabs #open-pins[hidden] { display: none; }
