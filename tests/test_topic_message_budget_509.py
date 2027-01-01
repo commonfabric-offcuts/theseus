@@ -85,7 +85,7 @@ class TopicMessageBudgetCase(ReaderCase):
                 self.assertTrue(any(item.get("attachments") for item in answer["items"]))
                 reserve = 4096 if scope["preview_ids"] is not None else 0
                 if name == "topic_dossiers":
-                    self.assertTrue(ownership)
+                    self.assertEqual(set(ownership), {self.opening["id"], *self.roots})
                     reserve += sum(len(_json(state).encode("utf-8")) for state in ownership.values())
                 if name == "topic_opening":
                     self.assertLessEqual(limit, LIMITS["summary_utf8_bytes"] - reserve)
