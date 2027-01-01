@@ -80,7 +80,8 @@ async function sample(page, name, width, height, retina = false) {
 async function board(page, origin, single = false, layout) {
   const sizes = layout === 'sizes' || layout === 'sizes-error';
   const small = sizes ? await sample(page, 'Key', 24, 16) : await sample(page, 'Key', 48, 32);
-  const map = layout === 'own' ? await sample(page, 'Piers', 48, 32) : await sample(page, 'Piers', 1200, 800);
+  const map = layout === 'live-descriptor' ? await sample(page, 'Piers', 300, 900)
+    : layout === 'own' ? await sample(page, 'Piers', 48, 32) : await sample(page, 'Piers', 1200, 800);
   const screen = sizes ? await sample(page, 'Screen', 300, 900) : await sample(page, 'Screen', 360, 180, true);
   const media = [small, map, screen];
   const gate = Promise.withResolvers();
@@ -114,10 +115,11 @@ async function board(page, origin, single = false, layout) {
         Array.from({ length: 10 }, (_, i) => 'Berth ' + (i + 1) + ' · Check the line before departure.').join('\n'),
       attachments: [small.file, map.file, { ...small.file, id: 'removed', removal: {} }] });
     if (layout === 'long') first.body = 'Leave the dock clear.\n'.repeat(18) + '\n' + first.body;
-    if (layout === 'short' || layout === 'own') {
+    if (layout === 'short' || layout === 'own' || layout === 'live-descriptor') {
       first.body = '![Piers](attachment:media-Piers)\n\nThe middle pier has two boats.';
       first.attachments = [map.file];
       if (layout === 'own') Object.assign(first, { author_id: 'reader', author_kind: 'human', writer_id: null });
+      if (layout === 'live-descriptor') first.acts = { ...first.acts, starred: true };
     }
     Object.assign(second, { reply_to: first.id, stack_position: stack, preview: false,
       body: 'Screen detail\n\n![Screen](attachment:media-Screen)', attachments: [screen.file] });
@@ -149,8 +151,9 @@ async function board(page, origin, single = false, layout) {
     assert.deepEqual(args.source_ref, { kind: 'message', id: !sizes && file === screen.file ? second.id : first.id });
     if (sizes || file === map.file) await gate.promise;
     if (layout === 'sizes-error' && file === small.file) return route.fulfill({ status: 404 });
+    const { id, name, content_type, size_bytes, sha256, inline } = file;
     return route.fulfill({ body: bytes, contentType: 'image/png', headers: {
-      'X-AIM-Media': JSON.stringify({ ...file, instance_id: instance, media_id: file.id }),
+      'X-AIM-Media': JSON.stringify({ instance_id: instance, media_id: id, name, content_type, size_bytes, sha256, inline }),
     } });
   });
   // The other window loads the normal standalone image page. Project
@@ -457,6 +460,31 @@ async function checkSelection(page, origin, reader, layout) {
   assert.deepEqual(visits.failures(), []);
 }
 
+async function checkCaptionAtTop(page, origin, engine, width) {
+  const { gate } = await board(page, origin, false, 'live-descriptor');
+  const card = page.locator('#messages > .message-card').first();
+  const picture = card.locator('[data-picture=media-Piers]');
+  const caption = card.locator('[data-start]').filter({ hasText: 'The middle pier has two boats.' }).first();
+  let before;
+  try {
+    await page.goto(origin + '/clew/?topic=orchard');
+    await caption.waitFor();
+    await frames(page);
+    assert.equal(await page.evaluate(() => window.scrollY), 0, 'the reader starts at the top of the Feed');
+    assert(await page.evaluate(() => document.getSelection().isCollapsed), 'the reader has no selection');
+    assert.equal(await picture.locator('img').count(), 0, 'the picture bytes are still held');
+    assert.equal((await picture.boundingBox()).height, 44, 'Core provides no dimensions for this picture');
+    before = await caption.boundingBox();
+    assert(before.y > 0 && before.y + before.height < page.viewportSize().height, 'the caption starts in view');
+  } finally { gate.resolve(); }
+  await picture.locator('img').waitFor({ state: 'attached' });
+  await frames(page);
+  const after = await caption.boundingBox();
+  assert.equal((await picture.boundingBox()).height, 420, 'the decoded picture reaches the height cap');
+  assert(Math.abs(after.y - before.y) <= 1, `the caption moved from ${before.y} to ${after.y}`);
+  console.log(engine.name(), width, 'caption held through a real-descriptor decode', before.y, after.y);
+}
+
 async function check(page, origin, engine, width) {
   const visits = watchPage(page);
   const phone = width === 390;
@@ -649,6 +677,10 @@ for (const engine of [chromium, webkit]) {
       sizes.setDefaultTimeout(7000);
       try { await checkSizes(sizes, origin, engine, width); }
       finally { await sizes.close(); }
+      const caption = await browser.newPage(options);
+      caption.setDefaultTimeout(7000);
+      try { await checkCaptionAtTop(caption, origin, engine, width); }
+      finally { await caption.close(); }
       if (width === 390) {
         const unavailable = await browser.newPage(options);
         unavailable.setDefaultTimeout(7000);

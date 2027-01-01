@@ -87,6 +87,25 @@ function selectedLine(frame) {
   if (bottom > 0 && top < doc.defaultView.innerHeight) return { range, top };
 }
 
+// When a message opens with pictures, its first words can already be
+// readable with the scroll position still at zero.
+function leadingCaption(frame, room) {
+  const block = frame.parentElement;
+  if (!block.matches('.message-words > .md-image')) return;
+  let first = block, caption = block.nextElementSibling;
+  while (first.previousElementSibling?.matches('.md-image')) first = first.previousElementSibling;
+  if (first.previousElementSibling) return;
+  while (caption?.matches('.md-image')) caption = caption.nextElementSibling;
+  if (!caption?.hasAttribute('data-start')) return;
+  const { ownerDocument: doc } = frame;
+  const rect = caption.getClientRects()[0];
+  const viewport = room?.getBoundingClientRect();
+  if (rect?.height && rect.top >= (viewport?.top ?? 0) &&
+      rect.bottom <= Math.min(viewport?.bottom ?? Infinity, doc.defaultView.innerHeight)) {
+    return { caption, top: rect.top };
+  }
+}
+
 // A narrow picture can shrink a right-aligned bubble and move its
 // caption sideways. Hold the text width only while it is selected.
 function holdCaption(frame, line) {
@@ -133,15 +152,17 @@ export function showPicture(frame, file, picture, place) {
   const scrolled = room ? room.scrollTop > 0 : win.scrollY > 0;
   const open = !frame.closest('[data-fold-lines]');
   const line = open && selectedLine(frame);
-  const before = open && (scrolled || line) && frame.getBoundingClientRect();
+  const caption = open && !line && !scrolled && !frame.classList.contains('picture-sized') && leadingCaption(frame, room);
+  const before = open && (scrolled || line || caption) && frame.getBoundingClientRect();
   if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
   frame.querySelector('.picture-slot').replaceChildren(image);
   // Keep the reading line below a picture near the top of the view.
   // A picture farther down must not drag the preceding words upward.
-  if (!before?.height || (!line && before.top >= win.innerHeight / 3)) return;
-  const delta = line ? line.range.getBoundingClientRect().top - line.top
-    : frame.getBoundingClientRect().bottom - before.bottom;
+  if (!before?.height || (!line && !caption && before.top >= win.innerHeight / 3)) return;
+  let delta = frame.getBoundingClientRect().bottom - before.bottom;
+  if (line) delta = line.range.getBoundingClientRect().top - line.top;
+  if (caption) delta = (caption.caption.getClientRects()[0]?.top ?? caption.top) - caption.top;
   if (!delta) return;
   if (room) scrollReader(room, frame, delta);
   else {
