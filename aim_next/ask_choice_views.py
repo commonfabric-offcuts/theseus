@@ -151,7 +151,7 @@ def cover_wait_actions(db, reader, wait):
     if not {"actor_id", "revision", "options"} <= wait.keys():
         return {}
     ask = _public_message(db, reader, wait["ask_id"])
-    return _actions(db, reader, ask, wait) if ask is not None else {}
+    return _actions(db, reader, ask, wait) if ask is not None and ask["intent"] == "ask" else {}
 
 
 def cover_answer_links(db, roots):

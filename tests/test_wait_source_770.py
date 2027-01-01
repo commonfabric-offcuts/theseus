@@ -101,9 +101,19 @@ class WaitSource770Case(CoverCase):
             db.row_factory = sqlite3.Row
             owner = shown(db, "owner", value, "agent-a", 1, "owner", root=root)["waiting"]
             outsider = shown(db, "agent-b", value, "agent-a", 1, "owner", root=root)["waiting"]
+        # The visible source is an ordinary reply. Its recovered ask_id
+        # must not turn it into a question or offer a Check action.
+        self.assertNotIn("check", owner[0])
         self.assertEqual(owner, [self.projected(wait) for wait in waits])
         self.assertEqual(outsider, [self.wait(ask_id=public), self.wait(), self.wait(message_id=public)])
         self.assertEqual(value["waiting"], waits, "reader projection never edits stored values")
+
+        # Recreate the stale link in this fixture so a direct Check request
+        # cannot post a follow-up question about the ordinary reply either.
+        self.committed(self.cover(root, {"waiting": [self.wait()]}))
+        self.sql("UPDATE message_acts SET value=json_set(value,'$.waiting[0].ask_id',?) "
+                 "WHERE message_id=? AND kind='cover' AND revision=1", (public, root))
+        self.rejected(self.command("for_you.check", target={"ask_id": public}), "ASK_NOT_WAITING")
 
     def test_existing_ask_and_answer_fence_survive_manual_wait_writes(self):
         root, source, _ = self.dossier()
