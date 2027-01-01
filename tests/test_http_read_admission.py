@@ -234,7 +234,7 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(self.request("next", "background")[0], 200)
         self.assertFalse(any(name.startswith("expired") for name, _ in self.probe.events))
         self.assertEqual(self.admission().contention()["refusals_by_class"],
-                         {"background": {"total": 3, "by_view": {"other": 3}}})
+                         {"background": {"total": len(waiters) + 1, "by_view": {"other": len(waiters) + 1}}})
 
     def test_health_counts_only_known_view_names_in_the_effective_lane(self):
         admission = self.admission()
