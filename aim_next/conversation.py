@@ -7,7 +7,7 @@ from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, rec
 from . import delegation, dossier_defaults, dossier_exchanges, mail_delivery, media_removal, message_design
 from . import agent_prose, agent_tldr, ask_guidance, reply_passages
 from . import action_notices, addressing, dossier_wakes, pulse_cadence
-from .dossier_positions import pack_positions
+from .dossier_positions import pack_positions, position_of, remove_preview_items
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects, wiki_done
 from .wiki_notes import NOTES_PREFIX, visible_notes_quote
@@ -207,14 +207,15 @@ POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "a
 POST_FIELDS |= {"exchange", "no_exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
-def _opening_reply(items):
+def _opening_reply(feed):
     # Match Clew’s initial thread by activity, independently of the reader’s
     # saved dossier order. Work only on the already authorized, bounded page.
+    items = feed["items"]
     newest = max(items, key=lambda item: item["seq"], default=None)
     if not newest:
         return None
-    root = newest["stack_position"]["root_id"]
-    public = (item for item in items if item["stack_position"]["root_id"] == root
+    root = position_of(feed, newest)["root_id"]
+    public = (item for item in items if position_of(feed, item)["root_id"] == root
               and not (item["whisper"] or item["withheld"] or item["removal"] or item.get("withdrawal")))
     target = max(public, key=lambda item: item["seq"], default=None)
     return target["id"] if target else None
@@ -1496,7 +1497,7 @@ class Conversation:
                     over -= size
                     if over <= 0:
                         break
-                feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
+                remove_preview_items(feed, drop)
         # Reuse the standalone projections in this snapshot. A participant can
         # read the topic without being a member of the pipeline's workspace.
         # Pack both before the speculative reply editor.
@@ -1509,7 +1510,7 @@ class Conversation:
             except Refusal as exc:
                 if exc.code not in ("FORBIDDEN", "VIEW_TOO_LARGE"):
                     raise
-        reply = reply or _opening_reply(feed["items"])
+        reply = reply or _opening_reply(feed)
         if reply and answer["editor"] is not None:
             try:
                 answer["reply_editor"] = self._view_editor_state(db, actor, {
@@ -1624,7 +1625,10 @@ class Conversation:
         expanded_ids = preview_ids + list(attention_ids) + [
             mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
         ]
-        answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=expanded_ids,
+        preview_args = {"topic_id": topic["id"]}
+        if "position_format" in args:
+            preview_args["position_format"] = args["position_format"]
+        answer = self._view_topic_messages(db, actor, preview_args, dossier_preview_ids=expanded_ids,
                                            dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget,
                                            opening_floor=opening_page is not None)
         handed = {item["id"]: item for item in answer["items"]}
@@ -1639,7 +1643,8 @@ class Conversation:
             item = handed.get(mid)
             if item is not None and mid not in complete_extras:
                 item.pop("dossier_layout_extra", None)
-                root = item["stack_position"]["root_id"]
+                root = position_of(answer, item)["root_id"]
+                # Removing an optional reply leaves its root and any shared cover.
                 size = _json_bytes(plain(item)) + 1
                 if attention_bytes[root] + size > ATTENTION_PREVIEW_BYTES:
                     partial.add(mid)
@@ -1648,7 +1653,7 @@ class Conversation:
                     if opening_page is not None:
                         opening_page.attention[mid] = size
         if partial:
-            answer["items"] = [item for item in answer["items"] if item["id"] not in partial]
+            remove_preview_items(answer, partial)
         dossiers = []
         for root, replies in members.items():
             if root not in handed:
@@ -1657,7 +1662,8 @@ class Conversation:
             # group to the next page, unless it is the only root that fit.
             # In that case keep its ordinary history cursor for progress.
             if dossiers and root in sent and not all(mid in handed for mid in required[root]):
-                answer["items"] = [item for item in answer["items"] if item["stack_position"]["root_id"] != root]
+                remove_preview_items(answer, {item["id"] for item in answer["items"]
+                                              if position_of(answer, item)["root_id"] == root})
                 break
             # Derive the cursor from the contiguous send preview. A moved
             # reply added for display may also be the one lookahead row.
@@ -1665,7 +1671,7 @@ class Conversation:
             complete = (root in layouts and len(shown) == min(REPLIES, len(replies)) and
                         all(mid in handed for mid in layouts[root][0]))
             dossiers.append({"root_id": root, "message_cursor": None,
-                             "view": handed[root]["stack_position"]["view"]})
+                             "view": position_of(answer, handed[root])["view"]})
             if len(shown) < len(replies):
                 total = summaries[root]["reply_total"]
                 history = {"message_cursor": min(shown) if shown else replies[0]["seq"] + 1,

@@ -991,7 +991,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
-                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
+                return {"read_formats": {"dossier_positions": [FORMAT], "topic_feed_positions": [FORMAT],
+                                         "release_cards": ["release-card-v1"],
                                          "image_stars": ["image-stars-v1"], "outline_star_pages": ["outline-star-pages-v1"],
                                          "dossier_reading": ["dossier-reading-v1"]},
                         "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,

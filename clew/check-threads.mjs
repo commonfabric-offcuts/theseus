@@ -1,3 +1,4 @@
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
@@ -20,6 +21,7 @@ export async function checkThreads(browser, origin) {
       const { name } = route.request().postDataJSON();
       if (name !== 'topic_opening') return route.continue();
       const response = await route.fetch(), json = await response.json();
+      json.feed = expandPositions(json.feed);
       const items = json.feed.items.slice(0, lines.length);
       const first = items[0];
       lines.forEach(([author_id, hour, minute, body], index) => {
