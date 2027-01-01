@@ -34,7 +34,7 @@ from .questions import record_exact_reply_start, record_question_back
 from . import cover_trial
 from .topic_reading import reading_fields, unread_groups, writing_fields
 from .stacks import (
-    MEMBERS, StackRoots, act_fields, awaiting_fields, current_acts,
+    MEMBERS, StackRoots, act_fields, awaiting_fields, current_acts, human_reader,
     record_wait_start, source_dossier, topic_stars,
 )
 from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edit_history_diff, edit_history_page, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
@@ -1529,8 +1529,7 @@ class Conversation:
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
             counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
         page = [row["id"] for row in roots[:limit]]
-        from .stacks import human_reader
-        sends = {root: [] for root in page} if page and human_reader(db, actor, context) else None
+        sends = {root: [root] for root in page} if page and human_reader(db, actor, context) else None
         unread_ids = set() if sends is not None else None
         members, summaries = reply_previews(db, actor, page, context, REPLIES + 1, sends=sends)
         sent = {root: row for root, row in summaries.items() if row["id"] is not None}
@@ -1592,6 +1591,14 @@ class Conversation:
         expanded_ids = preview_ids + list(attention_ids) + [
             mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
         ]
+        states = {}
+        if sends is not None:
+            from .thread_hands import page_hands
+            states = page_hands(db, actor, topic, {root: sends[root] for root in members}, unread_ids)
+            # Reserve the added fields before the preview is trimmed, keeping
+            # the existing allowance for cursors, counts and positions intact.
+            budget = opening_budget if opening_budget is not None else LIMITS["summary_utf8_bytes"]
+            opening_budget = budget - sum(_json_bytes(state) for state in states.values())
         answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=expanded_ids,
                                            dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget)
         handed = {item["id"]: item for item in answer["items"]}
@@ -1647,13 +1654,8 @@ class Conversation:
                 count, (_, first), _ = followups[root]
                 dossiers[-1]["new_after_sent"] = {"sent_id": sent[root]["id"], "count": count,
                                                    "first_id": first, "through": replies[0]["seq"]}
-        if sends is not None:
-            from .thread_hands import add_hands
-            for dossier in dossiers:
-                root = dossier["root_id"]
-                source = handed[root]
-                sends[root].append((source["seq"], root, source.get("author_id"), source.get("intent")))
-            add_hands(db, actor, topic, dossiers, sends, unread_ids)
+            if states:
+                dossiers[-1].update(states[root])
         if roots and not dossiers:
             raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,

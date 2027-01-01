@@ -624,20 +624,21 @@ def _row_members(db, actor, topic, ids, groups, *, read_stars):
                 SELECT m.id,p.root FROM members p CROSS JOIN messages m INDEXED BY stack_replies
                 ON m.reply_to=p.id AND m.topic_id=:topic WHERE """ + VISIBLE + ")"
     return db.execute(walk + """
-        SELECT p.root,m.id,m.seq,m.author_id,m.intent,
+        SELECT p.root,m.id,m.seq,
           m.sent_ms,
-          CASE WHEN m.author_id<>:actor THEN (
+          CASE WHEN :groups<>'[]' AND m.author_id<>:actor THEN (
             SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
             WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL
               AND d.topic_id=:topic AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))
               """ + delivery + """
           ) ELSE 0 END AS pending,
-          EXISTS (
+          CASE WHEN EXISTS (SELECT 1 FROM message_marks INDEXED BY reader_marks
+                            WHERE actor_id=:actor AND topic_id=:topic AND revision%2=1) THEN EXISTS (
             SELECT 1 FROM message_marks k INDEXED BY sqlite_autoindex_message_marks_1
             CROSS JOIN topics t ON t.id=k.topic_id
             JOIN workspaces w ON w.id=t.workspace_id
             WHERE k.actor_id=:actor AND k.message_id=m.id AND k.topic_id=:topic AND """ + MARKED_BY_MESSAGE + """
-          ) AS marked,
+          ) ELSE 0 END AS marked,
           CASE WHEN :read_stars THEN coalesce((
             SELECT json_extract(s.value,'$.starred') FROM message_acts s
             WHERE s.message_id=m.id AND s.kind='star' AND s.owner=:actor AND s.topic_id=:topic
@@ -790,7 +791,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_placem
             lone_notice = lone_notice and member["seq"] == row["seq"]
             signals = member["pending"] + member["marked"]
             if sends is not None:
-                sends[root].append((member["seq"], member["id"], member["author_id"], member["intent"]))
+                sends[root].append(member["id"])
                 if signals:
                     unread_ids.add(member["id"])
             unread += signals
@@ -831,6 +832,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_placem
                                  "trash_revision": current.get("trash_revision", 0)}
         items.append(item)
     if sends is not None:
-        from .thread_hands import add_hands
-        add_hands(db, actor, topic, items, sends, unread_ids)
+        from .thread_hands import page_hands
+        states = page_hands(db, actor, topic, sends, unread_ids)
+        for item in items:
+            item.update(states[item["root_id"]])
     return items
