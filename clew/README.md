@@ -120,6 +120,26 @@ cover and question fields from Core. A new key requires a Clew consumer
 or a documented reason to omit it. The regular Clew Node tests include
 this check. Review new projection helpers alongside their callers.
 
+## For you
+
+The drawer loads the open outcome first, then walks the global waiting
+pages in the background of the open card. It shows one row per waiting
+thread. The open outcome comes first, then the other outcomes in sidebar
+order. Within each outcome the oldest item comes first. Press a line or
+use Return to open it. The previous reply stays available when you return
+to its line. Completed rows stay until the drawer closes.
+
+The header and sidebar count Asks and Ready items. New messages and
+Coming up appear below the waiting list. Only Show older messages fetches
+another page of older deliveries. If a read fails, Retry keeps the cards
+that already loaded. A changed total or duplicate thread causes one fresh
+walk before the drawer publishes the global result.
+
+Run `node clew/check-for-you.mjs "$FIXTURE" "$SCRATCH"` for reader actions
+and `node clew/check-for-you-groups.mjs "$FIXTURE" "$SCRATCH"` for paging,
+counts, focus, drafts and two Asks in one thread. Set `CLEW_PICTURES` to
+an existing directory to save the phone and desktop states.
+
 ## Outcomes, topics and folders
 
 **New** in the Topics column opens an inline name field for the displayed outcome.

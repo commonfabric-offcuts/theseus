@@ -31,7 +31,7 @@ const missing = { ...table, id: 'media-missing', name: 'Alternate-' + 'northboun
 const body = 'The first train leaves at 8:15. Shall we meet at the station?';
 const struck = { cuts: [{ at: body.indexOf('8:15'), words: '9:30' }],
   added: [{ start: body.indexOf('8:15'), end: body.indexOf('8:15') + 4 }], revision: 1 };
-const wait = (item, topic = item.topic_id) => ({ topic_id: topic, topic_title: 'Saturday trip', workspace_id: 'orchards',
+const wait = (item, topic = item.topic_id) => ({ topic_id: topic, topic_title: 'Saturday trip', workspace_id: 'w',
   wait: { kind: 'ask', message_id: item.id, ask_id: item.id, author_id: 'maple',
     sent_ms: item.sent_ms, text: body, revision: item.revision, can_choose: true, options: ['Yes', 'No'] } });
 
@@ -126,23 +126,27 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
       [{ id: source.id, root_id: source.id, title: 'Saturday trip', kind: 'message' },
        { kind: 'file', id: source.id, root_id: source.id, title: pdf.name, attachment_id: pdf.id, attachment: pdf,
          source_ref: { kind: 'message', id: source.id } }] : [] });
-    if (name === 'for_you' && fourTopics) return reply({ count: 4,
-      items: [1, 2, 3, 4].map(n => ({ topic_id: 'trip-' + n, topic_title: 'Trip ' + n,
-        wait: { kind: 'preview', message_id: 'file-' + n, message_revision: 1, sent_ms: source.sent_ms, text: 'Timetable' },
-      })) });
-    if (name === 'for_you' && panel) {
+    if (name === 'for_you' && panel) return reply(fourTopics ? { count: 0, items: [] } :
+      { count: 1, items: [wait(source)] });
+    if (name === 'deliveries' && panel) {
+      // Several visible messages can still share a detail read with the
+      // single expanded waiting card. Only older deliveries need a press.
+      const note = (id, topic, seq, revision = 2) => ({
+        id: 'delivery-' + id, state: 'pending', recipient_id: 'reader', reasons: ['addressed'],
+        topic: { id: topic, title: 'Saturday trip' },
+        message: { id, topic_id: topic, author_id: 'maple', sent_ms: source.sent_ms, seq, revision, body: 'Timetable' },
+      });
+      if (fourTopics) return reply({ items: [1, 2, 3, 4].map(n => note('file-' + n, 'trip-' + n, 5 - n, 1)) });
       if (args.cursor) {
         pageReads++;
         if (pageReads === 1) return reply({ error: { code: 'STALE_CURSOR' } });
-        if (args.cursor === 'more') return reply({ items: [wait({ ...source, id: 'penultimate' }, 'next')], next_cursor: 'last' });
-        return reply({ items: width === 1280 ? [] : [wait({ ...source, id: 'last' }, 'next')] });
+        if (args.cursor === 'more') return reply({ items: [note('penultimate', 'next', 2)], next_cursor: 'last' });
+        return reply({ items: width === 1280 ? [] : [note('last', 'next', 1)] });
       }
       if (refreshGate) await refreshGate;
-      return reply({ items: [wait(source), wait({ ...source, id: 'other' }, 'next'),
-        wait({ ...source, id: 'changed' }, 'next'), wait({ ...source, id: 'refused' }, 'blocked')],
-        count: 4, next_cursor: 'more' });
+      return reply({ items: [note('other', 'next', 5), note('changed', 'next', 4), note('refused', 'blocked', 3)],
+        next_cursor: 'more' });
     }
-    if (name === 'deliveries' && panel) return reply({ items: [] });
     if (name === 'topic_messages' && args.message_ids) {
       batches.push(args);
       if (args.topic_id.startsWith('trip-')) return reply({ topic_id: args.topic_id,
@@ -155,6 +159,28 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     }
     return route.continue();
   };
+  // Replay only attention changes on the real live listener, keeping the
+  // browser version stamps steady. The panel uses the normal fetch client.
+  await page.addInitScript(() => {
+    // A real frame between two simulated arrivals can have an older
+    // sequence or count. Never reuse it for the next simulated arrival.
+    let sequence = 0, addressed = 0;
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('message', event => {
+          const frame = JSON.parse(event.data);
+          if (frame.seq == null || !event.isTrusted) return;
+          sequence = Math.max(sequence, frame.seq);
+          addressed = Math.max(addressed, frame.attention?.addressed ?? 0);
+          window.changeCount = () => this.dispatchEvent(new MessageEvent('message', {
+            data: JSON.stringify({ ...frame, seq: ++sequence,
+              attention: { ...frame.attention, addressed: ++addressed } }),
+          }));
+        });
+      }
+    };
+  });
   await page.route(origin + '/api/view', serve);
   await page.goto(origin + '/clew/?topic=orchard');
   const card = page.locator('#messages > .message-card').first();
@@ -287,54 +313,59 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
   assert(!batches.some(args => args.topic_id === 'orchard'), 'Repeated a loaded row');
   // Same item, same revision and same snippet, different permission.
   concealed = true;
-  const scope = overlay.locator('.for-you-scope button').last();
-  await press(scope);
-  await overlay.locator('.for-you-scope button:last-child[aria-pressed=true]').waitFor();
+  const refresh = async () => {
+    const received = page.waitForResponse(response => response.url() === origin + '/api/view' &&
+      response.request().postDataJSON().name === 'deliveries');
+    await page.evaluate(() => window.changeCount());
+    await received;
+    await overlay.locator('.for-you-content:not([aria-busy])').waitFor();
+  };
+  await refresh();
   await row('other').scrollIntoViewIfNeeded();
   await row('other').locator('span.message-file').filter({ hasText: 'Removed' }).waitFor();
   assert.equal(await row('other').locator('button.message-file').count(), 0);
-  // Retry a failed page in this same scope. Show more must not interrupt the
-  // replacement read and strand the old row with a withdrawn file.
-  const more = overlay.getByRole('button', { name: 'Show more', exact: true });
+  // Retrying from fresh cursors must not allow a second press to
+  // interrupt the replacement read and strand a withdrawn file.
+  const more = overlay.getByRole('button', { name: 'Show older messages', exact: true });
   await press(more);
-  const retry = overlay.getByRole('button', { name: 'Retry', exact: true });
+  const retry = overlay.getByRole('button', { name: 'Couldn’t load older messages. Retry', exact: true });
   await retry.waitFor();
   withdrawn = true;
   let release;
   refreshGate = new Promise(resolve => { release = resolve; });
   try {
     const started = page.waitForRequest(request => request.url() === origin + '/api/view' &&
-      request.postDataJSON().name === 'for_you' && !request.postDataJSON().args.cursor);
+      request.postDataJSON().name === 'deliveries' && !request.postDataJSON().args.cursor);
     await Promise.all([started, press(retry)]);
-    await more.evaluate(button => button.click());
-    assert(await more.isDisabled(), 'Show more can interrupt the replacement read');
+    const busy = overlay.getByRole('button', { name: 'Loading…', exact: true });
+    await busy.evaluate(button => button.click());
+    assert(await busy.isDisabled(), 'Pagination can interrupt the replacement read');
   } finally {
     release();
   }
   await row('other').scrollIntoViewIfNeeded();
   await row('other').locator('.message-file').first().waitFor({ state: 'detached' });
-  assert.equal(pageReads, 1);
-  await more.focus();
-  await page.keyboard.press('Enter');
   await row('penultimate').waitFor({ state: 'attached' });
-  assert(await more.evaluate(button => document.activeElement === button), 'Show more lost focus between pages');
+  assert.equal(pageReads, 2);
+  await more.focus();
   if (phone) {
     // The reader moves elsewhere before the response arrives.
     await more.evaluate(button => {
       button.click();
-      button.closest('dialog').querySelector('.for-you-scope button').focus();
+      button.closest('dialog').querySelector('#for-you-title').focus();
     });
   } else await page.keyboard.press('Enter');
-  await more.waitFor({ state: 'hidden' });
+  await overlay.locator('.for-you-content:not([aria-busy])').waitFor();
+  assert(await more.isHidden());
   assert.equal(pageReads, 3);
-  const landing = phone ? overlay.locator('.for-you-scope button').first() :
+  const landing = phone ? overlay.locator('#for-you-title') :
     width === 1280 ? overlay.locator('.for-you-close') : row('last').locator('a[href]').first();
   assert(await landing.evaluate(node => document.activeElement === node), 'No focus after the last page');
   await press(overlay.locator('.for-you-close'));
   if (width === 1440) {
     fourTopics = true;
     await press(page.locator('#for-you'));
-    const entries = overlay.locator('.for-you-ready');
+    const entries = overlay.locator('.for-you-new-row');
     await entries.nth(3).locator('.message-file').waitFor();
     await frames(page);
     await entries.evaluateAll(nodes => {
@@ -350,9 +381,7 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
       check();
     });
     for (let i = 0; i < 5; i++) {
-      const side = i % 2 ? 'first' : 'last';
-      await press(overlay.locator('.for-you-scope button:' + side + '-child'));
-      await overlay.locator('.for-you-scope button:' + side + '-child[aria-pressed=true]').waitFor();
+      await refresh();
       await frames(page);
       assert.equal(await entries.locator('.message-file').count(), 4);
     }

@@ -69,10 +69,18 @@ async function check(browser, width, { origin, instance, ask, second: original, 
       const { name, args } = route.request().postDataJSON();
       const send = body => route.fulfill({ json: { instance_id: instance, ...body } });
       if (name === 'workspaces') {
+        if (mode === 'directory') await gate.promise;
         const response = await route.fetch(), result = await response.json();
         for (const row of result.items) if (row.id === 'w') row.title = 'Garden';
         return route.fulfill({ response, json: result });
       }
+      if (mode === 'ready' && name === 'coming_up' || mode === 'revoked' && name === 'deliveries')
+        return send({ error: { code: 'FORBIDDEN' } });
+      if (mode === 'ready' && name === 'deliveries') return send({ items: [{
+        id: 'old-delivery', state: 'pending', reasons: ['addressed'], recipient_id: 'reader',
+        topic: { id: 'old-topic', title: 'Old delivery' },
+        message: { id: preview, topic_id: 'old-topic', body: 'Do not reveal this old delivery.' },
+      }] });
       if (name === 'deliveries') {
         if (args.cursor) { older++; return send({ items: [] }); }
         const response = await route.fetch(), result = await response.json();
@@ -80,7 +88,12 @@ async function check(browser, width, { origin, instance, ask, second: original, 
       }
       if (name !== 'for_you' || !args.window) return route.continue();
       reads.push(args.workspace_id ?? (args.cursor == null ? 'global' : 'next'));
-      if (mode === 'empty') return send({ count: 0, items: [] });
+      if (mode === 'empty' || mode === 'revoked') return send({ count: 0, items: [] });
+      if (mode === 'directory') {
+        const reef = all.find(row => row.workspace_id === 'w-reef');
+        return send({ count: args.workspace_id ? 0 : 2, elsewhere: args.workspace_id ? 2 : 0,
+          items: args.workspace_id ? [] : [all.find(row => row.wait.message_id === preview), reef] });
+      }
       if (mode === 'ready') return send({ count: args.workspace_id ? 0 : 1,
         elsewhere: args.workspace_id ? 1 : 0, items: args.workspace_id ? [] : all.filter(r => r.wait.message_id === preview) });
       if (args.workspace_id) return route.continue();
@@ -171,6 +184,26 @@ async function check(browser, width, { origin, instance, ask, second: original, 
     await idle();
     await card(preview).waitFor();
     await counts(1);
+    // The hidden duplicate must not reappear if Ready goes away while
+    // the permissions check on its old delivery fails.
+    await retry.waitFor();
+    mode = 'revoked';
+    if (phone) await press(retry);
+    else {
+      // A refresh during pointerdown must not remove the target until
+      // activation finishes, or leave a withdrawn card open afterwards.
+      await card(preview).locator('h4').hover();
+      await page.mouse.down();
+      await retry.press('Enter');
+      await idle();
+      assert(await card(preview).isVisible());
+      await page.mouse.up();
+    }
+    await idle();
+    await retry.waitFor();
+    await card(preview).waitFor({ state: 'detached' });
+    await counts(0);
+    assert.equal(await dialog.locator('.for-you-new-row').count(), 0);
     await close();
     mode = 'late';
     gate = Promise.withResolvers();
@@ -204,6 +237,23 @@ async function check(browser, width, { origin, instance, ask, second: original, 
     await dialog.getByText('Nothing waiting for you', { exact: true }).waitFor();
     await counts(0);
     await picture('empty');
+    await close();
+    if (!phone) {
+      // The directory chooses the fallback even when it arrives after
+      // the global rows. Reef is first on the wire after reversal.
+      mode = 'directory';
+      gate = Promise.withResolvers();
+      await page.reload();
+      await page.locator('#reply[data-journal=ready] textarea').waitFor();
+      await press(trigger);
+      await idle();
+      assert.equal(await groups.count(), 2);
+      assert.equal(await groups.first().getAttribute('data-outcome-id'), 'w-reef');
+      gate.resolve();
+      await card(preview).waitFor();
+      assert.equal(await groups.first().getAttribute('data-outcome-id'), 'w-elsewhere');
+      assert.equal(await dialog.locator('.for-you-waiting article[data-message]:visible').count(), 1);
+    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine, width, phone, groups: 4, total: 12, reads, older }));
   } catch (error) {

@@ -204,6 +204,8 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     await row(preview).waitFor({ state: 'detached' });
     await waitCount(2);
     await overlay.getByText('Accepted', { exact: true }).waitFor();
+    assert(await line(second).evaluate(el => el === document.activeElement));
+    assert.equal(await heading.innerText(), 'For you 2');
     await line(ask).click();
     await row(arrival).getByRole('button', { name: 'Seen', exact: true }).click();
     await row(arrival).waitFor({ state: 'detached' });
@@ -289,6 +291,8 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     await page.getByRole('dialog', { name: 'Snooze until' }).getByRole('button', { name: /In 1 hour/ }).click();
     await row(second).waitFor({ state: 'detached' });
     await waitCount(0);
+    assert(await dismiss.evaluate(el => el === document.activeElement));
+    assert.equal(await heading.innerText(), 'For you');
     await overlay.getByText('Nothing waiting for you', { exact: true }).waitFor();
     assert.deepEqual(await overlay.locator('.for-you-done strong').allTextContents(), ['Answered', 'Later']);
     await overlay.locator('.for-you-upcoming').filter({ hasText: /next seed delivery/ }).waitFor();
