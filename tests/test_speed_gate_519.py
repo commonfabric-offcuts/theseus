@@ -20,6 +20,30 @@ import test_host_work
 
 
 class SpeedGateCase(unittest.TestCase):
+    def test_clew_uses_the_read_burst_and_the_writable_reply_mark(self):
+        cold = dict(page="clew", opening="cold", topic_id="large", messages=6235,
+                    burst_ms=500, first_card_ms=800, ready_ms=1800)
+        switch = dict(cold, opening="switch", topic_id="medium", messages=1458,
+                      burst_ms=200, first_card_ms=245, ready_ms=230)
+        sample = dict(cold=cold, switchedOpen=switch, coldStars=7, switchStars=3,
+                      jump=dict(ms=15, reads=[]), reader=dict(ms=50), delayed=dict(ms=53),
+                      link=dict(topic="medium", ms=81, reads=[
+                          dict(name="topic_opening", started=30, args=dict(topic_id="medium"))]))
+        self.assertEqual(release_speed.sample_values(sample), (300, 45, 1000, 7, 3, 15, 0, 50, 3, 81, 0))
+        self.assertEqual(release_speed.sample_values(dict(sample, cold=dict(cold, ready_ms=790)))[2], 0)
+        for key, change in (("cold", dict(page="web")), ("switchedOpen", dict(page=None)),
+                            ("switchedOpen", dict(opening="cold")), ("switchedOpen", dict(topic_id="other")),
+                            ("cold", dict(ready_ms=None)), ("cold", dict(first_card_ms=499)),
+                            ("cold", dict(burst_ms=-1))):
+            with self.subTest(key=key, change=change), self.assertRaisesRegex(ValueError, "Clew"):
+                release_speed.sample_values({**sample, key: {**sample[key], **change}})
+        fixture = dict(messages=30000, dossiers=7085, notebooks=14800, topics=181,
+                       stars=890, notebook_stars=2752, large_messages=6235, medium_messages=1458)
+        wrong = dict(sample, switchedOpen=dict(switch, messages=12))
+        with self.assertRaisesRegex(ValueError, "topic sizes"):
+            release_speed.steps(dict(version="test", repetitions=speed_checks.REPEATS,
+                                     fixture=fixture, base=[wrong] * speed_checks.REPEATS))
+
     def test_release_speed_fixture_surfaces_agent_activity_and_outputs(self):
         checkout = Path(__file__).resolve().parents[1]
         with TemporaryDirectory(prefix="speed-agents-") as folder:
@@ -326,7 +350,7 @@ class SpeedGateCase(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, message):
                 release_speed.window_speed_values({"windowSpeed": broken})
 
-    def test_runtime_identity_reads_the_three_trees_at_the_exact_commits(self):
+    def test_runtime_identity_reads_the_served_trees_at_the_exact_commits(self):
         with TemporaryDirectory(prefix="speed-trees-") as folder:
             repo = Path(folder)
 
@@ -341,19 +365,22 @@ class SpeedGateCase(unittest.TestCase):
                 return git("rev-parse", "HEAD")
 
             git("init", "-q")
-            for name in ("aim_next", "web", "tools"):
+            for name in ("aim_next", "web", "tools", "clew/public"):
                 tree = repo / name
-                tree.mkdir()
+                tree.mkdir(parents=True)
                 (tree / "fixture").write_text("original\n")
             live = commit("Live")
             (repo / "README.md").write_text("docs only\n")
             docs = commit("Docs")
             (repo / "tools" / "fixture").write_text("changed tools\n")
             tools = commit("Tool change")
+            (repo / "clew/public" / "fixture").write_text("changed bundle\n")
+            clew = commit("Only the served Clew page changed")
             live_trees = release_speed.runtime_trees(repo, live)
-            self.assertEqual(set(live_trees), {"aim_next", "web", "tools"})
+            self.assertEqual(set(live_trees), {"aim_next", "web", "tools", "clew/public"})
             self.assertEqual(release_speed.runtime_trees(repo, docs), live_trees)
             self.assertNotEqual(release_speed.runtime_trees(repo, tools), live_trees)
+            self.assertNotEqual(release_speed.runtime_trees(repo, tools), release_speed.runtime_trees(repo, clew))
 
             def archive(commit_id):
                 return release_speed.archive(repo, commit_id, repo / ("src-" + commit_id),
@@ -361,6 +388,8 @@ class SpeedGateCase(unittest.TestCase):
 
             docs_archive = archive(docs)
             self.assertEqual(archive(live), docs_archive)
+            self.assertNotEqual(archive(tools), archive(clew))
+            self.assertTrue((repo / ("src-" + clew) / "clew/public/fixture").is_file())
             git("checkout", "--quiet", docs)
             (repo / ".gitattributes").write_text("web/fixture export-ignore\n")
             # Keep the archives and extracted fixtures out of the commit.
