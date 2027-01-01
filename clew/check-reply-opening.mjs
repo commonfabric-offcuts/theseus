@@ -89,6 +89,8 @@ async function check(page, engine, width, origin, a, b) {
     history.replaceState({ ...history.state, clewReply: { ...history.state.clewReply, id } }, '');
   }, b);
   await visits.reload();
+  await page.locator('#reply[data-journal=ready] textarea').waitFor();
+  await press(field);
   await ready(b);
   assert.equal(await field.inputValue(), '');
   assert.deepEqual(reads, [b]);

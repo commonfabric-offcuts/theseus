@@ -24,7 +24,7 @@ function setup() {
     reads.push(args);
     return state('a', 'Latest');
   } };
-  return { reads, journal, open: editor => openWriter({ bootstrap, topicId: 'garden', api, journal, editor,
+  return { reads, journal, open: (editor, live) => openWriter({ bootstrap, live, commit: 7, topicId: 'garden', api, journal, editor,
     signal: new AbortController().signal, target: { id: 'a', topic_id: 'garden', author_id: 'gardener' } }) };
 }
 
@@ -34,6 +34,17 @@ test('a matching opening restores the same saved reply and recipient without a s
   assert.equal(reads.length, 0);
   assert.equal(editor.draft.body, 'Saved');
   assert.deepEqual(editor.draft.addressees, ['original']);
+});
+
+test('a newer content notice during opening requires a fresh reply, but a read receipt does not', async () => {
+  const { open, reads } = setup();
+  const opening = state('a', 'Earlier');
+  const live = { seq: 8, contentCurrentAt: commit => commit === 7 };
+  assert.equal((await open(opening, live)).editor.draft.body, 'Earlier');
+  assert.equal(reads.length, 0);
+  live.contentCurrentAt = () => false;
+  assert.equal((await open(opening, live)).editor.draft.body, 'Latest');
+  assert.equal(reads.length, 1);
 });
 
 test('absent, differently ordered or stale opening targets read only the selected message', async () => {

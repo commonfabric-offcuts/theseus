@@ -18082,7 +18082,10 @@ async function checkReply(session, item, beforeResume = () => true) {
 async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
   signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
-  const matches = opening && !target?.withdrawal && same$1(opening.source_ref, context.sourceRef) &&
+  // Another tab can save while the opening or the journal is in flight.
+  // A reading-only update cannot have changed this draft.
+  const superseded = target && live?.seq > commit && !live.contentCurrentAt?.(commit);
+  const matches = opening && !superseded && !target?.withdrawal && same$1(opening.source_ref, context.sourceRef) &&
     opening.instance_id === context.instanceId && same$1(opening.destination, { topic_id: topicId });
   const state = matches ? opening : await api.view('editor_state', {
     source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
