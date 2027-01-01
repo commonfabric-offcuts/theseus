@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
+import decisions  # noqa: E402
 import startup_archive_carry  # noqa: E402
 from cleanup_released_work import releases  # noqa: E402
 from aim_next.ordinary_landing import (  # noqa: E402
@@ -183,11 +184,53 @@ def single_freeze(recorder, record, spec, number, original):
     return freeze, item['pieces']
 
 
-def resolution_review(recorder, record, spec, number, original, reason):
+def pair_transfer(folder, recorder, record, spec, original, reason):
+    """The active offer disappears on shipment. Bind the saved transfer to both current item views."""
+    members = spec['items']
+    merge = read_json(folder / 'ORDINARY-MERGE.json')
+    # land.item saves the raw CLI output, which may have more records after the item.
+    with regular_file(folder / 'ITEM-STAGE-PREDEPLOY.json') as receipt:
+        observed = json.JSONDecoder().raw_decode(receipt.read().decode())[0]['item']
+    require(len(set(members)) == 2 and spec['kind'] == 'ordinary'
+            and spec.get('review_head') == original and spec.get('carry', original) == spec['source']
+            and merge.get('merge_commit') == record['commit'] and merge.get('parents') == [spec['base'], spec['source']]
+            and observed['stage']['stage_id'] == 'checks'
+            and not decisions.ordinary_pair_transfer_refusal(observed, spec, record['commit'], merge['offer_message_id']),
+            reason)
+    transferred = observed['piece']
+    offer = transferred['landing_offer']
+    freeze = transferred['freeze']
+    source_id = spec['piece']
+    require(offer['item'] == members[0] and offer['recipient'] == recorder.settings['seat']
+            and transferred['source_piece_ids'] == [source_id] and freeze['source_piece_id'] == source_id
+            and freeze['head_commit'] == original and freeze['judged'] is False, reason)
+    keys = ('base_commit', 'head_commit', 'files', 'judged', 'by', 'at_ms', 'piece_revision',
+            'source_piece_id', 'source_piece_version')
+    approved = None
+    for number in members:
+        item = recorder.view('pipeline_item', {'workspace_id': recorder.settings['workspace'], 'number': number})['item']
+        releases = [p for p in item['pieces'] if p['kind'] == 'release' and p['commit'] == record['commit']]
+        sources = [p for p in item['pieces'] if p['kind'] == 'piece' and p['id'] == source_id]
+        require(item['number'] == number and len(releases) == len(sources) == 1, reason)
+        release, source = releases[0], sources[0]
+        expected = dict(source['freeze'], source_piece_id=source_id, source_piece_version=source['version'])
+        require(release['id'] == transferred['id'] and release['items'] == members
+                and release['source_piece_ids'] == [source_id] and release['topic']['id'] == spec['topic']
+                and source['items'] == [] and source['topic']['id'] == spec['topic']
+                and release['freeze'] == expected and all(freeze.get(k) == expected[k] for k in keys), reason)
+        stages = source['stages_so_far']
+        require(stages and stages[-1]['stage_id'] == 'wait' and stages[-1]['left_outcome'] == 'combined'
+                and stages[-1]['entered_ms'] == source['approval']['at_ms'], reason)
+        # Compare the approval and review history, ignoring mutable presentation data.
+        facts = source['approval'], source['stages_so_far'], release['freeze']
+        require(approved is None or approved == facts, reason)
+        approved = facts
+    return freeze, source, offer['audit']
+
+
+def resolution_review(recorder, freeze, source, reason):
     """Use the source piece's approved round and the same exclusions as an ordinary offer."""
-    freeze, pieces = single_freeze(recorder, record, spec, number, original)
     source_id = freeze['source_piece_id']
-    source = next((p for p in pieces if p['kind'] == 'piece' and p['id'] == source_id), None)
     require(source and source.get('approval'), reason)
     rounds = [stage['round'] for stage in source['stages_so_far']
               if stage['stage_id'] == 'review' and stage['left_outcome'] == 'approved'
@@ -203,7 +246,7 @@ def resolution_review(recorder, record, spec, number, original, reason):
     recipient = coordinator if coordinator in builders else builders[0]
     holders = [actors[i] for i in roles['stations']['audit']]
     lanes = piece_build_lanes(clock) | {recorder.settings['seat']}
-    return freeze, rounds[0], independent_auditors(holders, freeze['by'], recipient, lanes)
+    return rounds[0], independent_auditors(holders, freeze['by'], recipient, lanes)
 
 
 def check_latest_resolution_verdict(recorder, spec, record, auditors, message, decision, reason):
@@ -220,7 +263,9 @@ def check_latest_resolution_verdict(recorder, spec, record, auditors, message, d
                 row = recorder.view('source', {'source_ref': {'kind': 'message', 'id': row['id']}})
             require(not row.get('withheld') and (row.get('edited_ms') or 0) <= record['deployed_ms'], reason)
             newer = audit_decision(row['body'])
-            if newer and newer[1] in (spec['approved_head'], spec['source']) and newer[2:] == decision[2:]:
+            # The ordinary offer takes the latest verdict per item. A Hold on either member supersedes a joint Ship.
+            if (newer and newer[1] in (spec['approved_head'], spec['source'])
+                    and newer[2] == decision[2] and newer[3] <= decision[3]):
                 raise Refused(reason)
         if page['next_cursor'] is None:
             return
@@ -228,16 +273,16 @@ def check_latest_resolution_verdict(recorder, spec, record, auditors, message, d
         cursor = page['next_cursor']
 
 
-def check_single_resolution(recorder, record, spec, train, rows, original):
+def check_resolution(folder, recorder, record, spec, train, rows, original):
     """Only a verdict recorded by this deployment can explain a conflicted carry."""
-    number, carry = rows[0]['item'], spec['source']
-    reason = 'The conflict in item %s needs Audit approval of its exact carry' % number
+    numbers, carry = [row['item'] for row in rows], spec['source']
+    reason = 'The conflict in %s needs Audit approval of its exact carry' % numbers
     saved = (record.get('measurements') or {}).get('train') or {}
     kind = spec.get('kind', 'ordinary')
     require(isinstance(train, dict) and isinstance(saved, dict) and saved.get('kind') == train.get('kind') == kind
             and saved.get('merge_commit') == record['commit'] and saved.get('merged_tree') == spec['tree']
-            and saved.get('items') == rows and rows[0]['approved_head'] == carry
-            and rows[0].get('review') == spec.get('review'), reason)
+            and saved.get('items') == rows and numbers == spec['items']
+            and all(row['approved_head'] == carry and row.get('review') == spec.get('review') for row in rows), reason)
     if kind == 'judged-first':
         judgment = saved.get('judgment')
         local = train.get('judgment')
@@ -250,11 +295,22 @@ def check_single_resolution(recorder, record, spec, train, rows, original):
         # An ordinary train can cite both the original review and the resolution.
         # Its later hosted judgment is about the published merge, not the carry.
         require(kind == 'ordinary' and isinstance(rows[0].get('review'), str), reason)
-        ids = list(dict.fromkeys(re.findall(r'\bm-[0-9a-f]{32}\b', rows[0]['review'])))
-        require(1 <= len(ids) <= 2, reason)
+        ids = re.findall(r'\bm-[0-9a-f]{32}\b', rows[0]['review'])
+        if len(numbers) == 1:
+            ids = list(dict.fromkeys(ids))
+            require(1 <= len(ids) <= 2, reason)
+        else:
+            require(len(ids) == len(set(ids)) == 2, reason)
 
-    freeze, approved_round, auditors = resolution_review(recorder, record, spec, number, original, reason)
+    pair = len(numbers) == 2
+    if pair:
+        freeze, source, audit = pair_transfer(folder, recorder, record, spec, original, reason)
+    else:
+        freeze, pieces = single_freeze(recorder, record, spec, numbers[0], original)
+        source = next((p for p in pieces if p['kind'] == 'piece' and p['id'] == freeze['source_piece_id']), None)
+    approved_round, auditors = resolution_review(recorder, freeze, source, reason)
     proof = None
+    original_ship = None
     for review_id in ids:
         message = recorder.view('source', {'source_ref': {'kind': 'message', 'id': review_id}})
         revision = message.get('revision')
@@ -268,13 +324,23 @@ def check_single_resolution(recorder, record, spec, train, rows, original):
         decision = audit_decision(message.get('body') or '')
         require(decision is not None, reason)
         status, head, round_number, items = decision
-        require(status == 'ship' and items == {number} and round_number == approved_round, reason)
+        require(status == 'ship' and items == set(numbers) and round_number == approved_round, reason)
+        if pair:
+            require(revision == 1 and not message.get('edited_ms'), reason)
         if kind == 'ordinary' and head == original:
+            original_ship = message
             continue
         require(head == carry and proof is None, reason)
+        if pair:
+            require(audit == [dict(item=n, message_id=review_id, revision=revision) for n in numbers]
+                    and all(type(entry['revision']) is int for entry in audit), reason)
         check_latest_resolution_verdict(recorder, spec, record, auditors, message, decision, reason)
         proof = {'message_id': review_id, 'revision': revision, 'carry': carry}
+        carry_ship = message
     require(proof is not None, reason)
+    if pair:
+        require(original_ship and original_ship['seq'] < carry_ship['seq']
+                and original_ship['sent_ms'] <= source['approval']['at_ms'] <= carry_ship['sent_ms'], reason)
     return {'resolution': proof}
 
 
@@ -293,21 +359,28 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record, tr
             return git(live, 'merge-tree', '--write-tree', left, right, env=env).decode().strip()
 
         if 'source_piece_ids' not in spec:
-            if len(rows) == 1:
+            pair = len(rows) == 2 and spec.get('kind', 'ordinary') == 'ordinary'
+            if len(rows) == 2:
+                saved = (record.get('measurements') or {}).get('train') or {}
+                require(saved.get('kind', spec.get('kind')) == spec.get('kind')
+                        and not saved.get('ordinary_group'), 'The recorded pair and deployment disagree')
+            if len(rows) == 1 or pair:
                 require(spec.get('approved_head') == original and spec.get('review_head', original) == original
                         and spec.get('carry', source) == source, 'The recorded carry and approved head disagree')
                 parents = git(live, 'rev-parse', source + '^@').decode().splitlines()
                 if source != original:
                     require(parents == [original, base],
                             'The carry parents must be the approved head followed by the live predecessor')
+                elif pair and len(parents) > 1:
+                    pair_transfer(folder, recorder, record, spec, original, 'The pair differs from its Audit freeze')
                 elif len(parents) > 1:
                     single_freeze(recorder, record, spec, rows[0]['item'], original)
             try:
                 expected = clean_merge(base, original)
             except subprocess.CalledProcessError as error:
-                if error.returncode != 1 or len(rows) != 1 or source == original:
+                if error.returncode != 1 or (len(rows) != 1 and not pair) or source == original:
                     raise
-                return check_single_resolution(recorder, record, spec, train, rows, original)
+                return check_resolution(folder, recorder, record, spec, train, rows, original)
             require(expected == tree, 'The carry changes more than the approved source')
             return
         packet = read_json(folder / 'GROUP-PREMERGE.json')
