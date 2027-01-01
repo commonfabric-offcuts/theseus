@@ -3002,7 +3002,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
   // scopes before showing any saved rows, even when Back was immediate.
   const recent = new Map();
   let current;
-  function start(workspace) {
+  function start(workspace, returning) {
     const controller = new AbortController(), { signal } = controller;
     const read = async (name, args) => {
       const answer = await api.view(name, args, { signal, readClass: 'background' });
@@ -3012,6 +3012,9 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
     let more, disclosure = 0, painted = false;
     const requested = new Map();
+    // On Reload a menu may belong to a row behind More topics. Restore
+    // only the pages previously shown for that one level.
+    if (returning?.pages > 1) requested.set(returning.parentFolder ?? null, returning.pages);
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
@@ -3162,6 +3165,7 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
       }
     });
     return { controller, refresh, get id() { return workspace; },
+      loaded: id => snapshot?.levels.get(id ?? null)?.loaded,
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -3192,13 +3196,14 @@ function topicList({ api, bootstrap, paint, failed, busy, changes, selected, fir
   }
   return {
     clear() { recent.clear(); retire(); },
-    show(workspace) {
+    show(workspace, returning) {
       if (current && (!workspace || current.id === workspace)) return;
       if (current) retire();
-      current = start(workspace);
+      current = start(workspace, returning);
       return current.refresh();
     },
     path: id => current?.path(id) ?? '',
+    loaded: id => current?.loaded(id),
     refresh: () => current?.refresh(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
@@ -3581,8 +3586,17 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
     // The selected outcome can differ from the topic in the reading column.
     const workspace = returning?.piece.workspace ?? id;
     if (workspace) directory.select(workspace);
-    await list.show(workspace);
-    if (returning?.current()) creation.restore(returning.piece);
+    await list.show(workspace, returning?.piece);
+    if (!returning?.current() || workspace !== list.id) return;
+    const { piece } = returning;
+    if (piece.name === 'New topic') return creation.restore(piece);
+    // Wait for the original level and its links before opening the menu.
+    // A missing row must not substitute the current topic or another alias.
+    const link = links.get(key({ id: piece.topic, parentFolder: piece.parentFolder }));
+    if (!link || link.hasAttribute('data-conversation')) return;
+    reveal(link);
+    link.scrollIntoView({ block: 'nearest' });
+    menus?.resume(piece, link);
   }
   retry.addEventListener('click', () => {
     if (retry.getAttribute('aria-disabled') !== 'true') void list.refresh();
@@ -3590,6 +3604,10 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   more.addEventListener('click', () => list.more(), { signal });
   return {
     get workspace() { return list.id; },
+    topicPlace(link) {
+      const row = choices.find(item => links.get(key(item)) === link);
+      if (row) return { workspace: row.workspace_id, parentFolder: row.parentFolder, pages: list.loaded(row.parentFolder) };
+    },
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();
@@ -16699,7 +16717,7 @@ function mountMenus(page, signal, session, actions) {
     }
     lit = messages = topics = tools = null;
   }
-  let intended, onTopics;
+  let intended;
   function start() {
     if (live || loading || signal.aborted) return;
     if (ready) return mount(ready);
@@ -16716,6 +16734,11 @@ function mountMenus(page, signal, session, actions) {
     if (!rail && !card) return;
     const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
     intended = { id: identity(), rail: rail?.id, topic: rail?.dataset.topicId, thread: rail?.dataset.threadId };
+    if (intended.topic) {
+      const place = actions.topicPlace(rail);
+      if (!place) return;
+      Object.assign(intended, place);
+    }
     if (key === 'reader' && card) intended.name = 'Reader';
     const id = identity(), revision = messages?.get(id)?.revision;
     if (!id) return;
@@ -16730,11 +16753,11 @@ function mountMenus(page, signal, session, actions) {
   }
   function dismiss() {
     cancelHold();
-    onTopics = pending = lit = null;
+    pending = lit = null;
     live?.dismiss();
   }
   // Escape, a different press or a new editing gesture supersedes the request.
-  const forget = () => { onTopics = pending = null; };
+  const forget = () => { pending = null; };
   for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, forget, { signal, capture: true });
   function finish(id, key, source) {
     if (!id || !current()) return;
@@ -16879,14 +16902,9 @@ function mountMenus(page, signal, session, actions) {
   if (ready) mount(ready);
   return {
     start, dismiss,
-    resume(piece, card, waitForTopics = true) {
-      const target = piece.rail || piece.topic || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
-        piece.rail ? node.id === piece.rail : piece.topic ? node.dataset.topicId === piece.topic :
-          node.dataset.threadId === piece.thread) : card;
-      if (!target && piece.topic && waitForTopics) {
-        // The outline can arrive a paint later than the reading column.
-        onTopics = () => this.resume(piece, card, false);
-      }
+    resume(piece, row) {
+      const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
+        piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;
       if (!target) return;
       const show = () => {
         if (!current() || !target.isConnected) return;
@@ -16925,10 +16943,6 @@ function mountMenus(page, signal, session, actions) {
     topics(rows) {
       if (live) live.topics(rows);
       else topics = rows;
-      if (onTopics && rows.length) queueMicrotask(() => {
-        if (current()) onTopics?.();
-        onTopics = null;
-      });
     },
     messages(rows, handlers) {
       if (live) live.messages(rows, handlers);
@@ -20104,7 +20118,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   }
   const returning = takeReturn(bootstrap);
   if (returning?.writing) write = true;
-  const creation = returning?.piece.name === 'New topic'
+  const sidebar = returning?.piece.name === 'New topic' || returning?.piece.name === 'Menu' && returning.piece.topic
     ? { piece: returning.piece, current: latestPress(signal) } : null;
   watchPieces(page, session, signal, async () => {
     if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) return false;
@@ -20118,7 +20132,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   status.textContent = '';
   const summary = !topicId && query.get('outcome');
   if (summary) page.dataset.summary = summary;
-  outline.select(topicId, summary, creation);
+  outline.select(topicId, summary, sidebar);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -20139,7 +20153,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     notice.failed();
   };
   const threadRows = new WeakMap();
-  const menus = mountMenus(page, signal, session, { threadRows,
+  const menus = mountMenus(page, signal, session, { threadRows, topicPlace: outline.topicPlace,
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
@@ -20152,7 +20166,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (!topicId) {
     offerForYou(summary || null, signal);
     menus.start();
-    if (returning) afterPaint(window, () => { if (!signal.aborted) void reopen(returning.piece, null, menus, signal); });
+    if (returning && !sidebar) afterPaint(window, () => { if (!signal.aborted) void reopen(returning.piece, null, menus, signal); });
     if (!summary) return;
     const start = async () => {
       const { mountSummary } = await import('./summary.mjs').catch(error => {
@@ -20246,10 +20260,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       if (closed?.result || session.windowView) menus.start();
-      if (!session.windowView) outline.show(views.topic.workspace_id, creation);
-      if (returning && (!returning.thread || returning.thread === thread?.id)) {
-        void reopen(returning.piece, room, menus, signal);
-      }
+      const restore = returning && (!returning.thread || returning.thread === thread?.id);
+      if (!session.windowView) outline.show(views.topic.workspace_id, restore ? sidebar : null);
+      if (restore && !sidebar) void reopen(returning.piece, room, menus, signal);
     });
     signal.addEventListener('abort', cancel, { once: true });
     if (session.windows?.away(topicId, thread?.id)) {
