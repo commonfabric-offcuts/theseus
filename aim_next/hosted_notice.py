@@ -187,7 +187,7 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "A correction says its author edited a message you were sent: it is not a new ask, Tell or",
         "reply. Read the message again, act on its latest words, then ack the correction's delivery.",
         "A request delivery asks for a cover refresh or an in-place message update. Its instructions are in inbox;",
-        "read its source and dossier, perform the requested write, then ack its delivery. It is not a message",
+        "read its source and dossier, make the update or record that it is already current, then ack its delivery. It is not a message",
         "in the requester's name, and neither a reply nor an acknowledgement completes that request.",
     ))
 
@@ -262,7 +262,7 @@ def notice(items, handed_seq, actor_id, attempt_id, complete=True, work_context=
         if item.get("request"):
             request = item["request"]
             lines.append("%d. request in topic %s, from %s, source %s, dossier %s, observed revision %d, delivery %s; "
-                         "read its instructions in inbox, perform the requested write, then ack the delivery." % (
+                         "read its instructions in inbox, handle the request, then ack the delivery." % (
                              number, _named(item["topic"]["id"]), _named(request["requester_id"]),
                              _named(request["message_id"]), _named(request["root_id"]), request["observed_revision"], _named(item["id"])))
             continue
@@ -360,4 +360,5 @@ def notice(items, handed_seq, actor_id, attempt_id, complete=True, work_context=
         context = dict(context or {})
         context["theseus.work-context." + attempt_id] = {"kind": "untrusted", "value": json.dumps(work_context, ensure_ascii=False)}
     return {"input": [{"type": "text", "text": "\n".join(lines), "text_elements": []}],
-            "additionalContext": context, "announced_seq": max(item["seq"] for item in listed)}
+            "additionalContext": context, "announced_seq": max(item["seq"] for item in listed),
+            "refresh_deliveries": [item["id"] for item in listed if item.get("request")]}

@@ -58,6 +58,7 @@ import re
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .operation_records import NOT_RUN_NOTICE
 from .delivery import _now_ms
+from .cover_refresh import shown_refresh
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
@@ -404,7 +405,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
                         # Clearing the last linked wait still records a cover revision.
                         acts["answered_choices_at_ms"] = row["at_ms"]
         elif kind in ("cover_refresh", "message_refresh"):
-            acts[kind] = json.loads(row["value"])
+            acts[kind] = shown_refresh(json.loads(row["value"]))
         elif kind == "place":
             if "place_floor" not in context:
                 context["place_floor"] = dossier_order.place_floor(db, actor)
@@ -1198,6 +1199,8 @@ def stack_positions(db, actor, items, *, context=None):
                                "cover": acts["cover"], "cover_revision": acts["cover_revision"],
                                "cover_read_seq": acts.get("cover_read_seq", 0),
                                "cover_refresh_revision": acts["cover_refresh_revision"],
+                               **({"cover_refresh": acts["cover_refresh"]}
+                                  if acts["cover"] is None and acts["cover_refresh"] is not None else {}),
                                "below": below,
                                "at": {"messages": latest, "acts": acts_at[topic]}}
         result[item["id"]] = positions[root]
