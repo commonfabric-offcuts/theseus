@@ -75,18 +75,7 @@ export function mountMenus(page, signal, session, actions) {
   }
   const selected = () => doc.getElementById('messages').dataset.threadId;
   doc.getElementById('close-thread').addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
-  doc.addEventListener('keydown', event => {
-    if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
-        event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
-        page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
-        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
-        event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
-    const source = event.target.closest('a[data-thread-id]');
-    const id = source?.dataset.threadId || selected();
-    if (!id) return;
-    event.preventDefault();
-    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread', source);
-  }, { signal, capture: true });
+  doc.getElementById('mark-done').addEventListener('click', () => finish(selected(), 'mark-done'), { signal });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
     if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
@@ -197,7 +186,8 @@ export function mountMenus(page, signal, session, actions) {
   }, { signal });
   if (ready) mount(ready);
   return {
-    start, dismiss,
+    start, dismiss, finish, current,
+    undoThread: () => live?.undoThread(),
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;

@@ -49,9 +49,15 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
             result.changed !== true || result.aside_revision !== request.expected.aside_revision + 1 ||
             (request.args.done ? result.done?.operation_id !== request.operation_id : !!result.done)) throw Error('Wrong thread receipt');
       }
+      if (request.kind === 'stack.trash' && answer.status === 'committed') {
+        const result = answer.result;
+        if (result?.message_id !== id || result.topic_id !== topicId || result.trashed !== request.args.trashed ||
+            result.through !== request.args.through || result.changed !== true ||
+            result.trash_revision !== request.expected.trash_revision + 1) throw Error('Wrong Trash receipt');
+      }
       attempts.delete(scope);
       if (!current()) return;
-      if (request.kind === 'stack.aside') {
+      if (request.kind === 'stack.aside' || request.kind === 'stack.trash') {
         if (answer.status === 'committed') {
           return key === 'aside' && Number.isFinite(restoreKey) ? { ...answer.result, restoreKey } : answer.result;
         }
@@ -86,8 +92,11 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     if (key === 'link') return copy(link({ topic: topic_id, message: id }));
     if (key === 'text') return item.preview ? tell('Open the full message before copying.') : copy(item.body);
     const target = { message_id: id };
+    // Core omits both Trash fields until this reader's first change.
+    const trashRevision = position?.trash_revision ?? acts?.trash_revision ?? 0;
     const intent = key === 'star' ? !acts?.starred : key === 'pin' ? !pinned :
-      key === 'reopen' ? position?.aside_revision : undefined;
+      key === 'trash' ? trashRevision :
+      ['mark-done', 'aside', 'reopen'].includes(key) ? position?.aside_revision : undefined;
     return apply(key, id, async () => {
       switch (key) {
         case 'star': return command('message.star', target, { starred: !acts.starred }, { star_revision: acts.star_revision });
@@ -106,15 +115,19 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
           return command('stack.aside', target, { through: null, key: position.order_key },
             { aside_revision: position.aside_revision, place_revision: position.place_revision });
         }
+        case 'trash':
         case 'mark-done':
         case 'aside': {
-          if (position?.root_id !== id || position.below && !position.aside_keep) throw Error('No active thread');
+          if (position?.root_id !== id || position.trashed || acts?.trashed ||
+              key !== 'trash' && position.below && !position.aside_keep) throw Error('No active thread');
           let through = observed ?? item.seq;
           if (through < item.seq) throw Error('Stale thread');
           if (observed == null) for (const member of messages.values()) {
             if (member.topic_id === topic_id && member.stack_position?.root_id === id) through = Math.max(through, member.seq);
           }
           if (!revision(through)) throw Error('Missing boundary');
+          if (key === 'trash') return command('stack.trash', target, { trashed: true, through },
+            { trash_revision: trashRevision });
           const args = { through, clear_new: true, ...(key === 'mark-done' && { done: true }) };
           return command('stack.aside', target, args, { aside_revision: position.aside_revision });
         }
@@ -174,7 +187,9 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     return apply('pin-message', item.id, () => command('topic_pin.set',
       { topic_id: item.topic_id, message_id: item.id }, { kind: 'message', pinned: value }), false, value, item.topic_id);
   }
-  function undoThread({ message_id, topic_id, aside_revision, done, restoreKey }) {
+  function undoThread({ message_id, topic_id, aside_revision, done, restoreKey, trashed, trash_revision }) {
+    if (trashed) return apply('undo-trash', message_id, () => command('stack.trash', { message_id },
+      { trashed: false }, { trash_revision }), false, trash_revision, topic_id);
     // Core restores Done by its operation. Archive needs the original rank explicitly.
     const restore = done ? { undo_done: done.operation_id } : Number.isFinite(restoreKey) && { key: restoreKey };
     return apply('undo-thread', message_id, () => command('stack.aside', { message_id },

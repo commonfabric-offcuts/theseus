@@ -1,4 +1,5 @@
-import { showDossierUndo } from '../../web/dossier-undo-notice.mjs';
+import { playFinish, recap, showRecap } from './thread-finish.mjs';
+import { dossierUndoNotice, showDossierUndo } from '../../web/dossier-undo-notice.mjs';
 import { rails, threadId } from './menu-targets.mjs';
 import { openWikiFiling } from '../../web/wiki-filing.mjs';
 import { topicMenuItems } from '../../web/topic-menu-items.mjs';
@@ -70,11 +71,12 @@ function sameMessage(item, next) {
     next.stack_position?.root_id === item.stack_position?.root_id &&
     next.stack_position?.can_move === item.stack_position?.can_move && next.dossier?.can_move === item.dossier?.can_move &&
     next.stack_position?.aside_revision === item.stack_position?.aside_revision &&
+    next.stack_position?.trash_revision === item.stack_position?.trash_revision && next.acts?.trash_revision === item.acts?.trash_revision &&
     next.acts?.star_revision === item.acts?.star_revision &&
     next.acts?.cover_revision === item.acts?.cover_revision;
 }
 
-export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows }) {
+export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows, completion }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -90,14 +92,28 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     removeNotice = showDossierUndo(doc, 'Archived', undo, undefined, 'Undo');
   });
   const selected = () => doc.getElementById('messages').dataset.threadId;
-  let threadNotice;
-  function offer(id, words, label, restore, transfer) {
+  let threadNotice, transferring;
+  function undoThread() {
+    // The Meta press skips the finish. Z can arrive while we are still
+    // saving the draft, before the new visit owns the Undo control.
+    const pending = transferring;
+    if (pending) return () => { pending.skip = 'undo'; };
+    return threadNotice?.undo;
+  }
+  function offer(id, words, label, restore, transfer, summary) {
     threadNotice?.dismiss();
     const ticket = threadNotice = { id };
     const press = async () => {
+      if (!current() || threadNotice !== ticket || ticket.busy) return;
+      ticket.busy = true;
+      let restored;
+      try { restored = await restore(); }
+      finally { ticket.busy = false; }
       if (!current() || threadNotice !== ticket) return;
-      const restored = await restore();
-      if (!restored || !current() || threadNotice !== ticket) return;
+      if (!restored) {
+        if (ticket.retired) ticket.dismiss();
+        return;
+      }
       ticket.dismiss();
       if (!transfer || page.hasAttribute('data-new-thread')) return refresh();
       const url = new URL('/clew/', location.href);
@@ -105,12 +121,57 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       url.searchParams.set('message', transfer.target);
       return navigate(url.href, { transfer });
     };
-    ticket.dismiss = showDossierUndo(doc, words, press, undefined, label,
-      { duration: 8000, dismissOnUndo: false,
-        removed() { if (threadNotice === ticket) threadNotice = null; } });
+    function clear() {
+      if (threadNotice === ticket) threadNotice = null;
+    }
+    if (summary) {
+      // The summary owns Undo for this visit, including the gap before
+      // the topic opens. A later filing supersedes this particular mark.
+      const visit = new AbortController();
+      const retry = doc.getElementById('retry');
+      let fallback;
+      ticket.undo = press;
+      ticket.dismiss = () => {
+        visit.abort();
+        fallback?.remove();
+        delete completion.failed;
+        delete completion.retire;
+        delete completion.present;
+        clear();
+      };
+      completion.retire = () => {
+        // A live opening can reflect our own inverse before the reply
+        // arrives. Let that receipt take the reader back to the draft.
+        if (ticket.busy) ticket.retired = true;
+        else ticket.dismiss();
+      };
+      const present = () => {
+        fallback?.remove();
+        delete completion.failed;
+        showRecap(doc, visit.signal, summary, press);
+      };
+      if (completion.ready) present();
+      else {
+        completion.present = present;
+        completion.failed = () => {
+          if (fallback) return;
+          fallback = dossierUndoNotice(doc, words, press, label);
+          retry.after(fallback);
+        };
+        if (!retry.hidden) completion.failed();
+      }
+    } else {
+      ticket.dismiss = showDossierUndo(doc, words, press, undefined, label,
+        { duration: 8000, dismissOnUndo: false, removed: clear,
+          onNotice(node) { if (label === 'Undo') ticket.undo = () => node.querySelector('button').click(); } });
+    }
+    return ticket;
   }
   function notice(result, transfer) {
-    offer(result.message_id, result.done ? 'Marked done' : 'Archived', 'Undo', () => actions.undoThread(result), transfer);
+    const words = result.done ? 'Marked done' : result.trashed ? 'Moved to Trash' : 'Archived';
+    const ticket = offer(result.message_id, words, 'Undo', () => actions.undoThread(result), transfer,
+      transfer && result.summary ? result : null);
+    if (result.skip === 'undo') void ticket.undo();
   }
   if (closed?.result) notice(closed.result, closed.transfer);
   // A second window may return while this visit is on another thread.
@@ -131,7 +192,20 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         item?.id !== id || item.topic_id !== topic_id || item.stack_position?.root_id !== id) return;
     return item;
   }
+  let finishing;
   async function finish(id, key, source, row = threadRows.get(source)) {
+    if (finishing || key === 'mark-done' && completion.conversation) return;
+    finishing = true;
+    const button = doc.getElementById('mark-done');
+    button.setAttribute('aria-disabled', 'true');
+    try { await fileThread(id, key, source, row); }
+    finally {
+      transferring = null;
+      finishing = false;
+      button.removeAttribute('aria-disabled');
+    }
+  }
+  async function fileThread(id, key, source, row) {
     if (!current() || !id || page.hasAttribute('data-new-thread')) return;
     const active = selected() === id;
     if (key === 'close-thread') {
@@ -151,7 +225,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         source && (!source.isConnected || threadId(source) !== id) ||
         row && (row.id !== id || !Number.isSafeInteger(row.newest))) return tell(failure);
     const state = filed(item);
-    if (state) {
+    if (state && key !== 'trash') {
       const restore = () => actions.message(item, 'reopen', messages);
       if (key !== 'reopen') return offer(id, state.words, state.label, restore);
       const prior = threadNotice;
@@ -162,10 +236,28 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       return;
     }
     if (key === 'reopen') return tell('This thread is already open.');
+    const snapshot = active && key === 'mark-done' && completion.thread;
+    // A short thread can show both cover and messages. Anchor to the
+    // message so Undo reserves enough space before the reply mounts.
+    const line = snapshot && room().place.visible();
+    const place = line && { id: line.id, top: line.top };
     const result = await actions.message(item, key, messages, undefined, row?.newest);
     if (!result || !current()) return;
     if (active && selected() === id && !page.hasAttribute('data-new-thread')) {
-      await closeThread(session, navigate, room(), id, result, current, tell);
+      transferring = result;
+      threadNotice?.dismiss();
+      if (result.done && snapshot?.thread.id === id) {
+        result.summary = recap(snapshot, result.done_ms);
+        result.loadedDone = completion.loadedDone();
+        // Animation failure cannot undo a committed write or suppress Undo.
+        try { await playFinish(doc, signal, result); } catch { result.started = null; }
+        if (!current()) return;
+        if (selected() !== id || page.hasAttribute('data-new-thread')) {
+          notice(result);
+          return refresh();
+        }
+      }
+      await closeThread(session, navigate, room(), id, result, current, tell, place);
       // A failed device save can veto navigation after Core filed the
       // thread. Keep the draft open and still offer the inverse action.
       if (current() && !page.inert) notice(result);
@@ -211,7 +303,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     const choose = choice => {
       if (!valid()) return;
       if (topic) return actions.topic(fresh ?? topic, choice);
-      if (['close-thread', 'mark-done', 'aside', 'reopen'].includes(choice)) return finish(id, choice, rail);
+      if (['close-thread', 'mark-done', 'aside', 'reopen', 'trash'].includes(choice)) return finish(id, choice, rail);
       if (choice === 'pin' && pinned === undefined) return;
       if (dialog && choice === 'reply') return dialog.querySelector('.room-side textarea')?.focus();
       if (choice === 'reply') return reply(id);
@@ -225,7 +317,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       } else if (choice === 'tab') {
         win.open('/clew/?' + address, '_blank', 'noopener');
       } else if (['rename', 'Start a new dossier', 'Start a topic from this', 'Move dossier to a new topic',
-        'Move to topic…', 'join-up', 'join-down', 'move-up', 'move-down', 'trash'].includes(choice)) {
+        'Move to topic…', 'join-up', 'join-down', 'move-up', 'move-down'].includes(choice)) {
         // The full editor owns quote selection, destinations and the confirmed
         // neighbour order. A sparse opening cannot safely infer an adjacent thread.
         address.set('land', 'only');
@@ -284,7 +376,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   signal.addEventListener('abort', dismiss, { once: true });
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
-    dismiss, invoke: open, finish,
+    dismiss, invoke: open, finish, undoThread,
     more(event, card) { open(event, null, card); },
     light: bar.show,
     controls: bar.update,

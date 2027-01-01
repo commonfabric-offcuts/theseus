@@ -136,6 +136,23 @@ test('a mismatched filing receipt retries the same operation and Undo uses its o
   assert.notEqual(sent.at(-1).operation_id, result.done.operation_id);
 });
 
+test('Done and Archive retry the same operation only until the observed revision changes', async () => {
+  for (const key of ['mark-done', 'aside']) {
+    const { message, sent, state } = setup();
+    const item = revision => ({ ...root, stack_position: { ...root.stack_position, aside_revision: revision } });
+    state.receipt = () => null;
+    for (const revision of [10, 10, 12]) await message(item(revision), key, new Map());
+    assert.equal(sent[0], sent[1]);
+    assert.notEqual(sent[2].operation_id, sent[0].operation_id);
+    assert.equal(sent[2].expected.aside_revision, 12);
+    state.receipt = request => ({ ...saved(request), result: { ...request.target, topic_id: root.topic_id,
+      through: request.args.through, changed: true, aside_revision: 13,
+      ...(request.args.done && { done: { operation_id: request.operation_id } }) } });
+    assert.equal((await message(item(12), key, new Map())).aside_revision, 13);
+    assert.equal(sent[3], sent[2]);
+  }
+});
+
 test('Archive Undo restores the original position even after an uncertain retry', async () => {
   const { message, sent, state, undoThread } = setup();
   const at = order_key => ({ ...root, stack_position: { ...root.stack_position, order_key } });
@@ -208,4 +225,31 @@ test('a mismatched pin receipt cannot confirm another card or a whole dossier', 
   assert.equal(state.refreshes, 1);
   assert(sent.every(r => r === sent[0]));
   assert.deepEqual(sent[0].args, { kind: 'message', pinned: true });
+});
+
+test('Trash and Undo require matching commits, revisions and the exact observed thread', async () => {
+  const { message, sent, state, hints, undoThread } = setup();
+  const item = { ...root, acts: { ...root.acts, trash_revision: 4 } };
+  const rows = new Map([[item.id, item], [child.id, child]]);
+  const receipt = request => ({ ...saved(request), result: { ...request.target, topic_id: root.topic_id,
+    ...request.args, changed: true, trash_revision: request.expected.trash_revision + 1 } });
+  await message({ ...root, acts: { trash_revision: -1 } }, 'trash', rows);
+  assert.equal(sent.length, 0);
+  state.receipt = receipt;
+  await message(root, 'trash', rows);
+  assert.equal(sent.shift().expected.trash_revision, 0);
+  for (const wrong of [{ topic_id: 'elsewhere' }, { message_id: 'sibling' }, { through: 3 },
+    { trash_revision: 4 }, { trashed: false }, { changed: false }]) {
+    state.receipt = request => ({ ...saved(request), result: { ...receipt(request).result, ...wrong } });
+    assert.equal(await message(item, 'trash', rows), undefined);
+    assert.match(hints.at(-1), /Unconfirmed/);
+  }
+  state.receipt = receipt;
+  const result = await message(item, 'trash', rows);
+  assert(sent.every(request => request === sent[0]));
+  assert.equal(sent[0].kind, 'stack.trash');
+  assert.deepEqual(sent[0].args, { through: 7, trashed: true });
+  assert.equal((await undoThread(result)).trashed, false);
+  assert.deepEqual(sent.at(-1).args, { trashed: false });
+  assert.deepEqual(sent.at(-1).expected, { authority, trash_revision: 5 });
 });

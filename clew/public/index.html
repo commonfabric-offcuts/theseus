@@ -88,6 +88,7 @@
       <h2 id="overview-title"></h2>
       <div id="overview-heading"><h3 id="thread-total"></h3></div>
       <nav id="day-list" aria-label="Threads by day"></nav>
+      <div id="overview-done" hidden></div>
       <nav id="past-list" aria-label="Done, Archived and Trash"></nav>
     </section>
     <button type="button" id="show-window" hidden>Show thread window</button>
@@ -111,6 +112,7 @@
       </div>
     </div>
     <section id="topic-list" hidden aria-labelledby="topic-title">
+      <section id="finished-thread" hidden aria-label="Finished thread"></section>
       <nav id="topic-active" aria-label="Active threads"></nav>
       <p id="topic-finished" hidden>Everything here is done</p>
       <button type="button" id="topic-new" aria-controls="reply">New thread</button>
@@ -135,6 +137,10 @@
     </aside>
     <div id="reading-adjust" aria-hidden="true"></div>
     <section id="messages" aria-labelledby="thread-title"></section>
+    <div id="finish-thread" hidden>
+      <span></span>
+      <button id="mark-done" type="button" aria-keyshortcuts="Meta+Shift+ArrowRight"><i aria-hidden="true"></i>Done</button>
+    </div>
     <div class="new-line" id="thread-end" hidden></div>
     <h2 id="new-thread-title">New thread</h2>
     <div id="reply"></div>

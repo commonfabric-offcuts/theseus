@@ -1,3 +1,4 @@
+import { sharedLinkAnchor } from '../../web/topic-shared-links.mjs';
 import { configureCoverRefresh, refreshRequest } from '../../web/cover-refresh.mjs';
 import { formatNodes, inlineNodes } from '../../web/message-format.mjs';
 import { coverPosition, revealSection } from './cover-position.mjs';
@@ -76,6 +77,14 @@ function draw(surface, content, cover, credit, request, selected, remember) {
       add(item, 'strong', '', label);
       item.append(...inlineNodes(value, { doc }));
     }
+  }
+  const payload = cover.payload;
+  if (payload?.message_id) {
+    const link = payload.link && sharedLinkAnchor(doc, { url: payload.link, title: payload.text });
+    const result = link || add(surface, 'a', '', payload.text);
+    if (link) surface.append(link);
+    else result.href = '/clew/?' + new URLSearchParams({ topic: doc.getElementById('clew').dataset.topic, message: payload.message_id });
+    result.id = 'cover-result';
   }
   const bar = add(surface, 'div', 'cover-bar');
   if (tabs.length) sections(bar, tabs, selected, remember);
@@ -169,7 +178,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     const cover = thread.cover;
     const credit = cover?.by && nameOf(cover.by);
     const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
-      cover.stands, cover.birth, cover.sections]);
+      cover.stands, cover.birth, cover.sections, cover.payload]);
     if (nextKey === key) return;
     key = nextKey;
     // Only restore a control from this cover. A live edit must never
@@ -181,7 +190,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     surface.hidden = true;
     if (!cover) return position.describe();
     const content = coverContent(cover);
-    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
+    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length && !cover.payload?.message_id) {
       position.describe();
       return;
     }

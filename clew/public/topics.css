@@ -706,3 +706,52 @@
     margin-inline: -14px;
   }
 }
+
+.done-today { margin: 26px 0 20px; font-size: 14px; font-weight: 550; color: var(--read); }
+#threads .done-today { margin-inline: 10px; }
+.done-today > div:first-child { display: flex; flex-wrap: wrap; gap: 9px; min-height: 16px; margin: 14px 0; }
+.done-today > div:last-child { font-weight: 400; }
+.done-today > div > i { display: block; position: relative; width: 16px; height: 16px; border-radius: 50%; background: var(--ok); }
+#finished-thread { padding-bottom: 26px; margin-bottom: 26px; border-bottom: 1px solid var(--hair); }
+#finished-thread h2 {
+  position: relative;
+  font-size: 20px;
+  letter-spacing: -.018em;
+  line-height: 25px;
+  margin: 0;
+}
+#finished-thread .helper { display: inline-block; position: relative; margin-right: 15px; }
+#finished-thread .helper i { position: absolute; left: 0; top: 0; opacity: 0; font-style: normal; }
+#finished-thread .helper b {
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  border-radius: 50%;
+  width: 27px;
+  height: 27px;
+  margin-right: 7px;
+}
+#finished-thread dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px 22px;
+  margin: 23px 0;
+}
+#finished-thread dt { color: var(--read); }
+#finished-thread dd { margin: 0; }
+#finished-thread > div { display: flex; flex-wrap: wrap; gap: 12px; }
+#topic-list #finished-thread button {
+  padding: 10px 16px;
+  border: 1px solid var(--way);
+  border-radius: 10px;
+  color: var(--ink);
+  font-weight: 650;
+}
+#topic-list #finished-thread button:first-child { background: var(--ink); color: var(--own); border-color: var(--ink); }
+#finished-thread kbd { font: 500 14px var(--type); opacity: .7; margin-left: 8px; }
+@media (max-width: 760px) {
+  #finished-thread h2 { padding-left: 32px; }
+  #finished-thread .finish-mark { left: 0; }
+  #finished-thread dl { column-gap: 12px; }
+  #finished-thread kbd { display: none; }
+}

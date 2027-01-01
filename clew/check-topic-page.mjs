@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { checkCompletion } from './check-completion.mjs';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -32,6 +33,7 @@ async function exercise(browser, origin, width, post) {
   const box = find('#inline-writing-body'), arrow = find('#close-thread'), create = find('#topic-new');
   const row = id => find('#topic-list a[data-thread-id="' + id + '"]');
   const toast = find('.release-toast'), undo = toast.getByText('Undo');
+  const back = find('#finished-thread button[aria-keyshortcuts="Meta+Z"]');
   const order = node => node.evaluateAll(rows => rows.map(row => row.dataset.threadId));
   const writes = [];
   page.on('request', req => {
@@ -132,7 +134,7 @@ async function exercise(browser, origin, width, post) {
     await frame();
     const before = (await line.boundingBox()).y;
     await page.keyboard.press('Shift+Meta+ArrowRight');
-    await toast.getByText('Marked done').waitFor();
+    await back.waitFor();
     await checkTopic();
     await past.nth(19).waitFor();
     assert(await focused(create));
@@ -144,7 +146,7 @@ async function exercise(browser, origin, width, post) {
       return Math.abs(title.width - box.width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)) < 1;
     })), 'Filed titles should use the full row');
     await picture('finished');
-    await press(undo);
+    await press(back);
     await ready(last);
     await frame();
     assert.equal(await box.inputValue(), draft);
@@ -169,7 +171,7 @@ async function exercise(browser, origin, width, post) {
     await ready(last);
     assert.equal(await box.inputValue(), draft);
     await menu('mark-done');
-    await toast.getByText('Marked done').waitFor();
+    await back.waitFor();
     const since = Date.now();
     await checkTopic();
     await past.nth(19).waitFor();
@@ -181,9 +183,9 @@ async function exercise(browser, origin, width, post) {
     await press(find('#topic-past [data-more=Archived]'));
     await row(archive.at(-1)).waitFor();
     assert.deepEqual(await order(past), [last, ...done, ...archive]);
-    await toast.waitFor({ state: 'detached', timeout: 10500 });
+    await page.waitForTimeout(Math.max(0, 8200 - (Date.now() - since)));
     const duration = Date.now() - since;
-    assert(duration > 7300 && duration < 10000, String(duration));
+    assert(!await toast.isVisible() && await back.isVisible());
     await go(none);
     await checkTopic();
     await press(row(last));
@@ -351,6 +353,11 @@ async function exercise(browser, origin, width, post) {
     assert.equal(writes.at(-1).args.done, undefined);
     await toast.getByText('Archived').waitFor();
     if (width === 1440) {
+      const start = Date.now();
+      await page.mouse.move(1, 1);
+      await toast.waitFor({ state: 'detached', timeout: 10500 });
+      const expired = Date.now() - start;
+      assert(expired > 7300 && expired < 10000, String(expired));
       // Hold the response after Core has acted. An older Undo must not
       // consume a newer toast, reopen A or close a new composition.
       for (const compose of [false, true]) {
@@ -358,7 +365,7 @@ async function exercise(browser, origin, width, post) {
         await press(rows.first());
         await ready(root);
         await find('#thread-title').press('Shift+Meta+ArrowRight');
-        await toast.getByText('Marked done').waitFor();
+        await back.waitFor();
         await checkTopic();
         const gate = Promise.withResolvers(), held = Promise.withResolvers();
         const isUndo = req => req.url() === origin + '/api/command' && req.postDataJSON().kind === 'stack.aside' &&
@@ -372,7 +379,7 @@ async function exercise(browser, origin, width, post) {
         });
         const reply = page.waitForResponse(response => isUndo(response.request()));
         try {
-          await press(undo);
+          await press(back);
           await Promise.race([held.promise, reply.then(() => { throw Error('Undo was not held'); })]);
           if (compose) {
             await page.keyboard.press('Alt+d');
@@ -415,7 +422,8 @@ for (const engine of [chromium, webkit]) {
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     for (const width of [1440,1280,390]) {
-      const result = await exercise(browser, origin, width, async topic => {
+      const run = process.argv[5] === 'completion' ? checkCompletion : exercise;
+      const result = await run(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);
       });

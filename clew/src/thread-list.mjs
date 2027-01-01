@@ -1,3 +1,4 @@
+import { doneToday, obsoleteMarks, paintToday, retainDone } from './done-today.mjs';
 import { loadOverview, overview } from './overview-load.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
@@ -40,6 +41,19 @@ export function threadList(doc, signal, session, preview) {
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
   let views, items, active, counts, more;
+  const mark = session.closed?.result;
+  let receipt = mark, retiredOperation;
+  function checkMarks(rows, group, total, messages) {
+    if (!mark?.done || !receipt && !session.completion.retire) return;
+    const obsolete = obsoleteMarks(mark, rows, messages, group);
+    if (obsolete.has(mark.message_id)) {
+      retiredOperation = mark.done.operation_id;
+      session.completion.retire?.();
+    }
+    if (receipt && views) receipt = retainDone(receipt, counts?.done, total, obsolete);
+  }
+  const today = doc.createElement('div'), fullToday = doc.getElementById('overview-done');
+  session.completion.loadedDone = () => pages.get('Done')?.rows.map(({ id, operation, doneMs }) => ({ id, operation, doneMs }));
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
@@ -147,6 +161,14 @@ export function threadList(doc, signal, session, preview) {
     if (hasMore) visible.push(pager('Open'));
     const totals = shelfTotals(counts);
     showTopic(all, hasMore, totals);
+    if (views.topic.kind !== 'conversation') {
+      const shelf = pages.get('Done');
+      const prior = receipt?.loadedDone;
+      const state = doneToday(shelf?.rows.length || !prior ? shelf : { rows: prior }, totals.Done, receipt, Date.now(), views.messages, retiredOperation);
+      paintToday(today, state);
+      visible.push(today);
+      if (!full.hidden) paintToday(fullToday, state);
+    }
     let first = true;
     for (const group of sections) {
       if (!totals[group]) continue;
@@ -219,6 +241,7 @@ export function threadList(doc, signal, session, preview) {
         loaded++;
       } while (next != null && loaded < depth);
       pages.set(group, { rows, next, depth: loaded });
+      checkMarks(rows, group, counts?.done);
     } catch {
       if (signal.aborted || pages.get(group) !== page) return;
       page.error = true;
@@ -251,6 +274,8 @@ export function threadList(doc, signal, session, preview) {
     topic.hidden = true;
     openRows.replaceChildren();
     pastRows.replaceChildren();
+    fullToday.replaceChildren();
+    fullToday.hidden = true;
     nav.replaceChildren();
     nav.before(current);
     current.replaceChildren();
@@ -258,6 +283,7 @@ export function threadList(doc, signal, session, preview) {
   }, { once: true });
   return (next, rows, id) => {
     const changed = views !== next, previous = items;
+    if (changed) checkMarks(rows, 'Open', next.threadCounts?.done, next.messages);
     views = next;
     active = id;
     items = rows;
