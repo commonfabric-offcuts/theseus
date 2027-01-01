@@ -6502,14 +6502,18 @@ function restorePinSummary(page, session, topicId) {
   entry.textContent = 'Pinned ' + pieces.length;
 }
 
-function clearPinSummaries(page, session) {
-  savedPinSummaries.delete(session);
+function clearRenderedPins(page) {
   const doc = page.ownerDocument;
   const rail = doc.getElementById('pins-rail'), entry = doc.getElementById('open-pins');
   rail.hidden = entry.hidden = true;
   rail.style.minHeight = '';
   entry.textContent = 'Pinned';
   doc.getElementById('pins-list').replaceChildren();
+}
+
+function clearPinSummaries(page, session) {
+  savedPinSummaries.delete(session);
+  clearRenderedPins(page);
 }
 
 // The rail needs only the summary. Keep body readers and media out of the
@@ -6745,10 +6749,6 @@ function offerPins(page, signal, session, actions) {
     clearTimeout(timer);
     undo?.dismiss?.();
     hide();
-    rail.hidden = entry.hidden = true;
-    rail.style.minHeight = '';
-    entry.textContent = 'Pinned';
-    list.replaceChildren();
   }, { once: true });
   // Topic Notebook changes name the page. A linked wiki fact can
   // identify only its workspace, even on the private change cursor.
@@ -20310,8 +20310,12 @@ function mountPhoneNav(host, close, signal, searchOwner) {
 function leave() {
   closeSearch();
   rememberPlace = null;
-  if (visit) leaveFormattedText();
-  visit?.abort();
+  if (visit) {
+    leaveFormattedText();
+    visit.abort();
+    // Opening can restore cached pins before the pin controller mounts.
+    clearRenderedPins(page);
+  }
   pins = knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;

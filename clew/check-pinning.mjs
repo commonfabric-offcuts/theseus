@@ -142,6 +142,78 @@ async function exercise(browser, width, { origin, instance, message }) {
     await page.waitForFunction(root => document.getElementById('messages').dataset.threadId === root, message);
     await count(expected);
   }
+  async function checkInterruptedOpening() {
+    const endpoint = origin + '/api/view';
+    const go = (topic, id) => page.evaluate(({ topic, id }) => {
+      const query = new URLSearchParams({ topic });
+      if (id) query.set('message', id);
+      history.pushState(null, '', '/clew/?' + query);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, { topic, id });
+    const shown = topic => page.locator('#clew[data-topic="' + topic + '"] #reply[data-journal=ready] textarea').waitFor();
+    const requested = (name, topic) => page.waitForRequest(req => {
+      if (req.url() !== endpoint) return false;
+      const view = req.postDataJSON();
+      return view.name === name && view.args.topic_id === topic;
+    });
+    const noPins = async () => {
+      assert(await rail.evaluate(node => node.hidden) && await tab.evaluate(node => node.hidden),
+        'An unfinished opening left another topic’s Pins visible');
+      assert.equal(await rail.locator('.pin-row').count(), 0);
+      assert.equal(await tab.textContent(), 'Pinned');
+    };
+
+    await go('trail');
+    await shown('trail');
+    const orchard = Promise.withResolvers(), harbor = Promise.withResolvers(), refusal = Promise.withResolvers();
+    let delayOrchard = true;
+    const hold = async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name === 'topic_opening' && args.topic_id === topic_id && delayOrchard) {
+        delayOrchard = false;
+        await orchard.promise;
+      }
+      if (name === 'topic_opening' && args.topic_id === 'harbor') await harbor.promise;
+      if (name === 'topic_pins' && args.topic_id === 'harbor') {
+        await refusal.promise;
+        return route.fulfill({ json: { instance_id: instance, error: { code: 'FORBIDDEN' } } });
+      }
+      return route.continue();
+    };
+    await page.route(endpoint, hold);
+    try {
+      const oldOpening = requested('topic_opening', topic_id);
+      await go(topic_id, message);
+      await oldOpening;
+      await tab.filter({ hasText: /^Pinned 1$/ }).waitFor({ state: 'attached' });
+      assert(await tab.evaluate(node => !node.hidden));
+      if (!phone) assert.equal(await rail.locator('.pin-row').count(), 1);
+      const nextOpening = requested('topic_opening', 'harbor');
+      await go('harbor');
+      await nextOpening;
+      await noPins();
+      const nextPins = requested('topic_pins', 'harbor');
+      harbor.resolve();
+      await shown('harbor');
+      await nextPins;
+      await noPins();
+      const rejected = page.waitForResponse(response => response.url() === endpoint &&
+        response.request().postDataJSON().name === 'topic_pins');
+      refusal.resolve();
+      await rejected;
+      orchard.resolve();
+      await noPins();
+    } finally {
+      orchard.resolve();
+      harbor.resolve();
+      refusal.resolve();
+      await page.unroute(endpoint, hold);
+    }
+    await go(topic_id, message);
+    await shown(topic_id);
+    await count(1);
+    console.log(browser.browserType().name(), width, 'discarded interrupted pins and restored the correct topic cache');
+  }
   let release = () => {};
   try {
     const first = Promise.withResolvers();
@@ -185,6 +257,7 @@ async function exercise(browser, width, { origin, instance, message }) {
       return notice?.textContent === 'Pinned' && notice.getBoundingClientRect().bottom <= box.getBoundingClientRect().top;
     });
     await shot('notice');
+    await checkInterruptedOpening();
 
     if (!phone) {
       await press(tab);

@@ -75,14 +75,18 @@ export function restorePinSummary(page, session, topicId) {
   entry.textContent = 'Pinned ' + pieces.length;
 }
 
-export function clearPinSummaries(page, session) {
-  savedPinSummaries.delete(session);
+export function clearRenderedPins(page) {
   const doc = page.ownerDocument;
   const rail = doc.getElementById('pins-rail'), entry = doc.getElementById('open-pins');
   rail.hidden = entry.hidden = true;
   rail.style.minHeight = '';
   entry.textContent = 'Pinned';
   doc.getElementById('pins-list').replaceChildren();
+}
+
+export function clearPinSummaries(page, session) {
+  savedPinSummaries.delete(session);
+  clearRenderedPins(page);
 }
 
 // The rail needs only the summary. Keep body readers and media out of the
@@ -318,10 +322,6 @@ export function offerPins(page, signal, session, actions) {
     clearTimeout(timer);
     undo?.dismiss?.();
     hide();
-    rail.hidden = entry.hidden = true;
-    rail.style.minHeight = '';
-    entry.textContent = 'Pinned';
-    list.replaceChildren();
   }, { once: true });
   // Topic Notebook changes name the page. A linked wiki fact can
   // identify only its workspace, even on the private change cursor.

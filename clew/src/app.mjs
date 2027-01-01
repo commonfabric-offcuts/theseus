@@ -1,4 +1,4 @@
-import { clearPinSummaries, offerPins, restorePinSummary } from './pins-load.mjs';
+import { clearPinSummaries, clearRenderedPins, offerPins, restorePinSummary } from './pins-load.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
@@ -273,8 +273,12 @@ function mountPhoneNav(host, close, signal, searchOwner) {
 function leave() {
   closeSearch();
   rememberPlace = null;
-  if (visit) leaveFormattedText();
-  visit?.abort();
+  if (visit) {
+    leaveFormattedText();
+    visit.abort();
+    // Opening can restore cached pins before the pin controller mounts.
+    clearRenderedPins(page);
+  }
   pins = knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
