@@ -15792,12 +15792,13 @@ function row(doc, id, topic) {
 // A continuation loses its attribution when folding hides the previous
 // row. Restore its author and minute without redrawing the words.
 const runs = new WeakMap();
-function restoreByline(card, afterHidden, previous) {
+const moveRows = new WeakMap();
+function restoreByline(card, afterHidden, previous, priorMarker) {
   const run = runs.get(card);
-  const key = afterHidden ? previous?.id ?? null : false;
+  const key = priorMarker ?? (afterHidden ? previous?.id ?? null : false);
   if (!run || run.key === key) return;
   run.key = key;
-  run.paint(afterHidden, previous);
+  run.paint(afterHidden, previous, priorMarker);
 }
 
 function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handlers) {
@@ -15904,6 +15905,15 @@ function paintMoveMarker(entry, name, jump) {
     const doc = card.ownerDocument;
     const marker = doc.createElement('div');
     marker.className = 'message-moved';
+    marker.hidden = true;
+    const heading = doc.createElement('div');
+    heading.className = 'message-divider';
+    const day = doc.createElement('span'), wait = doc.createElement('span');
+    day.className = 'message-day';
+    wait.className = 'message-wait';
+    heading.append(day, wait);
+    const line = doc.createElement('div');
+    line.className = 'message-moved-line';
     const button = doc.createElement('button');
     button.type = 'button';
     button.textContent = 'Go to it';
@@ -15914,26 +15924,31 @@ function paintMoveMarker(entry, name, jump) {
       card.focus({ preventScroll: true });
       card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     };
-    marker.append(doc.createElement('time'), doc.createElement('span'), button);
+    line.append(doc.createElement('time'), doc.createElement('span'), button);
+    marker.append(heading, line);
     entry.marker = marker;
   }
-  const [time, text] = entry.marker.children;
+  const [time, text] = entry.marker.lastElementChild.children;
   const old = new Date(placement.previous_ms).toISOString();
   if (time.dateTime !== old) {
     time.dateTime = old;
     time.textContent = hours.format(placement.previous_ms);
   }
-  const caption = name + ' edited this message. It’s now at ' + hours.format(placement.at_ms);
+  const caption = name + ' edited this message. It’s now at ' + editTime(placement.at_ms, placement.previous_ms);
   if (text.textContent !== caption) text.textContent = caption;
 }
 
-function placeMoveMarkers(host, items, moved, cards) {
-  if (!moved.length) return;
+function placeMoveMarkers(host, items, moved, cards, root) {
+  if (!moved.length) {
+    moveRows.delete(host);
+    return;
+  }
   // Paint backwards so multiple markers in the same interval can keep
   // their order and their existing focused controls across refreshes.
   moved.sort((a, b) => compareReplyPositions(b.placement.previous, a.placement.previous));
   let index = items.length - 1, lastCard, lastMarker;
-  for (const { marker, placement } of moved) {
+  const rows = [];
+  for (const { item, marker, placement } of moved) {
     while (index >= 0) {
       const item = items[index];
       const current = cards.get(item.id).placement?.position ?? [item.seq, 0];
@@ -15943,9 +15958,34 @@ function placeMoveMarkers(host, items, moved, cards) {
     const card = cards.get(items[index + 1]?.id)?.card ?? null;
     const before = card === lastCard ? lastMarker : card;
     if (marker.parentElement !== host || marker.nextElementSibling !== before) host.insertBefore(marker, before);
+    rows.push({ marker, previous: items[index], next: items[index + 1]?.id, root,
+      old: { id: item.id, sent_ms: placement.previous_ms }, position: placement.previous[0] });
     lastCard = card;
     lastMarker = marker;
   }
+  moveRows.set(host, rows.reverse());
+}
+
+function layoutMoveMarkers(host, breaks, folded) {
+  const rows = moveRows.get(host);
+  if (!rows) return;
+  const preceding = new Map(), now = Date.now();
+  for (const { marker, previous, next, root, old, position } of rows) {
+    const hidden = !next || folded?.has(previous?.id) || folded?.has(next) ||
+      breaks?.some(gap => gap.leftSeq <= position && position < gap.rightSeq);
+    if (marker.hidden !== Boolean(hidden)) marker.hidden = Boolean(hidden);
+    if (hidden) continue;
+    const gap = separation(old, preceding.get(next) ?? previous, now, root);
+    const heading = marker.firstElementChild, [day, wait] = heading.children;
+    if (day.textContent !== gap.day) day.textContent = gap.day;
+    if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
+    const space = String(gap.space);
+    if (marker.dataset.space !== space) marker.dataset.space = space;
+    const hideHeading = !gap.day && !gap.wait;
+    if (heading.hidden !== hideHeading) heading.hidden = hideHeading;
+    preceding.set(next, old);
+  }
+  return preceding;
 }
 
 // One direct child per message. A live read can change the day boundary or
@@ -15964,11 +16004,16 @@ function mountCards(host, signal, session, onRead, handlers) {
   signal.addEventListener('abort', () => {
     for (const entry of cards.values()) retire(entry);
     cards.clear();
+    moveRows.delete(host);
   }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
     const now = Date.now();
     for (const { day, sent } of cards.values()) {
       if (day.textContent) day.textContent = calendarDay(sent, now);
+    }
+    for (const { marker, old } of moveRows.get(host) ?? []) {
+      const day = marker.firstElementChild.firstElementChild;
+      if (day.textContent) day.textContent = calendarDay(old.sent_ms, now);
     }
   } }), { once: true });
   return (views, target) => {
@@ -16003,9 +16048,10 @@ function mountCards(host, signal, session, onRead, handlers) {
           entry.meta.before(entry.line);
         }
         // History can distinguish a complete run from sparse previews.
-        const wait = gap.wait;
+        entry.lineWait = gap.wait;
         thread.drawNew = count => {
-          drawLine(entry.line, count, thread.readTo, wait, thread.editedOnly && count === thread.count);
+          entry.lineCount = count;
+          drawLine(entry.line, count, thread.readTo, entry.lineWait, thread.editedOnly && count === thread.count);
           thread.showCount(count);
         };
         if (!gap.day) gap.space = 34;
@@ -16013,10 +16059,27 @@ function mountCards(host, signal, session, onRead, handlers) {
       } else if (entry.line) {
         entry.line.remove();
         entry.line = null;
+        entry.lineCount = undefined;
       }
-      const paint = (separate, prior) => paintRow(entry, item, views.reader, nameOf,
-        separate ? { ...separation(item, prior, Date.now(), thread.id), run: false, sameMinute: false, space: 12 } : gap,
-        session, reading.schedule, handlers);
+      const lineWait = entry.lineWait;
+      const paint = (separate, prior, marker) => {
+        let rendered = gap;
+        if (marker) rendered = separation(item, marker, Date.now(), thread.id);
+        else if (separate) rendered = { ...separation(item, prior, Date.now(), thread.id), run: false, sameMinute: false, space: 12 };
+        if (entry.line) {
+          const wait = marker ? rendered.wait : lineWait;
+          if (wait !== entry.lineWait) {
+            entry.lineWait = wait;
+            const count = entry.lineCount;
+            if (count != null) drawLine(entry.line, count, thread.readTo, wait, thread.editedOnly && count === thread.count);
+          }
+          if (marker) {
+            if (!rendered.day) rendered.space = 34;
+            rendered.wait = '';
+          }
+        }
+        paintRow(entry, item, views.reader, nameOf, rendered, session, reading.schedule, handlers);
+      };
       runs.set(entry.card, { paint, key: false });
       paint(false);
       if (entry.placement || entry.marker) {
@@ -16029,7 +16092,7 @@ function mountCards(host, signal, session, onRead, handlers) {
       while (before && !before.matches('.message-card')) before = before.nextElementSibling;
       previous = item;
     }
-    placeMoveMarkers(host, items, moved, cards);
+    placeMoveMarkers(host, items, moved, cards, thread?.id);
     // Preserve focused controls when a newer Ask arrives or history fills in.
     const questions = doc.getElementById('thread-asks');
     let next = questions.firstElementChild;
@@ -16134,7 +16197,7 @@ function historyGaps() {
         }
         // Keyboard navigation and bylines follow the visible row.
         if (ordered !== messages) right = messages[messages.indexOf(left) + 1];
-        gaps.push({ left: left.id, right: right?.id, cursor });
+        gaps.push({ left: left.id, right: right?.id, cursor, leftSeq: left.seq, rightSeq: end });
       };
       for (let i = 1; i < ordered.length; ++i) add(ordered[i - 1], ordered[i], ordered[i].seq);
       if (tail) add(ordered.at(-1), null, tail);
@@ -16382,7 +16445,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, gaps: gapAfter, arriving,
+    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving,
       newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
       open: () => rows.length && earlier(rows[0], true) });
   }
@@ -17362,15 +17425,18 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
       gap.hidden = !state.page.arriving?.has(id) &&
         (total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id)));
     }
+    const markerBefore = layoutMoveMarkers(host, state.page.breaks, state.expanded ? null : hidden);
     let afterHidden = false, previous;
     for (const [id, card] of cards) {
       const hide = !state.expanded && hidden.has(id);
       if (card.hidden !== hide) card.hidden = hide;
       if (!hide) {
         state.shown.add(id);
-        const afterGap = card.previousElementSibling?.matches('.history-gap:not([hidden])') ||
+        let before = card.previousElementSibling;
+        if (markerBefore) while (before?.matches('.message-moved')) before = before.previousElementSibling;
+        const afterGap = before?.matches('.history-gap:not([hidden])') ||
           (state.afterOpener && !state.expanded && previous?.id === state.root);
-        restoreByline(card, afterHidden || afterGap, previous);
+        restoreByline(card, afterHidden || afterGap, previous, markerBefore?.get(id));
         previous = views.messages.get(id);
       }
       afterHidden = hide;

@@ -179,7 +179,7 @@ test('moving an edit past the preview changes neither page order nor the order o
   assert.equal(gaps.through, 21);
   const jump = [...display, ...records(12, 2)];
   gaps.opening(thread(jump), { message_cursor: 36 }, 1);
-  assert.deepEqual(gaps.breaks(jump), [{ left: 'm21', right: 'm36', cursor: 36 }]);
+  assert.deepEqual(gaps.breaks(jump), [{ left: 'm21', right: 'm36', cursor: 36, leftSeq: 21, rightSeq: 36 }]);
   gaps.loaded(36, records(7, 5), true);
   assert.deepEqual(gaps.breaks([...display, ...records(8, 6)]), []);
 });

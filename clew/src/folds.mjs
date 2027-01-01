@@ -1,5 +1,5 @@
 import { dayStart, watchDays } from '../../web/times.mjs';
-import { restoreByline } from './cards.mjs';
+import { layoutMoveMarkers, restoreByline } from './cards.mjs';
 import { messageTime } from './threads.mjs';
 import { foldLabel, historyGroup, watchTotal } from './fold-state.mjs';
 import { mountSingleFolds } from './single-fold.mjs';
@@ -109,15 +109,18 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       gap.hidden = !state.page.arriving?.has(id) &&
         (total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id)));
     }
+    const markerBefore = layoutMoveMarkers(host, state.page.breaks, state.expanded ? null : hidden);
     let afterHidden = false, previous;
     for (const [id, card] of cards) {
       const hide = !state.expanded && hidden.has(id);
       if (card.hidden !== hide) card.hidden = hide;
       if (!hide) {
         state.shown.add(id);
-        const afterGap = card.previousElementSibling?.matches('.history-gap:not([hidden])') ||
+        let before = card.previousElementSibling;
+        if (markerBefore) while (before?.matches('.message-moved')) before = before.previousElementSibling;
+        const afterGap = before?.matches('.history-gap:not([hidden])') ||
           (state.afterOpener && !state.expanded && previous?.id === state.root);
-        restoreByline(card, afterHidden || afterGap, previous);
+        restoreByline(card, afterHidden || afterGap, previous, markerBefore?.get(id));
         previous = views.messages.get(id);
       }
       afterHidden = hide;

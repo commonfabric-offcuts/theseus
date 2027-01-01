@@ -1,13 +1,13 @@
 .message-card { margin: 0; scroll-margin-block: 5px; }
 .message-card:focus-visible { outline: none; }
 .message-card[data-id]:focus-visible .message-words { outline: 2px solid var(--ink); outline-offset: 2px; }
-.message-card[data-space="5"] { padding-top: 5px; }
-.message-card[data-space="6"] { padding-top: 6px; }
-.message-card[data-space="12"] { padding-top: 12px; }
-.message-card[data-space="22"] { padding-top: 22px; }
-.message-card[data-space="34"] { padding-top: 34px; }
-.message-card[data-space="48"] { padding-top: 48px; }
-.message-card[data-space="58"] { padding-top: 58px; }
+:is(.message-card, .message-moved)[data-space="5"] { padding-top: 5px; }
+:is(.message-card, .message-moved)[data-space="6"] { padding-top: 6px; }
+:is(.message-card, .message-moved)[data-space="12"] { padding-top: 12px; }
+:is(.message-card, .message-moved)[data-space="22"] { padding-top: 22px; }
+:is(.message-card, .message-moved)[data-space="34"] { padding-top: 34px; }
+:is(.message-card, .message-moved)[data-space="48"] { padding-top: 48px; }
+:is(.message-card, .message-moved)[data-space="58"] { padding-top: 58px; }
 .message-divider {
   display: flex;
   align-items: baseline;
@@ -62,12 +62,14 @@
 .message-name { min-width: 0; color: var(--ink); }
 .message-detail { color: var(--read); font-weight: 400; }
 .message-moved {
+  margin-bottom: 4px;
+}
+.message-moved-line {
   position: relative;
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 0 8px;
-  margin-block: 12px 4px;
   color: var(--read);
   font-size: 13.5px;
   line-height: 22px;
@@ -92,7 +94,7 @@
 }
 @media (max-width: 760px) {
   .message-moved time { position: static; width: auto; }
-  .message-moved button { min-height: 44px; }
+  .message-moved button { min-height: 44px; padding-inline: 0; }
 }
 .message-words {
   box-sizing: border-box;
