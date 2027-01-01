@@ -459,8 +459,9 @@ It holds back the total while opening and closing the same button, then
 checks the day, count, reading position, keyboard, taps, Reader and writer.
 `check-history.mjs` also traverses gaps inside the expanded history.
 The tab stores up to 300 manual fold choices per reader and topic by
-message ID. A second edge and a disclosure show what is hidden. The
-first tap or click opens a fold. A reader who opened a fold can fold it
+message ID. A disclosure below the divider shows what is hidden. Keyboard
+focus outlines the row inside the bubble and the whole message outside it.
+The first tap or click opens a fold. A reader who opened a fold can fold it
 again with the Fold button. Other open messages have no such button.
 An automatic fold leaves the last line visible when the disclosure would
 take more room than that line and there is nothing else to reveal.

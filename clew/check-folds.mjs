@@ -264,8 +264,7 @@ export async function checkFolds(browser, origin) {
         selection.addRange(range);
         const text = selection.toString();
         selection.removeAllRanges();
-        return getComputedStyle(bubble, '::after').height === '6px' &&
-          getComputedStyle(row, '::after').content.includes('2 more lines') &&
+        return getComputedStyle(row, '::after').content.includes('2 more lines') &&
           text.includes('Keep the maple') && !text.includes('more lines') && !text.includes('…') && !row.textContent;
       }));
       await press(words(15));
@@ -527,6 +526,29 @@ async function checkDisclosure(browser, origin, width) {
     assert.equal(await fold(2).getAttribute('data-label'), '9 more lines, 2 pictures');
     assert.equal(reads, 0);
     await capture('disclosure');
+    // Keyboard focus belongs outside a whole message and inside its Fold row.
+    for (const [n, author] of [[0, 'peer'], [1, 'own']]) {
+      await card(1 - n).evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+      await page.keyboard.press(n ? 'ArrowDown' : 'ArrowUp');
+      await frames();
+      assert(await card(n).evaluate(el => {
+        const bubble = el.querySelector('.message-bubble'), box = getComputedStyle(bubble);
+        return el.matches(':focus-visible') && box.outlineWidth === '2px' && box.outlineOffset === '2px' &&
+          box.marginBottom === '0px' && getComputedStyle(bubble, '::after').content === 'none';
+      }), author + ' message has a second edge or lost its focus ring');
+      await capture(author + '-card');
+      await fold(n).focus();
+      await frames();
+      assert(await fold(n).evaluate(row => {
+        const style = getComputedStyle(row), box = getComputedStyle(row.parentElement);
+        return row.matches(':focus-visible') && style.outlineWidth === '2px' &&
+          parseFloat(style.outlineOffset) <= -parseFloat(style.outlineWidth) &&
+          style.borderBottomLeftRadius === box.borderBottomLeftRadius &&
+          style.borderBottomRightRadius === box.borderBottomRightRadius &&
+          style.borderTopWidth === '1px' && getComputedStyle(row, '::before').borderRightWidth === '2px';
+      }), author + ' Fold row lost its inset ring, divider or chevron');
+      await capture(author + '-row');
+    }
     assert.equal(await card(4).getAttribute('data-fold-lines'), null);
     assert.equal(await fold(4).count(), 0, 'one hidden line should stay open automatically');
     await words(4).evaluate(el => el.scrollIntoView({ block: 'center' }));
