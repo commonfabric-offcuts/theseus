@@ -33,7 +33,7 @@
 .pins-details { min-width: 0; overflow-wrap: anywhere; }
 .pins-details img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
 .pins-details .html-frame { width: 100%; border: 0; }
-.pins-details .md-table-wrap { overflow-x: auto; }
+.pins-details .md-table-wrap { overflow-x: auto; margin-block: 8px 12px; }
 .pins-details .md-table { border-spacing: 0; width: 100%; }
 .pins-details .md-table th, .pins-details .md-table td {
   padding: 8px 10px 8px 0;

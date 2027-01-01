@@ -660,8 +660,8 @@ Run `node clew/check-tables.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` for
 message and pinned tables in Chromium and WebKit at 390, 1280 and 1728 px.
 The disposable board includes long code and prose beside a compact table,
 a four-column table and a word wider than the reply box. The check covers
-fold counts, focus, selection, Reader, the hover bar, pin titles, quotes
-and side scrolling. Set `CLEW_PICTURES` to a directory for screenshots.
+fold counts, focus, selection, Reader, menus, pinned edits, quoted tables,
+quote-only pins and side scrolling. Set `CLEW_PICTURES` to a directory for screenshots.
 
 Clew asks for pin hits on the private change cursor. Topic reloads also
 invalidate the summary because they can skip the rest of the window.

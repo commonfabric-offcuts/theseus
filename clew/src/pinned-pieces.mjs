@@ -1,9 +1,9 @@
-import { markTableCells } from './tables.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
 import { pinContent, pinTarget } from './pin-content.mjs';
 import { pinKey, pinHeading, syncPins } from './pins-load.mjs';
+import { markTableCells } from './tables.mjs';
 
 // Counts, waits and unread badges aren't part of a Clew pin's body.
 // Core supplies an edit time for messages and a revision for Notebook
@@ -268,8 +268,8 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
         dispose = piece.dispose;
         const focused = details.contains(doc.activeElement);
         details.replaceChildren(...piece.nodes);
-        node.classList.toggle('with-table', markTableCells(details));
         if (focused) title.focus({ preventScroll: true });
+        node.classList.toggle('with-table', markTableCells(details));
         if (details.querySelector('iframe.html-frame')) {
           details.dataset.loadingFrame = '';
           details.prepend(feedback);

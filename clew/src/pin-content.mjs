@@ -1,11 +1,11 @@
-import { markTableCells } from './tables.mjs';
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
 import { editCaption } from './cards.mjs';
 import { timeNode } from '../../web/times.mjs';
-import { formatNodes, formatWords } from '../../web/message-format.mjs';
+import { formatNodes, formatWords, sliceFormattedText } from '../../web/message-format.mjs';
 import { releaseChart } from '../../web/release-chart.mjs';
+import { markTableCells } from './tables.mjs';
 
 export const attachmentPin = kind => kind === 'picture' || kind === 'file';
 
@@ -78,6 +78,35 @@ async function attachmentContent(doc, pin, api, instance, alive, signal) {
     } finally { button.disabled = false; }
   };
   return { nodes: [button, status] };
+}
+
+// A quoted message can itself be the whole pin. Only omit a preface
+// when another passage supplies the text, including in Show changes.
+const hasPreface = nodes => nodes[0]?.classList?.contains('md-quote') &&
+  nodes.slice(1).some(node => node.textContent.trim());
+
+// Core's summary has at most 180 code points. Only the opening line
+// can complete it, even if a later paragraph also matches.
+function messageTitle(content, summary) {
+  const first = content[0];
+  if (!first?.matches?.('.md-p, .md-heading')) return;
+  const text = first.textContent.trim();
+  const line = text.split('\n', 1)[0].trim().replace(/\s+/g, ' ');
+  if (!line || Array.from(line).slice(0, 180).join('') !== summary) return;
+  // A plain title cannot replace a working link. If the paragraph
+  // continues, cut only at a literal newline and keep the source offsets.
+  if (!first.querySelector('a')) {
+    if (!text.includes('\n')) content.shift();
+    else {
+      const end = [...first.childNodes].find(node => node.textContent.includes('\n'));
+      const tail = end?.nodeType === 3 && sliceFormattedText(first.ownerDocument, end, end.data.indexOf('\n') + 1);
+      if (tail) {
+        while (first.firstChild !== end) first.firstChild.remove();
+        end.replaceWith(tail);
+      }
+    }
+  }
+  return line;
 }
 
 const prose = (doc, words) => formatNodes(words, { doc, interactiveHTML: true });
@@ -164,19 +193,8 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     words.className = 'pin-words';
     const content = prose(doc, source.body ?? '');
     if (pin.kind === 'message') {
-      // Drop only the reply preface, before removing the repeated title.
-      // A quote following the title belongs to the pinned text.
-      if (content[0]?.classList?.contains('md-quote')) content.shift();
-      const first = content.findIndex(node => node.classList?.contains('md-p'));
-      const heading = content[first]?.textContent.trim();
-      // The summary can stop partway through a long first line. Only
-      // expand it from this pin's confirmed, matching message.
-      const clipped = pin.title && [...pin.title].length === 180 &&
-        heading?.startsWith(pin.title) && !heading.includes('\n') && !content[first].querySelector('a');
-      if (heading && (heading === pin.title || clipped)) {
-        if (clipped) fullTitle = heading;
-        content.splice(first, 1);
-      }
+      if (hasPreface(content)) content.shift();
+      fullTitle = messageTitle(content, pin.title);
     }
     const message = { ...item, ...source, id: item.id };
     const body = doc.createElement('div');
@@ -192,7 +210,7 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
         if (show) {
           formatWords(body, message.body, { struck: message.struck });
           markTableCells(body);
-          if (pin.kind === 'message') body.querySelector(':scope > .md-quote:first-child')?.remove();
+          if (pin.kind === 'message' && hasPreface([...body.childNodes])) body.firstChild.remove();
         } else body.replaceChildren(...content);
       }, caption);
       if (caption) stamp.remove();

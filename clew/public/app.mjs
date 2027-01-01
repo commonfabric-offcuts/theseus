@@ -15538,16 +15538,6 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   };
 }
 
-// Keep compact labels and values such as “~1–2 h” intact without
-// imposing a minimum width on a whole column. Never measure layout.
-function markTableCells(host) {
-  const cells = host.querySelectorAll('.md-cell');
-  for (const cell of cells) {
-    if (cell.textContent.length <= 12) cell.classList.add('short-cell');
-  }
-  return cells.length > 0;
-}
-
 function fileGlyph(doc) {
   const ns = 'http://www.w3.org/2000/svg';
   const icon = doc.createElementNS(ns, 'svg'), path = doc.createElementNS(ns, 'path');
@@ -16000,6 +15990,16 @@ function showPicture(frame, file, picture, place) {
   }
 }
 
+// Keep compact labels and values such as “~1–2 h” intact without
+// imposing a minimum width on a whole column. Never measure layout.
+function markTableCells(host) {
+  const cells = host.querySelectorAll('.md-cell');
+  for (const cell of cells) {
+    if (cell.textContent.length <= 12) cell.classList.add('short-cell');
+  }
+  return cells.length > 0;
+}
+
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
 function spacePassages(host) {
@@ -16011,7 +16011,14 @@ function spacePassages(host) {
   }
   let leading = true, table = false;
   for (const passage of host.children) {
-    if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
+    if (passage.classList.contains('md-quote')) {
+      if (markTableCells(passage)) {
+        passage.classList.add('with-table');
+        table = true;
+      }
+      continue;
+    }
+    if (passage.classList.contains('reply-basis-mark')) continue;
     if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
     leading = false;
     if (passage.classList.contains('md-table-wrap')) {
@@ -20745,4 +20752,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { messagePreview as $, mayReact as A, reactionChips as B, label as C, reactionsOf as D, thumbed as E, orderOf as F, arrangeItems as G, moved as H, toSave as I, same$1 as J, rememberReturn as K, openWindow as L, pendingReturn as M, threadId as N, rails as O, menuRouteHash as P, dossierMenuRoute as Q, dayStart as R, nextDayStart as S, spokenTime as T, imageTypes as U, fileAttachmentType as V, fileDigest as W, shownTime as X, writtenLink as Y, actorName as Z, mountMentions as _, mountAsk as a, watchDays as a0, initials as a1, faceTone as a2, actorChoice as a3, sourcePosition as a4, rangeOf as a5, drawWords as a6, mountReply as a7, fenceOpen as a8, fenceEnd as a9, WaitingWrites as aA, isBusy as aB, SharedReadTiming as aC, unconfirmed as aD, timingCall as aE, pngPicture as aF, shownSize as aG, fileSize as aH, fileGlyph as aI, afterPaint as aJ, RuntimeAuthority as aK, actorId as aL, nameForId as aM, opaquePersonId as aa, paintActorChoice as ab, appendOutside as ac, markSeatEnded as ad, sourceSpan as ae, atomicLinkSpan as af, inlineSpanAt as ag, listIndentColumns as ah, hasBlockMarker as ai, parseBlocks as aj, caretRangeOf as ak, cells as al, paintEdges as am, inheritSourceSpan as an, markSourceDecoration as ao, drawnText as ap, caretPosition as aq, rejectedPaste as ar, WRITING_FIELDS as as, RecoveryJournal as at, imageBarrier as au, editorKey as av, restoreEditor as aw, Editor as ax, EditorSession as ay, Uploads as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, markTableCells as n, formatNodes as o, passiveRead as p, quoteLinePrefix as q, reloader as r, literalHTMLNodes as s, timeNode as t, pinKey as u, syncPins as v, pinHeading as w, pinUpdateButton as x, glyph as y, attemptOf as z };
+export { mountMentions as $, attemptOf as A, mayReact as B, reactionChips as C, label as D, reactionsOf as E, thumbed as F, orderOf as G, arrangeItems as H, moved as I, toSave as J, same$1 as K, rememberReturn as L, openWindow as M, pendingReturn as N, threadId as O, rails as P, menuRouteHash as Q, dossierMenuRoute as R, dayStart as S, nextDayStart as T, spokenTime as U, imageTypes as V, fileAttachmentType as W, fileDigest as X, shownTime as Y, writtenLink as Z, actorName as _, mountAsk as a, messagePreview as a0, watchDays as a1, initials as a2, faceTone as a3, actorChoice as a4, sourcePosition as a5, rangeOf as a6, drawWords as a7, mountReply as a8, fenceOpen as a9, Uploads as aA, WaitingWrites as aB, isBusy as aC, SharedReadTiming as aD, unconfirmed as aE, timingCall as aF, pngPicture as aG, shownSize as aH, fileSize as aI, fileGlyph as aJ, afterPaint as aK, RuntimeAuthority as aL, actorId as aM, nameForId as aN, fenceEnd as aa, opaquePersonId as ab, paintActorChoice as ac, appendOutside as ad, markSeatEnded as ae, sourceSpan as af, atomicLinkSpan as ag, inlineSpanAt as ah, listIndentColumns as ai, hasBlockMarker as aj, parseBlocks as ak, caretRangeOf as al, cells as am, paintEdges as an, inheritSourceSpan as ao, markSourceDecoration as ap, drawnText as aq, caretPosition as ar, rejectedPaste as as, WRITING_FIELDS as at, RecoveryJournal as au, imageBarrier as av, editorKey as aw, restoreEditor as ax, Editor as ay, EditorSession as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, markTableCells as n, formatNodes as o, passiveRead as p, quoteLinePrefix as q, reloader as r, literalHTMLNodes as s, timeNode as t, sliceFormattedText as u, pinKey as v, syncPins as w, pinHeading as x, pinUpdateButton as y, glyph as z };

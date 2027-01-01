@@ -24,8 +24,8 @@ def main():
     from clew_fixture import placeholders, running
 
     with running(checkout, scratch, list(placeholders())) as (server, board):
-        def pin(body):
-            mid = board.post("orchard", body)
+        def pin(body, **options):
+            mid = board.post("orchard", body, **options)
             board.command("topic_pin.set", {"kind": "message", "pinned": True},
                           {"topic_id": "orchard", "message_id": mid}, actor="reader")
             return mid
@@ -45,12 +45,40 @@ def main():
         intro = board.post("orchard", "This week’s plan\n\nCheck the orchard.\n\n" + FOUR, thread)
         wide = board.post("orchard", "Parts inventory\n\n| Part | Quantity |\n| --- | --- |\n| "
                           + "A" * 112 + " | 12 |", thread, actor="reader")
-        print(json.dumps(dict(origin=server.origin, instance=board.instance, thread=thread, title=title,
+        quoted = "\n".join("> " + row for row in FOUR.splitlines())
+        quote = board.post("orchard", "First part\n\n" + quoted, thread, actor="reader")
+        mixed = board.post("orchard", TWO + "\n\n" + quoted, thread, actor="reader")
+        print(json.dumps(dict(quote=quote, mixed=mixed, origin=server.origin, instance=board.instance, thread=thread, title=title,
                               saved=saved, plain=plain, two=two, four=four, wide=wide, prose=prose,
                               fence=fence, intro=intro)), flush=True)
         for line in sys.stdin:
             if line.strip() == "stop":
                 return
+            if line.strip() == "quotes":
+                only = pin("> Save the red basket.", actor="worker", divergence_reason="Independent pin edit")
+                reply = pin("> Where is it?\n\nBy the red gate.", actor="worker", divergence_reason="Independent pin edit")
+                board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]},
+                              {"topic_id": "orchard"}, actor="reader")
+                for mid, words in ((only, "> Save the green basket."),
+                                   (reply, "> Where is it?\n\nBy the green gate.")):
+                    board.command("message.edit", {"body": words}, {"message_id": mid},
+                                  {"message_revision": 1}, actor="worker")
+                print(json.dumps([only, reply]), flush=True)
+                continue
+            if line.strip() == "titles":
+                prefix = "January status " * 13
+                heading = prefix + "Final visit"
+                correction = prefix + "Correction after the table"
+                ids = []
+                for body in (f"## {heading}\n\n{FOUR}\n\n{correction}",
+                             f"> Plan?\n\n## {heading}\n\n{FOUR}",
+                             f"**{heading}**\nTomorrow at noon.\n\n{FOUR}"):
+                    mid = pin("Early draft", actor="reader")
+                    board.command("message.edit", {"body": body}, {"message_id": mid},
+                                  {"message_revision": 1}, actor="reader")
+                    ids.append(mid)
+                print(json.dumps(dict(ids=ids, heading=heading, correction=correction)), flush=True)
+                continue
             if line.strip() != "add":
                 raise ValueError("Unknown command")
             pin("Spare keys\n\nThe shed key is in the office.")

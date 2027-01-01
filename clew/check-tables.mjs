@@ -87,9 +87,9 @@ async function exercise(engine, browser, width) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     console.log(engine.name(), width);
-    await page.addInitScript(({ instance, two, four, intro }) => {
+    await page.addInitScript(({ instance, two, four, intro, quote, mixed }) => {
       sessionStorage.setItem(JSON.stringify(['clew-fold', instance, 'reader', 'orchard']),
-        JSON.stringify([[two, true], [four, true], [intro, 'intro']]));
+        JSON.stringify([[quote, true], [mixed, true], [two, true], [four, true], [intro, 'intro']]));
     }, data);
     const address = origin + '/clew/?topic=orchard&message=' + thread;
     await page.goto(address);
@@ -159,6 +159,30 @@ async function exercise(engine, browser, width) {
       assert.equal(await button.getAttribute('aria-expanded'), 'false');
       check(await button.evaluate(el => el === document.activeElement), 'fold retained focus');
     }
+    if (!phone) {
+      // Hit-test the part of each popup that covers the following message.
+      const row = card(data.four), bubble = row.locator('.message-bubble');
+      for (const [action, selector] of [['more', '[role=menu]'], ['react', '.emoji-picker']]) {
+        await bubble.evaluate(el => scrollBy(0, el.getBoundingClientRect().top - 230));
+        await bubble.hover();
+        await row.locator('[data-action=' + action + ']').click();
+        const popup = find(selector);
+        await popup.waitFor();
+        if (action === 'react') await popup.locator('.emoji-category:enabled').last().waitFor();
+        await capture(action);
+        const next = await card(data.prose).locator('.message-bubble').boundingBox();
+        const onTop = await popup.evaluate((el, next) => {
+          const box = el.getBoundingClientRect();
+          const left = Math.max(box.left, next.x), right = Math.min(box.right, next.x + next.width);
+          const top = Math.max(box.top, next.y), bottom = Math.min(box.bottom, next.y + next.height);
+          return left < right && top < bottom &&
+            el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+        }, next);
+        check(onTop, action + ' above next message', [await popup.boundingBox(), next]);
+        await page.keyboard.press('Escape');
+        await popup.waitFor({ state: 'hidden' });
+      }
+    }
     const prose = await card(data.prose).locator('.message-bubble').boundingBox();
     check(close(prose.width, phone ? reply.width * .88 : normal), 'prose beside a compact table', prose.width);
     const fence = await card(data.fence).locator('.message-bubble').boundingBox();
@@ -175,6 +199,18 @@ async function exercise(engine, browser, width) {
     const overflow = await measure(wide, 'wide');
     check(close(overflow.width, reply.width * (phone ? .88 : 1)), 'oversized own message', overflow.width);
     check(await scrollTable(wide), 'oversized word scrolls inside message');
+    for (const id of [data.quote, data.mixed]) {
+      const row = card(id), bubble = row.locator('.message-bubble');
+      const before = await bubble.boundingBox();
+      const fold = row.locator('.message-fold');
+      if (await fold.count() && await fold.getAttribute('aria-expanded') === 'false') await press(fold);
+      const block = bubble.locator('.md-quote');
+      await block.locator('table').waitFor();
+      await measure(block, 'quoted');
+      const after = await bubble.boundingBox();
+      check(close(before.width, after.width) && (phone ? close(after.width, reply.width * .88) :
+        after.width > normal && after.width <= reply.width + 1), 'quoted width', [before.width, after.width]);
+    }
     for (const state of ['alone','group']) {
       if (state === 'group') {
         host.stdin.write('add\n');
@@ -200,6 +236,28 @@ async function exercise(engine, browser, width) {
         check(small.length === 2 && (width === 1728 ? close(small[0].y, small[1].y) &&
           small[0].width < grid.width * .5 : small.every(box => close(box.width, grid.width))), 'ordinary grid', small);
       }
+      const spacing = await pin.evaluate(node => {
+        const bounds = css => node.querySelector(css).getBoundingClientRect();
+        const table = bounds('table');
+        return [table.top - bounds('.pins-item-bar').bottom, bounds('.md-quote:last-child').top - table.bottom];
+      });
+      check(spacing[0] >= 7.9 && spacing[1] >= 11.9, 'pin spacing', spacing);
+      if (state === 'group') {
+        host.stdin.write('quotes\n');
+        const ids = JSON.parse((await lines.next()).value);
+        for (const [n, id] of ids.entries()) {
+          const piece = gallery.locator('.pins-card[data-pin*="' + id + '"]');
+          await piece.scrollIntoViewIfNeeded();
+          const edit = piece.locator('button.message-edited');
+          await edit.waitFor();
+          for (const changes of [false, true, false]) {
+            if (await edit.getAttribute('aria-expanded') !== String(changes)) await press(edit);
+            const quote = piece.locator('.md-quote');
+            check(await quote.count() === (n ? 0 : 1), 'quote content preserved', [n, changes]);
+            if (n === 0) check((await piece.innerText()).includes('basket'), 'quote-only pin readable', changes);
+          }
+        }
+      }
       if (state === 'group' && !phone) {
         await press(pin.getByText('Keep beside the chat'));
         await find('.pins-beside table').waitFor();
@@ -207,7 +265,24 @@ async function exercise(engine, browser, width) {
         const side = find('.pins-beside .pins-card');
         const narrow = await measure(side, 'beside');
         check(narrow.width < grid.width && await scrollTable(side), 'narrow pin scrolls within rail', narrow);
+        await press(entry);
       }
+    }
+    host.stdin.write('titles\n');
+    const {ids, heading, correction} = JSON.parse((await lines.next()).value);
+    for (const [i, id] of ids.entries()) {
+      const piece = gallery.locator('.pins-card[data-pin*="' + id + '"]');
+      await piece.scrollIntoViewIfNeeded();
+      await piece.locator('table').waitFor();
+      const title = await piece.locator('.pins-piece-name').textContent();
+      check(title === heading, 'full edited title', [i, title]);
+      const details = piece.locator('.pins-details');
+      check(!(await details.innerText()).includes('Final visit'), 'title appears only once', i);
+      if (!i) {
+        const values = await piece.locator('.md-table-wrap ~ .md-p').allTextContents();
+        check(values.some(value => value.trim() === correction), 'correction stays below table', values);
+      }
+      if (i === 2) check((await details.innerText()).includes('Tomorrow at noon.'), 'keep second line');
     }
     assert.deepEqual(errors, []);
   } catch (error) {

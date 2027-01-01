@@ -1,10 +1,10 @@
-import { markTableCells } from './tables.mjs';
 import { isPictureAttachment } from '../../web/api.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
 import { drawPassages, formatWords } from '../../web/message-format.mjs';
 import { bindPicture, decodedPicture, showPicture, sizeFrame } from './picture.mjs';
+import { markTableCells } from './tables.mjs';
 
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
@@ -17,7 +17,14 @@ function spacePassages(host) {
   }
   let leading = true, table = false;
   for (const passage of host.children) {
-    if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
+    if (passage.classList.contains('md-quote')) {
+      if (markTableCells(passage)) {
+        passage.classList.add('with-table');
+        table = true;
+      }
+      continue;
+    }
+    if (passage.classList.contains('reply-basis-mark')) continue;
     if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
     leading = false;
     if (passage.classList.contains('md-table-wrap')) {

@@ -150,13 +150,13 @@
     max-width: calc(min(600px, 100cqi - 108px) - 2 * var(--bubble-inset));
   }
   /* Even an intro-only fold should have the open table’s width. */
-  .message-card.with-table[data-fold-lines="intro"] .message-words > .md-table-wrap.after-intro {
+  .message-card.with-table[data-fold-lines="intro"] .message-words > :is(.md-table-wrap.after-intro, .md-quote.with-table) {
     display: block;
     visibility: hidden;
     height: 0;
     overflow: hidden;
   }
-  .message-card.with-table .message-words > .md-table-wrap {
+  .message-card.with-table .message-words .md-table-wrap {
     width: max-content;
     max-width: calc(100cqi - 2 * var(--bubble-inset));
   }
