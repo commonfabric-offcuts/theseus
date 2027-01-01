@@ -272,7 +272,15 @@ class Intake:
         return self._fetch(guid, include_context=False)
 
     def read(self, guid):
-        return self._fetch(guid, include_context=True)
+        try:
+            payload = self._fetch(guid, include_context=True)
+        except (Refusal, OSError, ValueError):
+            if self.images is not None and isinstance(guid, str):
+                self.images.discard(guid, self.actor)
+            raise
+        if self.images is not None and "images" not in payload:
+            self.images.discard(guid, self.actor)
+        return payload
 
     def _fetch(self, guid, *, include_context):
         from .imessage_reply import read_context
@@ -310,6 +318,8 @@ class Intake:
             self._confirm_read(guid, stamp, digest, route)
         if include_context and route and self.images is not None:
             pictures = self._pictures(event, stamp, digest, route)
+            # A lost lease invalidates even a fallback to text.
+            require(self.spool.stamp(guid) == stamp)
             if pictures:
                 return dict(event=event, reply_context=read_context(guid, route, feedback), images=pictures)
         return payload
@@ -338,9 +348,23 @@ class Intake:
         grant = self._read("assistant", current)
         if not grant:
             return None
-        pictures = self.images.open(self.actor, event, stamp, digest, *grant)
+        ticket, scope, applied = grant
+        # Text approval may outlive the observed membership. Require a
+        # continuous reader candidate, even between two relay scans.
+        check = None
+        if "group" in route:
+            try:
+                first_seen, check = self.spool.image_candidate(scope, stamp["generation"])
+                applied = max(applied, first_seen)
+            except (Refusal, OSError, ValueError, RecursionError):
+                return None
+        pictures = self.images.open(self.actor, event, stamp, digest, ticket, scope, applied)
         if pictures and self._read("assistant", current) == grant:
-            require(self.spool.stamp(guid) == stamp)
+            if check:
+                try:
+                    check()
+                except (Refusal, OSError):
+                    return None
             if self.images.ticket(guid, self.actor, stamp) == grant[0]:
                 return pictures
         return None
@@ -386,7 +410,7 @@ class Intake:
         _, result = self._read("assistant", inspect)
         require(result)
         if self.images is not None:
-            self.images.discard(guid)
+            self.images.discard(guid, self.actor)
         try:
             stamp, _ = self._checked("assistant", guid)
         except FileNotFoundError:

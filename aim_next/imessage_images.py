@@ -21,7 +21,7 @@ from .media import _png_structure
 MIB = 1 << 20
 DAY = 86_400_000
 HEX = re.compile("[0-9a-f]{64}")
-FIELDS = frozenset("v grant assistant scope generation alias guid sent_ms device inode event_sha256 images".split())
+FIELDS = frozenset("v grant assistant scope generation alias guid sent_ms device inode event_sha256 sha256 images".split())
 
 
 @dataclass(frozen=True)
@@ -53,19 +53,21 @@ class _Bundle:
         return sum(len(image.data) for image in self.images)
 
 
-def _pixels(values):
-    if type(values) is not list or not 1 <= len(values) <= 4:
+def _pixels(values, digests):
+    if (type(values) is not list or not 1 <= len(values) <= 4 or type(digests) is not list
+            or len(digests) != len(values)):
         return None
     result = []
     remaining = 8 * MIB
-    for value in values:
+    for value, digest in zip(values, digests):
         if type(value) is not str or len(value) > ((min(remaining, 4 * MIB) + 2) // 3) * 4:
             return None
         try:
             data = base64.b64decode(value, validate=True)
         except ValueError:
             return None
-        if len(data) > min(remaining, 4 * MIB) or not _png_structure(data):
+        if (len(data) > min(remaining, 4 * MIB) or hashlib.sha256(data).hexdigest() != digest
+                or not _png_structure(data)):
             return None
         width, height = (int.from_bytes(data[i:i + 4], "big") for i in (16, 20))
         if max(width, height) > 8192 or width * height > 32_000_000:
@@ -124,7 +126,7 @@ class ImageInbox:
                     or not 0 < grant.since_ms < packet["sent_ms"]
                     or not 0 <= self._clock() - packet["sent_ms"] < DAY or guid in self._conflicts):
                 return False
-            images = _pixels(packet["images"])
+            images = _pixels(packet["images"], packet["sha256"])
             if not images:
                 return False
             item = _Bundle(grant, packet["sent_ms"], (packet["device"], packet["inode"]),
@@ -162,6 +164,8 @@ class ImageInbox:
                 return item.images
             return None
 
-    def discard(self, guid):
+    def discard(self, guid, actor):
+        if actor != self._assistant:
+            return
         with self._lock:
             self._pending.pop(guid, None)

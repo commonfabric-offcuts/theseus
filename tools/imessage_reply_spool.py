@@ -228,6 +228,28 @@ class Spool:
         check()
         return item, check
 
+    def image_candidate(self, digest, generation):
+        """Reject a matching roster even before the relay has seen the twin."""
+        name = digest + ".json"
+        with self.directory("candidates") as directory:
+            snapshot = os.fstat(directory)
+            candidate, check = self.candidate(directory, name, generation)
+            with os.scandir(directory) as entries:
+                for index, entry in enumerate(entries):
+                    # A large, incomplete or changing snapshot leaves text alone.
+                    require(index < 64)
+                    if entry.name != name:
+                        other, _ = self.candidate(directory, entry.name, generation)
+                        require(other["members"] != candidate["members"])
+
+        def unchanged():
+            check()
+            with self.directory("candidates") as directory:
+                require(_identity(os.fstat(directory)) == _identity(snapshot))
+
+        unchanged()
+        return candidate["first_seen_ms"], unchanged
+
     def queued(self, directory):
         self._lease(directory)
         ids = []

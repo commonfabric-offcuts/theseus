@@ -5,15 +5,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import sqlite3
+import uuid
 from unittest.mock import patch
 
 from aim_next import imessage_chats as chats, imessage_reply
 from aim_next.contract import Refusal
 from aim_next.imessage_intake import Intake, _wake
 from aim_next.profile import read_binding
-from test_imessage_intake import (ADDRESS, ASSISTANT, GROUP_ALIAS, GROUP_DIGEST, GUEST_MEMBER,
+from test_imessage_intake import (ADDRESS, ASSISTANT, GROUP_ALIAS, GROUP_DIGEST,
                                   GUID, OTHER, RELAY, TEXT, IntakeFixture)
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
@@ -26,6 +26,13 @@ class ImageCase(IntakeFixture):
         imessage_reply.configure(self.store, person="owner", alias="synthetic", recipient=ADDRESS)
         self.bind_group()
         self.now = self.data["sent_ms"] + 500
+        directory = self.root / "candidates"
+        directory.mkdir()
+        directory.chmod(0o2750)
+        self.candidate = directory / (GROUP_DIGEST + ".json")
+        self.observed = dict(v=1, digest=GROUP_DIGEST, display_name="Fixture Chat", first_seen_ms=self.now - 3000,
+                             guid="iMessage;+;fixture", identifier="fixture", members=["+15555550012", ADDRESS])
+        self.put(self.candidate, self.observed)
         self.box = ImageInbox(ASSISTANT, clock=lambda: self.now)
         self.direct = Grant("direct-1", "synthetic", hashlib.sha256(ADDRESS.encode()).hexdigest(),
                             5, self.now - 1000)
@@ -43,7 +50,7 @@ class ImageCase(IntakeFixture):
                     generation=event["generation"], alias=event["alias"], guid=event["guid"],
                     sent_ms=event["sent_ms"], device=info.st_dev, inode=info.st_ino,
                     event_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-                    images=[base64.b64encode(PNG).decode()])
+                    sha256=[hashlib.sha256(PNG).hexdigest()], images=[base64.b64encode(PNG).decode()])
         return dict(item, **changes)
 
     def test_one_private_wake_and_only_checked_read_for_each_route(self):
@@ -80,7 +87,7 @@ class ImageCase(IntakeFixture):
         packet = self.bundle(self.data)
         for change in [dict(assistant="agent-b"), dict(grant="missing"), dict(generation=4),
                        dict(scope=GROUP_DIGEST), dict(sent_ms=self.direct.since_ms),
-                       dict(images=[]), dict(images=packet["images"] * 5), dict(images=["!"]),
+                       dict(images=[]), dict(images=packet["images"] * 5), dict(images=["!"]), dict(sha256=["0"*64]),
                        dict(images=["YWJj"]), dict(v=True), dict(path="private")]:
             self.assertFalse(self.box.stage(dict(packet, **change)), change)
         self.relay.receive(GUID)
@@ -114,7 +121,7 @@ class ImageCase(IntakeFixture):
         self.assertTrue(self.box.stage(packet))
         self.relay.receive(GUID)
         self.assertIn("images", self.reader.read(GUID))
-        self.assertFalse(self.box.stage(dict(packet, images=packet["images"] * 2)))
+        self.assertFalse(self.box.stage(dict(packet, images=packet["images"] * 2, sha256=packet["sha256"] * 2)))
         self.assertNotIn("images", self.reader.read(GUID))
         self.assertFalse(self.box.stage(packet))
         self.assertTrue(self.box.stage(self.bundle(self.group_event(OTHER))))
@@ -123,8 +130,78 @@ class ImageCase(IntakeFixture):
         self.assertNotIn("images", self.reader.read(OTHER))
         self.assertEqual(self.box.queued_bytes, 0)
 
+    def test_membership_loss_or_rediscovery_invalidates_outstanding_images(self):
+        for key in (GUID, OTHER):
+            self.assertTrue(self.box.stage(self.bundle(self.group_event(key))))
+            self.relay.receive(key)
+        self.candidate.unlink()
+        self.assertNotIn("images", self.reader.read(GUID))
+        self.put(self.candidate, dict(self.observed, first_seen_ms=self.now))
+        self.assertNotIn("images", self.reader.read(OTHER))
+        self.assertEqual(self.box.queued_bytes, 0)
+
     def test_wrong_file_or_fingerprint_cannot_supply_an_image(self):
         for event, change in [(self.data, dict(inode=1)), (self.group_event(OTHER), dict(event_sha256="0"*64))]:
             self.assertTrue(self.box.stage(self.bundle(event, **change)))
             self.relay.receive(event["guid"])
             self.assertNotIn("images", self.reader.read(event["guid"]))
+
+    def test_stale_lease_during_checkout_discards_the_set(self):
+        original = self.box.open
+
+        def lapse(*args):
+            result = original(*args)
+            self.put(self.status, dict(self.lease, enabled=False))
+            return result
+
+        for event in [self.data, self.group_event(OTHER)]:
+            self.put(self.status, self.lease)
+            self.assertTrue(self.box.stage(self.bundle(event)))
+            self.relay.receive(event["guid"])
+            with patch.object(self.box, "open", lapse), self.assertRaises(Refusal):
+                self.reader.read(event["guid"])
+            self.assertEqual(self.box.queued_bytes, 0)
+
+    def test_rollback_and_queue_limits(self):
+        packet = self.bundle(self.data)
+        with patch("aim_next.imessage_images.MIB", 20):
+            # 68-byte image, an 80-byte single limit and 160-byte total.
+            self.assertTrue(self.box.stage(packet))
+            many = dict(packet, images=packet["images"] * 3, sha256=packet["sha256"] * 3)
+            self.assertFalse(self.box.stage(dict(many, guid=OTHER)))
+            for _ in range(17):
+                self.assertTrue(self.box.stage(dict(packet, guid=str(uuid.uuid4()).upper())))
+            self.assertFalse(self.box.stage(dict(packet, guid=OTHER)))
+            self.assertEqual(self.box.queued_bytes, 18 * len(PNG))
+        self.relay.receive(GUID)
+        self.box.authorize([])
+        self.assertEqual(self.box.queued_bytes, 0)
+        self.assertFalse(self.box.stage(packet))
+        self.assertNotIn("images", self.reader.read(GUID))
+        self.assertEqual(self.reader.fetch(GUID), self.data)
+        self.box.authorize([self.direct])
+        self.assertTrue(self.box.stage(packet))
+        self.assertNotIn("images", self.reader.read(GUID))
+        self.assertEqual(self.box.queued_bytes, 0)
+
+    def test_twin_before_relay_scan_or_during_read_suppresses_images(self):
+        twin = dict(self.observed, guid="iMessage;+;second", identifier="second")
+        twin["digest"] = hashlib.sha256("\n".join([twin["guid"], *twin["members"]]).encode()).hexdigest()
+        path = self.candidate.with_name(twin["digest"] + ".json")
+        for key in (GUID, OTHER):
+            self.assertTrue(self.box.stage(self.bundle(self.group_event(key))))
+            self.relay.receive(key)
+        self.put(path, twin)
+        with patch.object(self.box, "open", side_effect=AssertionError("access before approval")):
+            self.assertNotIn("images", self.reader.read(GUID))
+        path.unlink()
+        original = self.box.open
+
+        def change(*args):
+            images = original(*args)
+            self.put(path, twin)
+            return images
+
+        with patch.object(self.box, "open", change):
+            self.assertNotIn("images", self.reader.read(OTHER))
+        self.assertEqual(self.box.queued_bytes, 0)

@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import ImageIO
@@ -43,25 +44,31 @@ struct ImageChannel {
         guard let grant = approval(event.alias, event.guid),
               let scope = grant.scope(event, policy, row) else { return }
         let deadline = ProcessInfo.processInfo.systemUptime + 5
-        guard let images = try? collect(db, row, dir, deadline) else { return }
+        guard let images = try? collect(db, row, dir, deadline, check: {
+            try verify()
+            try require(grant == approval(event.alias, event.guid) && ProcessInfo.processInfo.systemUptime < deadline)
+        }) else { return }
         try verify()
         guard grant == approval(event.alias, event.guid),
               ProcessInfo.processInfo.systemUptime < deadline else { return }
         // The event hash binds the original sender, caption, route and GUID.
         // A private transport failure only loses the optional bundle.
-        guard let text = String(data: data, encoding: .utf8) else { return }
+        func sha(_ bytes: Data) -> String {
+            SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        }
         let packet: [String: Any] = [
             "v": 1, "grant": grant.token, "assistant": grant.assistant, "scope": scope,
             "alias": event.alias, "guid": event.guid, "sent_ms": event.sent_ms,
             "generation": event.generation, "device": file.st_dev, "inode": file.st_ino,
-            "event_sha256": hexHash(text), "images": images
+            "event_sha256": sha(data), "sha256": images.map(sha),
+            "images": images.map { $0.base64EncodedString() }
         ]
         try? send(canonical(packet))
         try verify()
     }
 
     private func collect(_ db: Database, _ row: Int64, _ dir: Directory,
-                         _ deadline: TimeInterval) throws -> [String] {
+                         _ deadline: TimeInterval, check: () throws -> Void) throws -> [Data] {
         // Keep invalid or dangling joins in the count. A shared reference
         // cannot establish which chat the attachment came from.
         var items = [(String, String)]()
@@ -76,7 +83,9 @@ struct ImageChannel {
             LEFT JOIN attachment a ON a.ROWID=j.attachment_id AND a.is_outgoing=0
               AND a.is_sticker=0 AND a.transfer_state=5
               AND NOT EXISTS (SELECT 1 FROM message_attachment_join other
-                              WHERE other.attachment_id=j.attachment_id AND other.message_id<>j.message_id)
+                              WHERE other.attachment_id=j.attachment_id AND other.message_id IS NOT j.message_id)
+              AND NOT EXISTS (SELECT 1 FROM attachment peer
+                              WHERE peer.ROWID<>a.ROWID AND peer.filename=a.filename COLLATE NOCASE)
             WHERE j.message_id=CAST(? AS INTEGER) ORDER BY j.ROWID LIMIT 5
             """, [String(row)]) { result in
             guard items.count < 4, let name = string(result, 0, limit: 1024),
@@ -86,16 +95,18 @@ struct ImageChannel {
         }
         try require(!items.isEmpty)
         var input = 16 * mib, output = 8 * mib
-        var images = [String]()
+        var images = [Data]()
         for (name, mime) in items {
+            try check()
             let data = try localImage(dir, name, limit: min(8 * mib, input))
             input -= data.count
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             try require(remaining > 0)
+            try check()
             let png = try decode(data, mime, remaining)
             try require(!png.isEmpty && png.count <= min(4 * mib, output))
             output -= png.count
-            images.append(png.base64EncodedString())
+            images.append(png)
         }
         return images
     }

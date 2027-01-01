@@ -1,14 +1,16 @@
 import Darwin
 import Foundation
 import SQLite3
+import ImageIO
 
 // Test build only. Deny even preparing a body read on a metadata-only pass.
 func installSyntheticGuard(_ db: OpaquePointer) throws {
     let code = sqlite3_set_authorizer(db, { _, action, table, column, _, _ in
         guard action == SQLITE_READ, let table, let column else { return SQLITE_OK }
         let name = String(cString: table).lowercased(), field = String(cString: column).lowercased()
-        // Only existence by message_id is needed, never a file or its identifier.
+        // A forbidden lookup must fail the fixture even if the reader would fall back.
         if name == "attachment" || (name == "message_attachment_join" && field == "attachment_id") {
+            if getenv("NO_IMAGE_LOOKUP") != nil { _exit(76) }
             return getenv("FIXTURE_IMAGES") == nil || getenv("METADATA_ONLY") != nil ? SQLITE_DENY : SQLITE_OK
         }
         if name == "message", ["text", "attributedbody"].contains(field), getenv("METADATA_ONLY") != nil {
@@ -33,6 +35,20 @@ func interruptFixture(_ point: String) {
         let locations = Locations(home: cwd + "/fake-login", spool: cwd + "/fake-share",
                                   admin: getuid(), host: getuid(), group: getgid())
         let argument = CommandLine.arguments[1]
+        if ["public.jpeg", "public.heic"].contains(argument) {
+            let output = NSMutableData()
+            guard let ctx = CGContext(data: nil, width: 80, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+                  let pixels = ctx.makeImage(),
+                  let dest = CGImageDestinationCreateWithData(output, argument as CFString, 1, nil)
+            else { exit(EX_DATAERR) }
+            let tags: [CFString: Any] = [kCGImagePropertyOrientation: 6,
+                                        kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFArtist: "Private Marker"]]
+            CGImageDestinationAddImage(dest, pixels, tags as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else { exit(EX_DATAERR) }
+            FileHandle.standardOutput.write(output as Data)
+            exit(0)
+        }
         if argument == "decode" {
             // No access to the test store, grant or private output descriptor.
             let env = ProcessInfo.processInfo.environment
@@ -81,9 +97,13 @@ func interruptFixture(_ point: String) {
             let out = FileHandle(fileDescriptor: fd)
             guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else { exit(EX_CONFIG) }
             signal(SIGPIPE, SIG_IGN)
+            var revoked = false
+            var remainingBytes = 64 << 20
             reader.imageChannel = ImageChannel(approval: { alias, guid in
-                env["EXCLUDED_GUID"] == guid ? nil : grants[alias]
+                revoked || env["EXCLUDED_GUID"] == guid ? nil : grants[alias]
             }, decode: { data, mime, remaining in
+                if revoked { _exit(77) }
+                if env["REVOKE_DURING_DECODE"] != nil { revoked = true }
                 let worker = Process(), input = Pipe(), output = Pipe()
                 worker.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
                 worker.arguments = ["decode"]
@@ -99,6 +119,8 @@ func interruptFixture(_ point: String) {
                 try require(worker.terminationReason == .exit && worker.terminationStatus == 0, .invalidRecord)
                 return result
             }, send: { data in
+                try require(data.count + 1 <= remainingBytes)
+                remainingBytes -= data.count + 1
                 try out.write(contentsOf: data + Data([10]))
             })
         }

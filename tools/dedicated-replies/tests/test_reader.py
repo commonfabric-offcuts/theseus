@@ -1197,11 +1197,19 @@ class Intake(unittest.TestCase):
             self.tick("ready", metadata=True)
             key = self.append(None)
             group = self.append("look", chats=self.group, handle_id=2)
+            caption = self.append("look")
+            only = self.append(None, chats=self.group, handle_id=2)
+            jpeg = subprocess.check_output([OUT / "fixture", "public.jpeg"], cwd=self.root)
+            heic = subprocess.check_output([OUT / "fixture", "public.heic"], cwd=self.root)
+            self.assertIn(b"Private Marker", jpeg)
             self.attach_image(key, "a", self.png)
             self.attach_image(group, "b", self.png)
-            self.attach_image(group, "c", self.png)
+            self.attach_image(group, "c", jpeg, "image/jpeg")
+            self.attach_image(caption, "d", jpeg, "image/jpeg")
+            self.attach_image(caption, "e", self.png)
+            self.attach_image(only, "f", heic, "image/heic")
             packets = self.image_tick()
-            self.assertEqual([p["guid"] for p in packets], [key, group])
+            self.assertEqual([p["guid"] for p in packets], [key, group, caption, only])
             self.assertEqual(self.image_tick(), [])
             self.assertEqual(self.records()[key]["text"], "[Attachment not shown]")
             self.assertEqual(self.records()[group]["text"], "look")
@@ -1219,14 +1227,49 @@ class Intake(unittest.TestCase):
                 for _ in range(2):
                     result = reader.read(event)
                     self.assertEqual(result["event"], self.records()[event])
-                    self.assertEqual(len(result["images"]), 1 if event == key else 2)
-                    self.assertEqual(result["reply_context"]["sender_id"], "owner" if event == key else None)
+                    sizes = [(int.from_bytes(img.data[16:20], "big"), int.from_bytes(img.data[20:24], "big"))
+                             for img in result["images"]]
+                    self.assertEqual(sizes, {key: [(1, 1)], group: [(1, 1), (48, 80)],
+                                             caption: [(48, 80), (1, 1)], only: [(48, 80)]}[event])
+                    for img in result["images"]:
+                        self.assertNotIn(b"Private Marker", img.data)
+                    self.assertEqual(result["reply_context"]["sender_id"],
+                                     "owner" if event in (key, caption) else None)
                     self.assertTrue(result["images"][0].data.startswith(b"\x89PNG"))
                 self.assertNotIn("images", core.read_tool(event, ok=True))
                 self.assertTrue(reader.process(event)["skipped"])
             self.assertEqual(box.queued_bytes, 0)
             self.tick("ready")
             self.assertEqual(self.records(), {})
+
+    def test_images_recovery_never_upgrades_a_text_reservation(self):
+        self.image_setup()
+        for route in [(1,), self.group]:
+            key = self.append("text", chats=route)
+            self.attach_image(key, key, self.png)
+            self.tick(None, stop="after_reservation")
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+            self.assertEqual(self.records()[key]["text"], "text")
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+
+    def test_images_count_limit_and_text_only_rollback(self):
+        self.image_setup()
+        for route in [(1,), self.group]:
+            key = self.append(None, chats=route)
+            for i in range(4):
+                self.attach_image(key, key + str(i), self.png)
+            packet, = self.image_tick()
+            self.assertEqual(packet["guid"], key)
+            self.assertEqual(len(packet["images"]), 4)
+            self.assertEqual(len(packet["sha256"]), 4)
+            self.grants, original = {}, self.grants
+            off = self.append("rollback", chats=route)
+            self.attach_image(off, off, self.png)
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+            self.grants = original
+            self.tick("ready")
+            self.assertEqual(self.records()[off]["text"], "rollback")
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
 
     def test_images_opt_in_and_source_guards(self):
         self.image_setup()
@@ -1237,11 +1280,11 @@ class Intake(unittest.TestCase):
             for route in [(1,), self.group]:
                 key = self.append(None, chats=route)
                 self.attach_image(key, key, self.png)
-            self.assertEqual(self.image_tick(), [])
+            self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
             self.grants = saved
         excluded = self.append(None)
         self.attach_image(excluded, excluded, self.png)
-        self.assertEqual(self.image_tick(EXCLUDED_GUID=excluded), [])
+        self.assertEqual(self.image_tick(EXCLUDED_GUID=excluded, NO_IMAGE_LOOKUP="1"), [])
         self.assertEqual(len(self.records()), 15)
         before = self.records()
         for route in [(3,), (4,), (5,), self.group_chat(chat=OTHER["chat"], identifier="second")]:
@@ -1253,8 +1296,49 @@ class Intake(unittest.TestCase):
         self.db.execute("DELETE FROM chat_handle_join WHERE chat_id=? AND handle_id=2", self.group)
         key = self.append(None, chats=self.group)
         self.attach_image(key, key, self.png)
-        self.assertEqual(self.image_tick(METADATA_ONLY="1"), [])
+        self.assertEqual(self.image_tick(METADATA_ONLY="1", NO_IMAGE_LOOKUP="1"), [])
         self.assertEqual(self.records(), before)
+
+    def test_images_require_fresh_approval_after_membership_returns(self):
+        self.image_setup()
+        self.db.execute("DELETE FROM chat_handle_join WHERE chat_id=? AND handle_id=2", self.group)
+        self.db.commit()
+        self.assertEqual(self.image_tick(), [])
+        self.db.execute("INSERT INTO chat_handle_join VALUES(?,2)", self.group)
+        key = self.append(None, chats=self.group)
+        self.attach_image(key, key, self.png)
+        self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+        self.approve(dict(GROUP, since_ms=self.now))
+        self.grants[GROUP["alias"]].update(since_ms=self.now, token="renewed")
+        self.tick("ready")
+        key = self.append(None, chats=self.group)
+        self.attach_image(key, key, self.png)
+        self.assertEqual([p["guid"] for p in self.image_tick()], [key])
+
+    def test_images_revoke_during_first_decode_stops_batch(self):
+        self.image_setup()
+        key = self.append("caption")
+        for name in ("a", "b"):
+            self.attach_image(key, name, self.png)
+        self.assertEqual(self.image_tick(REVOKE_DURING_DECODE="1"), [])
+        self.assertEqual(self.records()[key]["text"], "caption")
+
+    def test_images_ambiguous_group_never_looks_up_attachments(self):
+        self.image_setup()
+        self.group_chat(chat=OTHER["chat"], identifier="second")
+        key = self.append("first", chats=self.group)
+        self.attach_image(key, "one", self.png)
+        self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+        self.assertEqual(self.records()[key]["text"], "first")
+
+    def test_images_shared_file_in_excluded_chat_keeps_only_text(self):
+        self.image_setup()
+        first = self.append(None)
+        other = self.append(None, chats=(4,))
+        self.attach_image(first, "shared", self.png)
+        self.attach_image(other, "shared")
+        self.assertEqual(self.image_tick(), [])
+        self.assertEqual(list(self.records()), [first])
 
     def test_images_refuse_whole_set_keep_caption_or_placeholder(self):
         self.image_setup()
