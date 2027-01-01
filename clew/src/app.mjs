@@ -1,3 +1,4 @@
+import { offerPins } from './pins-load.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
@@ -44,7 +45,7 @@ const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
 let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+let pins, knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
 let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
@@ -268,106 +269,12 @@ function mountPhoneNav(host, close, signal, searchOwner) {
   return nav;
 }
 
-const pinLayouts = new Map();
-
-function offerPins(signal, { topicId, workspaceId, place }) {
-  const rail = get('pins-rail'), entry = get('open-pins');
-  page.querySelector('.topic-tabs [data-more]')?.after(entry);
-  const saved = pinLayouts.get(topicId);
-  if (saved) rail.style.minHeight = saved.height + 'px';
-  rail.hidden = entry.hidden = false;
-  const { api, bootstrap } = session;
-  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
-  const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
-  const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
-  let pins, opening, summary, version = 0;
-  const showCount = pieces => {
-    entry.textContent = 'Pinned' + (pieces.length ? ' ' + pieces.length : '');
-  };
-  async function readSummary() {
-    const stamp = ++version;
-    const result = checkedView(await api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: 'background', whileBusy: current }), bootstrap.instance_id);
-    if (!current() || stamp !== version) return;
-    if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
-    summary = result.pins;
-    showCount(summary);
-    pins?.update(summary);
-  }
-  signal.addEventListener('abort', () => {
-    rail.hidden = entry.hidden = true;
-    rail.style.minHeight = '';
-    entry.textContent = 'Pinned';
-    busy(false);
-  }, { once: true });
-  async function open(button) {
-    if (opening || !current()) return;
-    if (button?.dataset.pins === 'large') cancelPendingSearch();
-    try {
-      if (!pins) {
-        busy(true);
-        opening = import('./pinned-pieces.mjs');
-        const module = await opening;
-        signal.throwIfAborted();
-        pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
-          initialPins: summary, compactOpen: saved?.compact ?? false, mountPhoneNav, cancelPendingSearch,
-          onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
-          remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
-          navigate: (topic, message) => {
-            const destination = new URL('/clew/', location.href);
-            destination.searchParams.set('topic', topic);
-            if (message) destination.searchParams.set('message', message);
-            return navigate(destination.href);
-          } });
-      }
-      if (button) await pins.toggle(button);
-    } catch {
-      if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
-    } finally {
-      opening = null;
-      if (!signal.aborted) busy(false);
-    }
-  }
-  for (const button of buttons) button.addEventListener('click', () => {
-    const team = button.closest('#team-list');
-    if (!team) { void open(button); return; }
-    // Team moves the shared tab row and owns a history entry. Leave it
-    // through its Feed action before opening the pinned gallery.
-    const closed = new MutationObserver(() => {
-      if (!team.hidden) return;
-      closed.disconnect();
-      void open(button);
-    });
-    closed.observe(team, { attributes: true, attributeFilter: ['hidden'] });
-    signal.addEventListener('abort', () => closed.disconnect(), { once: true });
-    team.querySelector('.open-feed').click();
-  }, { signal });
-  window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary().catch(() => {});
-  }, { signal });
-  // Wait for both the writer and a painted frame, including after a
-  // failed draft open. A reader can still use the plain button meanwhile.
-  const ready = new MutationObserver(() => {
-    if (reply.dataset.journal !== 'ready') return;
-    ready.disconnect();
-    const cancel = afterPaint(window, () => {
-      if (!current() || version || opening || pins) return;
-      void readSummary().then(() => {
-        if (current() && saved && rail.getBoundingClientRect().width) return open();
-      }).catch(() => {}); // The plain button can retry on demand.
-    });
-    signal.addEventListener('abort', cancel, { once: true });
-  });
-  ready.observe(reply, { attributeFilter: ['data-journal'] });
-  signal.addEventListener('abort', () => ready.disconnect(), { once: true });
-}
-
 function leave() {
   closeSearch();
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
+  pins = knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -449,7 +356,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry();
+  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry() || pins?.restoreEntry();
   settings = settingsPage(page, signal, session, outline, dismissMenus, restoreTab, cancelPendingSearch);
   if (history.state?.clewSettings) settings();
   if (!topicId) {
@@ -511,8 +418,17 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     get('topic-views').querySelector('.topic-summary').textContent =
       activity > 0 ? 'Last ' + shownTime(activity) : '';
     knowledge?.topic(views.topic);
+    pins?.updateTopic();
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
+    if (initial && !session.windowView) pins = offerPins(page, signal, session, {
+      topicId, workspaceId: views.topic.workspace_id, place, mountPhoneNav, cancelPendingSearch, dismissMenus,
+      navigate(topic, message) {
+        const destination = new URL('/clew/', location.href);
+        destination.searchParams.set('topic', topic);
+        if (message) destination.searchParams.set('message', message);
+        return navigate(destination.href);
+      },
+    });
     room.views = views;
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
@@ -800,7 +716,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
-    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry())) return;
+    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry() || pins?.restoreEntry())) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
