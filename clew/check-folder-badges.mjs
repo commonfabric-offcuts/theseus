@@ -61,8 +61,10 @@ async function exercise(browser, { origin }, width, post) {
         if (name === 'workspace_counts') {
           const priority = new Headers(init.headers).get('X-AIM-Read-Class');
           test.calls.push({ args, priority, painted: !!document.querySelector('#outline [data-folder]') });
-          if (args.folder_counts && args.workspace_ids.length === 1 && test.first++ < 4) return refuse();
-          if (args.folder_counts && test.mode === 'refuse') {
+          // Marking the opening read can supersede the initial count with
+          // a fresh batch. Refuse the first four attempts across both paths.
+          if (args.folder_counts && ++test.first <= 4) return refuse();
+          if (test.mode === 'refuse' && args.workspace_ids.includes('east')) {
             test.refused++;
             return refuse();
           }
@@ -80,13 +82,27 @@ async function exercise(browser, { origin }, width, post) {
     await page.goto(origin + '/clew/?topic=orchard');
     await ready('orchard');
     await show();
+    const other = find('#outcomes [data-outcome=east] small');
+    async function refuseArrival() {
+      assert.equal(await other.textContent(), '');
+      await page.evaluate(() => { window.badges.mode = 'refuse'; });
+      assert.equal(await post('east'), 1);
+      await page.waitForFunction(() => window.badges.refused >= 1);
+      await frame();
+      assert.equal(await other.textContent(), '');
+      assert(await find('#retry-outcomes').isHidden());
+      await page.evaluate(() => { window.badges.mode = null; });
+    }
     if (process.env.CLEW_CONTROL) {
       await folder(walks).waitFor();
       await frame();
       assert.deepEqual(await values(), ['', '', '']);
-      return { width, missingOnBase: true };
+      await refuseArrival();
+      await other.filter({ hasText: /^1$/ }).waitFor({ state: 'attached' });
+      assert.deepEqual(errors, []);
+      return { width, missingOnBase: true, other: await other.textContent() };
     }
-    await page.waitForFunction(() => window.badges.first === 4);
+    await page.waitForFunction(() => window.badges.first >= 4);
     assert(await find('#retry-outcomes').isHidden());
     await waitBadge(walks, '1');
     assert.deepEqual(await values(), ['1', 'Ask', '']);
@@ -162,17 +178,8 @@ async function exercise(browser, { origin }, width, post) {
     await page.waitForFunction(() => window.badges.omitted > 0);
     await frame();
     assert.deepEqual(await values(), ['1', 'Ask', '']);
-    const other = find('#outcomes [data-outcome=east] small');
-    assert.equal(await other.textContent(), '');
-    await page.evaluate(() => { window.badges.mode = 'refuse'; });
-    const questions = await post('east');
-    assert.equal(questions, 1);
-    await page.waitForFunction(() => window.badges.refused >= 1);
-    await frame();
+    await refuseArrival();
     assert.deepEqual(await values(), ['1', 'Ask', '']);
-    assert.equal(await other.textContent(), '');
-    assert(await find('#retry-outcomes').isHidden());
-    await page.evaluate(() => { window.badges.mode = null; });
     // No more posts or navigation. Both counts need to recover on their own.
     await other.filter({ hasText: /^1$/ }).waitFor({ state: 'attached' });
     await waitBadge(walks, '2');
@@ -187,7 +194,7 @@ async function exercise(browser, { origin }, width, post) {
     assert.deepEqual(errors, []);
     return { width, badges: await values(), other: await other.textContent(), focus: true, alias: true, late: true, omitted: true, refused: true };
   } catch (error) {
-    console.error({ errors, state: await page.evaluate(() => window.badges), rows: await find('#outline').textContent() });
+    console.error(JSON.stringify({ errors, state: await page.evaluate(() => window.badges), rows: await find('#outline').textContent() }));
     throw error;
   } finally { await page.close(); }
 }
