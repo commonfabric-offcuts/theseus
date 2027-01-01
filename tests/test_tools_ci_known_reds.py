@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from tests.legacy_browser_steps import prior_browser_steps
 from tools import ci_known_reds as ci, release_check
 
 
@@ -29,6 +30,7 @@ class Evidence(unittest.TestCase):
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='ci-known-reds-')
+        prior_browser_steps(self, 'inline', 'colors', 'reader-mutations', 'compose')
         self.addCleanup(self.temp.cleanup)
         self.folder = Path(self.temp.name)
         self.repo, self.base = self.folder / 'candidate', self.folder / 'base'

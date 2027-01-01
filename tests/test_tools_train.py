@@ -625,7 +625,7 @@ class TrainRecordsStepsBeyondPolicy(TrainCase):
     """Item 553: a merged train never reaches the known reds' judge (it refuses --known-reds), and still its record names
     the required steps this release check runs that the live commit's policy does not review, for the next policy."""
 
-    ADDED = "native-card-marks"
+    ADDED = "native-reader-keyboard"
 
     def setUp(self):
         super().setUp()

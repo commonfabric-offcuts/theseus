@@ -26,7 +26,11 @@ class RepositoryCase(unittest.TestCase):
     def test_the_closed_lists_are_the_files_the_deploy_the_release_check_and_the_step_guard(self):
         self.assertEqual(set(tool_records.DEPLOY_OWN), set(train.DEPLOY_TOOL) | set(train.MIGRATIONS))
         self.assertFalse(train.CONTROLLER.startswith(tool_records.ROOTS), "the controller is outside every place a tool's file may be")
-        self.assertEqual(set(tool_records.RELEASE_CHECK_OWN), set(release_check.harnesses()) | {"tools/release_check.py"})
+        # These drivers still belong to the release check even after their last scheduled mode retires.
+        retired = {release_check.COMPOSE, release_check.CARD_MARKS, release_check.FENCE_COPY,
+                   "tests/reader_openings_native.mjs"}
+        self.assertEqual(set(tool_records.RELEASE_CHECK_OWN),
+                         set(release_check.harnesses()) | retired | {"tools/release_check.py"})
         self.assertEqual(set(tool_records.STEP_OWN), {"tools/tool_check.py", "tests/acts.json"})
 
 

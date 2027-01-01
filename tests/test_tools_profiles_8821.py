@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from tests import own_receipt_fixtures as portable
+from tests.legacy_browser_steps import prior_browser_steps
 
 """Exact Git source and SYNTHETIC API/ZIP positives; archive parsing is REPLAY.
 
@@ -237,6 +238,7 @@ class FinalWebkit715(Final715Controls,unittest.TestCase):item,step='715','webkit
 
 class ArchiveReplay(unittest.TestCase):
     def test_retired47_fatal_openings_cannot_be_empty_green_inventory(self):
+        prior_browser_steps(self, 'openings')
         raw=(EVIDENCE/'train47-full-44247579300/check-3/native/openings/native.json').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
                          '747c9ae099b40fe132aea2c228a61c583676d8838e8d0f1baa192243457998df')

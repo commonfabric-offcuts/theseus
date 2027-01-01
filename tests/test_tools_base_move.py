@@ -11,6 +11,7 @@ import unittest
 import copy
 import itertools
 
+from tests.legacy_browser_steps import prior_browser_steps
 from tools import browser_parts, deploy, release_check, ci_known_reds as ci, base_move, releases
 from test_tools_train import TrainCase, listed, BRANCH, REPOSITORY
 
@@ -28,6 +29,8 @@ class BaseMoveFixture(TrainCase):
 
     def setUp(self):
         super().setUp()
+        # The continuation fixture also splits out the old light mode.
+        prior_browser_steps(self, 'compose', 'rail', 'light')
         for path in release_check.harnesses() + ['tools/release_check.py']:
             self.write(path, '// frozen harness\n')
         self.old = self.L = self.commit('Harness input')

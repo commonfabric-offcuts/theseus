@@ -15,6 +15,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
+from tests.legacy_browser_steps import prior_browser_steps
 from tools import browser_parts, unit_shards as check_plan, release_check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,16 +41,17 @@ class BrowserShards(unittest.TestCase):
         with mock.patch.object(release_check, 'NATIVE_STEPS', release_check.NATIVE_STEPS if native is None else native):
             return check_plan.plan(ROOT, 'push', {}, 'a' * 40, int(count), measured['minutes'], measured)['shards']
 
-    def test_full_plan_deals_whole_modes_and_each_browser_half_with_configured_python_jobs(self):
+    def test_full_plan_drops_empty_shards_and_keeps_configured_python_jobs(self):
         plan = self.plan()
         ordinary = [n for shard in plan if not shard.get('python_shard') for n in shard['steps'].split(',')]
         python_jobs = json.loads((ROOT / '.github/check-weights.json').read_text())['units']['python_shards']
         self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), python_jobs)
-        self.assertEqual(len(plan), 15 + python_jobs + 3)  # Browser, Python, Node, deploy refusals and replay.
-        self.assertEqual(sorted(['python-units'] + ordinary), sorted([*release_check.REQUIRED, *browser_parts.MODES]))
+        self.assertEqual(len(plan), 8 + python_jobs + 3)  # Browser, Python, Node, deploy refusals and replay.
+        self.assertEqual(sorted(['python-units'] + ordinary), sorted(release_check.REQUIRED))
         browser = [shard for shard in plan if shard['name'].startswith('browser ')]
-        self.assertEqual(len(browser), 15)
-        self.assertEqual(browser_parts.planned_parts(browser), browser_parts.MODES)
+        self.assertEqual(len(browser), 8)
+        self.assertFalse(browser_parts.planned_parts(browser))
+        self.assertTrue(all(job['steps'] and ',' not in job['steps'] for job in browser))
         loads = self.browser_loads(browser)
         self.assertEqual([shard['minutes'] for shard in browser], loads)
         for shard, load in zip(browser, loads):
@@ -57,15 +59,15 @@ class BrowserShards(unittest.TestCase):
             if load > 24:
                 self.assertEqual(len(shard['steps'].split(',')), 1, shard)
 
-    def test_scoped_rail_keeps_the_whole_mode_required_by_train_admission(self):
+    def test_scoped_health_keeps_the_whole_mode_required_by_train_admission(self):
         base, head = 'a' * 40, 'b' * 40
         event = {'pull_request': {'base': {'sha': base}, 'head': {'sha': head}}}
-        selected = {'steps': ['native-rail'], 'why': 'only Rail inputs changed',
-                    'not_run': [step for step in release_check.REQUIRED if step.startswith('native-') and step != 'native-rail']}
+        selected = {'steps': ['native-health'], 'why': 'only Health inputs changed',
+                    'not_run': [step for step in release_check.REQUIRED if step.startswith('native-') and step != 'native-health']}
         with mock.patch.object(check_plan.ci_input_reads, 'pr_record', return_value=selected):
             plan = check_plan.plan(ROOT, 'pull_request', event, head, 12)['shards']
         self.assertFalse(browser_parts.planned_parts(plan))
-        self.assertEqual(sum(job['steps'] == 'native-rail' for job in plan), 1)
+        self.assertEqual(sum(job['steps'] == 'native-health' for job in plan), 1)
 
     def browser_loads(self, shards):
         weights = json.loads((ROOT / '.github/check-weights.json').read_text())['minutes']
@@ -202,6 +204,8 @@ class BrowserShards(unittest.TestCase):
             return ended.exception.code, summary, json.loads(printed.getvalue()), plan
 
     def test_a_half_never_reports_the_entire_browser_mode(self):
+        # Replay the earlier split plan without putting old modes in live Checks.
+        prior_browser_steps(self, *(name[7:] for name in sorted(browser_parts.MODES)))
         plan = self.plan()
         for mode in ('native-rail', 'native-reading', 'native-webkit-reading'):
             with self.subTest(mode=mode):
@@ -221,7 +225,9 @@ class BrowserShards(unittest.TestCase):
                     browser_parts.planned_parts(invalid_plan)
 
     def cancellation(self):
-        return json.loads((ROOT / 'tests/fixtures/cancelled-browser-44099688612.json').read_text())
+        fixture = json.loads((ROOT / 'tests/fixtures/cancelled-browser-44099688612.json').read_text())
+        prior_browser_steps(self, *(name[7:] for name in fixture['steps']))
+        return fixture
 
     def logged_results(self):
         return [json.loads(line.split(' ', 1)[1]) for line in self.cancellation()['log'].splitlines()

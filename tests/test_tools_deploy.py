@@ -22,6 +22,7 @@ from unittest import mock
 from aim_next import admin, cli, outcome_rules, pipeline_state, speed_checks, supervisor as runner_supervisor
 from aim_next.contract import Refusal
 from aim_next.profile import profile_bytes
+from tests.legacy_browser_steps import prior_browser_steps
 from tools import ci_known_reds, deploy, known_reds, release_check, releases
 import test_agent_cli
 import test_build_topics
@@ -1196,7 +1197,7 @@ class DeployRefuses(DeployCase):
 
     def test_a_summary_of_this_commit_that_did_not_pass_is_read_and_refused_before_anything_stops(self):
         # 7.2 steps 1 and 6: it goes on to be measured, and its refusal comes after the checks, before the plan.
-        for written, reason in ((summary(failed=("native-colors",)), "native-colors failed"), (dict(summary(), passed=False), "did not pass")):
+        for written, reason in ((summary(failed=("native-duties",)), "native-duties failed"), (dict(summary(), passed=False), "did not pass")):
             with self.subTest(reason):
                 self.summary.write_text(json.dumps(written))
                 host = FakeHost(self.config)
@@ -1323,14 +1324,14 @@ class DeployRefusesScoped(DeployCase):
                         "the steps are chosen from the harness at the commit, read by the deploy")
 
     def test_a_change_that_touches_a_step_the_summary_did_not_run_is_refused_before_anything_stops(self):
-        # The fix touches the reply's colour too, which native-colors' case reads; the summary ran native-health alone,
+        # The fix touches the reply's colour too, which native-duties' case reads; the summary ran native-health alone,
         # and says it chose only that.
         files = dict(self.checks.HEALTH_FIX, **{"web/aim.css": self.checks.SCOPED_CSS.replace("color:black", "color:#222").replace("color:blue", "color:navy")})
         commit, _ = self.scoped(files)
         host = GitHost(self.config)
         refusal = self.refused(host, sha=commit)
         self.assertIn("the release check has not passed for %s" % commit, refusal)
-        self.assertIn("but what changed since then touches native-colors, which it did not run", refusal)
+        self.assertIn("but what changed since then touches native-duties, which it did not run", refusal)
         self.assertEqual(self.records(), ["00-release-check"])
         self.assertFalse(host.ran("ps"), "refused before the live processes are read")
 
@@ -1396,7 +1397,7 @@ class DeployRefusesScoped(DeployCase):
 # Item 178: a step of tests/reader_persistence_native.mjs, whose native.json records its fixture's exit, one of
 # tests/reader_native.mjs (results.json, its page served in-process) and the composer's, whose native.json records its
 # fixture's exit and signal and which of its planned phases completed.
-RED_STEP, READER_STEP, COMPOSE_STEP = "native-colors", "native-reader-keyboard", "native-compose"
+RED_STEP, READER_STEP, COMPOSE_STEP = "native-duties", "native-reader-keyboard", "native-compose"
 RED_CASE = "a reply keeps its colour"
 # The composer's planned phases, in order: each of its three runs in Chrome, then in Safari's engine.
 COMPOSE_PHASES = ["run:chromium", "run:webkit", "runAnswering:chromium", "runAnswering:webkit", "runSending:chromium", "runSending:webkit"]
@@ -1514,8 +1515,8 @@ class DeployScopedKnownReds(KnownRedsFiles, DeployCase):
     # The line the operator reads for a listed red of a step the scoped run did not run (B3).
     NOT_RUN = "known red not run: %s %r: the scoped run did not run %s, which no changed path touches; its full run follows"
     # Reds of steps the health fix does not touch, as a live release's known reds list them.
-    ELSEWHERE = (("native-colors", "a reply keeps its colour"), ("native-rail", "the outline opens"),
-                 ("native-header", "the header holds at 320px"), ("native-webkit-rail", "the outline opens in Safari"))
+    ELSEWHERE = (("native-duties", "a reply keeps its colour"), ("native-journal", "the outline opens"),
+                 ("native-reader-review-gaps", "review a gap"), ("native-webkit-device", "device check in Safari"))
 
     def setUp(self):
         super().setUp()
@@ -1591,13 +1592,13 @@ class DeployScopedKnownReds(KnownRedsFiles, DeployCase):
                 self.assertFalse(host.ran("ps"), "refused before the live processes are read")
 
     def test_a_step_the_change_touches_that_it_did_not_run_is_refused_before_any_red_is_read(self):
-        # The fix touches the reply's colour too, which native-colors reads; native-colors is a listed known red, and the
+        # The fix touches the reply's colour too, which native-duties reads; native-duties is a listed known red, and the
         # summary did not run it.
         files = dict(self.checks.HEALTH_FIX, **{"web/aim.css": self.checks.SCOPED_CSS.replace("color:black", "color:#222").replace("color:blue", "color:navy")})
         commit = self.scoped_fails(files=files)
         host = GitHost(self.config)
         refusal = self.refused(host, sha=commit, known_reds=self.known)
-        self.assertIn("but what changed since then touches native-colors, which it did not run", refusal)
+        self.assertIn("but what changed since then touches native-duties, which it did not run", refusal)
         self.assertNotIn("known reds", refusal)
         self.assertIsNone(self.written()["known_reds"], "no red is read for a scope the deploy did not confirm")
         self.assertFalse(host.ran("ps"))
@@ -2076,6 +2077,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         return run
 
     def test_a_composer_step_whose_run_ended_is_taken(self):
+        prior_browser_steps(self, 'compose')
         self.candidate_fails((COMPOSE_STEP, self.COMPOSED))
         self.listing((COMPOSE_STEP, RED_CASE, self.live_summary("live-check", (COMPOSE_STEP, self.COMPOSED))))
         self.planned(FakeHost(self.config), known_reds=self.known)
@@ -2083,6 +2085,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
                          [(COMPOSE_STEP, RED_CASE)])
 
     def test_a_composer_step_whose_run_did_not_attest_its_end_is_refused(self):
+        prior_browser_steps(self, 'compose')
         # Cleanup closes the composer's browsers and writes native.json however its run ended; only these fields say
         # whether every planned phase ran and its fixture exited 0, with no signal.
         five = COMPOSE_PHASES[:5]
@@ -2167,7 +2170,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
                                (dict(good, live_commit="b" * 12), "full 40-character commit"),
                                (dict(good, live_commit=None), "full 40-character commit"),
                                (dict(good, reds=[]), "at least one known red"),
-                               (dict(good, reds="native-colors"), "at least one known red"),
+                               (dict(good, reds="native-duties"), "at least one known red"),
                                (dict(good, reds=[RED_STEP]), "each known red is a JSON object with exactly step, case, live_summary, why"),
                                (dict(good, reds=[5]), "each known red is a JSON object with exactly step, case, live_summary, why"),
                                (dict(good, reds=[without_why]), "each known red is a JSON object with exactly step, case, live_summary, why"),
@@ -2273,7 +2276,7 @@ class PolicyRepository:
         self.repo.mkdir(parents=True)
         self.git_in("init", "-q")
         self.paths = set(release_check.harnesses()) | {
-            "tests/reader_inline_native.mjs", "tools/ci_known_reds.py", "tools/known_reds.py", "tools/release_check.py",
+            release_check.COMPOSE, "tests/reader_inline_native.mjs", "tools/ci_known_reds.py", "tools/known_reds.py", "tools/release_check.py",
             "tests/test_example.py", "tests/fixtures/at_names.json", "docs/tools.md", "tools/ci_input_reads.py",
             "tools/ci-input-reads.json", ci.PRODUCER_WORKFLOW}
         for path in self.paths:
@@ -2596,6 +2599,7 @@ class DeployRefusesKnownRedsPolicy(PolicyRepository, KnownRedsFiles, DeployCase)
                            "live commit" % (RED_STEP, RED_CASE, POLICY, path))
 
     def test_a_live_compose_run_from_before_its_end_record_counts_when_it_names_the_case_failed_and_closed(self):
+        prior_browser_steps(self, 'compose')
         self.candidate_fails((COMPOSE_STEP, dict(more=self.END)))
         self.listing((COMPOSE_STEP, RED_CASE, self.live_summary("live-check", (COMPOSE_STEP, dict(more=self.BEFORE_END)))))
         self.planned(self.bare_host(), known_reds=self.known)
@@ -2603,6 +2607,7 @@ class DeployRefusesKnownRedsPolicy(PolicyRepository, KnownRedsFiles, DeployCase)
         self.assertEqual((taken["step"], taken["case"], taken["taken_by"]), (COMPOSE_STEP, RED_CASE, "live"))
 
     def test_an_old_compose_run_that_did_not_close_its_browser_or_fail_the_case_is_refused(self):
+        prior_browser_steps(self, 'compose')
         for live, words in ((dict(more=self.BEFORE_END, closed=False), "the live %s: the browser did not close" % COMPOSE_STEP),
                             (dict(more=self.BEFORE_END, failed=("another case",)), "nor among the cases that failed")):
             with self.subTest(words):
@@ -2612,6 +2617,7 @@ class DeployRefusesKnownRedsPolicy(PolicyRepository, KnownRedsFiles, DeployCase)
                 self.refused_known(self.bare_host(), words)
 
     def test_the_candidates_own_compose_run_still_needs_its_end_record(self):
+        prior_browser_steps(self, 'compose')
         # Only the live run may come from before the record: the candidate's harness writes it.
         self.candidate_fails((COMPOSE_STEP, dict(more=self.BEFORE_END)))
         self.listing((COMPOSE_STEP, RED_CASE, self.live_summary("live-check", (COMPOSE_STEP, dict(more=self.BEFORE_END)))))
@@ -2625,7 +2631,7 @@ class DeployRefusesKnownRedsPolicyOfFewerSteps(PolicyRepository, KnownRedsFiles,
     reviewed those but not the candidate's admits nothing and refuses nothing, so each red falls to its live summary or an
     owner's acceptance, and the record names each step the candidate adds beyond it for the next policy to cover."""
 
-    ADDED = "native-card-marks"
+    ADDED = "native-webkit-device"
     # The live commit's release check: the candidate's without the added step.
     FEWER = ('\nNATIVE_STEPS = tuple(step for step in NATIVE_STEPS if "native-" + step.name != "%s")\n'
              'REQUIRED = tuple(name for name in REQUIRED if name != "%s")\n' % (ADDED, ADDED))
@@ -3390,11 +3396,11 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
     def test_a_summary_that_did_not_pass_is_recorded_as_measured_before_its_refusal(self):
         written = counted()
         for step in written["steps"]:
-            if step["name"] == "native-colors":
+            if step["name"] == "native-duties":
                 step.update(passed=False, exit=1)
         self.summary.write_text(json.dumps(dict(written, passed=False)))
         host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
-        self.assertIn("the release check has not passed for %s: native-colors failed" % SHA, self.refused(host))
+        self.assertIn("the release check has not passed for %s: native-duties failed" % SHA, self.refused(host))
         self.assertEqual([r["check_id"] for r in host.recorded_runs[0]["readings"]], ["units"])
         self.assertEqual(host.wrote("stage-note"), [], "nothing got worse")
         # With something worse as well, the refusal names it first.

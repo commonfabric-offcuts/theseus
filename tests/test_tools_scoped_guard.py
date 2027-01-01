@@ -172,7 +172,7 @@ class ScopedGuard(unittest.TestCase):
 
     def test_rejects_three_step_shortcut_and_missing_inventory(self):
         chosen = ['python-units', 'node-units', 'deploy-refusals', 'wake-replay',
-                  'native-navigation', 'native-rail', 'native-webkit-rail']
+                  'native-journal', 'native-health', 'native-webkit-health']
         self.scope.update(selected=chosen, steps=[s for s in chosen if s.startswith('native-')],
                           not_run=[s for s in self.scope['required'] if s not in chosen])
         for step in self.scope['not_run']:
