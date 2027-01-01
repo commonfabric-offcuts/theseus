@@ -1,3 +1,4 @@
+import { railActions } from './menu-targets.mjs';
 import { mountNewTopic } from './new-topic.mjs';
 import { mountOutcomes } from './outcomes.mjs';
 import { topicList } from './topic-list.mjs';
@@ -9,7 +10,7 @@ function makeLink(id) {
   const link = document.createElement('a');
   link.href = '/clew/?' + new URLSearchParams({ topic: id });
   link.dataset.topicId = id;
-  link.append(document.createElement('span'), document.createElement('small'));
+  link.append(document.createElement('span'), railActions(document), document.createElement('small'));
   return link;
 }
 
@@ -327,12 +328,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
     first: directory.first, lookup: directory.lookup, changes: directory.changed,
     paint(items, name, hasMore) {
       creation.workspace(name ? list.id : null);
-      const previous = new Map(choices.map(item => [key(item), item]));
-      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation').map(item => {
-        const prior = previous.get(key(item));
-        return prior && JSON.stringify(prior) === JSON.stringify(item) ? prior : item;
-      });
-      menus?.topics(choices);
+      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation');
       const ids = new Set(items.map(key));
       // When the last page replaces a focused More button, follow its
       // first new topic at that level. Never follow a request after focus left.
@@ -376,6 +372,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
           paintMore(link);
         } else describe(link, item);
       }
+      menus?.topics(choices);
       if (name) {
         directory.select(list.id);
         text(get('outcome-name').firstChild, name);

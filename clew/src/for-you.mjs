@@ -86,8 +86,9 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   const { api, bootstrap } = session;
   const life = new AbortController();
   const signal = AbortSignal.any([visit, life.signal]);
-  const read = async (name, args, requestSignal = signal, readClass = 'foreground') => {
+  const read = async (name, args, requestSignal = signal, readClass = 'foreground', timing) => {
     const options = readClass === 'background' ? passiveRead(requestSignal) : { signal: requestSignal, readClass };
+    if (timing) options.timing = timing;
     const page = await api.view(name, args, options);
     requestSignal.throwIfAborted();
     if (page?.error) throw Object.assign(Error('Couldn’t confirm this view.'), { details: page });
@@ -187,8 +188,8 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     time(parent, row.when);
   }
 
-  async function source(row, rowSignal) {
-    const item = await read('source', { source_ref: { kind: 'message', id: row.id } }, rowSignal);
+  async function source(row, rowSignal, timing) {
+    const item = await read('source', { source_ref: { kind: 'message', id: row.id } }, rowSignal, 'foreground', timing);
     if (item.source_ref?.kind !== 'message' || item.source_ref.id !== row.id || item.topic_id !== row.topic ||
         item.withheld || item.removal || item.withdrawal || item.whisper || !Number.isSafeInteger(item.revision) ||
         typeof item.body !== 'string') throw Error('This message is no longer available.');
@@ -211,8 +212,8 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     entry.signal.throwIfAborted();
     if (closing) return;
     active?.retire();
-    async function checkSource() {
-      const item = await source(row, entry.signal);
+    async function checkSource(timing) {
+      const item = await source(row, entry.signal, timing);
       if (item.revision !== row.revision || row.wait.ask_id && (item.question?.state !== 'waiting' ||
           !item.question.waiting_on?.includes(bootstrap.actor) || item.question.can_answer_by_reply !== true)) {
         entry.status.textContent = 'This message changed. Your draft is kept.';

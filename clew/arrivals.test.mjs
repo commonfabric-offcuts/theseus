@@ -127,6 +127,42 @@ test('the divider keeps its position, adds missing live messages once and ignore
   assert.equal(next.count, 0);
 });
 
+test('the divider distinguishes a revised message read before from a first arrival', () => {
+  const [opener, changed, unread] = records(1, 3);
+  changed.unread = true;
+  changed.struck = { revision: 1, added: [], cuts: [{ at: 0, text: 'old words' }] };
+  const open = thread([opener, changed]);
+  const boundary = visitBoundary(open, 'reader');
+  assert.equal(open.editedOnly, true);
+  changed.unread = false;
+  changed.struck = null;
+  visitBoundary(open, 'reader', boundary);
+  assert.equal(open.editedOnly, true);
+  unread.unread = true;
+  unread.revision = 2;
+  const mixed = thread([opener, changed, unread]);
+  visitBoundary(mixed, 'reader', boundary);
+  assert.equal(mixed.editedOnly, false);
+  visitBoundary(mixed, 'reader');
+  assert.equal(mixed.editedOnly, false);
+});
+
+test('a clipped edit takes full proof only for the revision first counted', () => {
+  const [opener, changed] = records(1, 2);
+  Object.assign(changed, { unread: true, revision: 2, preview: true, struck: null });
+  const open = thread([opener, changed]);
+  const boundary = visitBoundary(open, 'reader');
+  assert.equal(open.editedOnly, false);
+  assert.equal(boundary.editPreviews.get(changed.id), 2);
+  const struck = { revision: 1, added: [{ start: 1050, end: 1060 }], cuts: [] };
+  visitBoundary(thread([opener, { ...changed, revision: 3, preview: false, struck }]), 'reader', boundary);
+  assert.equal(boundary.edited.size, 0);
+  const refreshed = thread([opener, { ...changed, unread: false, preview: false, struck }]);
+  visitBoundary(refreshed, 'reader', boundary);
+  assert.equal(refreshed.editedOnly, true);
+  assert.equal(boundary.editPreviews.size, 0);
+});
+
 test('live holes straddling New count only proven authors, while an older gap adds no plus', () => {
   const prior = records(1, 4);
   const visit = visitBoundary(thread(prior), 'reader');
@@ -159,7 +195,7 @@ test('moving an edit past the preview changes neither page order nor the order o
   assert.equal(gaps.through, 21);
   const jump = [...display, ...records(12, 2)];
   gaps.opening(thread(jump), { message_cursor: 36 }, 1);
-  assert.deepEqual(gaps.breaks(jump), [{ left: 'm21', right: 'm36', cursor: 36 }]);
+  assert.deepEqual(gaps.breaks(jump), [{ left: 'm21', right: 'm36', cursor: 36, leftSeq: 21, rightSeq: 36 }]);
   gaps.loaded(36, records(7, 5), true);
   assert.deepEqual(gaps.breaks([...display, ...records(8, 6)]), []);
 });
