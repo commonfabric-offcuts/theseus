@@ -1,4 +1,5 @@
 import { isPictureAttachment } from '../../web/api.mjs';
+import { editMark, messageDetails } from './message-details.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
 import { drawPassages, formatWords } from '../../web/message-format.mjs';
@@ -29,7 +30,8 @@ function spacePassages(host) {
 
 // A URL in the text never fetches an image. Only the message's own live
 // attachment can be read, through the authenticated, verified media API.
-function paint(host, item, { api, bootstrap, place }) {
+function paint(host, item, session, showChanges) {
+  const { api, bootstrap, place } = session;
   const doc = host.ownerDocument;
   const pictures = new Map((item.attachments ?? [])
     .filter(file => !file.removal && !item.unavailable_file_ids?.includes(file.id) && isPictureAttachment(file)).map(file => [file.id, file]));
@@ -87,11 +89,12 @@ function paint(host, item, { api, bootstrap, place }) {
   }
   const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
-    struck: item.struck, images: { of: lineImage, node: picture },
+    struck: item.struck, showChanges, images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
       spacePassages(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
+      messageDetails(host, item, session);
       if (item.withdrawal) host.append('\n', item.withdrawal.note || 'Question withdrawn');
     },
   };
@@ -110,11 +113,24 @@ function paint(host, item, { api, bootstrap, place }) {
 
 // Opening records can end mid-block. Resolve only the chosen preview. A
 // different revision belongs to the next live update, never this bubble.
-export function drawWords(host, item, session, onExpanded) {
-  let retire = paint(host, item, session);
-  if (!item.preview) return retire;
+export function drawWords(host, item, session, onExpanded, stamp) {
+  let more, shown = false;
+  let retire = paint(host, item, session, shown);
+  function redraw(next) {
+    retire();
+    shown = next;
+    retire = paint(host, item, session, shown);
+    if (item.preview) host.append(more);
+    onExpanded?.();
+  }
+  const edited = editMark(stamp, item, redraw);
+  function dispose() {
+    edited?.remove();
+    retire();
+  }
+  if (!item.preview) return edited ? dispose : retire;
   const { api, bootstrap } = session;
-  const more = host.ownerDocument.createElement('button');
+  more = host.ownerDocument.createElement('button');
   more.className = 'message-more';
   more.type = 'button';
   more.textContent = 'Read more';
@@ -132,9 +148,8 @@ export function drawWords(host, item, session, onExpanded) {
           source.preview || source.removal || source.withheld || typeof source.body !== 'string') {
         throw Error('Message changed.');
       }
-      retire();
-      retire = paint(host, { ...item, ...source, preview: false }, session);
-      onExpanded?.();
+      item = { ...item, ...source, preview: false };
+      redraw(shown);
     } catch {
       if (signal.aborted) return;
       more.disabled = false;
@@ -143,6 +158,6 @@ export function drawWords(host, item, session, onExpanded) {
   }, { signal });
   return () => {
     controller.abort();
-    retire();
+    dispose();
   };
 }

@@ -1,6 +1,8 @@
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
-import { formatNodes } from '../../web/message-format.mjs';
+import { editMark, messageDetails } from './message-details.mjs';
+import { timeNode } from '../../web/times.mjs';
+import { formatNodes, formatWords } from '../../web/message-format.mjs';
 import { releaseChart } from '../../web/release-chart.mjs';
 
 export const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
@@ -48,6 +50,11 @@ async function attachmentContent(doc, pin, api, instance, alive, signal) {
     image.alt = attachment.name;
     image.src = url;
     return { nodes: [image], dispose: () => URL.revokeObjectURL(url) };
+  }
+  if (attachment.content_type === 'application/pdf') {
+    const host = doc.createElement('div');
+    messageDetails(host, { id: source.id, attachments: [attachment] }, { api, bootstrap: { instance_id: instance } });
+    return { nodes: [host] };
   }
   const button = doc.createElement('button'), status = doc.createElement('span');
   button.type = 'button';
@@ -154,7 +161,19 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
       const first = content.findIndex(node => node.classList?.contains('md-p'));
       if (first >= 0 && content[first].textContent.trim() === pin.title) content.splice(first, 1);
     }
-    words.append(...content);
+    const message = { ...item, ...source, id: item.id };
+    const body = doc.createElement('div');
+    body.append(...content);
+    if (message.edited_ms || message.struck || message.revision > 1) {
+      const stamp = timeNode(item.sent_ms, doc);
+      words.append(stamp);
+      editMark(stamp, message, show => {
+        if (show) formatWords(body, message.body, { struck: message.struck });
+        else body.replaceChildren(...content);
+      });
+    }
+    words.append(body);
+    messageDetails(words, message, session);
     nodes.push(words);
   }
   return { nodes, update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };

@@ -91,6 +91,35 @@ It starts a temporary loopback board in each engine, simulates tab visibility,
 fold attributes and a refused command, then checks unread rows through Core.
 Set `CLEW_PICTURES` to a directory to save all three widths.
 
+### Files and edits on messages
+
+The thread, Reader, For you and message pins start with the finished text.
+Edited shows the comparison when Core supplies one to this reader. A file
+row uses the shared opener. PDFs post directly to the inline preview in a
+new tab. Other files use the download page. Pictures keep their own viewer.
+
+For you reuses the thread's matching records. Only visible rows in the
+open panel can request missing details. At most two are active, with twelve requests
+and thirty-two IDs in a rolling minute. Unchanged details stay mounted
+while the panel refreshes. Failed or stale results leave the original
+message link in place. Hiding the panel cancels its outstanding reads.
+
+Run `node clew/check-message-actions.mjs "$FIXTURE" "$SCRATCH"` with the
+browser settings below. The test uses the real PDF endpoint, supplies
+other optional message fields on a disposable board and checks taps and
+draft retention. After an Ask is answered, remove and restore a ZIP without
+changing the revision. Check a full message and a long preview with a
+pending Reader reply, then repeat while editing. The receipt, full text
+and reply must survive, and removed files must stay unavailable on Escape.
+Set `CLEW_CAPTURE_DIR` to an existing folder for previews.
+Playwright WebKit can hand even an inline PDF to its download handler.
+Verify the native print view separately in Safari.
+
+`python3 -IB clew/check-message-fields.py` derives the top-level message,
+cover and question fields from Core. A new key requires a Clew consumer
+or a documented reason to omit it. The regular Clew Node tests include
+this check. Review new projection helpers alongside their callers.
+
 ## Outcomes, topics and folders
 
 **New** in the Topics column opens an inline name field for the displayed outcome.
