@@ -162,7 +162,16 @@ async function inspect(browser, width, { origin, instance }, { message, options,
     assert(Math.abs(time.y + time.height / 2 - byline.y - byline.height / 2) <= 1);
     assert(time.x >= 0 && time.x + time.width <= byline.x);
     const source = await original.boundingBox();
-    assert(Math.abs(time.x - source.x) <= 1);
+    async function checkClockPosition() {
+      const card = await cover.boundingBox();
+      const panel = await page.locator('#thread-cover').boundingBox();
+      assert(Math.abs(card.x - panel.x) <= 1);
+      assert(Math.abs(card.x + card.width - panel.x - panel.width) <= 1);
+      const inset = await cover.evaluate(el => parseFloat(getComputedStyle(el).paddingLeft));
+      const x = (await stamp.boundingBox()).x;
+      assert(Math.abs(x - (phone ? card.x + inset : source.x)) <= 1);
+    }
+    await checkClockPosition();
     assert(Math.abs(time.width - source.width) <= 1);
     const links = await cover.locator('.clew-ask-links button').evaluateAll(nodes =>
       nodes.map(node => node.getBoundingClientRect().toJSON()));
@@ -199,7 +208,10 @@ async function inspect(browser, width, { origin, instance }, { message, options,
     const dropped = page.locator('#cover-drop #ask-' + message + ' time');
     await dropped.waitFor();
     assert.equal(await dropped.innerText(), clock);
-    assert(Math.abs((await dropped.boundingBox()).x - source.x) <= 1);
+    await checkClockPosition();
+    if (CLEW_PICTURES) await page.screenshot({
+      path: join(CLEW_PICTURES, [engine, width, example, 'drop'].join('-') + '.png'),
+    });
     if (phone) await press(page.locator('#cover-drop [data-dismiss]'));
     else {
       await press(page.locator('#cover-drop [data-keep]'));
@@ -208,6 +220,9 @@ async function inspect(browser, width, { origin, instance }, { message, options,
       const pane = await page.locator('#cover-side').boundingBox();
       assert.equal(await side.innerText(), clock);
       assert((await side.boundingBox()).x >= pane.x);
+      if (CLEW_PICTURES) await page.screenshot({
+        path: join(CLEW_PICTURES, [engine, width, example, 'side'].join('-') + '.png'),
+      });
       await press(page.locator('#cover-side .cover-side-bar button'));
     }
     assert.equal(await cover.locator('time').count(), 1);

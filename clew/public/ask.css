@@ -117,7 +117,6 @@
 .clew-ask-later .clew-ask-status { margin: 0; }
 @media (max-width: 760px) {
   .clew-ask { padding: 14px 16px 16px; }
-  #thread-asks .clew-ask { margin-inline: -10px; padding-inline: 10px; }
   .clew-ask .message-meta { margin-left: 0; padding-left: 0; }
   .clew-ask .clew-ask-time { color: inherit; }
   .clew-ask .clew-ask-question { font-size: 21px; }
