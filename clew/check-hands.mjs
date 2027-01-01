@@ -24,7 +24,8 @@ async function exercise(browser, origin, width, post, mode) {
   const visits = watchPage(page);
   const press = node => phone ? node.tap() : node.click();
   const find = selector => page.locator(selector);
-  const full = phone || mode === 'preview' || mode === 'recovery';
+  const full = phone || ['preview', 'recovery', 'banner', 'steady', 'untouched', 'flat'].includes(mode) ||
+    mode.endsWith('-flat');
   const board = full ? '#day-list' : '#threads';
   const row = id => find(board + ' [data-thread-id="' + id + '"]');
   const open = async id => {
@@ -164,11 +165,12 @@ async function exercise(browser, origin, width, post, mode) {
     if (mode === 'banner') {
       await open(data.done);
       await press(find('#close-thread'));
-      const more = find('#topic-active [data-more=Open]');
+      await overview();
+      const more = find(board + ' [data-more=Open]');
       await press(more);
-      const banner = find('#topic-list .hands-clear');
+      const banner = find('#all-threads .hands-clear');
       await banner.waitFor();
-      const older = find('#topic-active [data-thread-id="' + data.older + '"]');
+      const older = row(data.older);
       await older.locator('.message-face').waitFor();
       await page.mouse.move(0, 0);
       await older.evaluate(node => {
@@ -348,14 +350,15 @@ async function exercise(browser, origin, width, post, mode) {
       const plain = mode === 'edge-flat';
       await open(data.done);
       await press(find('#close-thread'));
-      const active = find('#topic-active');
+      await overview();
+      const active = find(board);
       const ids = () => active.locator('a').evaluateAll(rows => rows.map(row => row.dataset.threadId));
       const thread = id => active.locator('[data-thread-id="' + id + '"]');
       await thread(data.done).waitFor();
       if (plain) {
         await omitHolder();
         await post('pickup');
-        await active.locator('h2').first().waitFor({ state: 'detached' });
+        await active.locator('h4').filter({ hasText: /^Today$/ }).waitFor();
       }
       for (let i = (await ids()).length; i < 8; i++) await thread(await post('arrival')).waitFor();
       const order = await ids();
@@ -388,13 +391,14 @@ async function exercise(browser, origin, width, post, mode) {
     if (mode === 'flat') {
       await open(data.done);
       await press(find('#close-thread'));
-      const active = find('#topic-active');
+      await overview();
+      const active = find(board);
       const target = active.locator('[data-thread-id="' + data.done + '"]');
       const ids = () => active.locator('a').evaluateAll(rows => rows.map(row => row.dataset.threadId));
       await target.waitFor();
       await omitHolder();
       await post('pickup');
-      await active.locator('h2').first().waitFor({ state: 'detached' });
+      await active.locator('h4').filter({ hasText: /^Today$/ }).waitFor();
       if (phone) {
         await target.press('ArrowUp');
         await page.keyboard.press('ArrowDown');
@@ -411,7 +415,8 @@ async function exercise(browser, origin, width, post, mode) {
         arrivals.push(id);
         assert.deepEqual(await ids(), [...order, ...arrivals]);
         assert.equal((await target.boundingBox()).y, y);
-        assert.equal(await active.locator('h2').count(), 0);
+        assert.equal(await active.locator('h4').first().textContent(), 'Today');
+        assert.equal(await active.locator('h4').filter({ hasText: /In (your|their) hands|Answered/ }).count(), 0);
       }
       await post('answer');
       await active.locator('[data-thread-id="' + data.named + '"].fresh').waitFor();
@@ -429,17 +434,18 @@ async function exercise(browser, origin, width, post, mode) {
       const id = steady ? data.done : data.named;
       await open(id);
       await press(find('#close-thread'));
-      const target = find('#topic-active [data-thread-id="' + id + '"]');
-      await target.waitFor();
       await page.waitForFunction(id => document.activeElement.dataset.threadId === id, id);
+      await overview();
+      const target = row(id);
+      await target.waitFor();
       const group = node => {
-        while (node && node.tagName !== 'H2') node = node.previousElementSibling;
+        while (node && node.tagName !== 'H4') node = node.previousElementSibling;
         return node?.textContent;
       };
       if (steady) {
-        const older = find('#topic-active [data-thread-id="' + data.older + '"]');
+        const older = row(data.older);
         assert.equal(await older.count(), 0);
-        await press(find('#topic-active [data-more=Open]'));
+        await press(find(board + ' [data-more=Open]'));
         await older.waitFor();
         assert.equal(await older.getAttribute('data-hands'), 'none');
         if (phone) {
@@ -453,18 +459,18 @@ async function exercise(browser, origin, width, post, mode) {
           assert.equal((await target.boundingBox()).y, y);
         };
         await post('move');
-        await find('#topic-active [data-thread-id="' + data.other + '"][data-hands=yours]').waitFor();
+        await find(board + ' [data-thread-id="' + data.other + '"][data-hands=yours]').waitFor();
         await held();
         // The self-reply stays on the previously loaded second page.
         const refill = page.waitForResponse(response => response.url() === origin + '/api/view' &&
           response.request().postDataJSON().name === 'topic_dossiers');
         await post('refill');
         await refill;
-        await find('#topic-active [data-thread-id="' + data.older + '"][data-hands=yours]').waitFor();
+        await find(board + ' [data-thread-id="' + data.older + '"][data-hands=yours]').waitFor();
         await held();
         if (phone) await page.keyboard.press('Shift+Tab');
         else await page.mouse.move(0, 0);
-        await find('#topic-active h2').filter({ hasText: 'In your hands' }).waitFor();
+        await find(board + ' h4').filter({ hasText: 'In your hands' }).waitFor();
         assert((await target.boundingBox()).y > y);
         // A successful final page can prove a filing even though the
         // new opening still has a cursor. Do not resurrect that row.
@@ -480,7 +486,7 @@ async function exercise(browser, origin, width, post, mode) {
         assert(await target.evaluate(node => node === node.parentNode.querySelector('a')));
         await post('answer');
         const arrival = await post('arrival');
-        await find('#topic-active [data-thread-id="' + arrival + '"]').waitFor();
+        await row(arrival).waitFor();
         await target.filter({ hasText: 'worker answered' }).waitFor();
         assert.equal(await target.evaluate(group), 'In your hands');
         await picture('untouched');
