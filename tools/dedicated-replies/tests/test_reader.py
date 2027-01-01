@@ -10,12 +10,14 @@ import plistlib
 import shutil
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import uuid
+import zlib
 
 OUT = Path(sys.argv.pop(1)).resolve()
 STREAMS = [base64.b64decode(s) for s in (OUT / "streams").read_text().splitlines()]
@@ -1138,6 +1140,7 @@ class Intake(unittest.TestCase):
         self.assertEqual({key: event["text"] for key, event in self.records().items()}, keys)
 
     def image_setup(self):
+        self.originals = {}
         self.images = directory(self.source.parent / "Attachments", 0o700)
         self.db.execute("""CREATE TABLE attachment (filename TEXT, mime_type TEXT, is_outgoing INTEGER DEFAULT 0,
                          is_sticker INTEGER DEFAULT 0, transfer_state INTEGER DEFAULT 5)""")
@@ -1154,6 +1157,14 @@ class Intake(unittest.TestCase):
     def attach_image(self, key, name, data=None, mime="image/png"):
         if data is not None:
             write(self.images / name, data, 0o600)
+        # Invented provenance ledger, independent of the Messages tables.
+        # Attest only an original fixture write with one exclusive claim.
+        source = self.images / name
+        if source.is_file():
+            info = source.stat()
+            sec, nsec = divmod(info.st_ctime_ns, 10**9)
+            version = f"{info.st_dev}:{info.st_ino}:{sec}:{nsec}"
+            self.originals[version] = key if data is not None and version not in self.originals else ""
         path = "~/Library/Messages/Attachments/" + name
         with self.db:
             item = self.db.execute("INSERT INTO attachment(filename,mime_type) VALUES(?,?)", (path, mime)).lastrowid
@@ -1163,7 +1174,8 @@ class Intake(unittest.TestCase):
         self.now += 100
         # Anonymous, private descriptor for the synthetic broker. Stdout stays status-only.
         with tempfile.TemporaryFile(dir=self.root) as channel:
-            env = dict(os.environ, FIXTURE_IMAGES=json.dumps(self.grants), IMAGE_FD=str(channel.fileno()), **options)
+            env = dict(os.environ, FIXTURE_IMAGES=json.dumps(self.grants), IMAGE_FD=str(channel.fileno()),
+                       FIXTURE_ORIGINALS=json.dumps(self.originals), **options)
             result = subprocess.run([OUT / "fixture", str(self.now)], cwd=self.root, env=env,
                                     pass_fds=(channel.fileno(),), capture_output=True, timeout=30)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"ready\n", b""))
@@ -1315,6 +1327,17 @@ class Intake(unittest.TestCase):
         self.attach_image(key, key, self.png)
         self.assertEqual([p["guid"] for p in self.image_tick()], [key])
 
+    def test_images_text_only_tick_still_observes_membership_loss(self):
+        self.image_setup()
+        self.db.execute("DELETE FROM chat_handle_join WHERE chat_id=? AND handle_id=2", self.group)
+        self.db.commit()
+        self.tick("ready", metadata=True)
+        self.db.execute("INSERT INTO chat_handle_join VALUES(?,2)", self.group)
+        key = self.append("same members again", chats=self.group)
+        self.attach_image(key, key, self.png)
+        self.assertEqual(self.image_tick(NO_IMAGE_LOOKUP="1"), [])
+        self.assertEqual(self.records()[key]["text"], "same members again")
+
     def test_images_revoke_during_first_decode_stops_batch(self):
         self.image_setup()
         key = self.append("caption")
@@ -1339,6 +1362,52 @@ class Intake(unittest.TestCase):
         self.attach_image(other, "shared")
         self.assertEqual(self.image_tick(), [])
         self.assertEqual(list(self.records()), [first])
+
+    def test_images_alternate_file_spelling_and_replacement_require_provenance(self):
+        self.image_setup()
+        original = self.append(None)
+        other = self.append(None, chats=(4,))
+        self.attach_image(original, "original", self.png)
+        self.attach_image(other, "./original")
+        swapped = self.append(None, chats=self.group)
+        self.attach_image(swapped, "replacement", self.png)
+        write(self.images / "new", self.png, 0o600)
+        os.replace(self.images / "new", self.images / "replacement")
+        self.assertEqual(self.image_tick(), [])
+        self.assertEqual(set(self.records()), {original, swapped})
+
+    def test_images_byte_and_pixel_boundaries(self):
+        self.image_setup()
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        def mono(width, height):
+            header = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
+            bitmap = bytes((1 + (width + 7) // 8) * height)
+            return (self.png[:8] + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bitmap))
+                    + chunk(b"IEND", b""))
+
+        edge = self.append(None)
+        self.attach_image(edge, "wide", mono(8192, 1))
+        for width, height in [(8193, 1), (8000, 4001)]:
+            key = self.append(None, chats=self.group)
+            self.attach_image(key, key, mono(width, height))
+        self.assertEqual([p["guid"] for p in self.image_tick()], [edge])
+        # An ignorable private PNG chunk reaches the byte boundary without
+        # making the bitmap or the private output large.
+        padding = bytes((8 << 20) - len(self.png) - 12)
+        padded = self.png[:-12] + chunk(b"paDd", padding) + self.png[-12:]
+        self.assertEqual(len(padded), 8 << 20)
+        for count, route in [(2, self.group), (3, (1,))]:
+            key = self.append("caption", chats=route)
+            self.attach_image(key, key + "a", padded)
+            self.attach_image(key, key + "b", padded)
+            if count == 3:
+                self.attach_image(key, key + "c", self.png)
+            packets = self.image_tick()
+            self.assertEqual([len(p["images"]) for p in packets], [2] if count == 2 else [])
+            self.assertEqual(self.records()[key]["text"], "caption")
 
     def test_images_refuse_whole_set_keep_caption_or_placeholder(self):
         self.image_setup()

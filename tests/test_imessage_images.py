@@ -75,6 +75,8 @@ class ImageCase(IntakeFixture):
                 with self.assertRaises(Refusal):
                     Intake(read_binding(self.profile(actor)), self.spool, images=self.box).read(key)
             self.assertTrue(self.reader.process(key)["skipped"])
+            self.assertFalse(self.box.stage(packet))
+            self.assertEqual(self.box.queued_bytes, 0)
             self.assertNotIn("images", self.reader.read(key))
             self.assertFalse(self.box.ticket(key, ASSISTANT, self.spool.stamp(key)))
         with sqlite3.connect(self.path) as db:
@@ -180,7 +182,7 @@ class ImageCase(IntakeFixture):
         self.assertNotIn("images", self.reader.read(GUID))
         self.assertEqual(self.reader.fetch(GUID), self.data)
         self.box.authorize([self.direct])
-        self.assertTrue(self.box.stage(packet))
+        self.assertFalse(self.box.stage(packet))
         self.assertNotIn("images", self.reader.read(GUID))
         self.assertEqual(self.box.queued_bytes, 0)
 
@@ -205,3 +207,16 @@ class ImageCase(IntakeFixture):
         with patch.object(self.box, "open", change):
             self.assertNotIn("images", self.reader.read(OTHER))
         self.assertEqual(self.box.queued_bytes, 0)
+
+    def test_replacement_inbox_cannot_upgrade_an_existing_wake(self):
+        from aim_next.imessage_images import ImageInbox
+        packet = self.bundle(self.data)
+        self.assertTrue(self.box.stage(packet))
+        self.relay.receive(GUID)
+        self.assertIn("images", self.reader.read(GUID))
+        fresh = ImageInbox(ASSISTANT, clock=lambda: self.now)
+        fresh.authorize([self.direct])
+        self.assertTrue(fresh.stage(packet))
+        self.reader.images = fresh
+        self.assertNotIn("images", self.reader.read(GUID))
+        self.assertEqual(fresh.queued_bytes, 0)

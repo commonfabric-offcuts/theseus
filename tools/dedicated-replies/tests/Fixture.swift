@@ -93,6 +93,8 @@ func interruptFixture(_ point: String) {
             return first ? now : finish
         }, validateGroup: {})
         if let raw = env["FIXTURE_IMAGES"], let fd = Int32(env["IMAGE_FD"] ?? ""), fd > 2,
+           let ledger = env["FIXTURE_ORIGINALS"],
+           let originals = try? JSONDecoder().decode([String: String].self, from: Data(ledger.utf8)),
            let grants = try? JSONDecoder().decode([String: ImageGrant].self, from: Data(raw.utf8)) {
             let out = FileHandle(fileDescriptor: fd)
             guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else { exit(EX_CONFIG) }
@@ -101,6 +103,10 @@ func interruptFixture(_ point: String) {
             var remainingBytes = 64 << 20
             reader.imageChannel = ImageChannel(approval: { alias, guid in
                 revoked || env["EXCLUDED_GUID"] == guid ? nil : grants[alias]
+            }, original: { guid, info in
+                let changed = info.st_ctimespec
+                let version = "\(info.st_dev):\(info.st_ino):\(changed.tv_sec):\(changed.tv_nsec)"
+                return originals[version] == guid
             }, decode: { data, mime, remaining in
                 if revoked { _exit(77) }
                 if env["REVOKE_DURING_DECODE"] != nil { revoked = true }

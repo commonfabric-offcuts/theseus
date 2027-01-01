@@ -85,7 +85,7 @@ class ImageInbox:
         self._clock = clock
         self._grants = {}
         self._pending = {}
-        self._conflicts = {}
+        self._retired = {}
         self._lock = RLock()
 
     def authorize(self, grants):
@@ -97,9 +97,9 @@ class ImageInbox:
     def _sweep(self):
         now = self._clock()
         for guid, item in list(self._pending.items()):
-            if (self._grants.get(item.grant.alias) != item.grant or not 0 <= now - item.sent_ms < DAY):
-                del self._pending[guid]
-        self._conflicts = {key: end for key, end in self._conflicts.items() if now < end}
+            if self._grants.get(item.grant.alias) != item.grant or not 0 <= now - item.sent_ms < DAY:
+                self._retire(guid)
+        self._retired = {key: end for key, end in self._retired.items() if now < end}
 
     @property
     def queued_bytes(self):
@@ -124,7 +124,7 @@ class ImageInbox:
                     or (grant.token, grant.scope, grant.generation) !=
                     (packet["grant"], packet["scope"], packet["generation"])
                     or not 0 < grant.since_ms < packet["sent_ms"]
-                    or not 0 <= self._clock() - packet["sent_ms"] < DAY or guid in self._conflicts):
+                    or not 0 <= self._clock() - packet["sent_ms"] < DAY or guid in self._retired):
                 return False
             images = _pixels(packet["images"], packet["sha256"])
             if not images:
@@ -136,9 +136,12 @@ class ImageInbox:
                 if old == item:
                     return True
                 del self._pending[guid]
-                self._conflicts[guid] = max(old.sent_ms, item.sent_ms) + DAY
+                self._retired[guid] = max(old.sent_ms, item.sent_ms) + DAY
                 return False
-            if len(self._pending) + len(self._conflicts) >= 128 or self.queued_bytes + item.size > 64 * MIB:
+            # Retain only GUIDs and expiry for retired messages. Bound both
+            # tables without evicting a replay guard to make room.
+            if (len(self._pending) >= 128 or len(self._pending) + len(self._retired) >= 4096
+                    or self.queued_bytes + item.size > 64 * MIB):
                 return False
             self._pending[guid] = item
             return True
@@ -164,8 +167,13 @@ class ImageInbox:
                 return item.images
             return None
 
+    def _retire(self, guid):
+        item = self._pending.pop(guid, None)
+        if item:
+            self._retired[guid] = item.sent_ms + DAY
+
     def discard(self, guid, actor):
         if actor != self._assistant:
             return
         with self._lock:
-            self._pending.pop(guid, None)
+            self._retire(guid)

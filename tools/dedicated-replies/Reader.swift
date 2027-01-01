@@ -213,7 +213,7 @@ final class Reader {
                                        activation: activation, boundary: messages.high, checked: now,
                                        cursor: messages.high, high: messages.high, active: true, read_ns: 0)
                 state.reconcileGroups(policy)
-                if imageChannel != nil { _ = messages.reconcileImages(policy, &state) }
+                _ = messages.reconcileImages(policy, &state)
                 try store.save(state)
                 #if OFFLINE
                 interruptFixture("after_activation_save")
@@ -247,7 +247,8 @@ final class Reader {
             let continuing = state.reconcileGroups(policy)
             try spool.sweep(discard: skip, continuing: continuing)
             try discover(messages)
-            let imageGroups = imageChannel == nil ? [] : messages.reconcileImages(policy, &state)
+            // A lapse seen during text-only rollback also retires image consent.
+            let imageGroups = messages.reconcileImages(policy, &state)
             if skip {
                 state.activation = snapshotTime
                 state.boundary = messages.high

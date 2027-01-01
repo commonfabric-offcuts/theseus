@@ -36,6 +36,9 @@ struct ImageGrant: Decodable, Equatable {
 // a separate bounded worker. Only the private sink may receive the pixels.
 struct ImageChannel {
     let approval: (String, String) -> ImageGrant?
+    // A filename alone cannot prove exclusive provenance. The provider
+    // must attest this exact local file version for this GUID and no other.
+    let original: (String, stat) -> Bool
     let decode: (Data, String, TimeInterval) throws -> Data
     let send: (Data) throws -> Void
 
@@ -44,7 +47,7 @@ struct ImageChannel {
         guard let grant = approval(event.alias, event.guid),
               let scope = grant.scope(event, policy, row) else { return }
         let deadline = ProcessInfo.processInfo.systemUptime + 5
-        guard let images = try? collect(db, row, dir, deadline, check: {
+        guard let images = try? collect(db, row, dir, event.guid, deadline, check: {
             try verify()
             try require(grant == approval(event.alias, event.guid) && ProcessInfo.processInfo.systemUptime < deadline)
         }) else { return }
@@ -67,7 +70,7 @@ struct ImageChannel {
         try verify()
     }
 
-    private func collect(_ db: Database, _ row: Int64, _ dir: Directory,
+    private func collect(_ db: Database, _ row: Int64, _ dir: Directory, _ guid: String,
                          _ deadline: TimeInterval, check: () throws -> Void) throws -> [Data] {
         // Keep invalid or dangling joins in the count. A shared reference
         // cannot establish which chat the attachment came from.
@@ -98,7 +101,10 @@ struct ImageChannel {
         var images = [Data]()
         for (name, mime) in items {
             try check()
-            let data = try localImage(dir, name, limit: min(8 * mib, input))
+            let data = try localImage(dir, name, limit: min(8 * mib, input)) { version in
+                try check()
+                try require(original(guid, version))
+            }
             input -= data.count
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             try require(remaining > 0)
@@ -112,7 +118,7 @@ struct ImageChannel {
     }
 }
 
-private func localImage(_ dir: Directory, _ name: String, limit: Int) throws -> Data {
+private func localImage(_ dir: Directory, _ name: String, limit: Int, approve: (stat) throws -> Void) throws -> Data {
     let prefix = "~/Library/Messages/Attachments/"
     try require(name.hasPrefix(prefix) && !name.utf8.contains(0))
     let parts = name.dropFirst(prefix.count).components(separatedBy: "/")
@@ -132,6 +138,7 @@ private func localImage(_ dir: Directory, _ name: String, limit: Int) throws -> 
     try require(fstatat(parent, leaf, &before, AT_SYMLINK_NOFOLLOW) == 0 &&
                 before.st_mode & S_IFMT == S_IFREG && before.st_flags & UInt32(SF_DATALESS) == 0 &&
                 before.st_size > 0 && before.st_size <= limit)
+    try approve(before)
     let fd = openat(parent, leaf, readFlags)
     defer { close(fd) }
     func check() throws {
