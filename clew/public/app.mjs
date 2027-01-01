@@ -2255,7 +2255,7 @@ function offerPins(page, signal, session, actions) {
   rail.hidden = entry.hidden = list.hidden = false;
   small.setAttribute('aria-expanded', 'true');
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
-  let summary, reading, owner, view, afterClose;
+  let summary, reading, owner, selected, view, afterClose;
 
   function paint(pieces) {
     summary = pieces;
@@ -2277,7 +2277,7 @@ function offerPins(page, signal, session, actions) {
   function readSummary(fresh = false) {
     if (reading && !fresh) return reading;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: 'background', whileBusy: current }).then(answer => {
+      { signal, readClass: owner ? undefined : 'background', whileBusy: current }).then(answer => {
       if (!current() || reading !== pending) return;
       const result = checkedView(answer, bootstrap.instance_id);
       if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
@@ -2308,7 +2308,17 @@ function offerPins(page, signal, session, actions) {
   }
   async function open(key, restore = false) {
     if (!current()) return;
-    if (owner) { if (key) view?.focus(key); return; }
+    if (owner) {
+      if (!key || afterClose) return;
+      selected = key;
+      if (history.state?.clewPins) {
+        try { history.replaceState({ ...history.state, clewPins: { key } }, ''); }
+        catch { /* The current page still honors the selection. */ }
+      }
+      view?.focus(key);
+      return;
+    }
+    selected = key;
     const visit = owner = new AbortController();
     cancelPendingSearch();
     dismissMenus();
@@ -2326,8 +2336,10 @@ function offerPins(page, signal, session, actions) {
         view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
           load: () => readSummary(true), searchSignal: () => owner.signal });
       }
-      view.show(summary, key);
-      if (!summary) await readSummary();
+      view.show();
+      // The rail may have been painted long before the reader opened Pinned.
+      await readSummary();
+      if (owner === visit && selected) view.focus(selected);
     } catch {
       if (owner === visit) close(() => { get('reader-status').textContent = 'Couldn’t open pinned pieces. Try again.'; });
     } finally {
@@ -15462,15 +15474,15 @@ async function openAttachment(control, { name, size, read, current, notice, down
 
 // Keep the timestamp and its link separate from the change control. Core
 // only supplies a comparison when this reader actually saw an older text.
-function editMark(after, item, redraw) {
+function editMark(after, item, redraw, caption = 'Edited') {
   if (!after || !(item.edited_ms || item.struck || item.revision > 1)) return;
   const mark = after.ownerDocument.createElement(item.struck ? 'button' : 'span');
   mark.className = 'message-edited';
-  mark.textContent = 'Edited';
+  mark.textContent = caption;
   if (item.struck) {
     mark.type = 'button';
     const label = shown => {
-      mark.setAttribute('aria-label', shown ? 'Edited, hide changes' : 'Edited, show changes');
+      mark.setAttribute('aria-label', caption + (shown ? ', hide changes' : ', show changes'));
       mark.setAttribute('aria-expanded', String(shown));
     };
     label(false);
@@ -15837,6 +15849,7 @@ function drawWords(host, item, session, onExpanded, stamp) {
 
 const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date$1 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+let shortDate;
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
@@ -15862,6 +15875,22 @@ function calendarDay(sent, now) {
   if (nextDayStart(sent) === today) return 'Yesterday';
   const year = new Date(sent).getFullYear();
   return dayFormat.format(sent).replace(',', '') + (year === new Date(now).getFullYear() ? '' : ' ' + year);
+}
+
+function editTime(ms, columnTime) {
+  const time = hours.format(ms);
+  if (dayStart(ms) === dayStart(columnTime)) return time;
+  shortDate ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+  const format = new Date(ms).getFullYear() === new Date(columnTime).getFullYear() ? shortDate : date$1;
+  return format.format(ms) + ', ' + time;
+}
+
+function editCaption(item, placement) {
+  const columnTime = placement?.at_ms ?? item.sent_ms;
+  const latest = item.edited_ms;
+  let label = latest && latest !== placement?.at_ms ? 'Edited ' + editTime(latest, columnTime) : 'Edited';
+  if (placement) label += ', first sent ' + editTime(item.sent_ms, columnTime);
+  return label;
 }
 
 function bylineDetail(item, nameOf) {
@@ -20364,4 +20393,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { actorChoice as $, thumbed as A, orderOf as B, arrangeItems as C, moved as D, toSave as E, same$1 as F, rememberReturn as G, openWindow as H, pendingReturn as I, threadId as J, rails as K, menuRouteHash as L, dossierMenuRoute as M, dayStart as N, nextDayStart as O, spokenTime as P, imageTypes as Q, fileAttachmentType as R, fileDigest as S, shownTime as T, writtenLink as U, actorName as V, mountMentions as W, messagePreview as X, watchDays as Y, initials as Z, faceTone as _, mountAsk as a, sourcePosition as a0, rangeOf as a1, drawWords as a2, mountReply as a3, fenceOpen as a4, fenceEnd as a5, opaquePersonId as a6, paintActorChoice as a7, appendOutside as a8, markSeatEnded as a9, timingCall as aA, pngPicture as aB, shownSize as aC, fileSize as aD, fileGlyph as aE, afterPaint as aF, RuntimeAuthority as aG, actorId as aH, nameForId as aI, sourceSpan as aa, atomicLinkSpan as ab, inlineSpanAt as ac, listIndentColumns as ad, hasBlockMarker as ae, parseBlocks as af, caretRangeOf as ag, cells as ah, paintEdges as ai, inheritSourceSpan as aj, markSourceDecoration as ak, drawnText as al, caretPosition as am, rejectedPaste as an, WRITING_FIELDS as ao, RecoveryJournal as ap, imageBarrier as aq, editorKey as ar, restoreEditor as as, Editor as at, EditorSession as au, Uploads as av, WaitingWrites as aw, isBusy as ax, SharedReadTiming as ay, unconfirmed as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, formatNodes as k, laterMenu as l, messageDetails as m, literalHTMLNodes as n, pinTime as o, pinKey as p, quoteLinePrefix as q, reloader as r, pinUpdateButton as s, timeNode as t, glyph as u, attemptOf as v, mayReact as w, reactionChips as x, label as y, reactionsOf as z };
+export { faceTone as $, reactionsOf as A, thumbed as B, orderOf as C, arrangeItems as D, moved as E, toSave as F, same$1 as G, rememberReturn as H, openWindow as I, pendingReturn as J, threadId as K, rails as L, menuRouteHash as M, dossierMenuRoute as N, dayStart as O, nextDayStart as P, spokenTime as Q, imageTypes as R, fileAttachmentType as S, fileDigest as T, shownTime as U, writtenLink as V, actorName as W, mountMentions as X, messagePreview as Y, watchDays as Z, initials as _, mountAsk as a, actorChoice as a0, sourcePosition as a1, rangeOf as a2, drawWords as a3, mountReply as a4, fenceOpen as a5, fenceEnd as a6, opaquePersonId as a7, paintActorChoice as a8, appendOutside as a9, unconfirmed as aA, timingCall as aB, pngPicture as aC, shownSize as aD, fileSize as aE, fileGlyph as aF, afterPaint as aG, RuntimeAuthority as aH, actorId as aI, nameForId as aJ, markSeatEnded as aa, sourceSpan as ab, atomicLinkSpan as ac, inlineSpanAt as ad, listIndentColumns as ae, hasBlockMarker as af, parseBlocks as ag, caretRangeOf as ah, cells as ai, paintEdges as aj, inheritSourceSpan as ak, markSourceDecoration as al, drawnText as am, caretPosition as an, rejectedPaste as ao, WRITING_FIELDS as ap, RecoveryJournal as aq, imageBarrier as ar, editorKey as as, restoreEditor as at, Editor as au, EditorSession as av, Uploads as aw, WaitingWrites as ax, isBusy as ay, SharedReadTiming as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, formatNodes as n, literalHTMLNodes as o, pinKey as p, quoteLinePrefix as q, reloader as r, pinTime as s, timeNode as t, pinUpdateButton as u, glyph as v, attemptOf as w, mayReact as x, reactionChips as y, label as z };

@@ -4,15 +4,15 @@ import { fileGlyph, fileKind, fileSize } from '../../web/file-tile.mjs';
 
 // Keep the timestamp and its link separate from the change control. Core
 // only supplies a comparison when this reader actually saw an older text.
-export function editMark(after, item, redraw) {
+export function editMark(after, item, redraw, caption = 'Edited') {
   if (!after || !(item.edited_ms || item.struck || item.revision > 1)) return;
   const mark = after.ownerDocument.createElement(item.struck ? 'button' : 'span');
   mark.className = 'message-edited';
-  mark.textContent = 'Edited';
+  mark.textContent = caption;
   if (item.struck) {
     mark.type = 'button';
     const label = shown => {
-      mark.setAttribute('aria-label', shown ? 'Edited, hide changes' : 'Edited, show changes');
+      mark.setAttribute('aria-label', caption + (shown ? ', hide changes' : ', show changes'));
       mark.setAttribute('aria-expanded', String(shown));
     };
     label(false);

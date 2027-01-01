@@ -615,7 +615,10 @@ navigation bar. The topic and thread lists stay available on desktop.
 Every topic visit reads the pin summary after first paint, including the
 topic home and threads without a public reply target. The side list uses
 only the name and a source timestamp when available. It reserves no space
-for old results. Opening a row loads the Pinned view and focuses that piece.
+for old results. Opening Pinned rechecks the summary before loading
+bodies. The most recently selected row gets focus, including on Forward.
+For an edited message the heading shows the last edit and the caption gives
+the original send time. The caption reveals changes when available.
 Keep beside the chat still opens the full piece beside the reader.
 
 Run `node clew/check-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` using the

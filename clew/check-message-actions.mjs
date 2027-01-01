@@ -123,7 +123,8 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
       return route.fulfill({ response, json: { ...json, attachments } });
     }
     if (name === 'topic_pins') return reply({ topic_id: 'orchard', pins: source ?
-      [{ id: source.id, root_id: source.id, title: 'Saturday trip', kind: 'message' },
+      [{ id: source.id, root_id: source.id, title: 'Saturday trip', kind: 'message',
+         sent_ms: source.sent_ms, edited_ms: source.edited_ms },
        { kind: 'file', id: source.id, root_id: source.id, title: pdf.name, attachment_id: pdf.id, attachment: pdf,
          source_ref: { kind: 'message', id: source.id } }] : [] });
     if (name === 'for_you' && fourTopics) return reply({ count: 4,
@@ -213,13 +214,14 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     if (phone) for (const target of await root.locator('.message-edited, .message-file').all()) {
       assert((await target.boundingBox())?.height >= 44, await target.evaluate(el => el.outerHTML));
     }
-    const toggle = root.getByRole('button', { name: 'Edited, show changes' });
+    const labelText = label === 'pin' ? await root.locator('.message-edited').textContent() : 'Edited';
+    const toggle = root.getByRole('button', { name: labelText + ', show changes', exact: true });
     assert.equal(await toggle.evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
-    if (label === 'pin') assert(await toggle.evaluate(el => {
-      const stamp = el.previousElementSibling;
-      return getComputedStyle(stamp).fontSize === '13px' && getComputedStyle(el).fontSize === '13px' &&
-        Math.abs(el.getBoundingClientRect().left - stamp.getBoundingClientRect().right - 7) <= 1;
-    }));
+    if (label === 'pin') {
+      assert.match(labelText, /^Edited, first sent .*\d+:\d{2} [AP]M$/);
+      assert.equal(await toggle.evaluate(el => getComputedStyle(el).fontSize), '13px');
+      assert.equal(await root.locator(':scope > time').count(), 0);
+    }
     if (label === 'thread') await toggle.evaluate(el => {
       el.scrollIntoView({ block: 'start' });
       scrollBy(0, -70);
@@ -243,7 +245,7 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     if (label === 'for-you') assert(await root.locator('.for-you-changes').evaluate(el =>
       el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom >= 11.5));
     await capture(label + '-changes');
-    await press(root.getByRole('button', { name: 'Edited, hide changes' }));
+    await press(root.getByRole('button', { name: labelText + ', hide changes', exact: true }));
     assert.equal(await root.locator('del,ins').count(), 0);
   };
   const draft = page.locator('#reply textarea').first();

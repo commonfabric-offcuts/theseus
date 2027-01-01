@@ -24,7 +24,7 @@ export function offerPins(page, signal, session, actions) {
   rail.hidden = entry.hidden = list.hidden = false;
   small.setAttribute('aria-expanded', 'true');
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
-  let summary, reading, owner, view, afterClose;
+  let summary, reading, owner, selected, view, afterClose;
 
   function paint(pieces) {
     summary = pieces;
@@ -46,7 +46,7 @@ export function offerPins(page, signal, session, actions) {
   function readSummary(fresh = false) {
     if (reading && !fresh) return reading;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: 'background', whileBusy: current }).then(answer => {
+      { signal, readClass: owner ? undefined : 'background', whileBusy: current }).then(answer => {
       if (!current() || reading !== pending) return;
       const result = checkedView(answer, bootstrap.instance_id);
       if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
@@ -77,7 +77,17 @@ export function offerPins(page, signal, session, actions) {
   }
   async function open(key, restore = false) {
     if (!current()) return;
-    if (owner) { if (key) view?.focus(key); return; }
+    if (owner) {
+      if (!key || afterClose) return;
+      selected = key;
+      if (history.state?.clewPins) {
+        try { history.replaceState({ ...history.state, clewPins: { key } }, ''); }
+        catch { /* The current page still honors the selection. */ }
+      }
+      view?.focus(key);
+      return;
+    }
+    selected = key;
     const visit = owner = new AbortController();
     cancelPendingSearch();
     dismissMenus();
@@ -95,8 +105,10 @@ export function offerPins(page, signal, session, actions) {
         view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
           load: () => readSummary(true), searchSignal: () => owner.signal });
       }
-      view.show(summary, key);
-      if (!summary) await readSummary();
+      view.show();
+      // The rail may have been painted long before the reader opened Pinned.
+      await readSummary();
+      if (owner === visit && selected) view.focus(selected);
     } catch {
       if (owner === visit) close(() => { get('reader-status').textContent = 'Couldn’t open pinned pieces. Try again.'; });
     } finally {

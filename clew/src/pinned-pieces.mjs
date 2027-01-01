@@ -37,7 +37,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
   const live = () => current() && page.dataset.topic === topicId;
   const read = async (name, args, readSignal = signal) => checkedView(
     await api.view(name, args, { signal: readSignal, whileBusy: live }), bootstrap.instance_id);
-  let pins = [], besidePin, behind, wanted;
+  let pins = [], besidePin, behind, choosing;
   const holder = doc.getElementById('topic-views'), feed = tabs.querySelector('.open-feed');
   const host = doc.getElementById('pins-gallery');
   const header = make('header', 'pins-heading'), toolbar = make('div', 'pins-bar');
@@ -218,6 +218,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
   function update(pieces) {
     pins = pieces;
     if (host.hidden) return;
+    add.disabled = false;
     tell(pins.length ? '' : 'Nothing pinned here yet.');
     reset(grid);
     visible.disconnect();
@@ -227,8 +228,6 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       item.node.addEventListener('pin-visible', () => void item.open(), { once: true });
       visible.observe(item.node);
     }
-    if (wanted) focus(wanted);
-    wanted = null;
   }
 
   async function setPin(pin, pinned, button, feedback = status) {
@@ -250,7 +249,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       if (receipt.status !== 'committed' || Object.entries({ ...target, ...args })
         .some(([field, value]) => receipt.result?.[field] !== value)) throw Error('The pin change was refused.');
       if (!pinned && besidePin === pinKey(pin)) clearSide(host.hidden);
-      if (pinned) { addList.hidden = true; add.setAttribute('aria-expanded', 'false'); }
+      if (pinned && addList.contains(button)) closeAdd();
       await load();
       if (!host.hidden) add.focus({ preventScroll: true });
     } catch (error) {
@@ -258,14 +257,23 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     } finally { button.disabled = false; }
   }
 
-  async function showAdd() {
-    addList.hidden = !addList.hidden;
-    add.setAttribute('aria-expanded', String(!addList.hidden));
+  function closeAdd() {
+    choosing?.abort();
+    choosing = null;
+    addList.hidden = true;
     addList.replaceChildren();
-    if (addList.hidden) return;
+    add.setAttribute('aria-expanded', 'false');
+  }
+
+  async function showAdd() {
+    if (choosing) return closeAdd();
+    const visit = choosing = new AbortController();
+    const active = () => choosing === visit && live();
+    addList.hidden = false;
+    add.setAttribute('aria-expanded', 'true');
     try {
-      const answer = await read('topic_messages', { topic_id: topicId, direction: 'before', limit: 24 });
-      if (!live() || host.hidden || addList.hidden) return;
+      const answer = await read('topic_messages', { topic_id: topicId, direction: 'before', limit: 24 }, visit.signal);
+      if (!active()) return;
       if (!Array.isArray(answer.items) || answer.topic_id != null && answer.topic_id !== topicId) {
         throw Error('Couldn’t read the topic.');
       }
@@ -288,8 +296,8 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       }
       const scopes = [{ kind: 'topic', id: topicId }, { kind: 'workspace', id: workspaceId }];
       const pages = await Promise.allSettled(scopes.map(owner_scope =>
-        read('memory_items', { owner_scope, limit: 16 })));
-      if (!live() || host.hidden || addList.hidden) return;
+        read('memory_items', { owner_scope, limit: 16 }, visit.signal)));
+      if (!active()) return;
       for (const [index, result] of pages.entries()) {
         if (result.status !== 'fulfilled') continue;
         for (const item of result.value.items ?? []) {
@@ -300,7 +308,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       }
       if (!addList.childNodes.length) tell('No other recent pieces to pin.', addList);
       else addList.querySelector('button').focus();
-    } catch (error) { explain(error, addList); }
+    } catch (error) { if (active()) explain(error, addList); }
   }
 
   function updateTopic() {
@@ -308,8 +316,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     title.textContent = doc.getElementById('topic-title').textContent;
     summary.textContent = holder.querySelector('.topic-summary').textContent;
   }
-  function show(pieces, key) {
-    wanted = key;
+  function show() {
     updateTopic();
     title.id = 'pins-topic-title';
     // Reserve the exact height of the tabs while the feed remains mounted.
@@ -327,8 +334,8 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     host.hidden = false;
     host.scrollTop = 0;
     feed.focus({ preventScroll: true });
-    if (pieces) update(pieces);
-    else tell('Opening…');
+    add.disabled = true;
+    tell('Opening…');
   }
 
   function hide() {
@@ -347,9 +354,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     entry.setAttribute('aria-expanded', 'false');
     visible.disconnect();
     reset(grid);
-    addList.hidden = true;
-    addList.replaceChildren();
-    add.setAttribute('aria-expanded', 'false');
+    closeAdd();
   }
   desktop.addEventListener('change', () => { if (!desktop.matches) clearSide(false); }, { signal });
   const cover = new MutationObserver(() => {

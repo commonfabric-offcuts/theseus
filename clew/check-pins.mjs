@@ -53,6 +53,12 @@ async function exercise(engine, browser, width) {
             test.reads.push(document.querySelector('#clew')?.dataset.topic);
             if (window.failPins) return Response.json({ recorded: false, error: { code: 'FORBIDDEN' } }, { status: 403 });
           }
+          if (name === 'topic_messages' && args.direction === 'before' && args.limit === 24 && window.holdAdd) {
+            window.holdAdd = false;
+            const response = await send.call(this, url, init);
+            await new Promise(resolve => { window.releaseAdd = resolve; });
+            return response;
+          }
           if (name === 'topic_messages' && args.window_snapshot && args.message_ids)
             test.previews.push(...args.message_ids);
         }
@@ -119,10 +125,34 @@ async function exercise(engine, browser, width) {
     if (!phone) {
       assert(await rows.evaluateAll(nodes => nodes.every(row =>
         row.scrollWidth === row.clientWidth && row.firstChild.scrollHeight <= row.firstChild.clientHeight + 1)));
+      const color = () => rows.first().locator('span').evaluate(node => getComputedStyle(node).color);
+      assert.equal(await color(), 'rgb(163, 174, 172)');
       await capture('five');
+      await rows.first().focus();
+      assert.equal(await color(), 'rgb(243, 244, 241)');
+      await rows.nth(1).focus();
+      await rows.first().hover();
+      assert.equal(await color(), 'rgb(243, 244, 241)');
+
+      // A second choice during the first import wins, and a later selection
+      // replaces the same history entry rather than creating a new one.
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/pinned-pieces.css*', async route => { await held; await route.continue(); }, { times: 1 });
+      const sheet = page.waitForRequest('**/pinned-pieces.css*');
       await press(rows.first());
+      await sheet;
+      await press(rows.nth(1));
+      release();
+      await cards.nth(1).locator('.pins-piece-name:focus').waitFor();
+      assert.equal(await page.evaluate(() => history.state.clewPins.key), await rows.nth(1).getAttribute('data-pin'));
+      await press(rows.first());
+      await cards.first().locator('.pins-piece-name:focus').waitFor();
+      await page.goBack();
+      await hidden();
+      await page.goForward();
+      await cards.first().locator('.pins-piece-name:focus').waitFor();
       await cards.first().locator('table').waitFor();
-      assert(await focus(cards.first().locator('.pins-piece-name')));
       await press(cards.first().getByText('Keep beside the chat'));
       await find('.pins-beside table').waitFor();
       await press(find('.pins-beside button').first());
@@ -140,7 +170,27 @@ async function exercise(engine, browser, width) {
     assert.equal(await gallery.getByText(/pinned pieces?$/i).count(), 0);
     assert(await focus(active()));
     assert.equal(await gallery.evaluate(el => el.scrollWidth), await gallery.evaluate(el => el.clientWidth));
+    const caption = cards.first().locator('.pin-words .message-edited');
+    assert.match(await caption.textContent(), /^Edited, first sent .*\d+:\d{2} [AP]M$/);
+    assert.equal(await cards.first().locator('.pin-words > time').count(), 0);
     await capture('pinned');
+
+    // A delayed first picker must never fill or take focus in a new one.
+    const add = gallery.getByRole('button', { name: 'Add', exact: true });
+    const choices = gallery.locator('.pins-picker button');
+    await page.evaluate(() => { window.holdAdd = true; });
+    await press(add);
+    await page.waitForFunction(() => window.releaseAdd != null);
+    await press(add);
+    await press(add);
+    await gallery.locator('.pins-picker button:focus').waitFor();
+    const before = await choices.allTextContents();
+    await add.focus();
+    await page.evaluate(() => window.releaseAdd());
+    await frame();
+    assert.deepEqual(await choices.allTextContents(), before);
+    assert(await focus(add));
+    await press(add);
     const search = phone ? gallery.locator('[aria-haspopup=dialog]') : find('#clew-search');
     await press(search);
     await find('dialog[aria-label=Search][open]').waitFor();
@@ -183,7 +233,12 @@ async function exercise(engine, browser, width) {
     await hidden();
     await home();
     await counts(5);
+    // Another client unpins four pieces after the rail was drawn.
+    host.stdin.write('reduce\n');
+    assert.equal(JSON.parse((await lines.next()).value).length, 1);
     await open();
+    await counts(1);
+    assert.equal(await cards.count(), 1);
     await topic('trail');
     await counts(1);
     await hidden();
@@ -191,8 +246,6 @@ async function exercise(engine, browser, width) {
     if (!phone) await capture('one');
 
     // Keep this document and its layout cache across both return visits.
-    host.stdin.write('reduce\n');
-    assert.equal(JSON.parse((await lines.next()).value).length, 1);
     await topic('orchard');
     await counts(1);
     assert.equal(await rows.count(), 1);
