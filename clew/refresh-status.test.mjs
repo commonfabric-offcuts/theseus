@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { refreshState, elapsed, pinRequest } from './src/refresh-status.mjs';
+import { refreshState, elapsed, refreshLines } from './src/refresh-status.mjs';
+import { available, clewRequest, currentCover, pinRequest, refreshActions } from './src/refresh-action.mjs';
+import { configureCoverRefresh } from '../web/cover-refresh.mjs';
 
 const min = 60_000, hour = min * 60;
 const asked = { state: 'pending', phase: 'asked', recipient: 'robin', at_ms: 100,
@@ -40,10 +42,108 @@ test('no-change confirmation runs from completion until expiry or a new revision
 });
 
 test('side and gallery pins use one admitted target, including an image carrier and a joined dossier', () => {
-  const pin = { id: 'reply', root_id: 'root', refresh: asked };
-  assert.deepEqual(pinRequest({ ...pin, kind: 'message' }), ['reply', 'update', asked]);
-  for (const kind of ['cover', 'dossier']) assert.deepEqual(pinRequest({ ...pin, kind }), ['root', 'cover', asked]);
-  assert.deepEqual(pinRequest({ kind: 'picture', update_message: { id: 'carrier', acts: { message_refresh: asked } } }),
-    ['carrier', 'update', asked]);
+  const pin = { id: 'reply', root_id: 'root', refresh: asked, refresh_revision: 4, sent_ms: 100 };
+  assert.deepEqual(pinRequest({ ...pin, kind: 'message' }),
+    { type: 'message', id: 'reply', revision: 2, refresh: asked, refresh_revision: 4 });
+  for (const kind of ['cover', 'dossier']) assert.deepEqual(pinRequest({ ...pin, kind }),
+    { type: 'cover', id: 'root', refresh: asked, refresh_revision: 4 });
+  assert.deepEqual(pinRequest({ kind: 'picture', update_message: { id: 'carrier', revision: 2,
+    acts: { message_refresh: asked, message_refresh_revision: 5 } } }),
+    { type: 'message', id: 'carrier', revision: 2, refresh: asked, refresh_revision: 5 });
+  assert.equal(pinRequest({ ...pin, kind: 'message', sent_ms: undefined }), null);
   assert.equal(pinRequest({ ...pin, kind: 'message', moved: true }), null);
+});
+
+test('a pin uses the current revision after Done and never retries another request or root', () => {
+  const target = pinRequest({ kind: 'dossier', root_id: 'root', refresh: asked, refresh_revision: 4 });
+  const answer = { topic_id: 'topic', message_id: 'root', root_id: 'root',
+    cover_revision: 3, refresh: asked, refresh_revision: 4 };
+  assert.equal(currentCover(target, answer, 'topic').revision, 3);
+  for (const change of [{ root_id: 'new' }, { topic_id: 'new' }, { message_id: 'other' },
+    { refresh: null }, { refresh: { ...asked, request_id: 'replaced' } }, { cover_revision: null }]) {
+    assert.equal(currentCover(target, { ...answer, ...change }, 'topic'), null);
+  }
+});
+
+const agent = { actor_id: 'robin', kind: 'agent', enabled: true, receiving: true };
+const bootstrap = { actor: 'reader', instance_id: 'my-board', authority: { authority_id: 'one', authority_epoch: 2 } };
+test('show retry only for an available agent in a confirmed open outcome', async () => {
+  const view = { topic: { workspace_id: 'garden' }, participants: [agent] };
+  for (const change of [{ enabled: false }, { receiving: false }, { seat_ended: true }, { kind: 'human' }]) {
+    assert.equal(available({ ...agent, ...change }, view), false);
+  }
+  assert.equal(available(agent, { topic: { archived: true } }), false);
+  assert.equal(available(agent, { ...view, outcomeTarget: { word: 'reached' } }), false);
+  const controller = new AbortController();
+  let calls = 0, end = { state: 'archived' }, draws = 0;
+  const api = { async view(name, args) {
+    assert.equal(name, 'workspace');
+    assert.equal(args.workspace_id, 'garden');
+    calls++;
+    return { instance_id: bootstrap.instance_id, workspace: { id: 'garden', end } };
+  } };
+  const { permitted } = refreshActions(controller.signal, { api, bootstrap }, () => view,
+    assert.fail, () => draws++);
+  assert.equal(permitted(agent), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(permitted(agent), false);
+  assert.equal(calls, 1);
+  assert.equal(draws, 0);
+  view.topic = { ...view.topic };
+  end = null;
+  assert.equal(permitted(agent), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(permitted(agent), true);
+  assert.equal(calls, 2);
+  assert.equal(draws, 1);
+  controller.abort();
+});
+
+test('quiet retries reuse a saved envelope through revision changes and share a single flight', async () => {
+  const key = 'aim-next-cover-refresh:["my-board","reader","root"]';
+  const saved = { v: 1, kind: 'stack.cover_refresh', target: { message_id: 'root' }, args: {},
+    operation_id: 'original', instance_id: bootstrap.instance_id,
+    expected: { authority: bootstrap.authority, cover_revision: 2 } };
+  const storage = new Map([[key, JSON.stringify(saved)]]);
+  const doc = { defaultView: { localStorage: { getItem: k => storage.get(k),
+    removeItem: k => storage.delete(k), setItem: (k, v) => storage.set(k, v) } }, querySelectorAll: () => [] };
+  const writes = [];
+  const api = { async command(envelope) {
+    writes.push(envelope);
+    if (writes.length === 1) throw Error('Lost receipt');
+    return { ...envelope, recorded: true, status: 'committed', result: { refresh_revision: 5, refresh: asked } };
+  } };
+  configureCoverRefresh(() => ({ bootstrap, api, changed() {} }));
+  const target = { type: 'cover', id: 'root', revision: 3, refresh: { ...asked, phase: 'quiet' }, refresh_revision: 4 };
+  const first = clewRequest(doc, target);
+  assert(first.state().pending);
+  await Promise.all([first.send(), clewRequest(doc, target).send()]);
+  assert.deepEqual(writes, [saved]);
+  assert.match(first.state().error, /not confirmed/);
+  assert.deepEqual(JSON.parse(storage.get(key)), saved);
+  await clewRequest(doc, target).send();
+  assert.deepEqual(writes, [saved, saved]);
+  assert.equal(storage.size, 0);
+});
+
+test('expiry of a first cover removes the line before rechecking the held title and panel', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100 });
+  const controller = new AbortController();
+  const host = { isConnected: true, classList: new Set(),
+    ownerDocument: { createElement: () => ({ dataset: {}, append() {}, setAttribute() {},
+      remove() { host.line = null; } }) },
+    append(line) { this.line = line; line.parentNode = this; } };
+  host.classList.remove = host.classList.delete;
+  const lines = refreshLines(controller.signal, { bootstrap }, () => ({ participants: [agent] }), assert.fail);
+  let closed = 0;
+  lines.cover(host, 'root', { revision: 0, refresh: { ...asked, observed_revision: 0, state: 'completed',
+    completion: 'unchanged', completed_ms: 100, expires_ms: 100 + 24 * hour } }, () => {
+    assert.equal(host.line, null);
+    assert.equal(host.classList.has('has-refresh'), false);
+    closed++;
+  });
+  assert(host.line);
+  t.mock.timers.tick(24 * hour);
+  assert.equal(closed, 1);
+  controller.abort();
 });

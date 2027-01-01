@@ -208,7 +208,8 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     // ordinary control current without remounting a file or losing focus.
     function updateControl() {
       const old = controls.querySelector('.topic-pin-update');
-      if (!updateTarget) return old?.remove();
+      if (!updateTarget || latest.refresh?.state === 'pending' ||
+          latest.update_message?.acts?.message_refresh?.state === 'pending') return old?.remove();
       const { refresh, refresh_revision } = latest;
       const cover = latest.kind === 'cover';
       const target = latest.kind === 'picture' ? latest.update_message :

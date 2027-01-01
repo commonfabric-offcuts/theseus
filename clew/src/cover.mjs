@@ -1,4 +1,5 @@
-import { configureCoverRefresh, refreshRequest } from '../../web/cover-refresh.mjs';
+import { clewRequest } from './refresh-action.mjs';
+import { configureCoverRefresh } from '../../web/cover-refresh.mjs';
 import { formatNodes, inlineNodes } from '../../web/message-format.mjs';
 import { coverPosition, revealSection } from './cover-position.mjs';
 import { coverContent } from './cover-content.mjs';
@@ -88,7 +89,8 @@ function draw(surface, content, cover, credit, request, selected, remember) {
   const button = add(source, 'button', 'cover-refresh');
   const status = add(bar, 'span', 'cover-error');
   status.setAttribute('role', 'status');
-  const paint = () => {
+  const paint = (nextRequest = request) => {
+    request = nextRequest;
     const { pending, busy, error } = request.state();
     button.disabled = pending || busy;
     button.textContent = busy ? 'Requesting…' : pending ? 'Requested' : 'Refresh';
@@ -181,10 +183,10 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place, status
     const nextStatus = cover && JSON.stringify([cover.refresh_revision, cover.refresh]);
     if (nextKey === key && nextStatus === statusKey) return;
     statusKey = nextStatus;
-    const request = cover && refreshRequest(doc, { type: 'cover', id: root, revision: cover.revision,
+    const request = cover && clewRequest(doc, { type: 'cover', id: root, revision: cover.revision,
       refresh: cover.refresh, refresh_revision: cover.refresh_revision });
     if (nextKey === key && paintRequest) {
-      paintRequest();
+      paintRequest(request);
       statusLine.cover(surface, root, cover);
       return;
     }
@@ -201,7 +203,10 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place, status
     if (content && (content.kind || content.done || content.stands || content.now || content.next || content.tabs.length)) {
       paintRequest = draw(surface, content, cover, credit, request, selected, key => { selected = key; });
     }
-    statusLine.cover(surface, root, cover);
+    statusLine.cover(surface, root, cover, () => {
+      surface.hidden = !surface.childElementCount;
+      position.describe();
+    });
     surface.hidden = !surface.childElementCount;
     viewport.scrollTop = scroll;
     if (focus) {

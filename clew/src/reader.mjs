@@ -69,6 +69,7 @@ export function admitOpening(bootstrap, topicId, opening) {
   views.newest = page.newest_seq;
   views.topic = opening.header.topic;
   views.participants = opening.header.participants;
+  views.outcomeTarget = opening.header.outcome_target ?? null;
   return views;
 }
 

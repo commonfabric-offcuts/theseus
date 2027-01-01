@@ -91,8 +91,6 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     return apply(key, id, async () => {
       switch (key) {
         case 'star': return command('message.star', target, { starred: !acts.starred }, { star_revision: acts.star_revision });
-        case 'update': return command('message.refresh', target, {}, { message_revision: item.revision });
-        case 'cover': return command('stack.cover_refresh', target, {}, { cover_revision: acts.cover_revision });
         case 'unread': {
           const page = await read('editor_state', { topic_id, source_ref: { kind: 'message', id }, limit: 1, unsent: true });
           if (!same(page.source_ref, { kind: 'message', id }) || !same(page.destination, { topic_id }) ||

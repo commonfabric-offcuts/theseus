@@ -218,6 +218,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       if (choice === 'reply') return reply(id);
       if (choice === 'fold') return tools.toggle(card);
       if (choice === 'reader') return tools.openReader(card);
+      if (choice === 'update' || choice === 'cover') return room().statusLine.menu(doc, item, choice);
       if (choice === 'wiki') return file(root, anchor);
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
       if (choice === 'window') {
@@ -286,9 +287,6 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
     dismiss, invoke: open, finish,
-    askAgain(id, key, revision) {
-      return actions.message({ id, revision, acts: { cover_revision: revision } }, key, messages);
-    },
     more(event, card) { open(event, null, card); },
     light: bar.show,
     controls: bar.update,

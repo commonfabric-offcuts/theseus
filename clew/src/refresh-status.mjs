@@ -1,4 +1,5 @@
 import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
+import { messageTarget, pinRequest, refreshActions } from './refresh-action.mjs';
 import { faceTone, initials } from './cards.mjs';
 
 const minute = 60_000;
@@ -24,14 +25,6 @@ export function refreshState(request, revision, viewer, now) {
   return { phase, at: request.at_ms, retry: phase === 'quiet' && viewer !== request.recipient };
 }
 
-export function pinRequest(pin) {
-  if (pin.gone || pin.moved) return null;
-  if (pin.kind === 'picture') return [pin.update_message?.id, 'update', pin.update_message?.acts?.message_refresh];
-  if (pin.kind === 'message') return [pin.id, 'update', pin.refresh];
-  if (pin.kind === 'cover' || pin.kind === 'dossier') return [pin.root_id, 'cover', pin.refresh];
-  return null;
-}
-
 function label(name, phase) {
   if (phase === 'updating') return name + ' is updating this';
   if (phase === 'quiet') return 'No answer from ' + name + ' yet';
@@ -41,7 +34,13 @@ function label(name, phase) {
 
 // One visit clock for active lines only. Never refetch the piece or replace
 // the words, selection, reply field, or a focused retry to advance the time.
-export function refreshLines(signal, actor, participants, askAgain) {
+export function refreshLines(signal, session, views, tell) {
+  const { actor } = session.bootstrap;
+  const { permitted, send } = refreshActions(signal, session, views, tell, tick);
+  const personFor = id => views().participants.find(p => actorId(p) === id);
+  const phaseOf = target => refreshState(target.refresh,
+    target.type === 'cover' ? target.refresh?.observed_revision : target.revision, actor, Date.now());
+  const mayRetry = target => phaseOf(target)?.retry && permitted(personFor(target.refresh.recipient));
   const lines = new Map();
   let timer, due = Infinity;
   function tick() {
@@ -49,31 +48,32 @@ export function refreshLines(signal, actor, participants, askAgain) {
     due = Infinity;
     for (const [host, row] of lines) {
       if (!host.isConnected || row.line.parentNode !== host) lines.delete(host);
-      else draw(host, ...row.args);
+      else draw(host, row.target, row.onExpire, true);
     }
   }
   signal.addEventListener('abort', () => { clearTimeout(timer); lines.clear(); }, { once: true });
-  function draw(host, id, key, request, revision = request?.observed_revision) {
+  function draw(host, target, onExpire, ticking = false) {
+    const { id, refresh: request } = target ?? {};
     const old = lines.get(host);
     if (signal.aborted || !old && !request) return;
     const now = Date.now();
-    // A cover can gain an owner's Done mark without changing its words.
-    // Core retains the request in that case. Retry against the current revision.
-    const state = id && refreshState(request, key === 'cover' ? request?.observed_revision : revision, actor, now);
+    const state = id && phaseOf(target);
     if (!state) {
       if (old) {
         lines.delete(host);
         old.line.remove();
         host.classList.remove('has-refresh');
+        if (ticking) onExpire?.();
       }
       return;
     }
-    const { phase, at, retry } = state;
-    const who = request.recipient, person = participants().find(p => actorId(p) === who);
+    const { phase, at } = state;
+    const who = request.recipient, person = personFor(who);
+    const retry = state.retry && permitted(person);
     const name = person ? actorName(person) : nameForId(who);
     let row = old;
     if (!row || row.line.parentNode !== host || row.phase !== phase || row.name !== name ||
-        row.args[3].request_id !== request.request_id || row.args[0] !== id || row.args[4] !== revision) {
+        row.target.refresh.request_id !== request.request_id || row.target.id !== id || row.retry !== retry) {
       const doc = host.ownerDocument;
       const line = doc.createElement('div'), face = doc.createElement('span');
       const words = doc.createElement('span'), stamp = doc.createElement('time');
@@ -92,7 +92,10 @@ export function refreshLines(signal, actor, participants, askAgain) {
         button.textContent = 'Ask again';
         button.onclick = async () => {
           button.disabled = true;
-          try { await askAgain(button, id, key, revision); }
+          try {
+            await send(doc, row.target, current => button.isConnected && !button.closest('[hidden], [inert]') &&
+              current.refresh.request_id === row.target.refresh.request_id && mayRetry(current));
+          }
           finally { button.disabled = false; }
         };
         line.append(button);
@@ -103,10 +106,11 @@ export function refreshLines(signal, actor, participants, askAgain) {
       if (old?.line.parentNode === host) old.line.replaceWith(line);
       else host.append(line);
       host.classList.add('has-refresh');
-      row = { line, stamp, phase, name };
+      row = { line, stamp, phase, name, retry };
       lines.set(host, row);
     }
-    row.args = [id, key, request, revision];
+    row.target = target;
+    row.onExpire = onExpire;
     const words = elapsed(now - at);
     if (row.stamp.textContent !== words) row.stamp.textContent = words;
     const next = Math.min(now + minute - Math.max(0, now - at) % minute,
@@ -118,8 +122,15 @@ export function refreshLines(signal, actor, participants, askAgain) {
     }
   }
   return {
-    message: (host, item) => draw(host, item.id, 'update', !item.withdrawal && item.acts?.message_refresh, item.revision),
-    cover: (host, id, cover) => draw(host, id, 'cover', cover?.refresh, cover?.revision),
-    pin: (host, pin) => draw(host, ...pinRequest(pin) ?? []),
+    message: (host, item) => draw(host, item.acts?.message_refresh && messageTarget(item)),
+    cover: (host, id, cover, expired) => draw(host, cover && { ...cover, type: 'cover', id }, expired),
+    pin: (host, pin) => draw(host, pinRequest(pin)),
+    menu(doc, item, choice) {
+      const target = choice === 'update' ? messageTarget(item) : { type: 'cover', id: item.id,
+        revision: item.acts?.cover_revision, refresh: item.acts?.cover_refresh,
+        refresh_revision: item.acts?.cover_refresh_revision };
+      if (target?.refresh?.state === 'pending' && !mayRetry(target)) return;
+      return send(doc, target);
+    },
   };
 }

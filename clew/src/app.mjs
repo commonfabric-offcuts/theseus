@@ -394,7 +394,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
     message: actor => writer?.message(actor), navigate: href => navigate(href),
   });
-  const statusLine = refreshLines(signal, bootstrap.actor, () => room.views.participants, menus.askAgain);
+  const statusLine = refreshLines(signal, session, () => room.views, words => {
+    if (!signal.aborted) status.textContent = words;
+  });
   const paint = mountCards(messages, signal, { ...session, statusLine, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),

@@ -66,6 +66,7 @@ async function exercise(engine, browser, width) {
       await el.locator('.refresh-line[data-phase="' + phase + '"]').waitFor({ state: 'attached' });
       assert.equal(await line(el).count(), 1);
       assert.equal(await line(el).locator('[role=status]').textContent(), label);
+      if (phase === 'quiet') await line(el).locator('button').waitFor({ state: 'attached' });
       assert.equal(await line(el).locator('button').count(), Number(phase === 'quiet'));
       assert(await line(el).evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
         [...node.children].every(child => child.scrollHeight <= child.clientHeight + 1)));
