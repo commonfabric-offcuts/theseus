@@ -82,6 +82,20 @@ test('hold places only, keeping current evidence, unseen arrivals and removals',
   assert.deepEqual(byHands(current.values()).map(group => group.items), [rows.slice(0, 2), [rows[2]]]);
 });
 
+test('later arrivals stay below a held newcomer even when Core puts the newest first', () => {
+  const a = row('a', answered), b = row('b', sent), c = row('c', yours);
+  const refresh = (layout, ...rows) => heldGroups(layout, new Map(rows.map(item => [item.id, item])));
+  const first = refresh(byHands([a]), b, a);
+  const updated = row('b', picked);
+  const second = refresh(first, c, updated, a);
+  assert.deepEqual(second, [
+    { group: 'Answered', items: [a] },
+    { group: 'Additional threads', items: [updated, c] },
+  ]);
+  assert.deepEqual(refresh(second, c, a).at(-1).items, [c]);
+  assert.deepEqual(refresh(second, a), byHands([a]));
+});
+
 test('a hidden visit cancels checks, refreshes once on return and bounds a missed check', async () => {
   const doc = new EventTarget(), controller = new AbortController();
   const timers = new Map();

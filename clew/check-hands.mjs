@@ -207,6 +207,13 @@ async function exercise(browser, origin, width, post, mode) {
     const newcomer = await post('arrival');
     await row(newcomer).waitFor();
     assert.equal((await named.boundingBox()).y, prior.y);
+    if (!phone) await row(newcomer).hover();
+    const firstY = (await row(newcomer).boundingBox()).y;
+    const later = await post('arrival');
+    await row(later).waitFor();
+    assert(await named.evaluate(node => node === document.activeElement));
+    assert.equal((await row(newcomer).boundingBox()).y, firstY);
+    assert.equal(await row(newcomer).evaluate(node => node.nextElementSibling?.dataset.threadId), later);
     if (phone) await find('#back-to-thread').focus();
     else {
       await page.keyboard.press('Shift+Tab');
@@ -217,6 +224,7 @@ async function exercise(browser, origin, width, post, mode) {
       const node = document.querySelector(board + ' [data-thread-id="' + id + '"]');
       return node?.previousElementSibling?.firstChild?.data === 'In your hands';
     }, { board, id: data.named });
+    assert.equal(await row(later).evaluate(node => node.nextElementSibling?.dataset.threadId), newcomer);
     if (phone) await press(find('#back-to-thread'));
     await press(next);
     await find('#messages[data-thread-id="' + data.named + '"] .message-card').first().waitFor();

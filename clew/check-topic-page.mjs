@@ -334,6 +334,13 @@ async function exercise(browser, origin, width, post) {
       }
     }
     await row(oldest).waitFor();
+    assert.equal(await row(oldest).getAttribute('data-hands'), 'yours');
+    // The self-reply puts the oldest row first, above Other threads.
+    // Filing follows the visible neighbour. Storage stays at the end.
+    const grouped = await order(rows);
+    assert.equal(grouped[0], oldest);
+    assert.equal(grouped.at(-1), second);
+    const neighbour = grouped[1];
     const lookup = req => req.url() === origin + '/api/view' &&
       req.postDataJSON().args?.message_ids?.[0] === oldest;
     const reads = [];
@@ -351,11 +358,15 @@ async function exercise(browser, origin, width, post) {
     reads.length = 0;
     await page.keyboard.press('Shift+Meta+ArrowRight');
     await row(oldest).waitFor({ state: 'detached' });
-    await untilFocused(row(second));
+    await untilFocused(row(neighbour));
     assert.equal(reads.length, 1);
     assert.equal(writes.at(-1).args.through, through);
     assert.equal(writes.at(-1).args.done, true);
     await page.keyboard.press('Control+Meta+ArrowRight');
+    await row(neighbour).waitFor({ state: 'detached' });
+    assert.equal(writes.at(-1).target.message_id, neighbour);
+    assert.equal(writes.at(-1).args.done, undefined);
+    await row(second).press('Control+Meta+ArrowRight');
     await row(second).waitFor({ state: 'detached' });
     assert.equal(writes.at(-1).target.message_id, second);
     assert.equal(writes.at(-1).args.done, undefined);

@@ -5963,14 +5963,15 @@ function clearHands(rows) {
 // including new arrivals, which get their normal places on release.
 function heldGroups(groups, all) {
   const remaining = new Map(all);
-  const result = [];
+  const result = [], arrivals = { group: 'Additional threads', items: [] };
   for (const { group, items } of groups) {
-    if (group === 'Additional threads') continue;
-    const rows = [];
+    // An earlier arrival may itself now be under the pointer.
+    const rows = group === arrivals.group ? arrivals.items : [];
     for (const { id } of items) if (remaining.delete(id)) rows.push(all.get(id));
-    if (rows.length) result.push({ group, items: rows });
+    if (rows.length && group !== arrivals.group) result.push({ group, items: rows });
   }
-  if (remaining.size) result.push({ group: 'Additional threads', items: [...remaining.values()] });
+  for (const row of remaining.values()) arrivals.items.push(row);
+  if (arrivals.items.length) result.push(arrivals);
   return result;
 }
 
