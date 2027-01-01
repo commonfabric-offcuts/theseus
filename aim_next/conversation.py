@@ -28,6 +28,7 @@ from .standing_conversation import open_items_clause
 from .query_links import _might_link
 from .topic_state import derived_conversation
 from .topic_open_timing import begin_cache_pass
+from .opening_budget import OpeningPage
 from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
 from .removal import REPLY_TO, value as removal_value
 from .questions import record_exact_reply_start, record_question_back
@@ -1460,10 +1461,10 @@ class Conversation:
                 "dossier": {"root_id": StackRoots(db, actor).root(landing)},
             }
         feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
-        attention_bytes = {}
-        feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)
+        page = OpeningPage()
+        attention_bytes = page.attention
+        feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_page=page)
         answer["feed"] = feed
-        # Store measures the complete projection after media annotations.
         # Only sparse previews need an earlier pass to decide which rows
         # to give up for the topic editor. The header is already budgeted.
         submission_budget = None
@@ -1473,9 +1474,9 @@ class Conversation:
             left = feed_budget - _json_bytes(plain(feed))
             counts["waiting_roots"] = waiting_roots
             optional_bytes = sum(attention_bytes.values())
-            if left + optional_bytes < 0:
-                raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
-            submission_budget = left + optional_bytes + len("null")
+            # Even without previews the counts can overflow the reserve.
+            # The same final page cut handles both kinds of overflow.
+            submission_budget = max(0, left + optional_bytes + len("null"))
         try:
             answer["editor"] = self._view_editor_state(db, actor, {
                 "source_ref": {"kind": "topic", "id": topic_id},
@@ -1499,7 +1500,7 @@ class Conversation:
                 remove_preview_items(feed, drop)
         # Reuse the standalone projections in this snapshot. A participant can
         # read the topic without being a member of the pipeline's workspace.
-        # Store packs both before the speculative reply editor.
+        # Pack both before the speculative reply editor.
         for name, view, scope in (
             ("marks", self._view_marks, {"topic_id": topic_id, "limit": 50}),
             ("pipeline_row", self._view_pipeline_row, {"workspace_id": header["topic"]["workspace_id"]}),
@@ -1519,7 +1520,10 @@ class Conversation:
             except Refusal as exc:
                 if exc.code not in ("FORBIDDEN", "VIEW_TOO_LARGE"):
                     raise
-        return answer
+        # Size actual attachment annotations, while the words still carry
+        # their revision markers. Only the final page reaches message_edit.handed.
+        media_removal.project(db, answer)
+        return page.fit(answer)
 
     def _view_topic_dossier_counts(self, db, actor, args):
         from .dossier_feed import page_roots, window_scope
@@ -1537,12 +1541,12 @@ class Conversation:
             result["gaps"] = gaps
         return result
 
-    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None, opening_attention=None):
+    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None, opening_page=None):
         with record_asks_read(db):
             return self._topic_dossiers(db, actor, args, opening_budget=opening_budget,
-                                        opening_attention=opening_attention)
+                                        opening_page=opening_page)
 
-    def _topic_dossiers(self, db, actor, args, *, opening_budget, opening_attention):
+    def _topic_dossiers(self, db, actor, args, *, opening_budget, opening_page):
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, ATTENTION_REPLIES, OPENING_CARDS, PAGE_SIZE, REPLIES,
             attention_preview_ids, collect_unread_preview,
@@ -1625,7 +1629,8 @@ class Conversation:
         if "position_format" in args:
             preview_args["position_format"] = args["position_format"]
         answer = self._view_topic_messages(db, actor, preview_args, dossier_preview_ids=expanded_ids,
-                                           dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget)
+                                           dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget,
+                                           opening_floor=opening_page is not None)
         handed = {item["id"]: item for item in answer["items"]}
         complete_extras, partial = set(), set()
         for extras, _ in layouts.values():
@@ -1645,8 +1650,8 @@ class Conversation:
                     partial.add(mid)
                 else:
                     attention_bytes[root] += size
-                    if opening_attention is not None:
-                        opening_attention[mid] = size
+                    if opening_page is not None:
+                        opening_page.attention[mid] = size
         if partial:
             remove_preview_items(answer, partial)
         dossiers = []
@@ -1663,29 +1668,40 @@ class Conversation:
             # Derive the cursor from the contiguous send preview. A moved
             # reply added for display may also be the one lookahead row.
             shown = [row["seq"] for row in replies[:REPLIES] if row["id"] in handed]
-            earlier = None
             complete = (root in layouts and len(shown) == min(REPLIES, len(replies)) and
                         all(mid in handed for mid in layouts[root][0]))
-            if not complete and len(shown) < len(replies):
-                earlier = min(shown) if shown else replies[0]["seq"] + 1
-            dossiers.append({"root_id": root, "message_cursor": earlier,
+            dossiers.append({"root_id": root, "message_cursor": None,
                              "view": position_of(answer, handed[root])["view"]})
-            if earlier is not None:
+            if len(shown) < len(replies):
                 total = summaries[root]["reply_total"]
-                dossiers[-1]["reply_total"] = total
+                history = {"message_cursor": min(shown) if shown else replies[0]["seq"] + 1,
+                           "reply_total": total}
                 if dossiers[-1]["view"] == "chat":
-                    dossiers[-1]["earlier_count"] = total - len(shown)
-            # The bounded preview can omit the middle of a long unread run.
-            # Give the page its size and landing target, never the omitted text.
-            if earlier and root in followups and followups[root][0] > 3 and sent[root]["id"] in handed:
-                count, (_, first), _ = followups[root]
-                dossiers[-1]["new_after_sent"] = {"sent_id": sent[root]["id"], "count": count,
-                                                   "first_id": first, "through": replies[0]["seq"]}
+                    history["earlier_count"] = total - len(shown)
+                # The preview may omit the middle of a long unread run.
+                # Keep its size and landing target, never the omitted text.
+                if root in followups and followups[root][0] > 3 and sent[root]["id"] in handed:
+                    count, (_, first), _ = followups[root]
+                    history["new_after_sent"] = {"sent_id": sent[root]["id"], "count": count,
+                                                 "first_id": first, "through": replies[0]["seq"]}
+                if not complete:
+                    dossiers[-1].update(history)
+                elif opening_page is not None and layouts[root][0]:
+                    # Restore ordinary paging if the expansion is peeled.
+                    opening_page.exchanges[root] = (layouts[root][0], history)
         if roots and not dossiers:
             raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,
                             {"topic": topic["id"], "actor": actor}).fetchone()[0]
         unread = answer["oldest_unread"]
+        if opening_page is not None and dossiers:
+            # Rank and tie are reader-specific. The displayed cards alone
+            # cannot reconstruct this snapshot's page boundaries.
+            opening_page.cursors = [list(key(row)) for row in roots[:len(dossiers)]]
+            first = dossiers[0]["root_id"]
+            if members[first]:
+                opening_page.before_replies = members[first][0]["seq"] + 1
+                opening_page.reply_total = summaries[first]["reply_total"]
         through = list(key(roots[len(dossiers) - 1])) if dossiers else None
         answer.update(topic_id=topic["id"], counts=counts, dossiers=dossiers, newest_seq=newest or 0,
                       unread_dossier_id=StackRoots(db, actor).root(unread["id"]) if unread else None,
@@ -1736,7 +1752,7 @@ class Conversation:
         return result
 
     def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None,
-                             dossier_layouts=None, opening_budget=None, sent_placement=False):
+                             dossier_layouts=None, opening_budget=None, sent_placement=False, opening_floor=False):
         topic = self._topic(db, actor, args.get("topic_id"))
         # Named messages are read alone: a page's position, size or form would be a second question.
         if args.get("message_ids") is not None and set(args) & {"cursor", "direction", "limit", "items", "audience"}:
@@ -2013,8 +2029,16 @@ class Conversation:
             media_removal.project(db, items)
         total_budget = min(LIMITS["summary_utf8_bytes"], opening_budget) if opening_budget is not None else LIMITS["summary_utf8_bytes"]
         byte_limit = total_budget - (4096 if dossier_preview_ids is not None else 0)
-        return _bounded_topic_messages(answer, args, byte_limit, named=args.get("message_ids") is not None,
-                                       backwards=backwards, dossier=branch, preview_ids=dossier_preview_ids)
+        try:
+            return _bounded_topic_messages(answer, args, byte_limit, named=args.get("message_ids") is not None,
+                                           backwards=backwards, dossier=branch, preview_ids=dossier_preview_ids)
+        except Refusal as exc:
+            # Both encodings leave at most the first root in place before
+            # refusing. Only a full opening can replace the 4 KiB estimate
+            # with its actual metadata and enforce the exact limit later.
+            if not opening_floor or exc.code != "VIEW_TOO_LARGE" or len(items) > 1:
+                raise
+            return pack_positions(answer, args)
 
     def _mark_message_files(self, db, actor, items):
         from .file_tags import file_carrier_pairs
