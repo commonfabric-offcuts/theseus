@@ -42,7 +42,14 @@ def populate(board, checkout):
                                   "waiting": [], "payload": None}, {"message_id": message}, {"cover_revision": 0})
     board.command("topic_pin.set", {"kind": "message", "pinned": True},
                   {"topic_id": "orchard", "message_id": message}, actor="reader")
-    return {"message": message, "image": image_url, "wiki": wiki_url}
+    body = f"Visit on Friday\n\nRead the [earlier plan]({page}&revision=1).\n\nTake the red basket."
+    edited = board.post("orchard", body, actor="worker", addressees=["reader"], divergence_reason="Edited pin")
+    board.command("topic_pin.set", {"kind": "message", "pinned": True},
+                  {"topic_id": "orchard", "message_id": edited}, actor="reader")
+    board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]}, {"topic_id": "orchard"}, actor="reader")
+    board.command("message.edit", {"body": body.replace("red basket", "green basket")},
+                  {"message_id": edited}, {"message_revision": 1}, actor="worker")
+    return {"message": message, "image": image_url, "wiki": wiki_url, "edited": edited}
 
 
 def main():

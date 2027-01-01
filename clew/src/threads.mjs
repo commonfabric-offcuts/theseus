@@ -59,10 +59,17 @@ export function threadsOf(views) {
   });
 }
 
+function activeThread(group) {
+  const position = group.messages[0].stack_position;
+  return !position?.trashed && (!position?.below || position.aside_keep);
+}
+
 export function chooseThread(groups, target, active) {
   if (target) return groups.find(g => g.messages.some(item => item.id === target));
-  return groups.find(g => g.id === active) ??
-    groups.reduce((recent, g) => !recent || recent.newest < g.newest ? g : recent, null);
+  // undefined is the first visit. null is an intentional empty selection.
+  if (active === null) return null;
+  return (active && groups.find(g => g.id === active)) ??
+    groups.reduce((recent, g) => activeThread(g) && (!recent || recent.newest < g.newest) ? g : recent, null);
 }
 
 export function publicTarget(thread, preferred) {
@@ -93,7 +100,7 @@ function threadRow(group, sizes, reader) {
   const [time, arrivals] = threadInfo(group, sizes).split('\n');
   const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
   const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
-  return { id: group.id, title: group.title, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+  return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
 // Only keep display fields from additional pages. They never join the
@@ -142,7 +149,7 @@ export function mountThreads(host, signal, session) {
   const title = doc.getElementById('thread-title');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
   const list = threadList(doc, signal, session, previewRows);
-  let active, boundary;
+  let active = session.topicOnly ? null : undefined, boundary;
   signal.addEventListener('abort', () => {
     title.textContent = people.textContent = '';
     title.hidden = people.hidden = end.hidden = true;
@@ -153,17 +160,19 @@ export function mountThreads(host, signal, session) {
     const groups = threadsOf(views);
     const thread = chooseThread(groups, target, active);
     if (!thread || active !== thread.id) boundary = null;
-    active = thread?.id;
+    active = thread?.id ?? null;
     host.dataset.threadId = active ?? '';
     title.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
-    const showCount = list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
+    const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     thread.showCount = showCount;
     text(title, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
-    text(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
+    const position = thread.messages[0].stack_position;
+    const state = position?.below && !position.aside_keep ? position.aside_done ? 'Done · ' : 'Archived · ' : '';
+    text(people, state + Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
     if (!thread.count) drawLine(end, 0, thread.messages.at(-1).sent_ms);
     return thread;
   };

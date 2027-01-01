@@ -136,6 +136,47 @@ async function openTeamCards(host, options) {
     },
     wheelhouse: true,
   });
+  // Adapt only this Clew visit. The shared renderer retains the controls,
+  // their answer handlers and the expanded state of previously mounted rows.
+  const paintAsks = cards.messages.paintAsks.bind(cards.messages);
+  cards.messages.paintAsks = (entry, value) => {
+    const section = paintAsks(entry, value);
+    if (!section) return section;
+    const rows = new Map([...section.querySelectorAll('[data-agent-card-ask]')]
+      .map(article => [article.dataset.agentCardAsk, article]));
+    for (const item of value.asks_you.items) {
+      const { wait } = item;
+      const article = rows.get(wait.ask_id);
+      const prompt = article?.querySelector('.agent-card-ask-words');
+      if (!prompt) continue;
+      const card = doc.createElement('div');
+      card.className = 'clew-ask';
+      options.paintAskWords(card, options.teamAskWords(item));
+      prompt.replaceWith(card);
+      const actions = article.querySelector('.agent-card-ask-actions');
+      card.append(actions);
+      const group = actions.querySelector('.ask-choice-group');
+      if (!group) continue;
+      group.setAttribute('aria-label', card.querySelector('.clew-ask-question')?.textContent || 'Choices');
+      const buttons = [...group.querySelectorAll('button[data-option]')];
+      options.showSuggested(buttons, buttons.findIndex(button => button.dataset.option === wait.default));
+      if (group.querySelector('.clew-ask-alternatives')) {
+        // Team's arrow keys otherwise follow the original option order,
+        // including hidden choices, and skip the new disclosure button.
+        group.addEventListener('keydown', event => {
+          const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
+          if (!step) return;
+          const visible = [...group.querySelectorAll('button:not(:disabled, [hidden])')];
+          const index = visible.indexOf(event.target);
+          if (index < 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          visible[(index + step + visible.length) % visible.length].focus();
+        }, { capture: true });
+      }
+    }
+    return section;
+  };
   const page = new TeamPage({
     host: cardHost, workspace, read, send, bootstrap, cards, current, backHost: cardHost,
     reload: () => update(),

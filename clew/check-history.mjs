@@ -58,6 +58,7 @@ export async function checkHistory(browser, origin, arrive) {
         if (args.topic_id !== 'orchard') return route.continue();
         if (name === 'topic_opening') {
           const response = await route.fetch(), json = await response.json();
+          json.feed = expandPositions(json.feed);
           const feed = json.feed, first = feed.items[0];
           // Use a real reply destination so editor_state exercises the same
           // writer and layout as a normal visit, even for synthetic history.

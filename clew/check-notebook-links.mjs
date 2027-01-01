@@ -16,7 +16,7 @@ const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE)
 const current = '?topic=orchard&page=n-orchard', first = current + '&revision=1';
 const harvest = '?workspace=w&page=n-harvest';
 
-async function exercise(browser, width, { origin, message, trail, image, wiki }) {
+async function exercise(browser, width, { origin, message, trail, image, wiki, edited }) {
   const phone = width === 390, engine = browser.browserType().name();
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     isMobile: phone, hasTouch: phone, colorScheme: 'dark' });
@@ -96,8 +96,16 @@ async function exercise(browser, width, { origin, message, trail, image, wiki })
     await reader.locator('.room-back').click();
     await reader.waitFor({ state: 'hidden' });
     await page.locator('[data-pins="large"]:visible').first().click();
-    const pin = page.locator('.pins-grid .pins-details');
+    const details = id => page.locator('.pins-grid .pins-card[data-pin*="' + id + '"] .pins-details');
+    const pin = details(message);
     await open(pin, 'Original plan', first);
+    const changed = details(edited);
+    const mark = changed.locator('button.message-edited');
+    for (const expanded of [true, false]) {
+      await mark.click();
+      assert.equal(await mark.getAttribute('aria-expanded'), String(expanded));
+      await open(changed, 'earlier plan', first);
+    }
     assert(await original.evaluate(el => el.isConnected));
     assert.equal(await original.inputValue(), draft);
     await page.keyboard.press('Escape');
