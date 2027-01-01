@@ -25,6 +25,18 @@ Edit `clew/src/` for JavaScript and commit the generated files in
 The bundle check covers both entries and `emoji-picker-data.mjs`. The
 catalog loads separately when you open the reaction picker.
 
+## Pinned pieces
+
+A topic reads its own pins after its first paint, including home and read-only
+visits. A confirmed empty result leaves room for Threads without displaying a
+Pinned control. On desktop, pins are listed in the right column. Below 1200 px
+their count opens the Pinned page.
+Thread, message, page, file and picture menus pin the source directly.
+
+The last removal keeps the Pinned page open and offers Undo. The right column
+reclaims the space after the notice expires. On a phone the empty page keeps
+its active tab until the reader returns to the topic.
+
 ## Topic Search on phones
 
 Feed, Settings, Knowledge, Team and Pinned put Search between Topics and
@@ -582,6 +594,12 @@ Use the dots on a message, thread or topic, right-click it, or press
 Shift-F10 while it has focus. On a phone, press and hold a thread or
 topic row to open its menu. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
+The thread menu puts filing, Close, Rename and Pin first. Open in lists
+Window and Tab when both are available. Otherwise, Open in a tab opens
+it directly. More holds cover refresh, wiki filing, moves, joins and Trash.
+Tap a submenu or press Right to enter. The frame stays in place and absorbs
+repeat taps for 300 ms. The first row, Left or Escape returns to the parent
+button. Escape again closes the menu.
 The phone sheet has a caption for the selected item and omits Window.
 
 With focus on a message, Return or R starts a reply, Space opens Reader
@@ -604,6 +622,11 @@ browser environment as the entry checks. Use only the disposable fixture.
 The driver changes reader preferences and records in a fresh instance per
 width and engine. Set `CLEW_PICTURES` to an existing directory to capture
 the bar, reactions, rows and menus. The optional checkout serves the base to the same driver.
+
+Set `CLEW_MENU_BASE` to the checkout with the original thread menu and run
+`node clew/check-thread-menu.mjs FIXTURE SCRATCH [CHECKOUT]` to compare the
+commands, labels and shortcut hints. The driver also checks both entrances,
+phone taps, focus and returning from each submenu.
 
 ## Pinned pieces
 

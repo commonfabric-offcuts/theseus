@@ -198,12 +198,13 @@ test('the same message owns a renewed thumb and each canonical emoji revision', 
 
 test('a mismatched pin receipt cannot confirm another card or a whole dossier', async () => {
   const { pin, hints, state, sent } = setup();
+  const pinReceipt = r => ({ ...toolbarReceipt(r), result: { ...toolbarReceipt(r).result, changed: true } });
   for (const change of [{ message_id: 'child' }, { topic_id: 'trail' }, { kind: 'dossier' }, { pinned: false }]) {
-    state.receipt = r => ({ ...saved(r), result: { ...toolbarReceipt(r).result, ...change } });
+    state.receipt = r => ({ ...pinReceipt(r), result: { ...pinReceipt(r).result, ...change } });
     assert.equal(await pin(root, true), undefined);
     assert.match(hints.at(-1), /Unconfirmed/);
   }
-  state.receipt = toolbarReceipt;
+  state.receipt = pinReceipt;
   await pin(root, true);
   assert.equal(state.refreshes, 1);
   assert(sent.every(r => r === sent[0]));

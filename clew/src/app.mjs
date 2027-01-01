@@ -379,7 +379,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (topicOnly) selection.id = null;
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
-    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
+    topicId, refresh, navigate, dismissMenus: menus.dismiss, pinMenu: menus.pinMenu, mountPhoneNav, cancelPendingSearch,
   });
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,

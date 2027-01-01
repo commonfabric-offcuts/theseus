@@ -56,6 +56,7 @@ async function exercise(browser, origin, width, post) {
   async function menu(key, node = find('#thread-title:visible, #held-more:visible').first()) {
     await frame();
     await node.press('Shift+F10');
+    if (key === 'window') await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
     await press(find('[role=menu] [data-command="' + key + '"]'));
   }
   async function closeByKey(popup, shortcut) {

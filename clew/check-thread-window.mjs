@@ -23,7 +23,7 @@ async function openThreadMenu(page) {
   // Filling the draft can reveal the sticky heading at the next paint.
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   await page.locator(threadActions).press('Enter');
-  await page.locator('[role=menu]').waitFor();
+  if (page.viewportSize().width > 760) await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
 }
 
 // Decorate only the synthetic projection. Retain the real IDs, draft keys,
@@ -121,6 +121,7 @@ async function refusedReturn(browser, origin, native, quota = false) {
     const row = page.locator('#threads a[data-thread-id="' + id + '"]');
     assert(first && !await writer(page, id));
     await row.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
     const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
     if (quota) await child.setViewportSize({ width: 480, height: 640 });
     const saved = child.waitForEvent('requestfailed', req => {
@@ -533,7 +534,8 @@ async function check(browser, origin, width) {
   const menu = async selector => {
     await page.locator(selector).first().evaluate(el => { el.tabIndex = -1; el.focus(); });
     await page.keyboard.press('Shift+F10');
-    await page.locator('[role=menu]').waitFor();
+    if (selector !== '#messages .message-card') await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
+    else await page.locator('[role=menu]').waitFor();
   };
   const popup = async () => {
     const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
