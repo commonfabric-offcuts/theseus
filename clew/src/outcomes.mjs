@@ -181,17 +181,17 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
       if (!rows || needList) await load();
       else if (!fromFirst) {
         // A switch may have cancelled the only poll that saw a follow
-        // change. Only first() loaded these rows under this visit’s cursor.
+        // change. On first discovery the list itself is already fresh.
         needCounts = true;
         void load();
       }
       return rows?.find(row => row.id === id);
     },
-    changed(keys) {
+    changed(keys, recheckCounts) {
       const kinds = new Set(keys.map(key => key.resource_kind));
       needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||
         stamp != null && stamp !== live?.outcomes;
-      needCounts ||= ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
+      needCounts ||= recheckCounts || ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
         'dossier_move', 'checks', 'outcome_color', 'unfollowed_outcomes'].some(k => kinds.has(k));
       needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
       if (!rows || needList || needCounts || needPeople && !people.hidden) void load();

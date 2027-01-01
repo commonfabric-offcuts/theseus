@@ -191,29 +191,29 @@ test('a truncated tree uses a flat list from the first page through the last cur
   assert.deepEqual(paints.at(-1)[0].map(row => row.id), ['a','b','c']);
 });
 
-test('a bare visit keeps the actor checkpoint from before the first directory read', async () => {
-  const seen = [], errors = [], observed = [];
-  let seq = 10;
+test('discovery reads one combined baseline and reconciles only on the next refresh', async () => {
+  const calls = [], errors = [], rechecks = [];
   const api = { async view(name, args) {
-    const reply = result => ({ instance_id: 'board', ...result });
-    if (name === 'workspace_topics') return reply({ items: [row()] });
+    if (name === 'workspace_topics') return { instance_id: 'board', items: [row('a', 0, args.workspace_id)] };
     assert.equal(name, 'changes');
-    const windows = args.windows.map(w => {
-      seen.push([w.scope.kind, w.cursor?.after_seq]);
-      const follow = w.scope.kind === 'actor' && w.cursor?.after_seq === 10;
-      return windowPage(w, follow ? [key('unfollowed_outcomes', 'reader', 11)] : [], seq);
-    });
-    return reply({ windows, topics: [] });
+    calls.push(args.windows.map(w => [w.scope.kind, w.cursor?.after_seq]));
+    // A follow committed at 11 is already in the baseline. No key remains.
+    return { instance_id: 'board', windows: args.windows.map(w => windowPage(w, [], 11)), topics: [] };
   } };
   const list = topicList({ api, bootstrap, busy() {}, paint() {},
-    first() { seq = 11; return { id: 'w' }; },
-    lookup(id) { return { id, title: 'Orchard' }; },
-    changes(keys) { observed.push(...keys); },
+    first() { calls.push('list'); return { id: 'w' }; },
+    lookup(id, fromFirst) { assert.equal(fromFirst, id === 'w'); return { id, title: id }; },
+    changes(keys, recheckCounts) { assert.deepEqual(keys, []); rechecks.push(recheckCounts); },
     failed(error) { if (error) errors.push(error); },
   });
   await list.show();
+  assert.deepEqual(calls, ['list', [['workspace', undefined], ['actor', undefined]]]);
+  assert.deepEqual(rechecks, [false]);
+  await list.refresh();
+  assert.deepEqual(calls[2], [['workspace', 11], ['actor', 11]]);
+  await list.refresh();
+  await list.show('east');
   await list.refresh();
   assert.deepEqual(errors, []);
-  assert.deepEqual(seen, [['actor', undefined], ['workspace', undefined], ['workspace', 11], ['actor', 10]]);
-  assert.deepEqual(observed, [key('unfollowed_outcomes', 'reader', 11)]);
+  assert.deepEqual(rechecks, [false, true, false, false, false]);
 });

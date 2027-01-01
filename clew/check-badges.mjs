@@ -111,7 +111,9 @@ async function check(browser, origin, width) {
       const reads = [];
       const trace = request => {
         if (request.url() !== origin + '/api/view') return;
-        const { name } = request.postDataJSON();
+        const { name, args } = request.postDataJSON();
+        if (path === '/clew/' && name === 'changes' && !args.project)
+          reads.push(args.windows.map(w => w.scope.kind).join('+'));
         if (name === 'workspaces' || name === 'workspace_counts') reads.push(name);
       };
       page.on('request', trace);
@@ -120,7 +122,7 @@ async function check(browser, origin, width) {
       if (path.includes('topic=')) await page.locator('#reply[data-journal=ready] textarea').waitFor();
       page.off('request', trace);
       console.log(JSON.stringify({ engine, width, path, reads }));
-      assert.deepEqual(reads, ['workspaces']);
+      assert.deepEqual(reads, path === '/clew/' ? ['workspaces', 'workspace+actor'] : ['workspaces']);
       await page.evaluate(() => window.resumeLive());
     }
     const reader = await page.locator('#clew').elementHandle();
