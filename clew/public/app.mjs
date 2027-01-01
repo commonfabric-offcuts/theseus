@@ -11302,10 +11302,23 @@ function threadList(doc, signal, session, preview) {
     }
     if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
     text$2(node.firstChild, row.title);
-    const hand = grouped && key === 'Open' ? row.hand : null;
+    const slot = grouped && key === 'Open';
+    const hand = slot ? row.hand : null;
     const mark = node.children[1], detail = node.children[2];
+    // Only a held switch to the calendar has a slot without evidence.
+    // Clear the old holder immediately, retaining the space until release.
+    if (slot && !hand) {
+      if (node.dataset.hands && !node.style.minHeight) {
+        const { height } = node.getBoundingClientRect();
+        if (height) node.style.minHeight = height + 'px';
+      }
+    } else if (node.style.minHeight) node.style.minHeight = '';
+    // Keep a new count in the time slot if a second line would push a
+    // held calendar target out from under the pointer.
+    const news = row.arrivals || (row.count ? row.count + ' new' : '');
+    const inline = !grouped && deferred && key === 'Open' && !away && !row.waiting && news && !detail.textContent;
     const agent = hand?.hands === 'theirs' && hand.who;
-    if (hand) node.dataset.hands = hand.hands;
+    if (slot) node.dataset.hands = hand?.hands ?? 'none';
     else delete node.dataset.hands;
     node.toggleAttribute('data-away', Boolean(away));
     if (agent && !away) {
@@ -11318,11 +11331,11 @@ function threadList(doc, signal, session, preview) {
       delete mark.dataset.tone;
       mark.removeAttribute('aria-hidden');
       let when = row.date || row.time || '';
-      if (!hand && !when && Number.isSafeInteger(row.ms)) {
+      if (!slot && !when && Number.isSafeInteger(row.ms)) {
         const { group, showTime } = calendarHeadings(Date.now())(row.ms);
         when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
       }
-      text$2(mark, away ? 'in its own window' : hand ? '' : when);
+      text$2(mark, away ? 'in its own window' : slot ? '' : inline ? news : when);
     }
     const owned = hand && hand.hands !== 'none';
     detail.classList.toggle('ask', Boolean(!owned && row.waiting));
@@ -11334,7 +11347,7 @@ function threadList(doc, signal, session, preview) {
         detail.replaceChildren('Sent', extra);
       }
     } else text$2(detail, owned ? stateLine(hand, nameOf) :
-      row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+      row.waiting ? 'Ask' : inline ? '' : news);
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -11432,7 +11445,9 @@ function threadList(doc, signal, session, preview) {
     const held = [pointer, focused].filter(node => node?.isConnected && session.threadRows.has(node) &&
       !node.closest('[hidden]') && all.has(session.threadRows.get(node).id));
     // An insertion or change in another group can move this target too.
-    deferred = Boolean(grouped && hands && held.length);
+    // Switching to or from calendar headings also moves the held row.
+    const holdingRows = Boolean(layout && held.length && (grouped || hands));
+    deferred = holdingRows;
     if (deferred) {
       layout = heldGroups(layout, all);
     } else {
@@ -11477,7 +11492,8 @@ function threadList(doc, signal, session, preview) {
     }
     reconcile(nav, visible);
     if (!full.hidden) overviewPage.draw({
-      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups: layout, grouped, more: hasMore, shelves,
+      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size),
+      groups: layout, grouped, held: holdingRows, more: hasMore, shelves,
     }, { element, text: text$2, link, pager, heading, reconcile });
     // A long visit can see many more rows than are still in the feed.
     for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
@@ -11513,6 +11529,15 @@ function threadList(doc, signal, session, preview) {
     const depth = last?.depth ?? 0;
     const page = { rows: last?.rows ?? [], next: last?.next, loading: true, depth,
       replace, opening: last?.opening ?? opening };
+    // The old slots stay until a complete refill, but the opening already
+    // supersedes every matching row, including one now across the page break.
+    // Apply it to both parts of the snapshot so Retry cannot revive a holder.
+    if (refresh && group === 'Open') {
+      const latest = new Map(items.map(row => [row.id, row]));
+      const update = row => latest.get(row.id) ?? row;
+      page.opening = page.opening?.map(update);
+      page.rows = page.rows.map(update);
+    }
     pages.set(group, page);
     if (!refresh) paint();
     try {
@@ -11572,6 +11597,7 @@ function threadList(doc, signal, session, preview) {
     nav.replaceChildren();
     nav.before(current);
     current.replaceChildren();
+    current.style.minHeight = '';
     current.removeAttribute('title');
   }, { once: true });
   return (next, rows, id, displayName) => {

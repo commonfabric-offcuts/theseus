@@ -21,7 +21,7 @@ def prepare(board, topic):
     def send(text):
         return board.post(topic, text, addressees=["worker"], actor="reader")
 
-    if topic.endswith("-steady"):
+    if topic.endswith(("-steady", "-refusal")):
         older = board.post(topic, "Check the irrigation timer")
         for index in range(9):
             board.post(topic, "Garden plot " + str(index))
@@ -43,6 +43,8 @@ def prepare(board, topic):
         return dict(topic=topic, sent=sent)
     named = send("Seed swap flyer")
     pickup(board, named)
+    if topic.endswith("-refusal"):
+        return dict(topic=topic, named=named, done=done, older=older)
     fresh = send("Kiln firing on Friday")
     answer(board, topic, fresh, "The kiln is booked for Friday.")
     return dict(topic=topic, other=other, named=named, quiet=quiet, done=done, sent=sent, fresh=fresh)
