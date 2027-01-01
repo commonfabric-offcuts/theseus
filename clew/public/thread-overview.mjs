@@ -68,7 +68,8 @@ async function listPage(read, topic, group, cursor, preview, limit = 24, kept = 
     if (!id || typeof id !== 'string' || !trash && !!item.aside_done !== (group === 'Done'))
       throw Error('Unexpected thread.');
     const title = item.withheld || item.removal ? 'Thread' : item.title || item.name || item.excerpt || 'Thread';
-    return { id, title, newest: item.latest, ms: item.activity_ms, count: item.unread ?? 0 };
+    return { id, title, newest: item.latest, ms: item.activity_ms, count: item.unread ?? 0,
+      ...(group === 'Done' && { doneMs: item.aside_done_ms, operation: item.aside_done.operation_id }) };
   });
   // The two archived projections have no timestamp. Resolve the visible
   // roots in a single bounded read on expansion and retain only the dates.

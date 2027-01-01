@@ -15,7 +15,7 @@ import { mountFolds } from './folds.mjs';
 import { shownTime } from '../../web/times.mjs';
 import { knowledgePage } from './knowledge-load.mjs';
 import { teamPage } from './team-load.mjs';
-import { mountKeys } from './keys.mjs';
+import { mountKeys, mountThreadKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
@@ -441,12 +441,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     messages.removeAttribute('aria-busy');
     notice.failed();
   };
-  const threadRows = new WeakMap();
-  const menus = mountMenus(page, signal, session, { threadRows,
+  const threadRows = new WeakMap(), completion = {};
+  const menus = mountMenus(page, signal, session, { threadRows, completion,
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
   });
+  mountThreadKeys(page, signal, { current: menus.current, finishThread: menus.finish, undoThread: menus.undoThread });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
   const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry();
@@ -478,7 +479,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
     message: actor => writer?.message(actor), navigate: href => navigate(href),
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows, completion,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
@@ -525,6 +526,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
     if (!initial) return team?.update();
+    completion.ready = true;
+    completion.present?.();
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
@@ -777,7 +780,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #cover-result, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;

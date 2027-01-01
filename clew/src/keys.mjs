@@ -51,6 +51,38 @@ export function paneCommand(action, row, page, { navigate, openAll, foldAll, fin
   }
 }
 
+export function threadKey(event) {
+  if (!event.metaKey || event.altKey || event.shiftKey && event.ctrlKey) return;
+  if (event.key === 'ArrowRight') return event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread';
+  if (event.ctrlKey || event.shiftKey) return;
+  if (event.key === 'Backspace') return 'trash';
+  if (event.key.toLowerCase() === 'z') return 'undo';
+}
+
+export function mountThreadKeys(page, signal, { current, finishThread, undoThread }) {
+  const doc = page.ownerDocument;
+  doc.addEventListener('keydown', event => {
+    const key = threadKey(event);
+    if (!key || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() ||
+        page.hasAttribute('data-new-thread') || doc.querySelector('[role=menu]:not([hidden]), dialog[open], [aria-modal=true]:not([hidden])') ||
+        doc.getElementById('messages').inert || page.inert ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-threads, .show-settings') ||
+        event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
+    if (key === 'undo') {
+      const run = undoThread();
+      if (!run) return;
+      event.preventDefault();
+      if (!event.repeat) run();
+      return;
+    }
+    const source = event.target.closest('a[data-thread-id]');
+    const id = source?.dataset.threadId || doc.getElementById('messages').dataset.threadId;
+    if (!id || !source && page.hasAttribute('data-away')) return;
+    event.preventDefault();
+    if (!event.repeat) finishThread(id, key, source);
+  }, { signal, capture: true });
+}
+
 export function mountKeys(page, signal, actions) {
   const doc = page.ownerDocument;
   let lastMessage, lastThread, waiting;

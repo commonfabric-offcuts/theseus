@@ -19,6 +19,11 @@ def prepare(board, suffix):
                       {"message_id": root}, {"aside_revision": 0}, actor="reader")
 
     active = empty("active", "Garden plans")
+    if suffix.startswith("finish"):
+        other = board.post(active, "Where should we plant the new fruit trees?")
+        root = board.post(active, "Can we use the greenhouse before the first frost?", actor="reader")
+        result = board.post(active, "I fitted a new pane and checked the windows.", root)
+        return dict(topic=active, root=root, result=result, other=other)
     prior = board.post(active, "Choose a spot for the greenhouse")
     kept = board.post(active, "Check the soil before planting")
     file(kept, keep=True)
@@ -68,9 +73,11 @@ def main():
             action = line.strip()
             if action == "stop":
                 return
-            if action in ("390", "1280", "1440"):
+            if action in ("390", "1280", "1440", "finish390", "finish1280", "finish1440"):
                 data = prepare(board, action)
                 result = data
+            elif action == "other-post":
+                result = board.post(data["topic"], "The orchard has room for one more tree.", data["other"], ["reader"])
             elif action == "arrival":
                 result = board.post(data["active"], "The seedlings are ready.", data["prior"], ["reader"])
             else:

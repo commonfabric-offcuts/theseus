@@ -186,11 +186,24 @@ When the opening reports threads closed with Keep on the original page,
 Clew reads the inclusive active list with `topic_open_dossiers`.
 
 Shift-Command-Right marks a thread done. Control-Command-Right archives it.
+Command-Delete moves it to Trash. Command-Z undoes the last of those three
+actions while its Undo control is visible. Editing fields keep their own shortcuts.
 Only a matching committed receipt closes the selected thread. Undo lasts
 eight seconds and checks the revision before returning to the reading
 position. A change to another thread leaves this one open. A popup returns
 its filing notice to the opener. Repeating the shortcut on a filed thread
 offers Reopen or Bring back without sending another filing command.
+
+The cover opens the result link or its source message. The same result
+appears beside Done after the last message in an open thread. The button
+fills for a proposed result with a stated goal and no outstanding question
+for the owner. Release notices and incomplete previews stay outlined.
+
+After confirmation, a keypress skips the finish. Reduced motion goes straight
+to the summary. Return opens the next thread. Done today uses completion
+dates from the loaded Done rows and matching receipt. It never requests a
+page to fill the dots or guesses dates from recent activity. A partial count
+is marked “At least”. Older undated completions have no dot.
 
 When filing removes a focused row, the next shortcut acts on the following
 row, then the previous row if needed, then focus moves to New thread.
@@ -206,6 +219,7 @@ Only active rows show activity times on the topic page. Done and Archived
 give the title the full row unless the thread is open in another window.
 Run `check-topic-page.mjs`
 with the same fixture and scratch arguments as `check-outcomes.mjs`.
+Append the checkout path and `completion` for the Done, Undo and Trash checks.
 Set `CLEW_PICTURES` to capture the three topic states at each width.
 
 ## Reply

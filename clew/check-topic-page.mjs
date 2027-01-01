@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { checkCompletion } from './check-completion.mjs';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -415,7 +416,8 @@ for (const engine of [chromium, webkit]) {
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     for (const width of [1440,1280,390]) {
-      const result = await exercise(browser, origin, width, async topic => {
+      const run = process.argv[5] === 'completion' ? checkCompletion : exercise;
+      const result = await run(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);
       });

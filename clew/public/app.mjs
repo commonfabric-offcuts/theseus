@@ -3782,6 +3782,10 @@ function spokenTime(ms, form, now = clock$1.now()) {
   return (words[form] ?? words.day)[kind];
 }
 
+function pendingPayload(payload) {
+  return Boolean(payload && payload.kind !== 'release' && !payload.done && !payload.shipment);
+}
+
 // Shared fence boundaries for rendering and Notebook card/stack splitting.
 // Inputs are lines without their CRLF ending; offsets refer to those lines.
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -10854,6 +10858,66 @@ function showAsk(entry, ask, session, handlers) {
   };
 }
 
+// A new opening may be for an unrelated arrival. Invalidate the carried
+// marks only on evidence that they may no longer be on this shelf.
+function retainDone(receipt, previous, total, open, messages) {
+  if (!receipt?.done || total < previous || !total) return;
+  const obsolete = new Set(open.map(row => row.id));
+  for (const { stack_position: pos } of messages.values()) {
+    if (!pos) continue;
+    if (!pos.below || pos.aside_keep || pos.trashed || !pos.aside_done ||
+        pos.root_id === receipt.message_id && pos.aside_done.operation_id !== receipt.done.operation_id)
+      obsolete.add(pos.root_id);
+  }
+  if (obsolete.has(receipt.message_id)) return;
+  if (!receipt.loadedDone) return receipt;
+  return { ...receipt, loadedDone: receipt.loadedDone.filter(row => !obsolete.has(row.id)) };
+}
+
+// The Done shelf is paged. Only a confirmed completion date can give
+// a thread a dot. An activity date may be weeks earlier or later.
+function doneToday(shelf, total, receipt, now = Date.now(), messages) {
+  const day = new Date(now).toDateString();
+  const rows = new Map(shelf?.rows.map(row => [row.id, row]));
+  const pending = shelf?.loading || shelf?.error || shelf?.next != null;
+  // The opening can include an already finished thread, for instance
+  // after a direct link. Its position carries the same mark as the shelf.
+  if (messages && rows.size < total) for (const { stack_position: pos } of messages.values()) {
+    if (!pos?.below || pos.aside_keep || pos.trashed || !pos.aside_done?.operation_id || rows.has(pos.root_id)) continue;
+    rows.set(pos.root_id, { operation: pos.aside_done.operation_id, doneMs: pos.aside_done_ms });
+  }
+  if (receipt?.done && receipt.done_ms && (pending || rows.size < total) && !rows.has(receipt.message_id)) {
+    rows.set(receipt.message_id, { operation: receipt.done.operation_id, doneMs: receipt.done_ms });
+  }
+  const dots = [];
+  let partial = !!pending || rows.size !== total;
+  for (const row of rows.values()) {
+    if (!row.operation || !Number.isSafeInteger(row.doneMs) || row.doneMs <= 0) partial = true;
+    else if (new Date(row.doneMs).toDateString() === day) dots.push(row.operation);
+  }
+  return { dots, partial };
+}
+
+function paintToday(host, { dots, partial }) {
+  const doc = host.ownerDocument;
+  if (!host.firstChild) {
+    host.className = 'done-today';
+    host.append('Done today', doc.createElement('div'), doc.createElement('div'));
+    host.firstElementChild.setAttribute('aria-hidden', 'true');
+  }
+  const row = host.firstElementChild, count = dots.length;
+  host.hidden = false;
+  row.hidden = host.lastElementChild.hidden = !count;
+  const label = count ? (partial ? 'At least ' : '') + count + (count === 1 ? ' thread' : ' threads') + ' finished today' : '';
+  if (host.lastElementChild.textContent !== label) host.lastElementChild.textContent = label;
+  const same = row.childElementCount === count && dots.every((op, i) => row.children[i].dataset.operation === op);
+  if (!same) row.replaceChildren(...dots.map(operation => {
+    const dot = doc.createElement('i');
+    dot.dataset.operation = operation;
+    return dot;
+  }));
+}
+
 // Share one request, including a close and reopen before the first response.
 let loading;
 function loadOverview() {
@@ -11072,6 +11136,9 @@ function threadList(doc, signal, session, preview) {
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
   let views, items, active, counts, more;
+  let receipt = session.closed?.result;
+  const today = doc.createElement('div'), fullToday = doc.getElementById('overview-done');
+  session.completion.loadedDone = () => pages.get('Done')?.rows.map(({ id, operation, doneMs }) => ({ id, operation, doneMs }));
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
@@ -11179,6 +11246,14 @@ function threadList(doc, signal, session, preview) {
     if (hasMore) visible.push(pager('Open'));
     const totals = shelfTotals(counts);
     showTopic(all, hasMore, totals);
+    if (views.topic.kind !== 'conversation') {
+      const shelf = pages.get('Done');
+      const prior = receipt?.loadedDone;
+      const state = doneToday(shelf?.rows.length || !prior ? shelf : { rows: prior }, totals.Done, receipt, Date.now(), views.messages);
+      paintToday(today, state);
+      visible.push(today);
+      if (!full.hidden) paintToday(fullToday, state);
+    }
     let first = true;
     for (const group of sections$2) {
       if (!totals[group]) continue;
@@ -11283,6 +11358,8 @@ function threadList(doc, signal, session, preview) {
     topic.hidden = true;
     openRows.replaceChildren();
     pastRows.replaceChildren();
+    fullToday.replaceChildren();
+    fullToday.hidden = true;
     nav.replaceChildren();
     nav.before(current);
     current.replaceChildren();
@@ -11290,6 +11367,8 @@ function threadList(doc, signal, session, preview) {
   }, { once: true });
   return (next, rows, id) => {
     const changed = views !== next, previous = items;
+    if (changed && views && receipt)
+      receipt = retainDone(receipt, counts?.done, next.threadCounts?.done, rows, next.messages);
     views = next;
     active = id;
     items = rows;
@@ -13930,9 +14009,27 @@ function threadsOf(views) {
   });
 }
 
+function canFinish(thread, topic) {
+  const root = thread?.messages[0];
+  return !!root && root.id === thread.id && root.stack_position?.root_id === thread.id &&
+    topic.kind !== 'conversation' && !root.removal && !root.withheld && !root.withdrawal &&
+    !root.acts?.trashed && activeThread(thread);
+}
+
+function readyToFinish(cover, messages, size) {
+  const owner = cover?.owner;
+  // An unseen reply can still be waiting on the owner. Never suggest
+  // completion from an incomplete preview.
+  if (!owner || !pendingPayload(cover.payload) || cover.payload.done_by ||
+      !cover.birth?.done_when?.trim() || messages.length < size) return false;
+  return !cover.waiting?.some(wait => !wait.met && (wait.actor_id || owner) === owner) &&
+    !messages.some(({ question, removal, withdrawal, withheld }) => !removal && !withdrawal && !withheld &&
+      question?.state === 'waiting' && !question.archived && question.waiting_on?.includes(owner));
+}
+
 function activeThread(group) {
   const position = group.messages[0].stack_position;
-  return !position?.trashed && (!position?.below || position.aside_keep);
+  return !position?.trashed && (!position?.below || !!position.aside_keep);
 }
 
 function chooseThread(groups, target, active) {
@@ -14020,11 +14117,14 @@ function mountThreads(host, signal, session) {
   const title = doc.getElementById('thread-title');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
   const list = threadList(doc, signal, session, previewRows);
+  const finish = doc.getElementById('finish-thread'), done = doc.getElementById('mark-done');
   let active = session.topicOnly ? null : undefined, boundary;
   signal.addEventListener('abort', () => {
     title.textContent = people.textContent = '';
     title.hidden = people.hidden = end.hidden = true;
     end.replaceChildren();
+    finish.hidden = true;
+    finish.firstElementChild.textContent = '';
     delete host.dataset.threadId;
   }, { once: true });
   return (views, target, nameOf) => {
@@ -14037,6 +14137,15 @@ function mountThreads(host, signal, session) {
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
     const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
+    finish.hidden = !canFinish(thread, views.topic);
+    session.completion.thread = null;
+    session.completion.conversation = views.topic.kind === 'conversation';
+    if (!finish.hidden) {
+      const cover = thread.cover, size = views.threadSizes?.get(active) ?? Infinity;
+      text$1(finish.firstElementChild, cover?.payload?.text ?? '');
+      done.classList.toggle('ready', readyToFinish(cover, thread.messages, size));
+      session.completion.thread = { thread, cover, size, nameOf, reader: views.reader };
+    }
     if (!thread) return null;
     thread.showCount = showCount;
     text$1(title, thread.title);
@@ -14513,6 +14622,30 @@ function observeReading(host, signal, { api, bootstrap }, cards, onRead) {
   return { painted, schedule };
 }
 
+function sharedLinkTarget(row) {
+  return writtenLink(row.page_target ?? row.url);
+}
+
+function sharedLinkAnchor(doc, row, words = null) {
+  const target = sharedLinkTarget(row);
+  if (!target) return null;
+  const anchor = linkNode(doc, '', target);
+  if (!words) {
+    words = doc.createElement('span');
+    words.className = 'cover-delivery-title';
+    words.textContent = row.title;
+  }
+  anchor.append(words);
+  if (anchor.target === '_blank') {
+    const arrow = doc.createElement('span');
+    arrow.className = 'cover-delivery-arrow';
+    arrow.textContent = '↗';
+    arrow.setAttribute('aria-hidden', 'true');
+    anchor.append(arrow);
+  }
+  return anchor;
+}
+
 // Switching the Reader's To never merges two drafts. The writing is every
 // field the editor takes as writing (WRITING_FIELDS) and any image chosen for
 // it. When the place left holds writing and the other place holds none, the
@@ -14946,6 +15079,14 @@ function draw(surface, content, cover, credit, request, selected, remember) {
       item.append(...inlineNodes(value, { doc }));
     }
   }
+  const payload = cover.payload;
+  if (payload?.message_id) {
+    const link = payload.link && sharedLinkAnchor(doc, { url: payload.link, title: payload.text });
+    const result = link || add(surface, 'a', '', payload.text);
+    if (link) surface.append(link);
+    else result.href = '/clew/?' + new URLSearchParams({ topic: doc.getElementById('clew').dataset.topic, message: payload.message_id });
+    result.id = 'cover-result';
+  }
   const bar = add(surface, 'div', 'cover-bar');
   if (tabs.length) sections(bar, tabs, selected, remember);
   const source = add(bar, 'span', 'cover-source');
@@ -15038,7 +15179,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     const cover = thread.cover;
     const credit = cover?.by && nameOf(cover.by);
     const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
-      cover.stands, cover.birth, cover.sections]);
+      cover.stands, cover.birth, cover.sections, cover.payload]);
     if (nextKey === key) return;
     key = nextKey;
     // Only restore a control from this cover. A live edit must never
@@ -15050,7 +15191,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     surface.hidden = true;
     if (!cover) return position.describe();
     const content = coverContent(cover);
-    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
+    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length && !cover.payload?.message_id) {
       position.describe();
       return;
     }
@@ -16534,18 +16675,7 @@ function mountMenus(page, signal, session, actions) {
   }
   const selected = () => doc.getElementById('messages').dataset.threadId;
   doc.getElementById('close-thread').addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
-  doc.addEventListener('keydown', event => {
-    if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
-        event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
-        page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
-        doc.documentElement.matches('.show-team, .show-knowledge, .show-threads') ||
-        event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
-    const source = event.target.closest('a[data-thread-id]');
-    const id = source?.dataset.threadId || selected();
-    if (!id) return;
-    event.preventDefault();
-    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread', source);
-  }, { signal, capture: true });
+  doc.getElementById('mark-done').addEventListener('click', () => finish(selected(), 'mark-done'), { signal });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
     if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
@@ -16656,7 +16786,8 @@ function mountMenus(page, signal, session, actions) {
   }, { signal });
   if (ready) mount(ready);
   return {
-    start, dismiss,
+    start, dismiss, finish, current,
+    undoThread: () => live?.undoThread(),
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;
@@ -17621,6 +17752,38 @@ function paneCommand(action, row, page, { navigate, openAll, foldAll, finishThre
     const id = row.parentElement.dataset.threadId;
     if (id) return () => finishThread(id);
   }
+}
+
+function threadKey(event) {
+  if (!event.metaKey || event.altKey || event.shiftKey && event.ctrlKey) return;
+  if (event.key === 'ArrowRight') return event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread';
+  if (event.ctrlKey || event.shiftKey) return;
+  if (event.key === 'Backspace') return 'trash';
+  if (event.key.toLowerCase() === 'z') return 'undo';
+}
+
+function mountThreadKeys(page, signal, { current, finishThread, undoThread }) {
+  const doc = page.ownerDocument;
+  doc.addEventListener('keydown', event => {
+    const key = threadKey(event);
+    if (!key || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() ||
+        page.hasAttribute('data-new-thread') || doc.querySelector('[role=menu]:not([hidden]), dialog[open], [aria-modal=true]:not([hidden])') ||
+        doc.getElementById('messages').inert || page.inert ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-threads, .show-settings') ||
+        event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
+    if (key === 'undo') {
+      const run = undoThread();
+      if (!run) return;
+      event.preventDefault();
+      if (!event.repeat) run();
+      return;
+    }
+    const source = event.target.closest('a[data-thread-id]');
+    const id = source?.dataset.threadId || doc.getElementById('messages').dataset.threadId;
+    if (!id || !source && page.hasAttribute('data-away')) return;
+    event.preventDefault();
+    if (!event.repeat) finishThread(id, key, source);
+  }, { signal, capture: true });
 }
 
 function mountKeys(page, signal, actions) {
@@ -19875,12 +20038,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     messages.removeAttribute('aria-busy');
     notice.failed();
   };
-  const threadRows = new WeakMap();
-  const menus = mountMenus(page, signal, session, { threadRows,
+  const threadRows = new WeakMap(), completion = {};
+  const menus = mountMenus(page, signal, session, { threadRows, completion,
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
   });
+  mountThreadKeys(page, signal, { current: menus.current, finishThread: menus.finish, undoThread: menus.undoThread });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
   const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry();
@@ -19912,7 +20076,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
     message: actor => writer?.message(actor), navigate: href => navigate(href),
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows, completion,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
   });
@@ -19959,6 +20123,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     window[inspection] = () => workingSet(views, messages.querySelectorAll('.message-card').length);
     messages.removeAttribute('aria-busy');
     if (!initial) return team?.update();
+    completion.ready = true;
+    completion.present?.();
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
@@ -20211,7 +20377,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #cover-result, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
@@ -20291,4 +20457,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { sourcePosition as $, orderOf as A, arrangeItems as B, moved as C, toSave as D, same$1 as E, rememberReturn as F, openWindow as G, pendingReturn as H, threadId as I, rails as J, menuRouteHash as K, dossierMenuRoute as L, dayStart as M, nextDayStart as N, spokenTime as O, imageTypes as P, fileAttachmentType as Q, fileDigest as R, shownTime as S, writtenLink as T, actorName as U, mountMentions as V, messagePreview as W, watchDays as X, initials as Y, faceTone as Z, actorChoice as _, mountAsk as a, rangeOf as a0, drawWords as a1, mountReply as a2, fenceOpen as a3, fenceEnd as a4, opaquePersonId as a5, paintActorChoice as a6, appendOutside as a7, markSeatEnded as a8, sourceSpan as a9, pngPicture as aA, shownSize as aB, fileSize as aC, fileGlyph as aD, afterPaint as aE, RuntimeAuthority as aF, actorId as aG, nameForId as aH, atomicLinkSpan as aa, inlineSpanAt as ab, listIndentColumns as ac, hasBlockMarker as ad, parseBlocks as ae, caretRangeOf as af, cells as ag, paintEdges as ah, inheritSourceSpan as ai, markSourceDecoration as aj, drawnText as ak, caretPosition as al, rejectedPaste as am, WRITING_FIELDS as an, RecoveryJournal as ao, imageBarrier as ap, editorKey as aq, restoreEditor as ar, Editor as as, EditorSession as at, Uploads as au, WaitingWrites as av, isBusy as aw, SharedReadTiming as ax, unconfirmed as ay, timingCall as az, listLineParts as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, mayAskForUpdate as g, formatNodes as h, inlineWords as i, literalHTMLNodes as j, inlineNodes as k, laterMenu as l, messageDetails as m, checkedView as n, reloader as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, glyph as s, timeNode as t, attemptOf as u, mayReact as v, reactionChips as w, label as x, reactionsOf as y, thumbed as z };
+export { actorChoice as $, reactionsOf as A, thumbed as B, orderOf as C, arrangeItems as D, moved as E, toSave as F, same$1 as G, rememberReturn as H, openWindow as I, pendingReturn as J, rails as K, threadId as L, menuRouteHash as M, dossierMenuRoute as N, dayStart as O, nextDayStart as P, spokenTime as Q, imageTypes as R, fileAttachmentType as S, fileDigest as T, shownTime as U, writtenLink as V, actorName as W, mountMentions as X, watchDays as Y, initials as Z, faceTone as _, mountAsk as a, sourcePosition as a0, rangeOf as a1, drawWords as a2, mountReply as a3, fenceOpen as a4, fenceEnd as a5, opaquePersonId as a6, paintActorChoice as a7, appendOutside as a8, markSeatEnded as a9, timingCall as aA, pngPicture as aB, shownSize as aC, fileSize as aD, fileGlyph as aE, afterPaint as aF, RuntimeAuthority as aG, actorId as aH, nameForId as aI, sourceSpan as aa, atomicLinkSpan as ab, inlineSpanAt as ac, listIndentColumns as ad, hasBlockMarker as ae, parseBlocks as af, caretRangeOf as ag, cells as ah, paintEdges as ai, inheritSourceSpan as aj, markSourceDecoration as ak, drawnText as al, caretPosition as am, rejectedPaste as an, WRITING_FIELDS as ao, RecoveryJournal as ap, imageBarrier as aq, editorKey as ar, restoreEditor as as, Editor as at, EditorSession as au, Uploads as av, WaitingWrites as aw, isBusy as ax, SharedReadTiming as ay, unconfirmed as az, listLineParts as b, linkNode as c, literalTextAt as d, editMark as e, formatWords as f, mayAskForUpdate as g, formatNodes as h, inlineWords as i, literalHTMLNodes as j, inlineNodes as k, laterMenu as l, messageDetails as m, checkedView as n, reloader as o, pinUpdateButton as p, quoteLinePrefix as q, routeHref as r, glyph as s, timeNode as t, messageWriter as u, messagePreview as v, attemptOf as w, mayReact as x, reactionChips as y, label as z };

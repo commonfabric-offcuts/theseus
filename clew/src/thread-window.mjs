@@ -184,7 +184,10 @@ export function windowView(session, life, navigate) {
     const publish = (saved, returning = false) => {
       Object.assign(ticket, saved);
       channel.postMessage({ ...ticket, returning });
-      try { sessionStorage.setItem(key, JSON.stringify(ticket)); } catch { /* reload still has the original pointer */ }
+      // Pagehide can publish again after the return. Keep the receipt on
+      // the channel, but never store the summary text on this device.
+      const { closed, ...pointer } = ticket;
+      try { sessionStorage.setItem(key, JSON.stringify(pointer)); } catch { /* reload still has the original pointer */ }
     };
     let frame;
     const update = () => {

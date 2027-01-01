@@ -1,3 +1,4 @@
+import { pendingPayload } from '../../web/dossier-waits.mjs';
 import { askFor } from './feed-ask.mjs';
 import { threadList } from './thread-list.mjs';
 import { gather, ordered, stackCover, stackName } from '../../web/stack-order.mjs';
@@ -59,9 +60,27 @@ export function threadsOf(views) {
   });
 }
 
+export function canFinish(thread, topic) {
+  const root = thread?.messages[0];
+  return !!root && root.id === thread.id && root.stack_position?.root_id === thread.id &&
+    topic.kind !== 'conversation' && !root.removal && !root.withheld && !root.withdrawal &&
+    !root.acts?.trashed && activeThread(thread);
+}
+
+export function readyToFinish(cover, messages, size) {
+  const owner = cover?.owner;
+  // An unseen reply can still be waiting on the owner. Never suggest
+  // completion from an incomplete preview.
+  if (!owner || !pendingPayload(cover.payload) || cover.payload.done_by ||
+      !cover.birth?.done_when?.trim() || messages.length < size) return false;
+  return !cover.waiting?.some(wait => !wait.met && (wait.actor_id || owner) === owner) &&
+    !messages.some(({ question, removal, withdrawal, withheld }) => !removal && !withdrawal && !withheld &&
+      question?.state === 'waiting' && !question.archived && question.waiting_on?.includes(owner));
+}
+
 function activeThread(group) {
   const position = group.messages[0].stack_position;
-  return !position?.trashed && (!position?.below || position.aside_keep);
+  return !position?.trashed && (!position?.below || !!position.aside_keep);
 }
 
 export function chooseThread(groups, target, active) {
@@ -149,11 +168,14 @@ export function mountThreads(host, signal, session) {
   const title = doc.getElementById('thread-title');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
   const list = threadList(doc, signal, session, previewRows);
+  const finish = doc.getElementById('finish-thread'), done = doc.getElementById('mark-done');
   let active = session.topicOnly ? null : undefined, boundary;
   signal.addEventListener('abort', () => {
     title.textContent = people.textContent = '';
     title.hidden = people.hidden = end.hidden = true;
     end.replaceChildren();
+    finish.hidden = true;
+    finish.firstElementChild.textContent = '';
     delete host.dataset.threadId;
   }, { once: true });
   return (views, target, nameOf) => {
@@ -166,6 +188,15 @@ export function mountThreads(host, signal, session) {
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
     const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
+    finish.hidden = !canFinish(thread, views.topic);
+    session.completion.thread = null;
+    session.completion.conversation = views.topic.kind === 'conversation';
+    if (!finish.hidden) {
+      const cover = thread.cover, size = views.threadSizes?.get(active) ?? Infinity;
+      text(finish.firstElementChild, cover?.payload?.text ?? '');
+      done.classList.toggle('ready', readyToFinish(cover, thread.messages, size));
+      session.completion.thread = { thread, cover, size, nameOf, reader: views.reader };
+    }
     if (!thread) return null;
     thread.showCount = showCount;
     text(title, thread.title);
