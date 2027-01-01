@@ -156,6 +156,14 @@ async function exercise(browser, { origin, instance }, width) {
     if (phone) await press(directory.locator('#phone-nav [aria-controls=topic-panel]'));
     const directoryRetry = directory.locator('#retry-outcomes');
     await directoryRetry.waitFor();
+    assert(await directoryRetry.evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      const panel = button.parentElement.getBoundingClientRect();
+      const style = getComputedStyle(button);
+      const retry = getComputedStyle(document.getElementById('retry'));
+      return bounds.height >= 44 && bounds.right <= panel.right - 10 &&
+        style.backgroundColor === retry.backgroundColor && style.color === retry.color;
+    }), 'Directory Retry has the shared style and fits the topic panel');
     await screenshot(directory, 'empty-directory');
     assert.equal(await directory.locator('#outcomes button[data-outcome]').count(), 0);
     assert(directoryState.failed.length >= 2);

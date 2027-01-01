@@ -149,7 +149,7 @@ button:enabled, a[href] { cursor: pointer; }
   color: var(--read);
 }
 #passkey-title { color: var(--ink); font-weight: 600; line-height: 1.12; }
-#passkey-action, #retry, #retry-topics {
+#passkey-action, #retry, #retry-topics, #retry-outcomes {
   padding: 12px 15px;
   background: var(--ink);
   border: 0;

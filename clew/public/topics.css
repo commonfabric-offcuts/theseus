@@ -114,6 +114,12 @@
 #people { color: var(--read); }
 #people:not([hidden]) { padding-block: 2px; }
 #topic-scroll > button:not(.rail-heading) { margin-left: 86px; }
+#topic-scroll > #retry-outcomes {
+  margin-inline: var(--topic-inset) 12px;
+  max-width: calc(100% - var(--topic-inset) - 12px);
+  min-height: 44px;
+  text-align: left;
+}
 #topic-scroll, #threads {
   min-height: 0;
   overflow-y: auto;
