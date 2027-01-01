@@ -488,6 +488,7 @@ async function checkDisclosure(browser, origin, width) {
       if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
       const response = await route.fetch(), json = await response.json();
       instance = json.instance_id;
+      json.feed = expandPositions(json.feed);
       const feed = json.feed, [peer, own, last, short, brief] = [...feed.items].sort((a, b) => a.seq - b.seq);
       const notes = ['The first six are secure.', 'Two shackles were worn.', 'I replaced both.',
         'I wrote down the sizes.', 'Three moorings still need chain.', 'Twelve metres each.',
@@ -632,6 +633,7 @@ async function checkBlocks(browser, origin, width) {
       const { name, args } = route.request().postDataJSON();
       if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
       const response = await route.fetch(), json = await response.json();
+      json.feed = expandPositions(json.feed);
       const { feed } = json;
       feed.items = feed.items.sort((a, b) => a.seq - b.seq).slice(0, samples.length);
       const root = feed.items[0].id;
