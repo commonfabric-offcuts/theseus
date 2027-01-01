@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import functools
 import io
 import json
@@ -129,12 +130,26 @@ class Ledger(unittest.TestCase):
         for pattern in ("is back (reader)", 'rail\'s "? Pointer', "a + b", "refused at submission.prepare)"):
             self.assertFalse(selects_its_words(pattern), pattern)
 
+    def test_focused_card_cases_are_known_to_the_standalone_harness(self):
+        # tools/native.py exposes this mode only for individual acts. Its
+        # --act-case argument is an exact name, not a hosted case filter.
+        self.assertNotIn("card-bottom-tools", {step.name for step in release_check.NATIVE_STEPS})
+        harness = (acts.REPO / "tests/card_bottom_tools_796_native.mjs").read_text()
+        declaration = re.search(r"^const actCases = (\[.*\]);$", harness, re.MULTILINE)
+        self.assertIsNotNone(declaration)
+        names = ast.literal_eval(declaration.group(1))
+        ledger = json.loads((acts.REPO / "tests/acts.json").read_text())
+        cases = [a["check"]["case"] for a in ledger["acts"] if a["check"].get("native") == "card-bottom-tools"]
+        for case in cases:
+            self.assertIn(case, names)
+        self.assertCountEqual(cases, ["pop-out", "touch-pop-out", "late-image"])
+
     def test_every_browser_case_filter_selects_the_case_its_words_name_as_its_harness_reads_it(self):
         # A filter that selects no case runs none, prints no FAILED line, and tools/acts.py can never count its act caught.
         steps = {step.name: step for step in release_check.NATIVE_STEPS}
         for act in json.loads((acts.REPO / "tests" / "acts.json").read_text())["acts"]:
             check = act["check"]
-            if "native" not in check:
+            if "native" not in check or check["native"] == "card-bottom-tools":
                 continue
             with self.subTest(item=act["item"], act=act["act"]):
                 harness = (acts.REPO / steps[check["native"]].harness).read_text()

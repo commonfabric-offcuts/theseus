@@ -18166,6 +18166,51 @@
    "check": {
     "node": "tests/ui_message_edit_890.test.mjs"
    }
+  },
+  {
+   "item": 796,
+   "act": "Pop out opens the message window from the bottom row",
+   "break": [
+    [
+     "web/message-menu.mjs",
+     "      this.popOut?.(item.id);\n",
+     ""
+    ]
+   ],
+   "check": {
+    "native": "card-bottom-tools",
+    "case": "pop-out"
+   }
+  },
+  {
+   "item": 796,
+   "act": "A touch on a fine-pointer desktop hides Pop out",
+   "break": [
+    [
+     "web/message-menu.mjs",
+     "doc.documentElement.toggleAttribute('data-touch-card-tools', touch);",
+     "doc.documentElement.toggleAttribute('data-touch-card-tools', false);"
+    ]
+   ],
+   "check": {
+    "native": "card-bottom-tools",
+    "case": "touch-pop-out"
+   }
+  },
+  {
+   "item": 796,
+   "act": "An image finishing its load remeasures Show all",
+   "break": [
+    [
+     "web/message-menu.mjs",
+     "    doc.addEventListener('load', event => {\n      const entry = this.entryOf(event.target);\n      if (entry) refreshTools(entry);\n    }, true);",
+     ""
+    ]
+   ],
+   "check": {
+    "native": "card-bottom-tools",
+    "case": "late-image"
+   }
   }
  ]
 }
