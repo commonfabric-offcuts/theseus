@@ -257,6 +257,30 @@ reply. While sending, the field and pictures belong to the pending submission.
 Check send reconciles that operation after an interrupted request. Only a
 committed receipt opens the thread. Back returns to the previous reply target.
 
+## For you
+
+Show more keeps its place while loading. Live count changes wait for the
+page and trigger one quiet refresh of the pages already fetched. When new
+Asks arrive above the reading position, the refresh follows the fresh
+cursor to recheck displaced rows. It allows for growth in the Ask count and
+stops after three extra pages without overlap, so a withdrawn row cannot
+cause an open-ended search. Press the same button to retry a failed page.
+Clew checks the visible pages again before following a fresh cursor. A page
+with only duplicates or rows from another outcome can advance automatically,
+up to three empty pages per press.
+
+Live arrivals appear above older rows in their group, including before the
+first press. If many withdrawals hide a burst of arrivals, the three-page
+limit can leave a previously visible row unconfirmed. For example, if 30
+unseen Asks disappear and 31 arrive while page two loads, the total grows
+by only one. Clew drops rows it cannot recheck. Use Show more to reach
+them again.
+
+The paging check uses 60 synthetic deliveries in both scopes and delays
+panel reads by two seconds. It also inserts six Asks during a page request,
+withdraws one, and inserts another 36 while checking order and focus. Set
+`CLEW_PICTURES` to an existing directory to save the loading and retry states.
+
 ## Shared writing
 
 `src/new-thread.mjs` holds a lease for the current thread and opens a separate
@@ -351,6 +375,8 @@ Use the normal machine admission tool for checks. From the checkout root, run
 (cd tests && PYTHONPATH=.. /usr/bin/python3 -B -m unittest test_web_build test_people_http_352 test_clew_2178)
 node --test clew/*.test.mjs
 node clew/check-webkit-reload.mjs
+node clew/check-for-you.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-for-you-paging.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-fold-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
@@ -510,7 +536,11 @@ to a foreground topic opening. It also confirms any older cards still in
 view. Passive arrivals follow the two change cursors in the background.
 The check refuses background reads for ten seconds, releases an older
 snapshot last, and races a written answer against the For you count in
-both orders. Each case runs in Chromium and WebKit at 390 and 1440 px.
+both orders. The Later cases check a confirmed snooze in Everywhere and
+the current outcome, a Live update ahead of the receipt, and a preview
+under Ready for you. An older panel must still update the other Ask
+without restoring the snoozed row or the old count.
+Each case runs in Chromium and WebKit at 390 and 1440 px.
 Append case names such as `history`, `local` or `live-first` to run a subset.
 The output records foreground behavior and list warnings separately.
 A warning on either surface fails the full run, including a list warning
@@ -568,7 +598,7 @@ temporary new-thread button. It never posts a new thread. At 1440 and 390
 the test also clicks or taps, moves the light in both directions and checks
 the ring on plain, folded, reader-authored and code messages.
 
-## Standalone Ask test card
+## Ask cards
 
 `src/ask.mjs` renders one public Ask from the reader's confirmed record.
 The caller provides the pinned instance and an authority reader, the visit's
@@ -580,6 +610,19 @@ card with one line and preserves the reading position when the card is above
 the viewport. An unconfirmed press keeps its operation until a lookup or
 identical retry confirms it. Mounting the card needs no API read and never
 examines topic history.
+
+The thread, For you and Team use the shared message formatter for the question
+and description. The stored question leads, with its original markup when the
+paragraph is still present. Other paragraphs keep their order. Only a plain
+opening address to the reader is removed. Team can reuse the full body from
+the same open topic and revision. Otherwise it displays the prompt supplied
+with the card. Links open separately. Up to three choices appear together.
+With a longer list and a suggestion, revealing the other choices moves focus
+without posting an answer.
+
+Run `node clew/check-ask-format.mjs /path/to/clew_fixture.py /path/to/scratch`
+on the disposable board with the browser variables above. Set `CLEW_PICTURES`
+to an existing directory for desktop and phone previews.
 
 The isolated `fixtures/ask.html` uses synthetic content and command receipts
 for visual and interaction checks. It sends no requests to Core. Run
